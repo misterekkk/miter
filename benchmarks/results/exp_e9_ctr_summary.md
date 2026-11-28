@@ -1,4 +1,4 @@
-# E9 result: CTR above 16 categories is better, but too slow per tree (rule 2)
+# E9 result: CTR above 16 categories becomes the default (rule 2 passed after the speed-up)
 
 Pre-registration `exp_e9_ctr_prereg.md` (sha256 `3d5dbdcc…`, commit `1f003cd`).
 
@@ -67,4 +67,22 @@ Build: branch `exp/e9-ctrsub` (exp/e9 + CTR histogram subtraction, CTR groups of
 - Four folds first failed to load (OpenML downloads racing on a fresh cache) and were run again
   afterwards; their results are also identical.
 
-Rule 4 (TabArena, `E9_CTR_K16` against `DEF2`) is running.
+
+## Rule 4, TabArena: pass (2026-11-28)
+
+All 51 lite tasks, one configuration, `E9_CTR_K16` against the cached default `DEF2`
+(`tabarena_speedup_e9_ctr_k16_51_summary.md`):
+- median relative error +0.000% (limit +0.25%); one-sided Wilcoxon (worse) p = 0.863 (limit ≥ 0.05);
+- Elo with the GBDT baselines, each run alone in the table: `CTR_K16` 1002.8, `DEF2` 1001.1
+  (`CAT (default)` 996.6). Not lower;
+- the 13 tasks with a categorical feature of more than 16 categories (OpenML feature metadata) are
+  exactly the 13 that changed: median −0.55% (< 0), 9 better, 4 worse. Largest: Amazon_employee_access
+  −25.2%, Is-this-a-good-customer −4.8%, kddcup09_appetency −3.5%; airfoil_self_noise +9.7%,
+  in_vehicle_coupon_recommendation +2.8%, coil2000 +1.9%.
+
+Training time on TabArena (8-fold bag, under other load): total 1.25×; not a TabArena rule.
+
+## Decision
+
+All four rules hold. `max_ctr_complexity=1, ctr_n_permutations=4, ctr_min_cardinality=16` becomes
+the default.
