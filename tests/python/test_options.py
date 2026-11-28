@@ -158,3 +158,27 @@ def test_ctr_min_cardinality_leaves_low_cardinality_features_to_k1(tmp_path: Any
     np.testing.assert_array_equal(type(some).load_model(str(path)).predict(X), some.predict(X))
     with pytest.raises(ValueError, match="ctr_min_cardinality"):
         MiterRegressor(ctr_min_cardinality=-1).fit(X, y)
+
+
+def test_multiclass_shared_tree_with_ctr_is_deterministic_and_round_trips(tmp_path: Any) -> None:
+    import pandas as pd
+
+    rng = np.random.default_rng(11)
+    n = 1500
+    c1 = rng.integers(0, 40, n)
+    c2 = rng.integers(0, 5, n)
+    x = rng.normal(size=n)
+    y = ((c1 % 3) + (x > 0) + (c2 == 1)) % 3
+    X = pd.DataFrame({"c1": pd.Categorical(c1), "c2": pd.Categorical(c2), "x": x})
+    kw = dict(
+        n_estimators=40, random_state=0, early_stopping_rounds=None, multiclass_shared_tree=1,
+        max_ctr_complexity=2, ctr_min_cardinality=0, max_cat_to_onehot=2,
+    )
+    a = MiterClassifier(n_jobs=1, **kw).fit(X, y)
+    b = MiterClassifier(n_jobs=4, **kw).fit(X, y)
+    np.testing.assert_array_equal(a.predict_proba(X), b.predict_proba(X))
+    assert a._model.n_ctr_tables > 0  # CTR is active in shared mode
+    path = tmp_path / "m.json"
+    a.save_model(str(path))
+    assert '"multiclass_shared_tree": 1' in path.read_text()
+    np.testing.assert_array_equal(type(a).load_model(str(path)).predict_proba(X), a.predict_proba(X))

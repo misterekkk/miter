@@ -436,8 +436,29 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         sample_weight.empty() ? 1.0F : static_cast<float>(sample_weight[i]);
                 }
                 ws.boosting_round = static_cast<std::size_t>(t);
+                // CTR target statistics need one class: it cycles over the classes by round, as
+                // the permutations cycle over trees.
+                CtrGrowContext shared_ctx;
+                const std::size_t ctr_k = static_cast<std::size_t>(t) % K;
+                if (ctr_active) {
+                    shared_ctx.state = &ctr_state;
+                    shared_ctx.model = &model;
+                    shared_ctx.target_y = mc_class_y.data() + ctr_k * n;
+                    shared_ctx.prior = mc_class_prior[ctr_k];
+                    shared_ctx.sample_weight =
+                        sample_weight.empty() ? nullptr : sample_weight.data();
+                    shared_ctx.target_id = static_cast<std::uint32_t>(ctr_k);
+                    shared_ctx.is_unit_target = true;
+                }
                 Tree shape = grow_tree(ds, sketch_g.data(), sketch_h.data(), params,
-                                       static_cast<std::size_t>(t) * K, ws, nullptr, nullptr);
+                                       static_cast<std::size_t>(t) * K, ws, nullptr,
+                                       ctr_active ? &shared_ctx : nullptr);
+                if (ctr_active) {
+                    finalize_pending_ctr_tables(ds, ctr_state, shared_ctx.target_y,
+                                                shared_ctx.prior, shared_ctx.sample_weight,
+                                                params.ctr_prior_weight, shared_ctx.target_id,
+                                                model, ctr_state.scratch);
+                }
                 const std::size_t L = shape.n_leaves;
                 const std::uint8_t* leaf_of = ws.sym.leaf_ids.data();
                 const std::size_t first_leaf = shape.nodes.size() - L;
