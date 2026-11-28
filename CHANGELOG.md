@@ -19,6 +19,19 @@ All notable changes to miter. The format follows
 
 ### Changed
 
+- **Faster native CTR splits** (`max_ctr_complexity` > 0): same models, bit for bit.
+  - **How it works:** the CTR histograms of a level are built only from the smaller child of every
+    pair of leaves; the larger child is the parent's histogram minus the smaller one, as for numeric
+    features. Several CTR histograms are filled in one pass over the rows.
+  - **Speed** (100 trees, 50,000 rows, 24 categorical columns; CI Linux): 31–39% faster on x86 and
+    ARM, 7–17% with 4 categorical columns. On the E9 data sets, CTR's time per tree fell from
+    2.32× to 1.33× the default's.
+  - **Identity:** all 62 reference model hashes unchanged on x86 and ARM, and the 130 E9 results
+    identical.
+- **Histogram subtraction on wider data:** symmetric trees now keep the previous level's
+  histograms up to 256 MiB (was 2M bins, about 245 features at depth 6). Beyond the old limit
+  models can change at rounding level; they stay deterministic.
+
 - **Faster training on large data:** `oblique_sample_rows=65536` is now the default (symmetric
   trees).
   - **How it works:** above 65,536 rows, the oblique directions are chosen on a strided sample of
