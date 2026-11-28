@@ -83,6 +83,8 @@ ARMS: dict[str, Arm] = {
     "BIN_NEWTON3": lambda kind, n: {"leaf_newton_steps": 3} if kind == "clf" else None,
     "BIN_NEWTON10": lambda kind, n: {"leaf_newton_steps": 10} if kind == "clf" else None,
     "BIN_MDS1": lambda kind, n: {"max_delta_step": 1.0} if kind == "clf" else None,
+    # E10 (results/exp_e10_random_strength_prereg.md): CatBoost's default random_strength.
+    "RS1": lambda kind, n: {"random_strength": 1.0},
 }
 
 # (kind, name, OpenML dataset id), chosen by the rules in the pre-registration.

@@ -116,8 +116,8 @@ def cmd_run(arms: list[str], shard: int, nshards: int) -> None:
         print(f"DONE {name} f{fold} {todo}", flush=True)
 
 
-def cmd_summarize(arm: str = "CTR_K16", base: str = "D0") -> None:
-    df = pd.concat([pd.read_csv(p) for p in RAW_DIR.glob("*.csv")], ignore_index=True)
+def cmd_summarize(arm: str = "CTR_K16", base: str = "D0", raw_dir: Path = RAW_DIR, label: str = "E9") -> None:
+    df = pd.concat([pd.read_csv(p) for p in raw_dir.glob("*.csv")], ignore_index=True)
     df["err"] = _rule_metric(df)
     sub = df[df.arm.isin([arm, base])]
     ok = sub.groupby(["dataset", "fold"]).arm.nunique() == 2
