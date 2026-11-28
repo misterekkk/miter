@@ -65,6 +65,7 @@ class Params:
     multiclass_residual_hessian: bool
     leaf_newton_steps: int
     max_delta_step: float
+    random_strength: float
     ctr_model_size_reg: float
     quantizer_mode: QuantizerMode
     def __init__(self) -> None: ...

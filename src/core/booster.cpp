@@ -393,6 +393,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     ctr_ctx.target_id = static_cast<std::uint32_t>(k);
                     ctr_ctx.is_unit_target = true;
                 }
+                ws.boosting_round = static_cast<std::size_t>(t);
                 Tree tree = grow_tree(ds, g.data() + k * n, h.data() + k * n, params,
                                       static_cast<std::size_t>(t) * K + k, ws,
                                       scores.data() + k * n, ctr_active ? &ctr_ctx : nullptr);
@@ -565,6 +566,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         if (refine_leaves) {
             scores_before = scores;
         }
+        ws.boosting_round = static_cast<std::size_t>(t);
         Tree tree = grow_tree(ds, g.data(), h.data(), params, static_cast<std::size_t>(t), ws,
                               scores.data(), ctr_active ? &ctr_ctx : nullptr);
         if (refine_leaves) {

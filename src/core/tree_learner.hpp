@@ -16,6 +16,8 @@
 namespace miter {
 
 struct TreeWorkspace {
+    /// Boosting round of the tree being grown (score noise decays with it); set by the booster.
+    std::size_t boosting_round = 0;
     FeatureHistLayout layout;
     HistPool pool;
     ObliqueScratch oblique;

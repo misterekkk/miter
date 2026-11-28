@@ -270,6 +270,26 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     const int n_threads =
         std::min(resolve_num_threads(params.n_jobs), static_cast<int>(sym.max_threads));
 
+    // E10: CatBoost-style noise in split selection (random_strength). One draw per level and
+    // per candidate (feature for axis / K1 splits, one for the oblique and one for the CTR winner),
+    // from a counter-based RNG, so results do not depend on threads.
+    double noise_sd = 0.0;
+    if (params.random_strength > 0.0 && n_root > 0U) {
+        double g2 = 0.0;
+        double hs = 0.0;
+        for (std::size_t t = 0; t < n_root; ++t) {
+            g2 += static_cast<double>(g_seq[t]) * static_cast<double>(g_seq[t]);
+            hs += static_cast<double>(h_seq[t]);
+        }
+        const double nr = static_cast<double>(n_root);
+        const double left =
+            std::exp(std::log(nr) - static_cast<double>(ws.boosting_round) * params.learning_rate);
+        if (hs > 0.0) {
+            noise_sd = params.random_strength * std::sqrt(g2 / nr) / std::sqrt(hs / nr) *
+                       (left / (1.0 + left));
+        }
+    }
+
     for (std::size_t d = 0U; d < depth_limit; ++d) {
         if (n_root < 2U) {
             break;
@@ -283,6 +303,21 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 parent_score[l] = (leaf_g[l] * leaf_g[l]) / (leaf_h[l] + lam);
             }
         }
+
+        double parent_total = 0.0;
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            parent_total += parent_score[l];
+        }
+        // gain -> noisy gain on the scale of sqrt(gain + parent), as CatBoost adds noise to its score.
+        auto noisy = [&](double gain, std::uint64_t kind, std::uint64_t id) noexcept {
+            if (noise_sd <= 0.0) {
+                return gain;
+            }
+            CounterRng rng(params.random_state, tree_index, d, kind * 1000003ULL + id,
+                           sym_detail::kPurposeScoreNoise);
+            const double s = std::sqrt(std::max(gain + parent_total, 0.0)) + noise_sd * rng.next_normal();
+            return s * std::abs(s) - parent_total;
+        };
 
         SymSplitChoice choice;
         const auto& active_num = ws.layout.active_num_features;
@@ -341,8 +376,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 const AxisSplitCandidate c = scan_sym_axis_feature(
                     ds, f, nb, has_nan, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, parent_score,
                     total_h, lam, min_h, min_c, min_gain, params, tree_index, static_cast<int>(d));
-                if (c.valid && c.gain > choice.axis.gain) {
-                    choice.axis = c;
+                if (c.valid) {
+                    AxisSplitCandidate cn = c;
+                    cn.gain = noisy(c.gain, 1U, c.feature);
+                    if (cn.gain > choice.axis.gain) {
+                        choice.axis = cn;
+                    }
                 }
             }
         } else if (n_num_act > 1U) {
@@ -429,8 +468,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 }
             }
             for (const AxisSplitCandidate& c : cand_res) {
-                if (c.valid && c.gain > choice.axis.gain) {
-                    choice.axis = c;
+                if (c.valid) {
+                    AxisSplitCandidate cn = c;
+                    cn.gain = noisy(c.gain, 1U, c.feature);
+                    if (cn.gain > choice.axis.gain) {
+                        choice.axis = cn;
+                    }
                 }
             }
         }
@@ -474,8 +517,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                              total_h, lam, min_h, min_c, min_gain, params);
                 }
                 for (const CatSplitCandidate& c : cand_res) {
-                    if (c.valid && c.gain > choice.cat.gain) {
-                        choice.cat = c;
+                    if (c.valid) {
+                        CatSplitCandidate cn = c;
+                        cn.gain = noisy(c.gain, 2U, c.feature);
+                        if (cn.gain > choice.cat.gain) {
+                            choice.cat = cn;
+                        }
                     }
                 }
             } else {
@@ -494,8 +541,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     const CatSplitCandidate c =
                         scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c,
                                              total_h, lam, min_h, min_c, min_gain, params);
-                    if (c.valid && c.gain > choice.cat.gain) {
-                        choice.cat = c;
+                    if (c.valid) {
+                        CatSplitCandidate cn = c;
+                        cn.gain = noisy(c.gain, 2U, c.feature);
+                        if (cn.gain > choice.cat.gain) {
+                            choice.cat = cn;
+                        }
                     }
                 }
             }
@@ -524,6 +575,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                              g_seq, h_seq, leaf_g, leaf_h, leaf_c, parent_score,
                                              tree_index, static_cast<int>(d), params, ws.oblique,
                                              sym);
+            if (choice.oblique.valid) {
+                choice.oblique.gain = noisy(choice.oblique.gain, 3U, 0U);
+            }
             if (choice.oblique.valid && (!choice.valid || choice.oblique.gain > choice.gain)) {
                 choice.kind = NodeKind::Oblique;
                 choice.gain = choice.oblique.gain;
@@ -537,6 +591,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                             is_contiguous, n_leaves, g_seq, h_seq, leaf_g, leaf_h,
                                             leaf_c, parent_score, lam, min_h, min_c, min_gain,
                                             params, tree_index, d, n_threads, sym, *ctr_ctx);
+            if (choice.ctr.valid) {
+                choice.ctr.gain = noisy(choice.ctr.gain, 4U, 0U);
+            }
             if (choice.ctr.valid && (!choice.valid || choice.ctr.gain > choice.gain)) {
                 choice.kind = NodeKind::Ctr;
                 choice.gain = choice.ctr.gain;

@@ -261,6 +261,7 @@ class _BaseMiterEstimator(_SklearnBase):
         multiclass_residual_hessian: bool = False,
         leaf_newton_steps: int = 1,
         max_delta_step: float = 0.0,
+        random_strength: float = 0.0,
         ctr_model_size_reg: float = 0.5,
         quantizer: str = "linear",
         early_stopping_rounds: int | None = 50,
@@ -300,6 +301,7 @@ class _BaseMiterEstimator(_SklearnBase):
         self.multiclass_residual_hessian = multiclass_residual_hessian
         self.leaf_newton_steps = leaf_newton_steps
         self.max_delta_step = max_delta_step
+        self.random_strength = random_strength
         self.ctr_model_size_reg = ctr_model_size_reg
         self.quantizer = quantizer
         self.early_stopping_rounds = early_stopping_rounds
@@ -394,6 +396,9 @@ class _BaseMiterEstimator(_SklearnBase):
         if not (np.isfinite(self.max_delta_step) and self.max_delta_step >= 0.0):
             raise ValueError(f"max_delta_step must be finite and >= 0, got {self.max_delta_step!r}")
         p.max_delta_step = float(self.max_delta_step)
+        if not (np.isfinite(self.random_strength) and self.random_strength >= 0.0):
+            raise ValueError(f"random_strength must be finite and >= 0, got {self.random_strength!r}")
+        p.random_strength = float(self.random_strength)
         reg = float(self.ctr_model_size_reg)
         if not np.isfinite(reg) or reg < 0.0:
             raise ValueError(
@@ -614,6 +619,7 @@ class _BaseMiterEstimator(_SklearnBase):
             multiclass_residual_hessian=p.multiclass_residual_hessian,
             leaf_newton_steps=p.leaf_newton_steps,
             max_delta_step=p.max_delta_step,
+            random_strength=p.random_strength,
             ctr_model_size_reg=p.ctr_model_size_reg,
             quantizer=(
                 "quantile"

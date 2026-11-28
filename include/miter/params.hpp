@@ -88,6 +88,10 @@ struct Params {
     int leaf_newton_steps = 1;
     /// Binary objective: bound on |leaf value| before the learning rate (0 = none) (experiment E9).
     double max_delta_step = 0.0;
+    /// Symmetric trees: noise in split selection (CatBoost's random_strength). Each candidate's
+    /// score sqrt(gain + parent) gets N(0, sd^2), sd = random_strength * rms(g) / sqrt(mean h) *
+    /// n / (n + exp(round * learning_rate)), so it fades as the model grows; 0 = off (experiment E10).
+    double random_strength = 0.0;
     /// Sample-size-aware complexity regularization weight for native CTR combinations (>= 0).
     double ctr_model_size_reg = 0.5;
     /// Per-feature 16-bit numeric quantization mode (Linear, Quantile, or Auto).

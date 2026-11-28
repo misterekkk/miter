@@ -567,6 +567,7 @@ NB_MODULE(_core, m) {
         .def_rw("multiclass_residual_hessian", &miter::Params::multiclass_residual_hessian)
         .def_rw("leaf_newton_steps", &miter::Params::leaf_newton_steps)
         .def_rw("max_delta_step", &miter::Params::max_delta_step)
+        .def_rw("random_strength", &miter::Params::random_strength)
         .def_rw("ctr_model_size_reg", &miter::Params::ctr_model_size_reg)
         .def_rw("quantizer_mode", &miter::Params::quantizer_mode);
 

@@ -542,6 +542,9 @@ std::string model_to_json(const Model& model) {
     if (model.params.max_delta_step != 0.0) {
         os << ", \"max_delta_step\": " << model.params.max_delta_step;
     }
+    if (model.params.random_strength != 0.0) {
+        os << ", \"random_strength\": " << model.params.random_strength;
+    }
     if (model.params.ctr_min_cardinality != 0) {
         os << ", \"ctr_min_cardinality\": " << model.params.ctr_min_cardinality;
     }
@@ -874,6 +877,9 @@ Model model_from_json(std::string_view json_text) {
         }
         if (const auto mds = p.find("max_delta_step"); mds != p.end()) {
             model.params.max_delta_step = mds->second.as_double();
+        }
+        if (const auto rs = p.find("random_strength"); rs != p.end()) {
+            model.params.random_strength = rs->second.as_double();
         }
         if (const auto cmc = p.find("ctr_min_cardinality"); cmc != p.end()) {
             model.params.ctr_min_cardinality = static_cast<int>(cmc->second.as_i64());

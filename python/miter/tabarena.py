@@ -65,6 +65,7 @@ _FORWARDED = (
     "multiclass_residual_hessian",
     "leaf_newton_steps",
     "max_delta_step",
+    "random_strength",
     "ctr_model_size_reg",
 )
 

@@ -20,6 +20,7 @@ constexpr std::size_t kSymMaxLeaves = 256U; // max_depth <= 8 => 2^8 = 256 leave
 constexpr std::int32_t kMissingProjSentinel = std::numeric_limits<std::int32_t>::min();
 constexpr std::uint8_t kMissingBinSentinel = static_cast<std::uint8_t>(kObliqueBins);
 constexpr std::uint64_t kPurposeExtraTrees = 3U;
+constexpr std::uint64_t kPurposeScoreNoise = 0x5C0EU;
 
 struct SymSplitChoice {
     NodeKind kind = NodeKind::Leaf;
