@@ -56,3 +56,15 @@ on the same 13 datasets with the same rule (per tree ≤ 1.5×, total ≤ 3×). 
 
 A cheaper configuration, such as `ctr_n_permutations=1`, would change the models. It is a new
 candidate and needs its own confirmation on new data.
+
+## Rule 2 measured again after the speed-up (2026-11-28)
+
+Build: branch `exp/e9-ctrsub` (exp/e9 + CTR histogram subtraction, CTR groups of 4).
+- Identity: all 130 (arm, dataset, fold) results equal to the run above (metric to 12 digits and
+  tree count); 62/62 reference model hashes unchanged. Rule 1 therefore stands.
+- Time, both arms in the same process, under the same load: **per tree 1.33× (limit 1.5×), total
+  1.20× (limit 3×). Rule 2 passes.**
+- Four folds first failed to load (OpenML downloads racing on a fresh cache) and were run again
+  afterwards; their results are also identical.
+
+Rule 4 (TabArena, `E9_CTR_K16` against `DEF2`) is running.
