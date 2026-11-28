@@ -61,6 +61,12 @@ _FORWARDED = (
     "ctr_n_permutations",
     "ctr_max_borders",
     "ctr_min_cardinality",
+    "multiclass_residual_hessian",
+    "multiclass_hessian_rule",
+    "multiclass_shared_tree",
+    "leaf_newton_steps",
+    "max_delta_step",
+    "random_strength",
     "ctr_model_size_reg",
 )
 

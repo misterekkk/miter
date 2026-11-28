@@ -533,6 +533,24 @@ std::string model_to_json(const Model& model) {
         os << ", \"ctr_prior_weight\": " << model.params.ctr_prior_weight
            << ", \"ctr_max_borders\": " << model.params.ctr_max_borders;
     }
+    if (model.params.multiclass_residual_hessian) {
+        os << ", \"multiclass_residual_hessian\": true";
+    }
+    if (model.params.multiclass_hessian_rule != 0) {
+        os << ", \"multiclass_hessian_rule\": " << model.params.multiclass_hessian_rule;
+    }
+    if (model.params.multiclass_shared_tree != 0) {
+        os << ", \"multiclass_shared_tree\": " << model.params.multiclass_shared_tree;
+    }
+    if (model.params.leaf_newton_steps != 1) {
+        os << ", \"leaf_newton_steps\": " << model.params.leaf_newton_steps;
+    }
+    if (model.params.max_delta_step != 0.0) {
+        os << ", \"max_delta_step\": " << model.params.max_delta_step;
+    }
+    if (model.params.random_strength != 0.0) {
+        os << ", \"random_strength\": " << model.params.random_strength;
+    }
     if (model.params.ctr_model_size_reg != 0.5) {
         os << ", \"ctr_model_size_reg\": " << model.params.ctr_model_size_reg;
     }
@@ -857,6 +875,24 @@ Model model_from_json(std::string_view json_text) {
         }
         if (const auto cmc = p.find("ctr_min_cardinality"); cmc != p.end()) {
             model.params.ctr_min_cardinality = static_cast<int>(cmc->second.as_i64());
+        }
+        if (const auto mrh = p.find("multiclass_residual_hessian"); mrh != p.end()) {
+            model.params.multiclass_residual_hessian = mrh->second.as_bool();
+        }
+        if (const auto mhr = p.find("multiclass_hessian_rule"); mhr != p.end()) {
+            model.params.multiclass_hessian_rule = static_cast<int>(mhr->second.as_i64());
+        }
+        if (const auto mst = p.find("multiclass_shared_tree"); mst != p.end()) {
+            model.params.multiclass_shared_tree = static_cast<int>(mst->second.as_i64());
+        }
+        if (const auto lns = p.find("leaf_newton_steps"); lns != p.end()) {
+            model.params.leaf_newton_steps = static_cast<int>(lns->second.as_i64());
+        }
+        if (const auto mds = p.find("max_delta_step"); mds != p.end()) {
+            model.params.max_delta_step = mds->second.as_double();
+        }
+        if (const auto rs = p.find("random_strength"); rs != p.end()) {
+            model.params.random_strength = rs->second.as_double();
         }
         if (const auto csr = p.find("ctr_model_size_reg"); csr != p.end()) {
             model.params.ctr_model_size_reg = csr->second.as_double();

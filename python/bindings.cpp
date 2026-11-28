@@ -563,6 +563,12 @@ NB_MODULE(_core, m) {
         .def_rw("ctr_n_permutations", &miter::Params::ctr_n_permutations)
         .def_rw("ctr_max_borders", &miter::Params::ctr_max_borders)
         .def_rw("ctr_min_cardinality", &miter::Params::ctr_min_cardinality)
+        .def_rw("multiclass_residual_hessian", &miter::Params::multiclass_residual_hessian)
+        .def_rw("multiclass_hessian_rule", &miter::Params::multiclass_hessian_rule)
+        .def_rw("multiclass_shared_tree", &miter::Params::multiclass_shared_tree)
+        .def_rw("leaf_newton_steps", &miter::Params::leaf_newton_steps)
+        .def_rw("max_delta_step", &miter::Params::max_delta_step)
+        .def_rw("random_strength", &miter::Params::random_strength)
         .def_rw("ctr_model_size_reg", &miter::Params::ctr_model_size_reg)
         .def_rw("quantizer_mode", &miter::Params::quantizer_mode);
 

@@ -420,7 +420,8 @@ double compute_loss(Objective obj, std::span<const double> scores, std::span<con
 void compute_multiclass_gradients(const double* scores_class_major, std::size_t n,
                                   std::uint32_t n_classes, std::span<const double> y,
                                   std::span<const double> sample_weight, float* g_class_major,
-                                  float* h_class_major, int n_jobs) {
+                                  float* h_class_major, int n_jobs, bool residual_hessian,
+                                  int hessian_rule) {
     const auto K = static_cast<std::size_t>(n_classes);
     const bool has_w = !sample_weight.empty();
     const int n_threads = resolve_num_threads(n_jobs);
@@ -440,11 +441,19 @@ void compute_multiclass_gradients(const double* scores_class_major, std::size_t 
         const double inv_sum = 1.0 / sum_exp;
         const auto yi = static_cast<std::size_t>(y[i]);
         const double w = has_w ? sample_weight[i] : 1.0;
+        const double p_true = probs_buf[yi] * inv_sum;
         for (std::size_t k = 0U; k < K; ++k) {
             const double p = probs_buf[k] * inv_sum;
             const double target = (k == yi) ? 1.0 : 0.0;
             g_class_major[k * n + i] = static_cast<float>(w * (p - target));
-            h_class_major[k * n + i] = static_cast<float>(w * std::max(2.0 * p * (1.0 - p), 1e-16));
+            // |p - y| (XGBoost PR #12537) keeps the curvature of a rare class from vanishing.
+            double curv = residual_hessian ? std::abs(p - target) : 2.0 * p * (1.0 - p);
+            if (!residual_hessian && hessian_rule == 2) {
+                curv = static_cast<double>(K) / static_cast<double>(K - 1U) * p * (1.0 - p);
+            } else if (!residual_hessian && hessian_rule == 3) {
+                curv = 0.51 * std::max(1.0, 2.0 * p_true) * std::abs(p - target);
+            }
+            h_class_major[k * n + i] = static_cast<float>(w * std::max(curv, 1e-16));
         }
     };
 

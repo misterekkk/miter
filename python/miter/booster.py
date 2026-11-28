@@ -257,6 +257,12 @@ class _BaseMiterEstimator(_SklearnBase):
         ctr_n_permutations: int = 4,
         ctr_max_borders: int = 15,
         ctr_min_cardinality: int = 16,
+        multiclass_residual_hessian: bool = False,
+        multiclass_hessian_rule: int = 0,
+        multiclass_shared_tree: int = 0,
+        leaf_newton_steps: int = 1,
+        max_delta_step: float = 0.0,
+        random_strength: float = 0.0,
         ctr_model_size_reg: float = 0.5,
         quantizer: str = "linear",
         early_stopping_rounds: int | None = 50,
@@ -292,6 +298,12 @@ class _BaseMiterEstimator(_SklearnBase):
         self.ctr_n_permutations = ctr_n_permutations
         self.ctr_max_borders = ctr_max_borders
         self.ctr_min_cardinality = ctr_min_cardinality
+        self.multiclass_residual_hessian = multiclass_residual_hessian
+        self.multiclass_hessian_rule = multiclass_hessian_rule
+        self.multiclass_shared_tree = multiclass_shared_tree
+        self.leaf_newton_steps = leaf_newton_steps
+        self.max_delta_step = max_delta_step
+        self.random_strength = random_strength
         self.ctr_model_size_reg = ctr_model_size_reg
         self.quantizer = quantizer
         self.early_stopping_rounds = early_stopping_rounds
@@ -378,6 +390,22 @@ class _BaseMiterEstimator(_SklearnBase):
         if isinstance(self.ctr_min_cardinality, bool) or int(self.ctr_min_cardinality) < 0:
             raise ValueError(f"ctr_min_cardinality must be an int >= 0, got {self.ctr_min_cardinality!r}")
         p.ctr_min_cardinality = int(self.ctr_min_cardinality)
+        p.multiclass_residual_hessian = bool(self.multiclass_residual_hessian)
+        if self.multiclass_hessian_rule not in (0, 2, 3):
+            raise ValueError(f"multiclass_hessian_rule must be 0, 2 or 3, got {self.multiclass_hessian_rule!r}")
+        p.multiclass_hessian_rule = int(self.multiclass_hessian_rule)
+        if self.multiclass_shared_tree not in (0, 1, 2):
+            raise ValueError(f"multiclass_shared_tree must be 0, 1 or 2, got {self.multiclass_shared_tree!r}")
+        p.multiclass_shared_tree = int(self.multiclass_shared_tree)
+        if isinstance(self.leaf_newton_steps, bool) or not 1 <= int(self.leaf_newton_steps) <= 100:
+            raise ValueError(f"leaf_newton_steps must be an int in [1, 100], got {self.leaf_newton_steps!r}")
+        p.leaf_newton_steps = int(self.leaf_newton_steps)
+        if not (np.isfinite(self.max_delta_step) and self.max_delta_step >= 0.0):
+            raise ValueError(f"max_delta_step must be finite and >= 0, got {self.max_delta_step!r}")
+        p.max_delta_step = float(self.max_delta_step)
+        if not (np.isfinite(self.random_strength) and self.random_strength >= 0.0):
+            raise ValueError(f"random_strength must be finite and >= 0, got {self.random_strength!r}")
+        p.random_strength = float(self.random_strength)
         reg = float(self.ctr_model_size_reg)
         if not np.isfinite(reg) or reg < 0.0:
             raise ValueError(
@@ -594,6 +622,12 @@ class _BaseMiterEstimator(_SklearnBase):
             ctr_n_permutations=p.ctr_n_permutations,
             ctr_max_borders=p.ctr_max_borders,
             ctr_min_cardinality=p.ctr_min_cardinality,
+            multiclass_residual_hessian=p.multiclass_residual_hessian,
+            multiclass_hessian_rule=p.multiclass_hessian_rule,
+            multiclass_shared_tree=p.multiclass_shared_tree,
+            leaf_newton_steps=p.leaf_newton_steps,
+            max_delta_step=p.max_delta_step,
+            random_strength=p.random_strength,
             ctr_model_size_reg=p.ctr_model_size_reg,
             quantizer=(
                 "quantile"

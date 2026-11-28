@@ -61,6 +61,12 @@ class Params:
     ctr_n_permutations: int
     ctr_max_borders: int
     ctr_min_cardinality: int
+    multiclass_residual_hessian: bool
+    multiclass_hessian_rule: int
+    multiclass_shared_tree: int
+    leaf_newton_steps: int
+    max_delta_step: float
+    random_strength: float
     ctr_model_size_reg: float
     quantizer_mode: QuantizerMode
     def __init__(self) -> None: ...

@@ -77,6 +77,29 @@ struct Params {
     /// Native CTR splits only on categorical features with more categories than this; features
     /// with fewer are left to K1 splits (0 = the `max_cat_to_onehot` bound alone).
     int ctr_min_cardinality = 16;
+    /// Multiclass curvature: false = 2p(1-p) (the diagonal-dominance bound), true = |p - y|, which
+    /// bounds every leaf value by 1 and does not vanish on rare classes (experiment E9).
+    bool multiclass_residual_hessian = false;
+    /// Multiclass curvature when multiclass_residual_hessian is false (experiment E11): 0 =
+    /// 2p(1-p), 2 = K/(K-1) p(1-p) (LightGBM), 3 = 0.51 max(1, 2 p_y) |p - y| (XGBoost PR #12537,
+    /// empirical).
+    int multiclass_hessian_rule = 0;
+    /// Multiclass tree structure (experiment E12): 0 = one tree per class per round; otherwise one
+    /// symmetric structure per round shared by the K classes, grown on a one-column sketch of the
+    /// gradient matrix with unit hessians (SketchBoost; CatBoost scores splits without hessians),
+    /// 1 = random projection G v, v ~ N(0, I) per round, 2 = the class with the largest sum of g^2.
+    /// Each class then gets its own Newton leaf values on that structure.
+    int multiclass_shared_tree = 0;
+    /// Binary objective: Newton steps per leaf value (1 = the single step from the split's gradient
+    /// sums; > 1 refines each leaf on its own rows, as CatBoost does for Logloss) (experiment E9).
+    int leaf_newton_steps = 1;
+    /// Binary objective: bound on |leaf value| before the learning rate (0 = none) (experiment E9).
+    double max_delta_step = 0.0;
+    /// Symmetric trees: noise in split selection (CatBoost's random_strength). Each candidate's
+    /// score sqrt(gain + parent) gets N(0, sd^2), sd = random_strength * rms(g) / sqrt(mean h) *
+    /// n / (n + exp(round * learning_rate)), so it fades as the model grows; 0 = off (experiment
+    /// E10).
+    double random_strength = 0.0;
     /// Sample-size-aware complexity regularization weight for native CTR combinations (>= 0).
     double ctr_model_size_reg = 0.5;
     /// Per-feature 16-bit numeric quantization mode (Linear, Quantile, or Auto).

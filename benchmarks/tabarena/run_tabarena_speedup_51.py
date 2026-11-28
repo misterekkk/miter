@@ -55,9 +55,10 @@ def _root(variant: str) -> Path:
     return ens.ROOT / f"speedup_{variant}_lite"
 
 
-def cmd_run(variant: str, shard: int, nshards: int) -> None:
+def cmd_run(variant: str, shard: int, nshards: int, kind: str | None = None) -> None:
     tm = TabArenaContext().task_metadata.set_index("name")
-    order = sorted(base._tasks(), key=lambda d: -float(tm.loc[d].num_instances) * float(tm.loc[d].n_features) ** 0.5)
+    tasks = [d for d in base._tasks() if kind is None or tm.loc[d].problem_type == kind]
+    order = sorted(tasks, key=lambda d: -float(tm.loc[d].num_instances) * float(tm.loc[d].n_features) ** 0.5)
     for name in [d for i, d in enumerate(order) if i % nshards == shard]:
         t0 = time.time()
         ctx = TabArenaContext()
@@ -109,11 +110,12 @@ if __name__ == "__main__":
     r.add_argument("variant")
     r.add_argument("--shard", type=int, default=0)
     r.add_argument("--nshards", type=int, default=1)
+    r.add_argument("--kind", choices=["binary", "multiclass", "regression"], default=None)
     s = sp.add_parser("summarize")
     s.add_argument("variant")
     s.add_argument("--base", default=None)
     a = ap.parse_args()
     if a.cmd == "run":
-        cmd_run(a.variant, a.shard, a.nshards)
+        cmd_run(a.variant, a.shard, a.nshards, a.kind)
     else:
         cmd_summarize(a.variant, a.base)
