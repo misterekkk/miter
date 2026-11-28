@@ -361,7 +361,11 @@ TEST(CtrTest, DisabledDefaultBitIdentical) {
     const auto r1 =
         miter::fit_booster(ds, miter::Objective::Regression, y, {}, nullptr, {}, {}, p_explicit);
     EXPECT_TRUE(r0.model.ctr_tables.empty());
-    EXPECT_EQ(miter::model_to_json(r0.model), miter::model_to_json(r1.model));
+    // 3 categories: below the default ctr_min_cardinality, so the trees are those of CTR off; only
+    // the stored params differ.
+    auto m1 = r1.model;
+    m1.params = r0.model.params;
+    EXPECT_EQ(miter::model_to_json(r0.model), miter::model_to_json(m1));
 }
 
 TEST(CtrTest, MultiCatPairThreadDeterminismAndEvalBitExact) {
