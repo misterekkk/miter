@@ -262,6 +262,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
 
     std::array<SymSplitChoice, 8> level_splits{};
     std::vector<CtrProjection> used_projs;
+    std::vector<CtrBinaryCond> tree_num_conds;
     const bool allow_ctr =
         (ctr_ctx != nullptr && ctr_ctx->state != nullptr && ctr_ctx->model != nullptr &&
          ctr_ctx->state->effective_max_complexity > 0 && ds.n_cat_features() > 0U);
@@ -611,12 +612,25 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             break;
         }
         if (choice.kind == NodeKind::Categorical) {
-            add_unique_ctr_proj(used_projs, CtrProjection{{choice.cat.feature}});
+            add_unique_ctr_proj(used_projs, CtrProjection{{choice.cat.feature}, {}});
         } else if (choice.kind == NodeKind::Ctr) {
             choice.ctr_id = ctr_ctx->state->register_ctr(choice.ctr.proj, choice.ctr.kind,
                                                          ctr_ctx->target_id, choice.ctr.prior_id,
                                                          choice.ctr.prior_value, *ctr_ctx->model);
             add_unique_ctr_proj(used_projs, choice.ctr.proj);
+        } else if (choice.kind == NodeKind::Axis &&
+                   (params.ctr_num_combinations || params.ctr_num_tree_base) &&
+                   (params.ctr_num_max_depth < 0 ||
+                    static_cast<int>(d) <= params.ctr_num_max_depth)) {
+            const CtrBinaryCond cond{choice.axis.feature, choice.axis.threshold_u16,
+                                     choice.axis.nan_go_left};
+            if (params.ctr_num_tree_base) {
+                // CatBoost: the base is every numeric split of the tree so far.
+                tree_num_conds.push_back(cond);
+                add_unique_ctr_proj(used_projs, CtrProjection{{}, tree_num_conds});
+            } else {
+                add_unique_ctr_proj(used_projs, CtrProjection{{}, {cond}});
+            }
         }
         level_splits[d] = choice;
         actual_depth = d + 1U;

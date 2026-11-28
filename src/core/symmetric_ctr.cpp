@@ -183,22 +183,28 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
 
     std::vector<CtrProjection> cand_projs;
     cand_projs.reserve(active_cat.size() * (used_projs.size() + 1U));
+    const auto onehot_cap = static_cast<std::size_t>(params.max_cat_to_onehot);
     const std::size_t min_card =
         std::max<std::size_t>(static_cast<std::size_t>(params.max_cat_to_onehot),
                               static_cast<std::size_t>(std::max(params.ctr_min_cardinality, 0)));
     for (const std::uint32_t f : active_cat) {
         const std::size_t cm = ds.cat_sub_index(f);
         if (state.cat_cardinalities[cm] > min_card) {
-            cand_projs.push_back(CtrProjection{{f}});
+            cand_projs.push_back(CtrProjection{{f}, {}});
         }
     }
     if (depth >= 1U && eff_max_cplx >= 2) {
         const auto max_cplx = static_cast<std::size_t>(eff_max_cplx);
         for (const auto& base : used_projs) {
-            if (base.complexity() >= max_cplx) {
+            if (base.complexity() >= max_cplx ||
+                (!params.ctr_num_tree_base && base.num_conds.size() > 1U)) {
                 continue;
             }
             for (const std::uint32_t f : active_cat) {
+                if (!base.num_conds.empty() && params.ctr_num_skip_onehot &&
+                    state.cat_cardinalities[ds.cat_sub_index(f)] <= onehot_cap) {
+                    continue;
+                }
                 if (std::find(base.cat_features.begin(), base.cat_features.end(), f) !=
                     base.cat_features.end()) {
                     continue;
@@ -206,6 +212,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                 CtrProjection next = base;
                 next.cat_features.push_back(f);
                 std::sort(next.cat_features.begin(), next.cat_features.end());
+                std::sort(next.num_conds.begin(), next.num_conds.end());
                 cand_projs.push_back(std::move(next));
             }
         }
@@ -501,6 +508,10 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                 } else {
                     denom = 1.0 + 0.25 * reg * frac_u;
                 }
+            }
+
+            if (!proj.num_conds.empty() && params.ctr_num_gain_margin > 1.0) {
+                denom *= params.ctr_num_gain_margin;
             }
 
             double gl_arr[kSymMaxLeaves] = {};

@@ -115,6 +115,12 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
                 throw std::invalid_argument("to_lignum: CTR projection index out of range");
             }
             const CtrProjection& proj = model.ctr_projections[src.projection];
+            if (!proj.num_conds.empty()) {
+                // lignum's CTR keys hash categorical columns only; miter's evaluator predicts
+                // these.
+                throw std::invalid_argument(
+                    "to_lignum: CTR projections with numeric conditions are not supported");
+            }
             if (proj.cat_features.empty() || proj.cat_features.size() > 3U) {
                 throw std::invalid_argument("to_lignum: CTR projection must have 1..3 columns");
             }

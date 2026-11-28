@@ -68,6 +68,12 @@ class Params:
     max_delta_step: float
     random_strength: float
     ctr_model_size_reg: float
+    ctr_num_combinations: bool
+    ctr_num_gain_margin: float
+    ctr_num_max_depth: int
+    ctr_new_table_penalty: float
+    ctr_num_skip_onehot: bool
+    ctr_num_tree_base: bool
     quantizer_mode: QuantizerMode
     def __init__(self) -> None: ...
 
