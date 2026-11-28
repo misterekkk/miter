@@ -80,6 +80,14 @@ struct Params {
     /// Symmetric trees apply `min_sum_hessian_in_leaf` only when `lambda_l2 == 0` unless this is
     /// true; leaf-wise trees always apply it (experiment E8).
     bool enforce_min_hessian = false;
+    /// Multiclass curvature: false = 2p(1-p) (the diagonal-dominance bound), true = |p - y|, which
+    /// bounds every leaf value by 1 and does not vanish on rare classes (experiment E9).
+    bool multiclass_residual_hessian = false;
+    /// Binary objective: Newton steps per leaf value (1 = the single step from the split's gradient
+    /// sums; > 1 refines each leaf on its own rows, as CatBoost does for Logloss) (experiment E9).
+    int leaf_newton_steps = 1;
+    /// Binary objective: bound on |leaf value| before the learning rate (0 = none) (experiment E9).
+    double max_delta_step = 0.0;
     /// Sample-size-aware complexity regularization weight for native CTR combinations (>= 0).
     double ctr_model_size_reg = 0.5;
     /// Per-feature 16-bit numeric quantization mode (Linear, Quantile, or Auto).

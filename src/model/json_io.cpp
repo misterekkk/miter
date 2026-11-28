@@ -533,6 +533,15 @@ std::string model_to_json(const Model& model) {
     if (model.params.enforce_min_hessian) {
         os << ", \"enforce_min_hessian\": true";
     }
+    if (model.params.multiclass_residual_hessian) {
+        os << ", \"multiclass_residual_hessian\": true";
+    }
+    if (model.params.leaf_newton_steps != 1) {
+        os << ", \"leaf_newton_steps\": " << model.params.leaf_newton_steps;
+    }
+    if (model.params.max_delta_step != 0.0) {
+        os << ", \"max_delta_step\": " << model.params.max_delta_step;
+    }
     if (model.params.ctr_min_cardinality != 0) {
         os << ", \"ctr_min_cardinality\": " << model.params.ctr_min_cardinality;
     }
@@ -856,6 +865,15 @@ Model model_from_json(std::string_view json_text) {
         }
         if (const auto emh = p.find("enforce_min_hessian"); emh != p.end()) {
             model.params.enforce_min_hessian = emh->second.as_bool();
+        }
+        if (const auto mrh = p.find("multiclass_residual_hessian"); mrh != p.end()) {
+            model.params.multiclass_residual_hessian = mrh->second.as_bool();
+        }
+        if (const auto lns = p.find("leaf_newton_steps"); lns != p.end()) {
+            model.params.leaf_newton_steps = static_cast<int>(lns->second.as_i64());
+        }
+        if (const auto mds = p.find("max_delta_step"); mds != p.end()) {
+            model.params.max_delta_step = mds->second.as_double();
         }
         if (const auto cmc = p.find("ctr_min_cardinality"); cmc != p.end()) {
             model.params.ctr_min_cardinality = static_cast<int>(cmc->second.as_i64());

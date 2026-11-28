@@ -76,6 +76,13 @@ ARMS: dict[str, Arm] = {
     "CTR_K16": _ctr_card(16),
     "CTR_K32": _ctr_card(32),
     "CTR_K64": _ctr_card(64),
+    # E9 exploration (notes/LIBRARY_REVIEW.md): multiclass curvature |p - y|, binary leaf refinement.
+    "MC_RESID": lambda kind, n: {"multiclass_residual_hessian": True} if kind == "mc" else None,
+    "MC_RESID_MSH": lambda kind, n: (
+        {"multiclass_residual_hessian": True, "enforce_min_hessian": True} if kind == "mc" else None),
+    "BIN_NEWTON3": lambda kind, n: {"leaf_newton_steps": 3} if kind == "clf" else None,
+    "BIN_NEWTON10": lambda kind, n: {"leaf_newton_steps": 10} if kind == "clf" else None,
+    "BIN_MDS1": lambda kind, n: {"max_delta_step": 1.0} if kind == "clf" else None,
 }
 
 # (kind, name, OpenML dataset id), chosen by the rules in the pre-registration.

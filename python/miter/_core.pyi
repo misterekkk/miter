@@ -62,6 +62,9 @@ class Params:
     ctr_max_borders: int
     ctr_min_cardinality: int
     enforce_min_hessian: bool
+    multiclass_residual_hessian: bool
+    leaf_newton_steps: int
+    max_delta_step: float
     ctr_model_size_reg: float
     quantizer_mode: QuantizerMode
     def __init__(self) -> None: ...

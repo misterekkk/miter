@@ -62,6 +62,9 @@ _FORWARDED = (
     "ctr_max_borders",
     "ctr_min_cardinality",
     "enforce_min_hessian",
+    "multiclass_residual_hessian",
+    "leaf_newton_steps",
+    "max_delta_step",
     "ctr_model_size_reg",
 )
 

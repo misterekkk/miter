@@ -420,7 +420,7 @@ double compute_loss(Objective obj, std::span<const double> scores, std::span<con
 void compute_multiclass_gradients(const double* scores_class_major, std::size_t n,
                                   std::uint32_t n_classes, std::span<const double> y,
                                   std::span<const double> sample_weight, float* g_class_major,
-                                  float* h_class_major, int n_jobs) {
+                                  float* h_class_major, int n_jobs, bool residual_hessian) {
     const auto K = static_cast<std::size_t>(n_classes);
     const bool has_w = !sample_weight.empty();
     const int n_threads = resolve_num_threads(n_jobs);
@@ -444,7 +444,9 @@ void compute_multiclass_gradients(const double* scores_class_major, std::size_t 
             const double p = probs_buf[k] * inv_sum;
             const double target = (k == yi) ? 1.0 : 0.0;
             g_class_major[k * n + i] = static_cast<float>(w * (p - target));
-            h_class_major[k * n + i] = static_cast<float>(w * std::max(2.0 * p * (1.0 - p), 1e-16));
+            // |p - y| (XGBoost PR #12537) keeps the curvature of a rare class from vanishing.
+            const double curv = residual_hessian ? std::abs(p - target) : 2.0 * p * (1.0 - p);
+            h_class_major[k * n + i] = static_cast<float>(w * std::max(curv, 1e-16));
         }
     };
 

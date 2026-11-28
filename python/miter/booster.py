@@ -258,6 +258,9 @@ class _BaseMiterEstimator(_SklearnBase):
         ctr_max_borders: int = 15,
         ctr_min_cardinality: int = 0,
         enforce_min_hessian: bool = False,
+        multiclass_residual_hessian: bool = False,
+        leaf_newton_steps: int = 1,
+        max_delta_step: float = 0.0,
         ctr_model_size_reg: float = 0.5,
         quantizer: str = "linear",
         early_stopping_rounds: int | None = 50,
@@ -294,6 +297,9 @@ class _BaseMiterEstimator(_SklearnBase):
         self.ctr_max_borders = ctr_max_borders
         self.ctr_min_cardinality = ctr_min_cardinality
         self.enforce_min_hessian = enforce_min_hessian
+        self.multiclass_residual_hessian = multiclass_residual_hessian
+        self.leaf_newton_steps = leaf_newton_steps
+        self.max_delta_step = max_delta_step
         self.ctr_model_size_reg = ctr_model_size_reg
         self.quantizer = quantizer
         self.early_stopping_rounds = early_stopping_rounds
@@ -381,6 +387,13 @@ class _BaseMiterEstimator(_SklearnBase):
             raise ValueError(f"ctr_min_cardinality must be an int >= 0, got {self.ctr_min_cardinality!r}")
         p.ctr_min_cardinality = int(self.ctr_min_cardinality)
         p.enforce_min_hessian = bool(self.enforce_min_hessian)
+        p.multiclass_residual_hessian = bool(self.multiclass_residual_hessian)
+        if isinstance(self.leaf_newton_steps, bool) or not 1 <= int(self.leaf_newton_steps) <= 100:
+            raise ValueError(f"leaf_newton_steps must be an int in [1, 100], got {self.leaf_newton_steps!r}")
+        p.leaf_newton_steps = int(self.leaf_newton_steps)
+        if not (np.isfinite(self.max_delta_step) and self.max_delta_step >= 0.0):
+            raise ValueError(f"max_delta_step must be finite and >= 0, got {self.max_delta_step!r}")
+        p.max_delta_step = float(self.max_delta_step)
         reg = float(self.ctr_model_size_reg)
         if not np.isfinite(reg) or reg < 0.0:
             raise ValueError(
@@ -598,6 +611,9 @@ class _BaseMiterEstimator(_SklearnBase):
             ctr_max_borders=p.ctr_max_borders,
             ctr_min_cardinality=p.ctr_min_cardinality,
             enforce_min_hessian=p.enforce_min_hessian,
+            multiclass_residual_hessian=p.multiclass_residual_hessian,
+            leaf_newton_steps=p.leaf_newton_steps,
+            max_delta_step=p.max_delta_step,
             ctr_model_size_reg=p.ctr_model_size_reg,
             quantizer=(
                 "quantile"

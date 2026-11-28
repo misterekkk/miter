@@ -2,7 +2,9 @@
 
 #include <miter/miter.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -17,6 +19,135 @@
 namespace miter {
 
 namespace {
+
+double stable_sigmoid(double z) noexcept {
+    if (z >= 0.0) {
+        const double ez = std::exp(-z);
+        return 1.0 / (1.0 + ez);
+    }
+    const double ez = std::exp(z);
+    return ez / (1.0 + ez);
+}
+
+/// Experiment E9, binary objective: after the tree's structure is fixed, refine each leaf value by
+/// further Newton steps on the leaf's own rows (CatBoost's leaf_estimation_iterations) and/or bound
+/// it (XGBoost's max_delta_step), then rewrite the training scores. Rows are routed with the
+/// evaluator, so CTR splits (ordered statistics in training) are not supported.
+void refine_binary_leaves(Tree& tree, const Dataset& ds, const std::vector<std::size_t>& f2n,
+                          const std::vector<double>& before, std::vector<double>& scores,
+                          std::span<const double> y, std::span<const double> sw,
+                          const Params& params, std::vector<double>& ids) {
+    std::vector<std::size_t> leaf_nodes;
+    for (std::size_t u = 0; u < tree.nodes.size(); ++u) {
+        if (tree.nodes[u].kind == NodeKind::Leaf) {
+            leaf_nodes.push_back(u);
+        }
+    }
+    const std::size_t L = leaf_nodes.size();
+    if (L == 0U) {
+        return;
+    }
+    const double lr = params.learning_rate;
+    std::vector<double> v(L);
+    for (std::size_t l = 0; l < L; ++l) {
+        v[l] = tree.nodes[leaf_nodes[l]].leaf_value / lr;
+        tree.nodes[leaf_nodes[l]].leaf_value = static_cast<double>(l);
+    }
+    const std::size_t n = ds.n_rows();
+    ids.assign(n, 0.0);
+    Evaluator::add_tree_predictions_from_codes(
+        tree, ds.n_num_features() > 0U ? ds.codes_col_major().data() : nullptr, n,
+        ds.n_num_features(), f2n, ids.data(), ds.bins_col_major().data(), 1);
+    std::size_t mismatched = 0U;
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto l = static_cast<std::size_t>(ids[i]);
+        if (std::abs(before[i] + lr * v[l] - scores[i]) > 1e-9 * (1.0 + std::abs(scores[i]))) {
+            ++mismatched;
+        }
+    }
+    if (mismatched > 0U) {
+        std::fprintf(stderr, "miter E9: leaf routing differs from training on %zu rows\n", mismatched);
+    }
+    const double lam = params.lambda_l2;
+    const bool has_w = !sw.empty();
+    std::vector<double> G(L), H(L), loss_cur(L), loss_new(L), step(L), cand(L);
+    std::vector<std::uint8_t> open(L);
+    // Regularised loss of every leaf at values `at`: sum w * logloss + lambda / 2 * v^2.
+    auto leaf_losses = [&](const std::vector<double>& at, std::vector<double>& out) {
+        std::fill(out.begin(), out.end(), 0.0);
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto l = static_cast<std::size_t>(ids[i]);
+            const double z = before[i] + at[l];
+            const double w = has_w ? sw[i] : 1.0;
+            out[l] += w * (std::max(z, 0.0) - y[i] * z + std::log1p(std::exp(-std::abs(z))));
+        }
+        for (std::size_t l = 0; l < L; ++l) {
+            out[l] += 0.5 * lam * at[l] * at[l];
+        }
+    };
+    // Newton steps with backtracking (CatBoost's leaf_estimation_backtracking=AnyImprovement): a
+    // step is kept only if it lowers the leaf's loss, else halved up to 8 times, else the leaf stops.
+    std::fill(open.begin(), open.end(), std::uint8_t{1});
+    for (int it = 1; it < params.leaf_newton_steps; ++it) {
+        std::fill(G.begin(), G.end(), 0.0);
+        std::fill(H.begin(), H.end(), 0.0);
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto l = static_cast<std::size_t>(ids[i]);
+            const double pr = stable_sigmoid(before[i] + v[l]);
+            const double w = has_w ? sw[i] : 1.0;
+            G[l] += w * (pr - y[i]);
+            H[l] += w * std::max(pr * (1.0 - pr), 1e-16);
+        }
+        leaf_losses(v, loss_cur);
+        bool any = false;
+        for (std::size_t l = 0; l < L; ++l) {
+            step[l] = (open[l] != 0U && H[l] > 0.0) ? -(G[l] + lam * v[l]) / (H[l] + lam) : 0.0;
+            any = any || step[l] != 0.0;
+        }
+        if (!any) {
+            break;
+        }
+        std::vector<std::uint8_t> pending(open);
+        for (int halving = 0; halving <= 8; ++halving) {
+            for (std::size_t l = 0; l < L; ++l) {
+                cand[l] = (pending[l] != 0U) ? v[l] + step[l] : v[l];
+            }
+            leaf_losses(cand, loss_new);
+            bool left = false;
+            for (std::size_t l = 0; l < L; ++l) {
+                if (pending[l] == 0U) {
+                    continue;
+                }
+                if (loss_new[l] < loss_cur[l]) {
+                    v[l] = cand[l];
+                    pending[l] = 0U;
+                } else {
+                    step[l] *= 0.5;
+                    left = true;
+                }
+            }
+            if (!left) {
+                break;
+            }
+        }
+        for (std::size_t l = 0; l < L; ++l) {
+            if (pending[l] != 0U) {
+                open[l] = 0U;  // no improving step: the leaf is at its optimum
+            }
+        }
+    }
+    if (params.max_delta_step > 0.0) {
+        for (double& x : v) {
+            x = std::clamp(x, -params.max_delta_step, params.max_delta_step);
+        }
+    }
+    for (std::size_t l = 0; l < L; ++l) {
+        tree.nodes[leaf_nodes[l]].leaf_value = lr * v[l];
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        scores[i] = before[i] + lr * v[static_cast<std::size_t>(ids[i])];
+    }
+}
 
 void validate_params(const Params& params) {
     if (params.n_estimators < 1) {
@@ -250,7 +381,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             }
 
             compute_multiclass_gradients(scores.data(), n, k_classes, y, sample_weight, g.data(),
-                                         h.data(), params.n_jobs);
+                                         h.data(), params.n_jobs, params.multiclass_residual_hessian);
             for (std::size_t k = 0; k < K; ++k) {
                 CtrGrowContext ctr_ctx;
                 if (ctr_active) {
@@ -415,6 +546,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     std::size_t best_iter = 0U;
     int since_best = 0;
     const auto start_clock = std::chrono::steady_clock::now();
+    const bool refine_leaves = objective == Objective::Binary && !ctr_active &&
+                               (params.leaf_newton_steps > 1 || params.max_delta_step > 0.0);
+    std::vector<double> scores_before;
+    std::vector<double> leaf_ids;
 
     for (int t = 0; t < params.n_estimators; ++t) {
         if (params.time_limit > 0.0 && t > 0) {
@@ -427,8 +562,15 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
 
         compute_gradients(objective, scores, y, sample_weight, g.data(), h.data(), params.n_jobs);
+        if (refine_leaves) {
+            scores_before = scores;
+        }
         Tree tree = grow_tree(ds, g.data(), h.data(), params, static_cast<std::size_t>(t), ws,
                               scores.data(), ctr_active ? &ctr_ctx : nullptr);
+        if (refine_leaves) {
+            refine_binary_leaves(tree, ds, feature_to_num_idx, scores_before, scores, y,
+                                 sample_weight, params, leaf_ids);
+        }
         if (ctr_active) {
             finalize_pending_ctr_tables(ds, ctr_state, ctr_ctx.target_y, ctr_ctx.prior,
                                         ctr_ctx.sample_weight, params.ctr_prior_weight,
