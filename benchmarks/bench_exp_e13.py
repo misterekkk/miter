@@ -15,6 +15,7 @@ Usage (from the repo root, build of branch exp/e13):
 from __future__ import annotations
 
 import argparse
+import os
 import csv
 import sys
 from collections.abc import Callable
@@ -34,7 +35,7 @@ from bench_exp_e8 import FIELDS  # noqa: E402
 from bench_exp_external_holdout import _split_cv, eval_metrics, load_dataset  # noqa: E402
 from bench_exp_speedups import _fit  # noqa: E402
 
-RAW_DIR = HERE / "results" / "raw" / "exp_e13"
+RAW_DIR = Path(os.environ.get("MITER_E13_RAW", HERE / "results" / "raw" / "exp_e13"))
 
 
 def _pool() -> list[tuple[str, str, int]]:
@@ -63,6 +64,11 @@ ARMS: dict[str, Arm] = {
     "CPLX2": lambda kind, n, pc: {"max_ctr_complexity": 2} if pc else None,
     "CPLX2_ALL": lambda kind, n, pc: dict(CPLX2_ALL) if pc else None,
     "D4_CPLX2_ALL": lambda kind, n, pc: {"max_depth": 4, **CPLX2_ALL} if pc else None,
+    # E14 (build exp/e14): CatBoost-style numeric x categorical combinations, added after the
+    # diagnosis (in_vehicle_coupon -4.2%, anneal -33%, Amazon -18% vs default).
+    "CPLX3_ALL_TREE": lambda kind, n, pc: (
+        {"max_ctr_complexity": 3, "ctr_num_tree_base": True, **CTR_ALL} if pc else None
+    ),
     "SH": lambda kind, n, pc: {"multiclass_shared_tree": 1} if kind == "mc" else None,  # E12
     "RESID": lambda kind, n, pc: {"multiclass_residual_hessian": True} if kind == "mc" else None,  # E11
     "SH_RESID": lambda kind, n, pc: (
