@@ -28,6 +28,7 @@ VARIANTS: dict[str, dict[str, Any]] = {
     "E7_C1": {"max_ctr_complexity": 1},
     "E7_C1P4": {"max_ctr_complexity": 1, "ctr_n_permutations": 4},
     # E9 exploration (notes/LIBRARY_REVIEW.md); run with --kind on the task type each one targets.
+    "E9_DEF": {},  # the default again, run alongside the E9 variants for a time comparison under the same load
     "E9_MC_RESID": {"multiclass_residual_hessian": True},
     "E9_MC_RESID_MSH": {"multiclass_residual_hessian": True, "enforce_min_hessian": True},
     "E9_BIN_NEWTON3": {"leaf_newton_steps": 3},
