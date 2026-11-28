@@ -524,10 +524,13 @@ std::string model_to_json(const Model& model) {
     if (model.params.grow_policy != GrowPolicy::Leafwise) {
         os << ", \"grow_policy\": \"symmetric\"";
     }
+    // Always written: the defaults changed in 0.2 (E9), and a file without them is read with the
+    // old defaults below.
+    os << ", \"max_ctr_complexity\": " << model.params.max_ctr_complexity
+       << ", \"ctr_n_permutations\": " << model.params.ctr_n_permutations
+       << ", \"ctr_min_cardinality\": " << model.params.ctr_min_cardinality;
     if (model.params.max_ctr_complexity != 0) {
-        os << ", \"max_ctr_complexity\": " << model.params.max_ctr_complexity
-           << ", \"ctr_prior_weight\": " << model.params.ctr_prior_weight
-           << ", \"ctr_n_permutations\": " << model.params.ctr_n_permutations
+        os << ", \"ctr_prior_weight\": " << model.params.ctr_prior_weight
            << ", \"ctr_max_borders\": " << model.params.ctr_max_borders;
     }
     if (model.params.ctr_model_size_reg != 0.5) {
@@ -836,6 +839,10 @@ Model model_from_json(std::string_view json_text) {
                 throw std::runtime_error("Unknown grow_policy in model JSON");
             }
         }
+        // Files written before the 0.2 defaults omit these when CTR was off: the old defaults.
+        model.params.max_ctr_complexity = 0;
+        model.params.ctr_n_permutations = 1;
+        model.params.ctr_min_cardinality = 0;
         if (const auto mcc = p.find("max_ctr_complexity"); mcc != p.end()) {
             model.params.max_ctr_complexity = static_cast<int>(mcc->second.as_i64());
         }
@@ -847,6 +854,9 @@ Model model_from_json(std::string_view json_text) {
         }
         if (const auto cmb = p.find("ctr_max_borders"); cmb != p.end()) {
             model.params.ctr_max_borders = static_cast<int>(cmb->second.as_i64());
+        }
+        if (const auto cmc = p.find("ctr_min_cardinality"); cmc != p.end()) {
+            model.params.ctr_min_cardinality = static_cast<int>(cmc->second.as_i64());
         }
         if (const auto csr = p.find("ctr_model_size_reg"); csr != p.end()) {
             model.params.ctr_model_size_reg = csr->second.as_double();

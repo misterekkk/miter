@@ -67,13 +67,16 @@ struct Params {
     bool efb = false;
     /// CatBoost-style native online ordered CTR max combination complexity
     /// (-1 = auto, 0 = off, 1..3).
-    int max_ctr_complexity = 0;
+    int max_ctr_complexity = 1;
     /// Smoothing prior weight for native online ordered CTRs (> 0).
     double ctr_prior_weight = 1.0;
     /// Number of deterministic permutations cycled across trees for native CTRs (>= 1).
-    int ctr_n_permutations = 1;
+    int ctr_n_permutations = 4;
     /// Maximum split borders discretized per native CTR candidate (in [1, 255]).
     int ctr_max_borders = 15;
+    /// Native CTR splits only on categorical features with more categories than this; features
+    /// with fewer are left to K1 splits (0 = the `max_cat_to_onehot` bound alone).
+    int ctr_min_cardinality = 16;
     /// Sample-size-aware complexity regularization weight for native CTR combinations (>= 0).
     double ctr_model_size_reg = 0.5;
     /// Per-feature 16-bit numeric quantization mode (Linear, Quantile, or Auto).
