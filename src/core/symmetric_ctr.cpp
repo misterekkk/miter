@@ -92,6 +92,44 @@ void add_unique_ctr_proj(std::vector<CtrProjection>& used, const CtrProjection& 
     used.push_back(proj);
 }
 
+
+#ifndef MITER_CTR_GROUP
+#if defined(__aarch64__) || defined(_M_ARM64)
+#define MITER_CTR_GROUP 8  // 31 general registers: 8 histograms stay in registers
+#else
+#define MITER_CTR_GROUP 4  // x86-64: 16 registers; 8 spills to the stack (GCC 14, MSVC)
+#endif
+#endif
+
+/// One pass over the rows filling NG histograms; NG is a constant so the pointers and strides stay
+/// in registers. Each bin adds its rows in increasing t, as one pass per histogram would.
+template <std::size_t NG>
+inline void fill_ctr_hists(std::size_t n_root, bool is_contiguous, const std::uint32_t* rows,
+                           const std::uint8_t* leaf_ids, const float* g_seq, const float* h_seq,
+                           const std::uint8_t* const* bins_in, const std::size_t* strides_in,
+                           HistBin* const* hists_in) noexcept {
+    const std::uint8_t* bins[NG];
+    std::size_t strides[NG];
+    HistBin* hists[NG];
+    for (std::size_t k = 0; k < NG; ++k) {
+        bins[k] = bins_in[k];
+        strides[k] = strides_in[k];
+        hists[k] = hists_in[k];
+    }
+    for (std::size_t t = 0; t < n_root; ++t) {
+        const std::size_t r = is_contiguous ? t : rows[t];
+        const std::size_t leaf = leaf_ids[t];
+        const double gv = static_cast<double>(g_seq[t]);
+        const double hv = static_cast<double>(h_seq[t]);
+        for (std::size_t k = 0; k < NG; ++k) {
+            HistBin& hb = hists[k][leaf * strides[k] + bins[k][r]];
+            hb.g += gv;
+            hb.h += hv;
+            hb.c += 1;
+        }
+    }
+}
+
 CtrSplitCandidate
 find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_cat,
                    const std::vector<CtrProjection>& used_projs, const std::uint8_t* leaf_ids,
@@ -276,7 +314,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
     // Histograms of up to kGroup jobs are built in one pass over the rows: the row's leaf, g and h
     // are read once, and the jobs' independent sums overlap. Every bin still adds its rows in
     // increasing t, so the sums, and the models, are bit-identical to one pass per job.
-    constexpr std::size_t kGroup = 4U;
+    constexpr std::size_t kGroup = MITER_CTR_GROUP;
     const std::size_t hist_cap = sym.max_level_leaves * 256U;
     std::vector<std::size_t> live;
     live.reserve(jobs.size());
@@ -306,16 +344,21 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             bins[k] = col.bins.data();
             std::fill_n(hists[k], n_leaves * strides[k], HistBin{});
         }
-        for (std::size_t t = 0; t < n_root; ++t) {
-            const std::size_t r = is_contiguous ? t : rows[t];
-            const std::size_t leaf = leaf_ids[t];
-            const double gv = static_cast<double>(g_seq[t]);
-            const double hv = static_cast<double>(h_seq[t]);
-            for (std::size_t k = 0; k < ng; ++k) {
-                HistBin& hb = hists[k][leaf * strides[k] + bins[k][r]];
-                hb.g += gv;
-                hb.h += hv;
-                hb.c += 1;
+        if (ng == kGroup) {
+            fill_ctr_hists<kGroup>(n_root, is_contiguous, rows, leaf_ids, g_seq, h_seq, bins,
+                                   strides, hists);
+        } else {
+            for (std::size_t t = 0; t < n_root; ++t) {
+                const std::size_t r = is_contiguous ? t : rows[t];
+                const std::size_t leaf = leaf_ids[t];
+                const double gv = static_cast<double>(g_seq[t]);
+                const double hv = static_cast<double>(h_seq[t]);
+                for (std::size_t k = 0; k < ng; ++k) {
+                    HistBin& hb = hists[k][leaf * strides[k] + bins[k][r]];
+                    hb.g += gv;
+                    hb.h += hv;
+                    hb.c += 1;
+                }
             }
         }
         for (std::size_t k = 0; k < ng; ++k) {
