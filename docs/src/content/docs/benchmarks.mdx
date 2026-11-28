@@ -69,7 +69,9 @@ GBDT variant, but below the tabular foundation models and the deep-learning ense
 Each bar is one configuration with no tuning, scored the same way as the `default` rows above.
 Symmetric trees are clearly stronger than the leaf-wise default miter used during development. On TabArena,
 adding CTRs helps further, mostly in binary classification with categorical features. On held-out
-data CTRs were neutral, so they stay an option (`max_ctr_complexity="auto"`).
+data CTRs on all categorical features were neutral. Since 0.2, CTRs on features with more than 16
+categories are the default (E9: better on 12 of 13 new data sets, TabArena median unchanged and
+−0.55% on its 13 tasks with such features).
 
 <BarChart
   title="Elo of single miter configurations, GBDT pool, 51 tasks"

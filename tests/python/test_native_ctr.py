@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from miter import MiterClassifier, MiterRegressor, _core
+from miter import MiterClassifier, MiterRegressor
 
 
 def test_native_ctr_xor_discovery_json_and_pickle(tmp_path: Path) -> None:
@@ -95,7 +95,10 @@ def test_native_ctr_default_bit_identical_and_validation() -> None:
         early_stopping_rounds=None,
         n_jobs=1,
     ).fit(df, y)
-    assert _core.model_to_json(r_def._model) == _core.model_to_json(r_zero._model)
+    # 3 categories: below the default ctr_min_cardinality, so CTR finds no candidate and the trees
+    # are those of CTR off (the saved params differ).
+    np.testing.assert_array_equal(r_def.predict(df), r_zero.predict(df))
+    assert r_def._model.n_ctr_tables == 0
 
     with pytest.raises(ValueError, match="max_ctr_complexity"):
         MiterRegressor(max_ctr_complexity=4).fit(df, y)

@@ -60,8 +60,9 @@ See [Oblique splits](../../concepts/oblique-splits/) for how candidates are draw
 | `max_cat_threshold` | 32 | most categories on the left side of a split |
 | `cat_smooth` | 10.0 | smoothing of the category order `G / (H + cat_smooth)` |
 | `cat_l2` | 10.0 | extra L2 for categorical splits |
-| `max_ctr_complexity` | 0 | symmetric trees: ordered CTR splits on up to 1–3 combined features; `"auto"` picks from the data; 0 = off |
-| `ctr_n_permutations` | 1 | permutations for the ordered statistics, cycled over trees |
+| `max_ctr_complexity` | 1 | symmetric trees: ordered CTR splits on up to 1–3 combined features; `"auto"` picks from the data; 0 = off |
+| `ctr_min_cardinality` | 16 | CTR splits only on categorical features with more categories than this; the rest use categorical subset splits |
+| `ctr_n_permutations` | 4 | permutations for the ordered statistics, cycled over trees |
 | `ctr_prior_weight` | 1.0 | prior weight of the CTR smoothing |
 | `ctr_max_borders` | 15 | thresholds tried per CTR |
 | `ctr_model_size_reg` | 0.5 | penalty on larger combinations |
@@ -78,8 +79,9 @@ See [Categorical features](../categorical/).
 
 ## Worth trying
 
-- **High-cardinality categorical features:** `max_ctr_complexity="auto", ctr_n_permutations=4`.
-  On TabArena this helped binary classification the most.
+- **High-cardinality categorical features:** CTRs on features with more than 16 categories are on
+  by default. `max_ctr_complexity="auto"` adds combinations of features, which helped on some
+  TabArena tasks but hurt on held-out data with few categories.
 - **Skewed numeric features:** `quantizer="auto"`.
 - **Large data, where training time matters:** `grow_policy="leafwise"` (about half the training
   time of the default).

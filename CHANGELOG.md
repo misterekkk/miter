@@ -19,6 +19,19 @@ All notable changes to miter. The format follows
 
 ### Changed
 
+- **CTR splits on high-cardinality categorical features are now on by default** (symmetric
+  trees): `max_ctr_complexity=1`, `ctr_n_permutations=4` and the new `ctr_min_cardinality=16`.
+  - **What changes:** categorical features with more than 16 categories also get CatBoost-style
+    ordered target-statistic splits; features with fewer stay with categorical subset splits.
+    Models without such features are unchanged (same predictions).
+  - **Evidence** (pre-registered E9, `benchmarks/results/exp_e9_ctr_summary.md`): better on 12 of 13
+    new OpenML data sets (median −0.53%, p = 0.0012; profb −34%, meta −21%, Traffic_violations
+    −14%); 1.33× the default's time per tree. TabArena (51 tasks): median unchanged, the 13 tasks
+    with such features median −0.55% (Amazon_employee_access −25%), Elo 1002.8 vs 1001.1.
+  - **To keep the old behaviour:** `max_ctr_complexity=0`.
+  - **Model files** now always store these three parameters; a file without them is read with the
+    old defaults (CTR off).
+
 - **Faster native CTR splits** (`max_ctr_complexity` > 0): same models, bit for bit.
   - **How it works:** the CTR histograms of a level are built only from the smaller child of every
     pair of leaves; the larger child is the parent's histogram minus the smaller one, as for numeric
