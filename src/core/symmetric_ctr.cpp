@@ -92,7 +92,6 @@ void add_unique_ctr_proj(std::vector<CtrProjection>& used, const CtrProjection& 
     used.push_back(proj);
 }
 
-
 // 4 on every architecture: 8 spills on x86-64 (16 registers; GCC 14, MSVC) and, although it stays
 // in registers on AArch64, was 15-18% slower on Linux ARM in CI (more bins in flight per row).
 #ifndef MITER_CTR_GROUP
@@ -413,8 +412,8 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
     // code split single jobs across threads; one group of 8 would run on one thread).
     std::size_t group = kGroup;
     if (n_threads > 1) {
-        const std::size_t per_thread =
-            (live.size() + static_cast<std::size_t>(n_threads) - 1U) / static_cast<std::size_t>(n_threads);
+        const std::size_t per_thread = (live.size() + static_cast<std::size_t>(n_threads) - 1U) /
+                                       static_cast<std::size_t>(n_threads);
         group = std::clamp<std::size_t>(per_thread, 1U, kGroup);
     }
     const std::size_t n_groups_full = (n_live_full + group - 1U) / group;

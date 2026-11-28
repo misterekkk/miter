@@ -38,7 +38,7 @@ struct SymmetricWorkspace {
 
     AlignedBuffer<std::uint8_t> leaf_ids;
     AlignedBuffer<HistBin> axis_thread_hists;
-    std::vector<HistBin> ctr_group_hists;  // CTR jobs' histograms, built kGroup at a time
+    std::vector<HistBin> ctr_group_hists; // CTR jobs' histograms, built kGroup at a time
     // CTR histograms of the previous level, one per scored job, for histogram subtraction. Valid
     // only for (ctr_prev_tree, ctr_prev_depth); an empty hist means the job's was not kept.
     struct CtrLevelHist {

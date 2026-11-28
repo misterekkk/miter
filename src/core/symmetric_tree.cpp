@@ -536,12 +536,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
 
         // 4. Online ordered CTR splits (singles & dynamic category/numeric combinations).
         if (allow_ctr && n_cat_act > 0U) {
-            choice.ctr = find_sym_ctr_split(ds, active_cat, used_projs, leaf_ids, rows, n_root,
-                                            is_contiguous, n_leaves, g_seq, h_seq, leaf_g, leaf_h,
-                                            leaf_c, parent_score, lam, min_h, min_c, min_gain,
-                                            params, tree_index, d, depth_limit, n_small,
-                                            (d >= 1U && sym.use_axis_sub) ? small_bit : nullptr,
-                                            n_threads, sym, *ctr_ctx);
+            choice.ctr = find_sym_ctr_split(
+                ds, active_cat, used_projs, leaf_ids, rows, n_root, is_contiguous, n_leaves, g_seq,
+                h_seq, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h, min_c, min_gain, params,
+                tree_index, d, depth_limit, n_small,
+                (d >= 1U && sym.use_axis_sub) ? small_bit : nullptr, n_threads, sym, *ctr_ctx);
             if (choice.ctr.valid && (!choice.valid || choice.ctr.gain > choice.gain)) {
                 choice.kind = NodeKind::Ctr;
                 choice.gain = choice.ctr.gain;
