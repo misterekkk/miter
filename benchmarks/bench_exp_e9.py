@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -29,7 +30,7 @@ from bench_exp_external_holdout import _split_cv, eval_metrics, load_dataset  # 
 from bench_exp_speedups import _fit  # noqa: E402
 from scipy.stats import wilcoxon  # noqa: E402
 
-RAW_DIR = HERE / "results" / "raw" / "exp_e9"
+RAW_DIR = Path(os.environ.get("MITER_E9_RAW", HERE / "results" / "raw" / "exp_e9"))
 
 # Chosen by select_e9_set.py (rules in the pre-registration), sorted by did.
 CONF: list[tuple[str, str, int]] = [
