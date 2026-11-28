@@ -81,7 +81,14 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                    const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c,
                    const double* parent_score, double lam, double min_h, std::int32_t min_c,
                    double min_gain, const Params& params, std::size_t tree_index, std::size_t depth,
+                   std::size_t depth_limit, std::size_t n_small, const std::uint8_t* small_bit,
                    int n_threads, SymmetricWorkspace& sym, const CtrGrowContext& ctr_ctx);
+
+/// Level histogram of n_pairs * 2 leaves from the small children's (first n_pairs * stride entries
+/// of hist_f) and the previous level's (prev_f): large = parent - small, written in place.
+void reconstruct_sym_hist_from_small(HistBin* hist_f, const HistBin* prev_f,
+                                     const std::uint8_t* small_bit, std::size_t n_pairs,
+                                     std::size_t stride) noexcept;
 
 AxisSplitCandidate scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std::uint16_t nb,
                                          bool has_nan, std::size_t n_leaves, const HistBin* fh,

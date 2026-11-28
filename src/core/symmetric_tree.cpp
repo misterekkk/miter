@@ -153,8 +153,11 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     prev_axis_total_bins = total_bins;
     build_efb_bundles(ds, params, *this, total_bins);
     prev_axis_total_bins = total_bins;
+    // Previous-level histograms for subtraction, up to 256 MiB (was 2M bins = 48 MiB, which turned
+    // subtraction off from about 245 features x 255 bins at depth 6).
+    constexpr std::size_t kAxisPrevBytes = std::size_t{256} << 20U;
     use_axis_sub = (max_prev_leaves > 0U) && (prev_axis_total_bins > 0U) &&
-                   (prev_axis_total_bins * max_prev_leaves <= 2'000'000U);
+                   (prev_axis_total_bins * max_prev_leaves * sizeof(HistBin) <= kAxisPrevBytes);
     if (use_axis_sub) {
         prev_axis_hists.resize(prev_axis_total_bins * max_prev_leaves);
         const std::size_t max_small = n / 2U + 1U;
@@ -536,7 +539,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             choice.ctr = find_sym_ctr_split(ds, active_cat, used_projs, leaf_ids, rows, n_root,
                                             is_contiguous, n_leaves, g_seq, h_seq, leaf_g, leaf_h,
                                             leaf_c, parent_score, lam, min_h, min_c, min_gain,
-                                            params, tree_index, d, n_threads, sym, *ctr_ctx);
+                                            params, tree_index, d, depth_limit, n_small,
+                                            (d >= 1U && sym.use_axis_sub) ? small_bit : nullptr,
+                                            n_threads, sym, *ctr_ctx);
             if (choice.ctr.valid && (!choice.valid || choice.ctr.gain > choice.gain)) {
                 choice.kind = NodeKind::Ctr;
                 choice.gain = choice.ctr.gain;
