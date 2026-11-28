@@ -64,6 +64,7 @@ _FORWARDED = (
     "enforce_min_hessian",
     "multiclass_residual_hessian",
     "multiclass_hessian_rule",
+    "multiclass_shared_tree",
     "leaf_newton_steps",
     "max_delta_step",
     "random_strength",

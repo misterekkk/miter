@@ -566,6 +566,7 @@ NB_MODULE(_core, m) {
         .def_rw("enforce_min_hessian", &miter::Params::enforce_min_hessian)
         .def_rw("multiclass_residual_hessian", &miter::Params::multiclass_residual_hessian)
         .def_rw("multiclass_hessian_rule", &miter::Params::multiclass_hessian_rule)
+        .def_rw("multiclass_shared_tree", &miter::Params::multiclass_shared_tree)
         .def_rw("leaf_newton_steps", &miter::Params::leaf_newton_steps)
         .def_rw("max_delta_step", &miter::Params::max_delta_step)
         .def_rw("random_strength", &miter::Params::random_strength)

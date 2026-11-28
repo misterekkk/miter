@@ -86,6 +86,12 @@ struct Params {
     /// Multiclass curvature when multiclass_residual_hessian is false (experiment E11): 0 = 2p(1-p),
     /// 2 = K/(K-1) p(1-p) (LightGBM), 3 = 0.51 max(1, 2 p_y) |p - y| (XGBoost PR #12537, empirical).
     int multiclass_hessian_rule = 0;
+    /// Multiclass tree structure (experiment E12): 0 = one tree per class per round; otherwise one
+    /// symmetric structure per round shared by the K classes, grown on a one-column sketch of the
+    /// gradient matrix with unit hessians (SketchBoost; CatBoost scores splits without hessians),
+    /// 1 = random projection G v, v ~ N(0, I) per round, 2 = the class with the largest sum of g^2.
+    /// Each class then gets its own Newton leaf values on that structure.
+    int multiclass_shared_tree = 0;
     /// Binary objective: Newton steps per leaf value (1 = the single step from the split's gradient
     /// sums; > 1 refines each leaf on its own rows, as CatBoost does for Logloss) (experiment E9).
     int leaf_newton_steps = 1;

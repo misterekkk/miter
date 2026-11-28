@@ -90,6 +90,8 @@ ARMS: dict[str, Arm] = {
     "MC_XGBEMP": lambda kind, n: {"multiclass_hessian_rule": 3} if kind == "mc" else None,
     "D0_S2": lambda kind, n: {"_seed_offset": 1000} if kind == "mc" else None,
     "MC_RESID_S2": lambda kind, n: {"multiclass_residual_hessian": True, "_seed_offset": 1000} if kind == "mc" else None,
+    "E12_RP": lambda kind, n: {"multiclass_shared_tree": 1} if kind == "mc" else None,
+    "E12_TOP": lambda kind, n: {"multiclass_shared_tree": 2} if kind == "mc" else None,
 }
 
 # (kind, name, OpenML dataset id), chosen by the rules in the pre-registration.

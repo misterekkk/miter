@@ -13,12 +13,15 @@
 
 #include "core/ctr.hpp"
 #include "core/objective.hpp"
+#include "core/rng.hpp"
 #include "core/tree_learner.hpp"
 #include "model/evaluator.hpp"
 
 namespace miter {
 
 namespace {
+
+constexpr std::uint64_t kPurposeSharedSketch = 0x5E12U;
 
 double stable_sigmoid(double z) noexcept {
     if (z >= 0.0) {
@@ -365,6 +368,18 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             result.valid_loss.reserve(static_cast<std::size_t>(params.n_estimators));
         }
 
+        std::vector<float> sketch_g;
+        std::vector<float> sketch_h;
+        if (params.multiclass_shared_tree != 0) {
+            if (params.grow_policy != GrowPolicy::Symmetric || params.bagging_fraction < 1.0 ||
+                K > 256U) {
+                throw std::invalid_argument(
+                    "multiclass_shared_tree needs symmetric trees, no bagging and at most 256 classes");
+            }
+            sketch_g.resize(n);
+            sketch_h.resize(n);
+        }
+
         double best_val = std::numeric_limits<double>::infinity();
         std::size_t best_iter = 0U;
         int since_best = 0;
@@ -383,6 +398,73 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             compute_multiclass_gradients(scores.data(), n, k_classes, y, sample_weight, g.data(),
                                          h.data(), params.n_jobs, params.multiclass_residual_hessian,
                                          params.multiclass_hessian_rule);
+            if (params.multiclass_shared_tree != 0) {
+                // E12: one structure per round, grown on a one-column sketch of the n x K gradient
+                // matrix with unit (weight) hessians, then Newton leaf values for every class.
+                std::size_t top = 0U;
+                double v[256] = {};
+                if (params.multiclass_shared_tree == 1) {
+                    CounterRng rng(params.random_state, static_cast<std::uint64_t>(t), 0U, 0U,
+                                   kPurposeSharedSketch);
+                    for (std::size_t k = 0; k < K; ++k) {
+                        v[k] = rng.next_normal();
+                    }
+                } else {
+                    double best = -1.0;
+                    for (std::size_t k = 0; k < K; ++k) {
+                        double s2 = 0.0;
+                        for (std::size_t i = 0; i < n; ++i) {
+                            const double gi = g[k * n + i];
+                            s2 += gi * gi;
+                        }
+                        if (s2 > best) {
+                            best = s2;
+                            top = k;
+                        }
+                    }
+                    v[top] = 1.0;
+                }
+                for (std::size_t i = 0; i < n; ++i) {
+                    double acc = 0.0;
+                    for (std::size_t k = 0; k < K; ++k) {
+                        acc += v[k] * static_cast<double>(g[k * n + i]);
+                    }
+                    sketch_g[i] = static_cast<float>(acc);
+                    sketch_h[i] = sample_weight.empty() ? 1.0F : static_cast<float>(sample_weight[i]);
+                }
+                ws.boosting_round = static_cast<std::size_t>(t);
+                Tree shape = grow_tree(ds, sketch_g.data(), sketch_h.data(), params,
+                                       static_cast<std::size_t>(t) * K, ws, nullptr, nullptr);
+                const std::size_t L = shape.n_leaves;
+                const std::uint8_t* leaf_of = ws.sym.leaf_ids.data();
+                const std::size_t first_leaf = shape.nodes.size() - L;
+                std::vector<double> G(L), H(L), val(L);
+                std::vector<std::int64_t> C(L);
+                for (std::size_t k = 0; k < K; ++k) {
+                    std::fill(G.begin(), G.end(), 0.0);
+                    std::fill(H.begin(), H.end(), 0.0);
+                    std::fill(C.begin(), C.end(), 0);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        const std::size_t l = leaf_of[i];
+                        G[l] += static_cast<double>(g[k * n + i]);
+                        H[l] += static_cast<double>(h[k * n + i]);
+                        ++C[l];
+                    }
+                    Tree tree = shape;
+                    for (std::size_t l = 0; l < L; ++l) {
+                        const double denom = H[l] + params.lambda_l2;
+                        val[l] = (C[l] > 0 && denom > 0.0)
+                                     ? params.learning_rate * (-G[l] / denom)
+                                     : 0.0;
+                        tree.nodes[first_leaf + l].leaf_value = val[l];
+                    }
+                    double* sk = scores.data() + k * n;
+                    for (std::size_t i = 0; i < n; ++i) {
+                        sk[i] += val[leaf_of[i]];
+                    }
+                    model.trees.push_back(std::move(tree));
+                }
+            } else
             for (std::size_t k = 0; k < K; ++k) {
                 CtrGrowContext ctr_ctx;
                 if (ctr_active) {

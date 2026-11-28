@@ -539,6 +539,9 @@ std::string model_to_json(const Model& model) {
     if (model.params.multiclass_hessian_rule != 0) {
         os << ", \"multiclass_hessian_rule\": " << model.params.multiclass_hessian_rule;
     }
+    if (model.params.multiclass_shared_tree != 0) {
+        os << ", \"multiclass_shared_tree\": " << model.params.multiclass_shared_tree;
+    }
     if (model.params.leaf_newton_steps != 1) {
         os << ", \"leaf_newton_steps\": " << model.params.leaf_newton_steps;
     }
@@ -877,6 +880,9 @@ Model model_from_json(std::string_view json_text) {
         }
         if (const auto mhr = p.find("multiclass_hessian_rule"); mhr != p.end()) {
             model.params.multiclass_hessian_rule = static_cast<int>(mhr->second.as_i64());
+        }
+        if (const auto mst = p.find("multiclass_shared_tree"); mst != p.end()) {
+            model.params.multiclass_shared_tree = static_cast<int>(mst->second.as_i64());
         }
         if (const auto lns = p.find("leaf_newton_steps"); lns != p.end()) {
             model.params.leaf_newton_steps = static_cast<int>(lns->second.as_i64());
