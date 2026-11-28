@@ -93,12 +93,10 @@ void add_unique_ctr_proj(std::vector<CtrProjection>& used, const CtrProjection& 
 }
 
 
+// 4 on every architecture: 8 spills on x86-64 (16 registers; GCC 14, MSVC) and, although it stays
+// in registers on AArch64, was 15-18% slower on Linux ARM in CI (more bins in flight per row).
 #ifndef MITER_CTR_GROUP
-#if defined(__aarch64__) || defined(_M_ARM64)
-#define MITER_CTR_GROUP 8  // 31 general registers: 8 histograms stay in registers
-#else
-#define MITER_CTR_GROUP 4  // x86-64: 16 registers; 8 spills to the stack (GCC 14, MSVC)
-#endif
+#define MITER_CTR_GROUP 4
 #endif
 
 /// One pass over the rows filling NG histograms; NG is a constant so the pointers and strides stay
