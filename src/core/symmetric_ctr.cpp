@@ -321,7 +321,15 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             live.push_back(ji);
         }
     }
-    const std::size_t n_groups = (live.size() + kGroup - 1U) / kGroup;
+    // With several threads, groups are made small enough that every thread gets work (the old
+    // code split single jobs across threads; one group of 8 would run on one thread).
+    std::size_t group = kGroup;
+    if (n_threads > 1) {
+        const std::size_t per_thread =
+            (live.size() + static_cast<std::size_t>(n_threads) - 1U) / static_cast<std::size_t>(n_threads);
+        group = std::clamp<std::size_t>(per_thread, 1U, kGroup);
+    }
+    const std::size_t n_groups = (live.size() + group - 1U) / group;
     const int group_threads = (n_threads > 1 && n_groups >= 2U) ? n_threads : 1;
     const std::size_t need = static_cast<std::size_t>(group_threads) * kGroup * hist_cap;
     if (sym.ctr_group_hists.size() < need) {
@@ -330,8 +338,8 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
 
     std::vector<CtrSplitCandidate> job_results(jobs.size());
     auto score_group = [&](std::size_t gi, std::size_t tid) {
-        const std::size_t j0 = gi * kGroup;
-        const std::size_t ng = std::min(kGroup, live.size() - j0);
+        const std::size_t j0 = gi * group;
+        const std::size_t ng = std::min(group, live.size() - j0);
         HistBin* hists[kGroup] = {};
         const std::uint8_t* bins[kGroup] = {};
         std::size_t strides[kGroup] = {};
