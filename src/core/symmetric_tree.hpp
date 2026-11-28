@@ -39,6 +39,19 @@ struct SymmetricWorkspace {
     AlignedBuffer<std::uint8_t> leaf_ids;
     AlignedBuffer<HistBin> axis_thread_hists;
     std::vector<HistBin> ctr_group_hists;  // CTR jobs' histograms, built kGroup at a time
+    // CTR histograms of the previous level, one per scored job, for histogram subtraction. Valid
+    // only for (ctr_prev_tree, ctr_prev_depth); an empty hist means the job's was not kept.
+    struct CtrLevelHist {
+        CtrProjection proj;
+        CtrKind kind = CtrKind::TargetMean;
+        std::uint8_t prior_id = 0;
+        std::size_t stride = 0;
+        std::vector<HistBin> hist;
+    };
+    std::vector<CtrLevelHist> ctr_prev;
+    std::vector<CtrLevelHist> ctr_cur;
+    std::size_t ctr_prev_tree = static_cast<std::size_t>(-1);
+    std::size_t ctr_prev_depth = static_cast<std::size_t>(-1);
     AlignedBuffer<HistBin> oblique_thread_hists;
     AlignedBuffer<HistBin> wave_hists;
     std::vector<std::size_t> prev_axis_offsets;

@@ -179,6 +179,8 @@ void build_axis_hist_small_pairs_multi(const std::uint8_t* const* cols,
     }
 }
 
+} // namespace
+
 void reconstruct_sym_hist_from_small(HistBin* hist_f, const HistBin* prev_f,
                                      const std::uint8_t* small_bit, std::size_t n_pairs,
                                      std::size_t stride) noexcept {
@@ -200,8 +202,6 @@ void reconstruct_sym_hist_from_small(HistBin* hist_f, const HistBin* prev_f,
         }
     }
 }
-
-} // namespace
 
 AxisSplitCandidate scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std::uint16_t nb,
                                          bool has_nan, std::size_t n_leaves, const HistBin* fh,
