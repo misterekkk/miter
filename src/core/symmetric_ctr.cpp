@@ -92,6 +92,44 @@ void add_unique_ctr_proj(std::vector<CtrProjection>& used, const CtrProjection& 
     used.push_back(proj);
 }
 
+
+#ifndef MITER_CTR_GROUP
+#if defined(__aarch64__) || defined(_M_ARM64)
+#define MITER_CTR_GROUP 8  // 31 general registers: 8 histograms stay in registers
+#else
+#define MITER_CTR_GROUP 4  // x86-64: 16 registers; 8 spills to the stack (GCC 14, MSVC)
+#endif
+#endif
+
+/// One pass over the rows filling NG histograms; NG is a constant so the pointers and strides stay
+/// in registers. Each bin adds its rows in increasing t, as one pass per histogram would.
+template <std::size_t NG>
+inline void fill_ctr_hists(std::size_t n_root, bool is_contiguous, const std::uint32_t* rows,
+                           const std::uint8_t* leaf_ids, const float* g_seq, const float* h_seq,
+                           const std::uint8_t* const* bins_in, const std::size_t* strides_in,
+                           HistBin* const* hists_in) noexcept {
+    const std::uint8_t* bins[NG];
+    std::size_t strides[NG];
+    HistBin* hists[NG];
+    for (std::size_t k = 0; k < NG; ++k) {
+        bins[k] = bins_in[k];
+        strides[k] = strides_in[k];
+        hists[k] = hists_in[k];
+    }
+    for (std::size_t t = 0; t < n_root; ++t) {
+        const std::size_t r = is_contiguous ? t : rows[t];
+        const std::size_t leaf = leaf_ids[t];
+        const double gv = static_cast<double>(g_seq[t]);
+        const double hv = static_cast<double>(h_seq[t]);
+        for (std::size_t k = 0; k < NG; ++k) {
+            HistBin& hb = hists[k][leaf * strides[k] + bins[k][r]];
+            hb.g += gv;
+            hb.h += hv;
+            hb.c += 1;
+        }
+    }
+}
+
 CtrSplitCandidate
 find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_cat,
                    const std::vector<CtrProjection>& used_projs, const std::uint8_t* leaf_ids,
@@ -263,102 +301,137 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
     }
 
     const std::size_t min_rep = (n >= 40U) ? std::max<std::size_t>(20U, n / 20U) : (n / 2U);
-    std::vector<CtrSplitCandidate> job_results(jobs.size());
-    auto score_one = [&](std::size_t ji, std::size_t tid) {
-        const CtrScoreJob& job = jobs[ji];
-        const CtrCachedCol& col = *job.col;
-        const auto& proj = cand_projs[job.proj_idx];
-        const std::size_t cplx = proj.complexity();
-        const std::size_t n_uniq = col.n_unique_keys;
+    auto skipped = [&](const CtrScoreJob& job) noexcept {
+        const std::size_t cplx = cand_projs[job.proj_idx].complexity();
+        const std::size_t n_uniq = job.col->n_unique_keys;
         const std::size_t n_rep = (n > n_uniq) ? (n - n_uniq) : 0U;
-        if (n_uniq <= 1U || (cplx >= 2U && n_rep < min_rep) ||
-            (cplx == 1U && n >= 100U && n_rep < min_rep)) {
-            job_results[ji] = CtrSplitCandidate{};
-            return;
+        return n_uniq <= 1U || (cplx >= 2U && n_rep < min_rep) ||
+               (cplx == 1U && n >= 100U && n_rep < min_rep);
+    };
+
+    // Histograms of up to kGroup jobs are built in one pass over the rows: the row's leaf, g and h
+    // are read once, and the jobs' independent sums overlap. Every bin still adds its rows in
+    // increasing t, so the sums, and the models, are bit-identical to one pass per job.
+    constexpr std::size_t kGroup = MITER_CTR_GROUP;
+    const std::size_t hist_cap = sym.max_level_leaves * 256U;
+    std::vector<std::size_t> live;
+    live.reserve(jobs.size());
+    for (std::size_t ji = 0U; ji < jobs.size(); ++ji) {
+        if (!skipped(jobs[ji])) {
+            live.push_back(ji);
         }
+    }
+    const std::size_t n_groups = (live.size() + kGroup - 1U) / kGroup;
+    const int group_threads = (n_threads > 1 && n_groups >= 2U) ? n_threads : 1;
+    const std::size_t need = static_cast<std::size_t>(group_threads) * kGroup * hist_cap;
+    if (sym.ctr_group_hists.size() < need) {
+        sym.ctr_group_hists.resize(need);
+    }
 
-        const auto nb = static_cast<std::uint16_t>(col.borders.size());
-        const std::size_t stride = static_cast<std::size_t>(nb) + 1U;
-        HistBin* hist_f = sym.axis_thread_hists.data() + tid * sym.max_level_leaves * 256U;
-        std::fill_n(hist_f, n_leaves * stride, HistBin{});
-
-        const std::uint8_t* col_bins = col.bins.data();
-        if (is_contiguous) {
-            for (std::size_t t = 0; t < n_root; ++t) {
-                const std::size_t idx =
-                    static_cast<std::size_t>(leaf_ids[t]) * stride + col_bins[t];
-                hist_f[idx].g += static_cast<double>(g_seq[t]);
-                hist_f[idx].h += static_cast<double>(h_seq[t]);
-                hist_f[idx].c += 1;
-            }
+    std::vector<CtrSplitCandidate> job_results(jobs.size());
+    auto score_group = [&](std::size_t gi, std::size_t tid) {
+        const std::size_t j0 = gi * kGroup;
+        const std::size_t ng = std::min(kGroup, live.size() - j0);
+        HistBin* hists[kGroup] = {};
+        const std::uint8_t* bins[kGroup] = {};
+        std::size_t strides[kGroup] = {};
+        for (std::size_t k = 0; k < ng; ++k) {
+            const CtrCachedCol& col = *jobs[live[j0 + k]].col;
+            strides[k] = col.borders.size() + 1U;
+            hists[k] = sym.ctr_group_hists.data() + (tid * kGroup + k) * hist_cap;
+            bins[k] = col.bins.data();
+            std::fill_n(hists[k], n_leaves * strides[k], HistBin{});
+        }
+        if (ng == kGroup) {
+            fill_ctr_hists<kGroup>(n_root, is_contiguous, rows, leaf_ids, g_seq, h_seq, bins,
+                                   strides, hists);
         } else {
             for (std::size_t t = 0; t < n_root; ++t) {
-                const std::size_t idx =
-                    static_cast<std::size_t>(leaf_ids[t]) * stride + col_bins[rows[t]];
-                hist_f[idx].g += static_cast<double>(g_seq[t]);
-                hist_f[idx].h += static_cast<double>(h_seq[t]);
-                hist_f[idx].c += 1;
-            }
-        }
-
-        double denom = 1.0;
-        const double reg = params.ctr_model_size_reg;
-        if (reg > 0.0) {
-            const double nd = static_cast<double>(std::max<std::size_t>(n, 1U));
-            const double frac_u = static_cast<double>(n_uniq) / nd;
-            if (cplx >= 2U) {
-                denom = 1.0 + reg * static_cast<double>(cplx - 1U) *
-                                  (std::sqrt(frac_u) + 10.0 / std::sqrt(nd));
-            } else {
-                denom = 1.0 + 0.25 * reg * frac_u;
-            }
-        }
-
-        double gl_arr[kSymMaxLeaves] = {};
-        double hl_arr[kSymMaxLeaves] = {};
-        std::int32_t cl_arr[kSymMaxLeaves] = {};
-        CtrSplitCandidate cand;
-        for (std::uint16_t b = 0U; b < nb; ++b) {
-            for (std::size_t l = 0; l < n_leaves; ++l) {
-                const HistBin& hb = hist_f[l * stride + b];
-                gl_arr[l] += hb.g;
-                hl_arr[l] += hb.h;
-                cl_arr[l] += hb.c;
-            }
-            double raw_gain = 0.0;
-            if (eval_multi_leaf_gain(gl_arr, hl_arr, cl_arr, leaf_g, leaf_h, leaf_c, parent_score,
-                                     n_leaves, lam, min_h, min_c, min_gain, raw_gain)) {
-                const double scored_gain = raw_gain / denom;
-                if (scored_gain > min_gain && (!cand.valid || scored_gain > cand.gain)) {
-                    cand.valid = true;
-                    cand.gain = scored_gain;
-                    cand.proj = proj;
-                    cand.kind = job.kind;
-                    cand.prior_id = job.prior_id;
-                    cand.prior_value = job.prior_value;
-                    cand.bin_idx = static_cast<std::uint8_t>(b);
-                    cand.threshold = col.borders[b];
+                const std::size_t r = is_contiguous ? t : rows[t];
+                const std::size_t leaf = leaf_ids[t];
+                const double gv = static_cast<double>(g_seq[t]);
+                const double hv = static_cast<double>(h_seq[t]);
+                for (std::size_t k = 0; k < ng; ++k) {
+                    HistBin& hb = hists[k][leaf * strides[k] + bins[k][r]];
+                    hb.g += gv;
+                    hb.h += hv;
+                    hb.c += 1;
                 }
             }
         }
-        job_results[ji] = std::move(cand);
+        for (std::size_t k = 0; k < ng; ++k) {
+            const std::size_t ji = live[j0 + k];
+            const CtrScoreJob& job = jobs[ji];
+            const CtrCachedCol& col = *job.col;
+            const auto& proj = cand_projs[job.proj_idx];
+            const std::size_t cplx = proj.complexity();
+            const std::size_t n_uniq = col.n_unique_keys;
+            const auto nb = static_cast<std::uint16_t>(col.borders.size());
+            const std::size_t stride = strides[k];
+            const HistBin* hist_f = hists[k];
+
+            double denom = 1.0;
+            const double reg = params.ctr_model_size_reg;
+            if (reg > 0.0) {
+                const double nd = static_cast<double>(std::max<std::size_t>(n, 1U));
+                const double frac_u = static_cast<double>(n_uniq) / nd;
+                if (cplx >= 2U) {
+                    denom = 1.0 + reg * static_cast<double>(cplx - 1U) *
+                                      (std::sqrt(frac_u) + 10.0 / std::sqrt(nd));
+                } else {
+                    denom = 1.0 + 0.25 * reg * frac_u;
+                }
+            }
+
+            double gl_arr[kSymMaxLeaves] = {};
+            double hl_arr[kSymMaxLeaves] = {};
+            std::int32_t cl_arr[kSymMaxLeaves] = {};
+            CtrSplitCandidate cand;
+            for (std::uint16_t b = 0U; b < nb; ++b) {
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    const HistBin& hb = hist_f[l * stride + b];
+                    gl_arr[l] += hb.g;
+                    hl_arr[l] += hb.h;
+                    cl_arr[l] += hb.c;
+                }
+                double raw_gain = 0.0;
+                if (eval_multi_leaf_gain(gl_arr, hl_arr, cl_arr, leaf_g, leaf_h, leaf_c,
+                                         parent_score, n_leaves, lam, min_h, min_c, min_gain,
+                                         raw_gain)) {
+                    const double scored_gain = raw_gain / denom;
+                    if (scored_gain > min_gain && (!cand.valid || scored_gain > cand.gain)) {
+                        cand.valid = true;
+                        cand.gain = scored_gain;
+                        cand.kind = job.kind;
+                        cand.prior_id = job.prior_id;
+                        cand.prior_value = job.prior_value;
+                        cand.bin_idx = static_cast<std::uint8_t>(b);
+                        cand.threshold = col.borders[b];
+                    }
+                }
+            }
+            if (cand.valid) {
+                cand.proj = proj;
+            }
+            job_results[ji] = std::move(cand);
+        }
     };
 
-    if (n_threads > 1 && jobs.size() >= 2U) {
+    if (group_threads > 1) {
 #ifdef _OPENMP
-#pragma omp parallel for schedule(static) num_threads(n_threads)
+#pragma omp parallel for schedule(static) num_threads(group_threads)
 #endif
-        for (std::ptrdiff_t ji = 0; ji < static_cast<std::ptrdiff_t>(jobs.size()); ++ji) {
+        for (std::ptrdiff_t gi = 0; gi < static_cast<std::ptrdiff_t>(n_groups); ++gi) {
 #ifdef _OPENMP
             const auto tid = static_cast<std::size_t>(omp_get_thread_num());
 #else
             const std::size_t tid = 0U;
 #endif
-            score_one(static_cast<std::size_t>(ji), tid);
+            score_group(static_cast<std::size_t>(gi), tid);
         }
     } else {
-        for (std::size_t ji = 0U; ji < jobs.size(); ++ji) {
-            score_one(ji, 0U);
+        for (std::size_t gi = 0U; gi < n_groups; ++gi) {
+            score_group(gi, 0U);
         }
     }
 

@@ -131,11 +131,20 @@ jobs:
             --reps "${{ inputs.reps || '5' }}" --out out/speed.md
           { echo "## Speed ($(nproc) CPUs, $(uname -m))"; cat out/speed.md; } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Speed with native CTR (interleaved)
+        run: |
+          P='{"max_ctr_complexity": 1, "ctr_n_permutations": 4}'
+          python benchmarks/ci/speed_ab.py --build base=../build-base --build head=../build-head \
+            --params "base=$P" --params "head=$P" --data cat25000 cat100000 \
+            --reps "${{ inputs.reps || '5' }}" --out out/speed-ctr.md
+          { echo "## Speed, native CTR ($(nproc) CPUs, $(uname -m))"; cat out/speed-ctr.md; } >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: bench-${{ matrix.os }}
           path: |
             out/speed.md
+            out/speed-ctr.md
             out/hash-base.txt
             out/hash-head.txt

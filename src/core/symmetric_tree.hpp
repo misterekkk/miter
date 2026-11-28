@@ -38,6 +38,7 @@ struct SymmetricWorkspace {
 
     AlignedBuffer<std::uint8_t> leaf_ids;
     AlignedBuffer<HistBin> axis_thread_hists;
+    std::vector<HistBin> ctr_group_hists;  // CTR jobs' histograms, built kGroup at a time
     AlignedBuffer<HistBin> oblique_thread_hists;
     AlignedBuffer<HistBin> wave_hists;
     std::vector<std::size_t> prev_axis_offsets;

@@ -31,6 +31,20 @@ if which == "covertype":
     from sklearn.datasets import fetch_covtype
     X, y = fetch_covtype(return_X_y=True)
     X, y, cls = X.astype(np.float64), (y == 2).astype(np.float64), miter.MiterClassifier
+elif which.startswith("cat"):
+    # "cat100000": 8 numeric and 4 categorical columns with 30, 200, 1000 and 5000 categories, for the
+    # native CTR path (high-cardinality features).
+    import pandas as pd
+    n = int(which[3:])
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame(rng.standard_normal((n, 8)), columns=[f"x{i}" for i in range(8)])
+    y = np.sin(X["x0"].to_numpy()) + 0.5 * X["x1"].to_numpy()
+    for j, k in enumerate((30, 200, 1000, 5000)):
+        codes = rng.zipf(1.3, n) % k
+        y = y + rng.standard_normal(k)[codes] * 0.5
+        X[f"c{j}"] = pd.Categorical(codes.astype(str))
+    y = y + 0.1 * rng.standard_normal(n)
+    cls = miter.MiterRegressor
 else:
     n, p = (int(v) for v in which.split("x"))
     rng = np.random.default_rng(0)
