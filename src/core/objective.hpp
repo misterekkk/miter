@@ -33,7 +33,7 @@ void compute_multiclass_gradients(const double* scores_class_major, std::size_t 
                                   std::uint32_t n_classes, std::span<const double> y,
                                   std::span<const double> sample_weight, float* g_class_major,
                                   float* h_class_major, int n_jobs = 1,
-                                  bool residual_hessian = false);
+                                  bool residual_hessian = false, int hessian_rule = 0);
 
 double compute_loss(Objective obj, std::span<const double> scores, std::span<const double> y,
                     std::span<const double> sample_weight, int n_jobs = 1) noexcept;

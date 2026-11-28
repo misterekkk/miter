@@ -83,6 +83,9 @@ struct Params {
     /// Multiclass curvature: false = 2p(1-p) (the diagonal-dominance bound), true = |p - y|, which
     /// bounds every leaf value by 1 and does not vanish on rare classes (experiment E9).
     bool multiclass_residual_hessian = false;
+    /// Multiclass curvature when multiclass_residual_hessian is false (experiment E11): 0 = 2p(1-p),
+    /// 2 = K/(K-1) p(1-p) (LightGBM), 3 = 0.51 max(1, 2 p_y) |p - y| (XGBoost PR #12537, empirical).
+    int multiclass_hessian_rule = 0;
     /// Binary objective: Newton steps per leaf value (1 = the single step from the split's gradient
     /// sums; > 1 refines each leaf on its own rows, as CatBoost does for Logloss) (experiment E9).
     int leaf_newton_steps = 1;

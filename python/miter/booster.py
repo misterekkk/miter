@@ -259,6 +259,7 @@ class _BaseMiterEstimator(_SklearnBase):
         ctr_min_cardinality: int = 0,
         enforce_min_hessian: bool = False,
         multiclass_residual_hessian: bool = False,
+        multiclass_hessian_rule: int = 0,
         leaf_newton_steps: int = 1,
         max_delta_step: float = 0.0,
         random_strength: float = 0.0,
@@ -299,6 +300,7 @@ class _BaseMiterEstimator(_SklearnBase):
         self.ctr_min_cardinality = ctr_min_cardinality
         self.enforce_min_hessian = enforce_min_hessian
         self.multiclass_residual_hessian = multiclass_residual_hessian
+        self.multiclass_hessian_rule = multiclass_hessian_rule
         self.leaf_newton_steps = leaf_newton_steps
         self.max_delta_step = max_delta_step
         self.random_strength = random_strength
@@ -390,6 +392,9 @@ class _BaseMiterEstimator(_SklearnBase):
         p.ctr_min_cardinality = int(self.ctr_min_cardinality)
         p.enforce_min_hessian = bool(self.enforce_min_hessian)
         p.multiclass_residual_hessian = bool(self.multiclass_residual_hessian)
+        if self.multiclass_hessian_rule not in (0, 2, 3):
+            raise ValueError(f"multiclass_hessian_rule must be 0, 2 or 3, got {self.multiclass_hessian_rule!r}")
+        p.multiclass_hessian_rule = int(self.multiclass_hessian_rule)
         if isinstance(self.leaf_newton_steps, bool) or not 1 <= int(self.leaf_newton_steps) <= 100:
             raise ValueError(f"leaf_newton_steps must be an int in [1, 100], got {self.leaf_newton_steps!r}")
         p.leaf_newton_steps = int(self.leaf_newton_steps)
@@ -617,6 +622,7 @@ class _BaseMiterEstimator(_SklearnBase):
             ctr_min_cardinality=p.ctr_min_cardinality,
             enforce_min_hessian=p.enforce_min_hessian,
             multiclass_residual_hessian=p.multiclass_residual_hessian,
+            multiclass_hessian_rule=p.multiclass_hessian_rule,
             leaf_newton_steps=p.leaf_newton_steps,
             max_delta_step=p.max_delta_step,
             random_strength=p.random_strength,

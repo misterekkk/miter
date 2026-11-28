@@ -381,7 +381,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             }
 
             compute_multiclass_gradients(scores.data(), n, k_classes, y, sample_weight, g.data(),
-                                         h.data(), params.n_jobs, params.multiclass_residual_hessian);
+                                         h.data(), params.n_jobs, params.multiclass_residual_hessian,
+                                         params.multiclass_hessian_rule);
             for (std::size_t k = 0; k < K; ++k) {
                 CtrGrowContext ctr_ctx;
                 if (ctr_active) {

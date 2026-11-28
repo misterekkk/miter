@@ -536,6 +536,9 @@ std::string model_to_json(const Model& model) {
     if (model.params.multiclass_residual_hessian) {
         os << ", \"multiclass_residual_hessian\": true";
     }
+    if (model.params.multiclass_hessian_rule != 0) {
+        os << ", \"multiclass_hessian_rule\": " << model.params.multiclass_hessian_rule;
+    }
     if (model.params.leaf_newton_steps != 1) {
         os << ", \"leaf_newton_steps\": " << model.params.leaf_newton_steps;
     }
@@ -871,6 +874,9 @@ Model model_from_json(std::string_view json_text) {
         }
         if (const auto mrh = p.find("multiclass_residual_hessian"); mrh != p.end()) {
             model.params.multiclass_residual_hessian = mrh->second.as_bool();
+        }
+        if (const auto mhr = p.find("multiclass_hessian_rule"); mhr != p.end()) {
+            model.params.multiclass_hessian_rule = static_cast<int>(mhr->second.as_i64());
         }
         if (const auto lns = p.find("leaf_newton_steps"); lns != p.end()) {
             model.params.leaf_newton_steps = static_cast<int>(lns->second.as_i64());

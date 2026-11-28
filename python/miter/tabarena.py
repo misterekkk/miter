@@ -63,6 +63,7 @@ _FORWARDED = (
     "ctr_min_cardinality",
     "enforce_min_hessian",
     "multiclass_residual_hessian",
+    "multiclass_hessian_rule",
     "leaf_newton_steps",
     "max_delta_step",
     "random_strength",

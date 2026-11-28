@@ -63,6 +63,7 @@ class Params:
     ctr_min_cardinality: int
     enforce_min_hessian: bool
     multiclass_residual_hessian: bool
+    multiclass_hessian_rule: int
     leaf_newton_steps: int
     max_delta_step: float
     random_strength: float

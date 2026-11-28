@@ -85,6 +85,11 @@ ARMS: dict[str, Arm] = {
     "BIN_MDS1": lambda kind, n: {"max_delta_step": 1.0} if kind == "clf" else None,
     # E10 (results/exp_e10_random_strength_prereg.md): CatBoost's default random_strength.
     "RS1": lambda kind, n: {"random_strength": 1.0},
+    # E11 exploration: multiclass curvature rules, and a second seed for D0 / MC_RESID.
+    "MC_KK1": lambda kind, n: {"multiclass_hessian_rule": 2} if kind == "mc" else None,
+    "MC_XGBEMP": lambda kind, n: {"multiclass_hessian_rule": 3} if kind == "mc" else None,
+    "D0_S2": lambda kind, n: {"_seed_offset": 1000} if kind == "mc" else None,
+    "MC_RESID_S2": lambda kind, n: {"multiclass_residual_hessian": True, "_seed_offset": 1000} if kind == "mc" else None,
 }
 
 # (kind, name, OpenML dataset id), chosen by the rules in the pre-registration.
@@ -173,7 +178,9 @@ def cmd_run(set_name: str, arms: list[str], shard: int, nshards: int) -> None:
                     w.writerow(row)
                 continue
             try:
-                pred, trees, secs = _fit(kind, params, X.iloc[a], y[a], X.iloc[b], y[b], X.iloc[te], fold)
+                fit_params = {k: v for k, v in params.items() if k != "_seed_offset"}
+                seed = fold + int(params.get("_seed_offset", 0))
+                pred, trees, secs = _fit(kind, fit_params, X.iloc[a], y[a], X.iloc[b], y[b], X.iloc[te], seed)
                 met, auc = eval_metrics(kind, y[te], pred)
             except Exception as e:
                 print(f"FAIL fit {name} f{fold} {arm}: {type(e).__name__}: {e}", flush=True)
