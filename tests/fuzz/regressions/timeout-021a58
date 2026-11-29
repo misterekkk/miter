@@ -1,0 +1,61 @@
+{
+  "format_version": 1,
+  "miter_version": "0.1.0",
+  "objective": "regression",
+  "init_score": 0.64903762458184699,
+  "learning_rate": 0.050000000000000003,
+  "n_features": 5,
+  "best_iteration": 3,
+  "params": {"n_estimators": 3, "learning_rate": 0.050000000000000003, "num_leaves": 7, "max_depth": -1, "min_data_in_leaf": 20, "min_sum_hessian_in_leaf": 0.001, "lambda_l2": 1, "min_gain_to_split": 0, "max_bin": 255, "max_cat_to_onehot": 4, "min_data_per_group": 100, "max_categories": 253, "cat_smooth": 10, "cat_l2": 10, "max_cat_threshold": 32, "m_mult": 0, "k_proj": 0, "oblique_max_depth": -1, "early_stopping_rounds": 0, "time_limit": 0, "n_jobs": 1, "random_state": 49, "efb": 1, "oblique_sample_rows": 65536, "max_ctr_complexity": 1, "ctr_n_permutations": 4, "ctr_min_cardinality": 16, "ctr_prior_weight": 1, "ctr_max_borders": 15, "quantizer_mode": "auto_dataset"},
+  "feature_names": ["a", "b", "z", "lo", "hi"],
+  "feature_kinds": [0, 0, 0, 1, 1],
+  "quantizers": [{"lo": -2.9529031962604559, "scale": 10661.977405358492, "is_constant": false}, {"lo": 0.0024020139376606381, "scale": 0.63258200386957797, "is_constant": false}, {"lo": 0, "scale": 65534, "is_constant": false}, {"lo": 0, "scale": 0, "is_constant": true}, {"lo": 0, "scale": 0, "is_constant": true}],
+  "cat_features": [[], [], [], ["q", "ż", "r"], []],
+  "trees": [
+    {"n_leaves": 7, "nodes": [
+      {"kind": "axis", "left_child": 1, "right_child": 2, "feature": 0, "threshold_u16": 29712, "nan_go_left": false, "split_gain": 246.06982096203893},
+      {"kind": "axis", "left_child": 5, "right_child": 1, "feature": 0, "threshold_u16": 19143, "nan_go_left": false, "split_gain": 31.788414422971329},
+      {"kind": "axis", "left_child": 3, "right_child": 4, "feature": 0, "threshold_u16": 39785, "nan_go_left": true, "split_gain": 71.615522260147699},
+      {"kind": "categorical", "left_child": 9, "right_child": 10, "feature": 3, "left_categories": [0], "default_go_left": false, "split_gain": 9.397721353379648},
+      {"kind": "categorical", "left_child": 7, "right_child": 8, "feature": 3, "left_categories": [2], "default_go_left": false, "split_gain": 17.646624578619026},
+      {"kind": "leaf", "leaf_value": -0.092190347023700422},
+      {"kind": "leaf", "leaf_value": -0.03797349558686311},
+      {"kind": "leaf", "leaf_value": 0.018782522254401732},
+      {"kind": "leaf", "leaf_value": 0.07238635389985125},
+      {"kind": "leaf", "leaf_value": 0.029314950287628636},
+      {"kind": "categorical", "left_child": 11, "right_child": 12, "feature": 3, "left_categories": [1], "default_go_left": false, "split_gain": 14.649925233230872},
+      {"kind": "leaf", "leaf_value": 0.022931862192505856},
+      {"kind": "leaf", "leaf_value": -0.012671792740467936}
+    ]},
+    {"n_leaves": 7, "nodes": [
+      {"kind": "axis", "left_child": 1, "right_child": 2, "feature": 0, "threshold_u16": 29712, "nan_go_left": false, "split_gain": 222.48301039316806},
+      {"kind": "axis", "left_child": 5, "right_child": 6, "feature": 0, "threshold_u16": 19143, "nan_go_left": false, "split_gain": 28.80652286878086},
+      {"kind": "axis", "left_child": 3, "right_child": 4, "feature": 0, "threshold_u16": 39785, "nan_go_left": true, "split_gain": 64.71528665768362},
+      {"kind": "leaf", "leaf_value": 0.0076046541841142765},
+      {"kind": "categorical", "left_child": 7, "right_child": 8, "feature": 3, "left_categories": [2], "default_go_left": false, "split_gain": 15.923947860767498},
+      {"kind": "leaf", "leaf_value": -0.087702133353358427},
+      {"kind": "categorical", "left_child": 9, "right_child": 10, "feature": 3, "left_categories": [0], "default_go_left": false, "split_gain": 9.37427818447064},
+      {"kind": "leaf", "leaf_value": 0.01788811633540761},
+      {"kind": "leaf", "leaf_value": 0.068811718645839057},
+      {"kind": "leaf", "leaf_value": -0.0082243039309978488},
+      {"kind": "categorical", "left_child": 11, "right_child": 12, "feature": 3, "left_categories": [1], "default_go_left": false, "split_gain": 9.6833543648564842},
+      {"kind": "leaf", "leaf_value": -0.017343811139177819},
+      {"kind": "leaf", "leaf_value": -5.055601455660112077}
+    ]},
+    {"n_leaves": 7, "nodes": [
+      {"kind": "axis", "left_child": 1, "right_child": 2, "feature": 0, "threshold_u16": 28654, "nan_go_left": false, "split_gain": 201.45569191093719},
+      {"kind": "axis", "left_child": 5, "right_child": 6, "feature": 0, "threshold_u16": 15212, "nan_go_left": false, "split_gain": 22.192824884947953},
+      {"kind": "axis", "left_child": 3, "right_child": 4, "feature": 0, "threshold_u16": 39785, "nan_go_left": true, "split_gain": 64.772478554867206},
+      {"kind": "categorical", "left_child": 11, "right_child": 12, "feature": 3, "left_categories": [0], "default_go_left": false, "split_gain": 9.8907874155478481},
+      {"kind": "categorical", "left_child": 7, "right_child": 8, "feature": 3, "left_categories": [2], "default_go_left": false, "split_gain": 14.369385772624},
+      {"kind": "leaf", "leaf_value": -0.0995402313591469},
+      {"kind": "categorical", "left_child": 9, "right_child": 10, "feature": 3, "left_categories": [0], "default_go_left": false, "split_gain": 10.983072692598029},
+      {"kind": "leaf", "leaf_value": 0.017036301136267001},
+      {"kind": "leaf", "leaf_value": 0.065413608951609081},
+      {"kind": "leaf", "leaf_value": -0.012399217701302125},
+      {"kind": "leaf", "leaf_value": -0.050808834466320209},
+      {"kind": "leaf", "leaf_value": 0.02670823808106694},
+      {"kind": "leaf", "leaf_value": -0.0011417570336602796}
+    ]}
+  ]
+}

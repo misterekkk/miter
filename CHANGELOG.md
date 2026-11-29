@@ -8,11 +8,28 @@ All notable changes to miter. The format follows
 
 ### Fixed
 
+- **Model files a trained model never produces are rejected at load** (`load_model` and
+  unpickling) instead of misbehaving. The new fuzzer found these in its first runs:
+  - **Trees with cycles or shared nodes:** prediction never ended.
+  - **A linear quantizer with scale 0:** undefined behaviour, and miter and lignum predicted
+    differently.
+  - **Integers outside int64 and float `ctr_threshold`s beyond float's range:** undefined
+    behaviour, or a file miter could not read back.
+  - **Axis or oblique splits on categorical features**, and **malformed CTR tables:** a lookup that
+    never ended.
+
+  Trained models load as before.
+
 - **Models saved for lignum now carry their categories of training**, so `lignum.load(...)
   .predict(df)` gives miter's predictions bit for bit for models with categorical features
   (needs lignum 0.5.1). Before, lignum read the frame's own pandas category codes: predictions of
   such models outside miter were silently wrong, and models with CTR splits rejected frames.
   Predictions through miter itself were always right.
+  - **Fuzzing:** `tests/fuzz/fuzz_model_json.cpp` (libFuzzer, ASan + UBSan) loads mutated model
+    files and checks that a loaded model predicts the same after a JSON round trip and, through
+    lignum, on both of its kernels and after a `.bin` round trip. CI (`fuzz.yml`) runs it for a
+    minute on each push and 15 minutes every night; inputs that crashed once stay in
+    `tests/fuzz/regressions/`.
   - **Tests:** `tests/python/test_lignum_parity.py` trains every task × grow policy × quantizer
     (numeric, axis-only, categorical, CTR and sparse feature sets in turn) and checks miter's
     predictions against its evaluator, and the saved model on lignum's binned, direct and compiled
