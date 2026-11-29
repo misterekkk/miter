@@ -93,6 +93,10 @@ Models saved with them by 0.1.0 still load (the options only affected training).
   stops after max(`early_stopping_rounds`, round(rate × best round + offset)) rounds without
   improvement, the rule AutoGluon applies to its GBDTs (rate 0.3, offset 20). The defaults (0, 0)
   keep the fixed patience, and models trained with them are unchanged.
+- **`quantizer="auto_dataset"`**: one choice per dataset, quantile codes for every numeric feature
+  when the median numeric feature is heavy-tailed (log1p(excess kurtosis) ≥ 3 on the training rows),
+  else linear codes. Exploratory runs: taiwanese_bankruptcy −18.8%, polish_companies_bankruptcy −11.1%
+  (1 − AUC); not yet the default.
 - **`early_stopping_rounds="adaptive"`**: AutoGluon's patience rule for its GBDTs, from the number of
   training rows (`miter.booster.adaptive_early_stopping`).
 - **TabArena adapter:** early stopping now uses the patience AutoGluon gives CatBoost, LightGBM and

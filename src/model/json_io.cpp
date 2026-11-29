@@ -544,6 +544,8 @@ std::string model_to_json(const Model& model) {
         os << ", \"quantizer_mode\": \"quantile\"";
     } else if (model.params.quantizer_mode == QuantizerMode::Auto) {
         os << ", \"quantizer_mode\": \"auto\"";
+    } else if (model.params.quantizer_mode == QuantizerMode::AutoDataset) {
+        os << ", \"quantizer_mode\": \"auto_dataset\"";
     }
     os << "},\n";
 
@@ -879,6 +881,8 @@ Model model_from_json(std::string_view json_text) {
                 model.params.quantizer_mode = QuantizerMode::Quantile;
             } else if (qmv == "auto") {
                 model.params.quantizer_mode = QuantizerMode::Auto;
+            } else if (qmv == "auto_dataset") {
+                model.params.quantizer_mode = QuantizerMode::AutoDataset;
             } else {
                 throw std::runtime_error("Unknown quantizer_mode in model JSON");
             }

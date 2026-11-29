@@ -120,8 +120,9 @@ void validate_params(const Params& params) {
     }
     if (params.quantizer_mode != QuantizerMode::Linear &&
         params.quantizer_mode != QuantizerMode::Quantile &&
-        params.quantizer_mode != QuantizerMode::Auto) {
-        throw std::invalid_argument("quantizer_mode must be Linear, Quantile, or Auto");
+        params.quantizer_mode != QuantizerMode::Auto &&
+        params.quantizer_mode != QuantizerMode::AutoDataset) {
+        throw std::invalid_argument("quantizer_mode must be Linear, Quantile, Auto or AutoDataset");
     }
 }
 

@@ -19,6 +19,10 @@ enum class QuantizerMode : std::uint8_t {
     Linear = 0,
     Quantile = 1,
     Auto = 2,
+    /// One choice for the whole dataset: quantile codes for every numeric feature when the median
+    /// numeric feature is heavy-tailed (log1p(excess kurtosis) >= 3 on the training rows), else
+    /// linear.
+    AutoDataset = 3,
 };
 
 inline constexpr int kCtrComplexityAuto = -1;

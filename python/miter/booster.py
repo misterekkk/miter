@@ -405,9 +405,11 @@ class _BaseMiterEstimator(_SklearnBase):
             p.quantizer_mode = _core.QuantizerMode.Quantile
         elif self.quantizer == "auto":
             p.quantizer_mode = _core.QuantizerMode.Auto
+        elif self.quantizer == "auto_dataset":
+            p.quantizer_mode = _core.QuantizerMode.AutoDataset
         else:
             raise ValueError(
-                f"quantizer must be 'linear', 'quantile', or 'auto', got {self.quantizer!r}"
+                f"quantizer must be 'linear', 'quantile', 'auto' or 'auto_dataset', got {self.quantizer!r}"
             )
         return p
 
@@ -616,11 +618,11 @@ class _BaseMiterEstimator(_SklearnBase):
             ctr_max_borders=p.ctr_max_borders,
             ctr_min_cardinality=p.ctr_min_cardinality,
             ctr_model_size_reg=p.ctr_model_size_reg,
-            quantizer=(
-                "quantile"
-                if p.quantizer_mode == _core.QuantizerMode.Quantile
-                else ("auto" if p.quantizer_mode == _core.QuantizerMode.Auto else "linear")
-            ),
+            quantizer={
+                _core.QuantizerMode.Quantile: "quantile",
+                _core.QuantizerMode.Auto: "auto",
+                _core.QuantizerMode.AutoDataset: "auto_dataset",
+            }.get(p.quantizer_mode, "linear"),
         )
         est._model = model
         est._lignum_cache = {}

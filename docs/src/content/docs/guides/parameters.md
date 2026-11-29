@@ -49,7 +49,7 @@ See [Oblique splits](../../concepts/oblique-splits/) for how candidates are draw
 
 | parameter | default | meaning |
 |---|---|---|
-| `quantizer` | `"linear"` | 16-bit codes: `"linear"` (Q16r), `"quantile"`, or `"auto"` (quantile only for strongly skewed features) |
+| `quantizer` | `"linear"` | 16-bit codes: `"linear"` (Q16r), `"quantile"`, `"auto"` (quantile only for strongly skewed features), or `"auto_dataset"` (quantile for every numeric feature when the median feature is heavy-tailed: log1p(excess kurtosis) ≥ 3 on the training rows) |
 
 ## Categorical features
 

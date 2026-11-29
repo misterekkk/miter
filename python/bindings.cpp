@@ -526,7 +526,8 @@ NB_MODULE(_core, m) {
     nb::enum_<miter::QuantizerMode>(m, "QuantizerMode")
         .value("Linear", miter::QuantizerMode::Linear)
         .value("Quantile", miter::QuantizerMode::Quantile)
-        .value("Auto", miter::QuantizerMode::Auto);
+        .value("Auto", miter::QuantizerMode::Auto)
+        .value("AutoDataset", miter::QuantizerMode::AutoDataset);
 
     nb::class_<miter::Params>(m, "Params")
         .def(nb::init<>())
