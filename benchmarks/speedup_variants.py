@@ -43,4 +43,6 @@ VARIANTS: dict[str, dict[str, Any]] = {
     "E9_CTR_K16": {"max_ctr_complexity": 1, "ctr_n_permutations": 4, "ctr_min_cardinality": 16},
     # The current default with the early-stopping patience AutoGluon gives its GBDTs (adapter alignment).
     "DEF_AGES": {"early_stopping_rounds": "adaptive"},
+    # Exploratory (seen data): the adaptive quantizer on top of the current default.
+    "Q_AUTO": {"quantizer": "auto"},
 }
