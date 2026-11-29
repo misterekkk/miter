@@ -93,6 +93,8 @@ Models saved with them by 0.1.0 still load (the options only affected training).
   stops after max(`early_stopping_rounds`, round(rate × best round + offset)) rounds without
   improvement, the rule AutoGluon applies to its GBDTs (rate 0.3, offset 20). The defaults (0, 0)
   keep the fixed patience, and models trained with them are unchanged.
+- **`early_stopping_rounds="adaptive"`**: AutoGluon's patience rule for its GBDTs, from the number of
+  training rows (`miter.booster.adaptive_early_stopping`).
 - **TabArena adapter:** `early_stopping_rounds="adaptive"` gives miter the patience AutoGluon gives
   CatBoost, LightGBM and XGBoost (`get_early_stopping_rounds(..., strategy="adaptive")`). The
   adapter's default stays 50.

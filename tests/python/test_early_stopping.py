@@ -68,3 +68,31 @@ def test_invalid_values_raise(kw):
     X, y, Xv, yv = _data()
     with pytest.raises(ValueError):
         MiterRegressor(n_estimators=5, **kw).fit(X, y, eval_set=[(Xv, yv)])
+
+
+def test_adaptive_string_equals_autogluon_rule_spelled_out():
+    from miter.booster import adaptive_early_stopping
+
+    assert adaptive_early_stopping(4000) == (300, 0.3, 20)
+    assert adaptive_early_stopping(10000) == (300, 0.3, 20)
+    assert adaptive_early_stopping(50000) == (60, 0.3, 20)
+    assert adaptive_early_stopping(10**7) == (20, 0.3, 20)
+    a = _fit(early_stopping_rounds="adaptive")
+    b = _fit(early_stopping_rounds=300, early_stopping_rate=0.3, early_stopping_offset=20)
+    assert a.best_iteration_ == b.best_iteration_ and len(a.val_loss_) == len(b.val_loss_)
+
+
+def test_adaptive_matches_autogluon_when_installed():
+    utils = pytest.importorskip("autogluon.core.models._utils")
+    from miter.booster import adaptive_early_stopping
+
+    for n in (500, 10000, 10001, 33333, 250000, 10**7):
+        cls, kw = utils.get_early_stopping_rounds(num_rows_train=n, strategy="adaptive")
+        es = cls(**kw)
+        assert adaptive_early_stopping(n) == (es.min_patience, es.adaptive_rate, es.adaptive_offset)
+
+
+def test_unknown_string_raises():
+    X, y, Xv, yv = _data()
+    with pytest.raises(ValueError):
+        MiterRegressor(n_estimators=5, early_stopping_rounds="auto").fit(X, y, eval_set=[(Xv, yv)])
