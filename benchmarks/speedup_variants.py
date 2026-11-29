@@ -45,4 +45,5 @@ VARIANTS: dict[str, dict[str, Any]] = {
     "DEF_AGES": {"early_stopping_rounds": "adaptive"},
     # Exploratory (seen data): the adaptive quantizer on top of the current default.
     "Q_AUTO": {"quantizer": "auto"},
+    "AGES_QAUTO": {"early_stopping_rounds": "adaptive", "quantizer": "auto"},
 }
