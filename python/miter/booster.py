@@ -260,6 +260,8 @@ class _BaseMiterEstimator(_SklearnBase):
         ctr_model_size_reg: float = 0.5,
         quantizer: str = "linear",
         early_stopping_rounds: int | None = 50,
+        early_stopping_rate: float = 0.0,
+        early_stopping_offset: int = 0,
         time_limit: float | None = None,
         n_jobs: int = -1,
         random_state: int = 0,
@@ -295,6 +297,8 @@ class _BaseMiterEstimator(_SklearnBase):
         self.ctr_model_size_reg = ctr_model_size_reg
         self.quantizer = quantizer
         self.early_stopping_rounds = early_stopping_rounds
+        self.early_stopping_rate = early_stopping_rate
+        self.early_stopping_offset = early_stopping_offset
         self.time_limit = time_limit
         self.n_jobs = n_jobs
         self.random_state = random_state
@@ -337,6 +341,12 @@ class _BaseMiterEstimator(_SklearnBase):
             raise ValueError(f"k_proj must be 0 (2 or 3 at random), 2 or 3, got {self.k_proj!r}")
         p.k_proj = int(self.k_proj)
         p.early_stopping_rounds = 0 if self.early_stopping_rounds is None else int(self.early_stopping_rounds)
+        if not (np.isfinite(self.early_stopping_rate) and self.early_stopping_rate >= 0.0):
+            raise ValueError(f"early_stopping_rate must be finite and >= 0, got {self.early_stopping_rate!r}")
+        if isinstance(self.early_stopping_offset, bool) or int(self.early_stopping_offset) < 0:
+            raise ValueError(f"early_stopping_offset must be an int >= 0, got {self.early_stopping_offset!r}")
+        p.early_stopping_rate = float(self.early_stopping_rate)
+        p.early_stopping_offset = int(self.early_stopping_offset)
         p.time_limit = 0.0 if self.time_limit is None else float(self.time_limit)
         p.n_jobs = int(self.n_jobs)
         p.random_state = int(self.random_state)
@@ -581,6 +591,8 @@ class _BaseMiterEstimator(_SklearnBase):
             m_mult=p.m_mult,
             k_proj=p.k_proj,
             early_stopping_rounds=None if p.early_stopping_rounds == 0 else p.early_stopping_rounds,
+            early_stopping_rate=p.early_stopping_rate,
+            early_stopping_offset=p.early_stopping_offset,
             time_limit=None if p.time_limit <= 0.0 else p.time_limit,
             n_jobs=p.n_jobs,
             random_state=p.random_state,

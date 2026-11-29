@@ -16,6 +16,7 @@ leaf-wise trees take 20, 1.0 and 2.
 | `n_estimators` | 5000 | maximum number of boosting iterations |
 | `learning_rate` | 0.05 | shrinkage of every tree |
 | `early_stopping_rounds` | 50 | stop when `eval_set` has not improved for this many rounds (`None` = off) |
+| `early_stopping_rate`, `early_stopping_offset` | 0, 0 | adaptive patience: wait max(`early_stopping_rounds`, round(rate × best round + offset)) rounds; AutoGluon uses 0.3 and 20 for its GBDTs (rate 0 = fixed patience) |
 | `time_limit` | `None` | stop adding trees after this many seconds |
 | `random_state` | 0 | seed; the same seed gives the same model for any `n_jobs` |
 | `n_jobs` | -1 | threads (-1 = all); the result does not depend on it |

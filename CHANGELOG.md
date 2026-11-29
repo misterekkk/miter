@@ -87,6 +87,16 @@ Models saved with them by 0.1.0 still load (the options only affected training).
 - `k_proj` above 3: never tested; `k_proj` is now 0 (2 or 3 at random), 2 or 3, which lignum
   always holds.
 
+### Added
+
+- **Adaptive early-stopping patience:** `early_stopping_rate` and `early_stopping_offset`. Training
+  stops after max(`early_stopping_rounds`, round(rate × best round + offset)) rounds without
+  improvement, the rule AutoGluon applies to its GBDTs (rate 0.3, offset 20). The defaults (0, 0)
+  keep the fixed patience, and models trained with them are unchanged.
+- **TabArena adapter:** `early_stopping_rounds="adaptive"` gives miter the patience AutoGluon gives
+  CatBoost, LightGBM and XGBoost (`get_early_stopping_rounds(..., strategy="adaptive")`). The
+  adapter's default stays 50.
+
 ## [0.1.0] — 2026-11-27
 
 The first public release.
