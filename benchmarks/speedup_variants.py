@@ -34,6 +34,7 @@ VARIANTS: dict[str, dict[str, Any]] = {
     "E9_BIN_NEWTON3": {"leaf_newton_steps": 3},
     "E9_BIN_NEWTON10": {"leaf_newton_steps": 10},
     "E9_BIN_MDS1": {"max_delta_step": 1.0},
+    "E9_CTR_K16": {"max_ctr_complexity": 1, "ctr_n_permutations": 4, "ctr_min_cardinality": 16},  # E9 rule 4
     # Exploratory ablation of the method's components (relative to the current default).
     "AB_NO_OBLIQUE": {"m_mult": 0},
     "AB_LEAFWISE": {"grow_policy": "leafwise"},
