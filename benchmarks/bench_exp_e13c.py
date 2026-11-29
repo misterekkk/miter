@@ -124,12 +124,14 @@ def _choice_csv(name: str, fold: int) -> Path:
     return RAW_DIR / "choices" / f"{name}_f{fold}.csv"
 
 
-def cmd_run(shard: int, nshards: int) -> None:
+def cmd_run(shard: int, nshards: int, reverse: bool = False) -> None:
     (RAW_DIR / "choices").mkdir(parents=True, exist_ok=True)
     jobs = [(kind, name, did, fold) for (kind, name, did, _) in CONF for fold in range(5)]
-    for i, (kind, name, did, fold) in enumerate(jobs):
+    for i, (kind, name, did, fold) in enumerate(jobs[::-1] if reverse else jobs):
         if i % nshards != shard:
             continue
+        if _choice_csv(name, fold).exists() and reverse:
+            continue  # taken by a forward worker (execution order only; the protocol is unchanged)
         try:
             X, y, cat_cols, _, _ = load_dataset(kind, did)
             a, b, te = _split_cv(kind, X, y)[fold]
@@ -251,9 +253,10 @@ if __name__ == "__main__":
     r_ = sp.add_parser("run")
     r_.add_argument("--shard", type=int, default=0)
     r_.add_argument("--nshards", type=int, default=1)
+    r_.add_argument("--reverse", action="store_true", help="walk the jobs from the end (extra workers)")
     sp.add_parser("summarize")
     a_ = ap.parse_args()
     if a_.cmd == "run":
-        cmd_run(a_.shard, a_.nshards)
+        cmd_run(a_.shard, a_.nshards, a_.reverse)
     else:
         cmd_summarize()
