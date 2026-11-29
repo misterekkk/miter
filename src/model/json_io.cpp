@@ -88,10 +88,22 @@ struct JsonValue {
 
     std::int64_t as_i64() const {
         const double v = as_double();
-        if (!std::isfinite(v) || std::floor(v) != v) {
+        // [-2^63, 2^63): the doubles a static_cast to int64 is defined for.
+        if (!std::isfinite(v) || std::floor(v) != v || v < -9223372036854775808.0 ||
+            v >= 9223372036854775808.0) {
             throw std::runtime_error("Expected JSON integer");
         }
         return static_cast<std::int64_t>(v);
+    }
+
+    // [0, 2^64): what training writes for a uint64 (random_state). The parser reads numbers as
+    // doubles, so values above 2^53 come back rounded, as they always have.
+    std::uint64_t as_u64() const {
+        const double v = as_double();
+        if (!std::isfinite(v) || std::floor(v) != v || v < 0.0 || v >= 18446744073709551616.0) {
+            throw std::runtime_error("Expected JSON non-negative integer");
+        }
+        return static_cast<std::uint64_t>(v);
     }
 
     const std::string& as_string() const {
@@ -737,6 +749,75 @@ std::string model_to_json(const Model& model) {
     return os.str();
 }
 
+namespace {
+
+// A CTR hash table as training writes it (lookup_ctr_table probes until an empty slot): empty, or a
+// power-of-two size with mask = size - 1, at least one empty slot and slot entries that index
+// `values`; finite values. The same rules as lignum's build_model.
+void validate_ctr_table(const CtrTable& t) {
+    if (!std::isfinite(t.default_value)) {
+        throw std::runtime_error("ctr_table default_value must be finite in JSON");
+    }
+    if (t.slots.empty()) {
+        if (t.mask != 0U || !t.values.empty()) {
+            throw std::runtime_error("Empty ctr_table must have no values and mask 0 in JSON");
+        }
+        return;
+    }
+    const std::size_t n = t.slots.size();
+    if (n < 2U || (n & (n - 1U)) != 0U || t.mask != static_cast<std::uint64_t>(n - 1U)) {
+        throw std::runtime_error("ctr_table size must be a power of 2 matching its mask in JSON");
+    }
+    bool has_empty = false;
+    for (const std::uint32_t slot : t.slots) {
+        if (slot == 0U) {
+            has_empty = true;
+        } else if (slot > t.values.size()) {
+            throw std::runtime_error("ctr_table slot index out of range in JSON");
+        }
+    }
+    if (!has_empty) {
+        throw std::runtime_error("ctr_table must have an empty slot in JSON");
+    }
+    for (const float v : t.values) {
+        if (!std::isfinite(v)) {
+            throw std::runtime_error("ctr_table values must be finite in JSON");
+        }
+    }
+}
+
+// A tree as training writes it: node 0 is the root, children come after their parent and every
+// other node has exactly one parent (no cycles, no shared or unreachable nodes), and n_leaves is
+// the number of leaves. Evaluation walks from the root until a leaf, so this bounds every walk.
+void validate_tree_structure(const Tree& tree) {
+    std::vector<std::uint8_t> parents(tree.nodes.size(), 0U);
+    std::size_t leaves = 0;
+    for (std::size_t i = 0; i < tree.nodes.size(); ++i) {
+        const Node& nd = tree.nodes[i];
+        if (nd.kind == NodeKind::Leaf) {
+            ++leaves;
+            continue;
+        }
+        for (const std::uint32_t child : {nd.left_child, nd.right_child}) {
+            if (child <= i || parents[child] != 0U) {
+                throw std::runtime_error(
+                    "Tree nodes must have one parent each, children after parents, in model JSON");
+            }
+            parents[child] = 1U;
+        }
+    }
+    for (std::size_t i = 1; i < tree.nodes.size(); ++i) {
+        if (parents[i] == 0U) {
+            throw std::runtime_error("Tree has a node no split reaches in model JSON");
+        }
+    }
+    if (leaves != tree.n_leaves) {
+        throw std::runtime_error("Tree n_leaves does not match its leaves in model JSON");
+    }
+}
+
+} // namespace
+
 Model model_from_json(std::string_view json_text) {
     JsonParser parser(json_text);
     const JsonValue root_val = parser.parse();
@@ -822,8 +903,7 @@ Model model_from_json(std::string_view json_text) {
         }
         model.params.time_limit = require_field(p, "time_limit").as_double();
         model.params.n_jobs = static_cast<int>(require_field(p, "n_jobs").as_i64());
-        model.params.random_state =
-            static_cast<std::uint64_t>(require_field(p, "random_state").as_i64());
+        model.params.random_state = require_field(p, "random_state").as_u64();
         if (const auto ff = p.find("feature_fraction"); ff != p.end()) {
             model.params.feature_fraction = ff->second.as_double();
         }
@@ -925,6 +1005,11 @@ Model model_from_json(std::string_view json_text) {
                 }
             }
         }
+        // Linear codes use lo and scale; quantile codes (knots) and constant columns do not.
+        if (!std::isfinite(q.lo) || !std::isfinite(q.scale) ||
+            (!q.is_constant && q.knots.empty() && !(q.scale > 0.0))) {
+            throw std::runtime_error("Quantizer lo/scale must be finite (scale > 0) in model JSON");
+        }
         model.quantizers.push_back(std::move(q));
     }
 
@@ -963,6 +1048,9 @@ Model model_from_json(std::string_view json_text) {
                 }
                 proj.cat_features.push_back(static_cast<std::uint32_t>(fi));
             }
+            if (proj.cat_features.empty() || proj.cat_features.size() > 3U) {
+                throw std::runtime_error("ctr_projection must combine 1 to 3 features in JSON");
+            }
             model.ctr_projections.push_back(std::move(proj));
         }
     }
@@ -986,7 +1074,11 @@ Model model_from_json(std::string_view json_text) {
                 tbl.keys.push_back(u64_from_hex(kv.as_string()));
             }
             for (const auto& sv : require_field(to, "slots").as_array()) {
-                tbl.slots.push_back(static_cast<std::uint32_t>(sv.as_i64()));
+                const std::int64_t slot = sv.as_i64();
+                if (slot < 0 || slot > 0xFFFFFFFFLL) {
+                    throw std::runtime_error("ctr_table slot out of range in JSON");
+                }
+                tbl.slots.push_back(static_cast<std::uint32_t>(slot));
             }
             for (const auto& vv : require_field(to, "values").as_array()) {
                 tbl.values.push_back(static_cast<float>(vv.as_double()));
@@ -994,6 +1086,7 @@ Model model_from_json(std::string_view json_text) {
             if (tbl.keys.size() != tbl.slots.size()) {
                 throw std::runtime_error("ctr_table keys/slots size mismatch in JSON");
             }
+            validate_ctr_table(tbl);
             model.ctr_tables.push_back(std::move(tbl));
         }
     }
@@ -1026,6 +1119,9 @@ Model model_from_json(std::string_view json_text) {
                     static_cast<std::size_t>(rc) >= nodes_arr.size() || feat < 0 ||
                     static_cast<std::size_t>(feat) >= model.n_features || thr < 0 || thr > 65535) {
                     throw std::runtime_error("Out-of-bounds node indices/threshold in model JSON");
+                }
+                if (model.feature_kinds[static_cast<std::size_t>(feat)] != 0U) {
+                    throw std::runtime_error("Axis split on a categorical feature in model JSON");
                 }
                 nd.left_child = static_cast<std::uint32_t>(lc);
                 nd.right_child = static_cast<std::uint32_t>(rc);
@@ -1089,6 +1185,7 @@ Model model_from_json(std::string_view json_text) {
                         const std::int64_t fi = feats_arr[q].as_i64();
                         const std::int64_t wi = weights_arr[q].as_i64();
                         if (fi < 0 || static_cast<std::size_t>(fi) >= model.n_features ||
+                            model.feature_kinds[static_cast<std::size_t>(fi)] != 0U ||
                             wi < -16384 || wi > 16384) {
                             throw std::runtime_error(
                                 "Invalid oblique feature/weight in model JSON");
@@ -1105,6 +1202,7 @@ Model model_from_json(std::string_view json_text) {
                         const std::int64_t fi = feats_arr[q].as_i64();
                         const std::int64_t wi = weights_arr[q].as_i64();
                         if (fi < 0 || static_cast<std::size_t>(fi) >= model.n_features ||
+                            model.feature_kinds[static_cast<std::size_t>(fi)] != 0U ||
                             wi < -16384 || wi > 16384) {
                             throw std::runtime_error(
                                 "Invalid oblique feature/weight in model JSON");
@@ -1129,12 +1227,16 @@ Model model_from_json(std::string_view json_text) {
                 nd.feature = static_cast<std::uint32_t>(cid);
                 nd.ctr_threshold =
                     static_cast<float>(require_field(no, "ctr_threshold").as_double());
+                if (!std::isfinite(nd.ctr_threshold)) {
+                    throw std::runtime_error("ctr_threshold must be a finite float in model JSON");
+                }
                 nd.split_gain = require_field(no, "split_gain").as_double();
             } else {
                 throw std::runtime_error("Unsupported node kind in model JSON");
             }
             tree.nodes.push_back(nd);
         }
+        validate_tree_structure(tree);
         model.trees.push_back(std::move(tree));
     }
     return model;

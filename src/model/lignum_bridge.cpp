@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -53,6 +54,28 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
         }
     }
     f.source = lignum::model_source::Miter;
+    // Categories of training, so that lignum.Model.predict encodes DataFrames as miter does.
+    if (model.cat_features.size() == p) {
+        auto cats = std::make_shared<lignum::TrainingCategories>();
+        cats->by_position = false;
+        cats->unseen_is_missing = false;
+        for (std::size_t j = 0; j < p; ++j) {
+            if (model.feature_kinds.size() != p || model.feature_kinds[j] == 0U) {
+                continue;
+            }
+            cats->features.push_back(static_cast<std::uint32_t>(j));
+            auto& list = cats->lists.emplace_back();
+            for (const std::string& c : model.cat_features[j].categories) {
+                lignum::CategoryValue v;
+                v.kind = lignum::CategoryValue::Kind::Text;
+                v.text = c;
+                list.push_back(std::move(v));
+            }
+        }
+        if (!cats->lists.empty()) {
+            f.categories = std::move(cats);
+        }
+    }
     bool any_oblique = false;
     f.trees.resize(raw.trees.size());
     for (std::size_t t = 0; t < raw.trees.size(); ++t) {

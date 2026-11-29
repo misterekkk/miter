@@ -2,12 +2,13 @@ cmake_minimum_required(VERSION 3.20)
 project(miter LANGUAGES CXX)
 
 option(MITER_BUILD_TESTS "Build the GoogleTest suite" OFF)
+option(MITER_BUILD_FUZZERS "Build the libFuzzer target (Clang with libFuzzer; tests/fuzz/README.md)" OFF)
 option(MITER_WARNINGS_AS_ERRORS "Compile miter with strict warnings as errors" OFF)
 option(MITER_SANITIZE "Build with sanitizers (tests, not releases)" OFF)
 set(MITER_SANITIZERS "address,undefined" CACHE STRING "Sanitizers for MITER_SANITIZE")
 option(MITER_NATIVE "Tune for the build machine (-march/-mcpu=native); never enable for distributed wheels" OFF)
 set(MITER_LIGNUM_DIR "" CACHE PATH "Optional path to a local lignum checkout (overrides extern/lignum and FetchContent)")
-set(MITER_LIGNUM_TAG "v0.5.0" CACHE STRING "Git tag or ref of lignum fetched when no local checkout is provided")
+set(MITER_LIGNUM_TAG "v0.5.1" CACHE STRING "Git tag or ref of lignum fetched when no local checkout is provided")
 option(MITER_BUNDLE_OPENMP "macOS: ship libomp in the wheel as a fallback for Homebrew's" OFF)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -220,4 +221,14 @@ if(MITER_BUILD_TESTS)
 
     enable_testing()
     add_subdirectory(tests/cpp)
+endif()
+
+# ---------------------------------------------------------------------------
+# Fuzzing (libFuzzer, tests/fuzz/README.md)
+# ---------------------------------------------------------------------------
+if(MITER_BUILD_FUZZERS)
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        message(FATAL_ERROR "MITER_BUILD_FUZZERS needs Clang with libFuzzer (Apple Clang has none: use Homebrew's LLVM).")
+    endif()
+    add_subdirectory(tests/fuzz)
 endif()
