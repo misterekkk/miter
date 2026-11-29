@@ -9,9 +9,10 @@ The wrapper adds nothing to miter's own behaviour: categorical columns (pandas `
 AutoGluon produces them; ``object`` columns are cast to ``category``) go to miter's native K1
 handling (and optional C++20 online ordered CTRs when configured), NaN stays NaN (miter handles
 it natively), and TabArena's ``time_limit`` is forwarded to miter's ``time_limit``. Early stopping
-uses the bagging fold's validation set: 50 rounds, or with ``early_stopping_rounds="adaptive"`` the
-patience AutoGluon gives its own GBDTs (``get_early_stopping_rounds(..., strategy="adaptive")``:
-max(300 below 10,000 training rows, else max(20, 300 * 10,000 / n), round(0.3 * best round + 20))).
+uses the bagging fold's validation set with the patience AutoGluon gives its own GBDTs
+(``early_stopping_rounds="adaptive"``, the default here, from
+``get_early_stopping_rounds(..., strategy="adaptive")``: max(300 up to 10,000 training rows, else
+max(20, 300 * 10,000 / n); round(0.3 * best round + 20))). An int gives a fixed patience.
 
 Multiclass uses miter's native C++20 softmax objective (vector leaves).
 """
@@ -28,7 +29,7 @@ from autogluon.core.models import AbstractModel
 _DEFAULTS: dict[str, Any] = {
     "n_estimators": 10000,
     "learning_rate": 0.05,
-    "early_stopping_rounds": 50,
+    "early_stopping_rounds": "adaptive",  # AutoGluon's patience for its GBDTs
     "k_proj": 0,
 }
 
