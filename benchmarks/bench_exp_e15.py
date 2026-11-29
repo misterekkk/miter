@@ -166,6 +166,7 @@ def _decide(df: pd.DataFrame, arm: str, base: str = "D0") -> dict[str, Any]:
     if len(dec) >= 6:
         out.update({"median": dec.rel.median(), "mean": dec.rel.mean(), "wins": int((dec.rel < 0).sum()),
                     "losses": int((dec.rel > 0).sum()), "worst": dec.rel.max(),
+                    "over_5": int((dec.rel > 5.0).sum()),  # amendment 1: at most 1, none over +10%
                     "p": float(wilcoxon(dec.rel, alternative="less").pvalue)})
     ch = j.loc[per.index[per.changed]] if per.changed.any() else j
     out["time_per_tree"] = (ch.secs_a.sum() / ch.trees_a.clip(lower=1).sum()) / (ch.secs_b.sum() / ch.trees_b.clip(lower=1).sum())
