@@ -526,7 +526,8 @@ NB_MODULE(_core, m) {
     nb::enum_<miter::QuantizerMode>(m, "QuantizerMode")
         .value("Linear", miter::QuantizerMode::Linear)
         .value("Quantile", miter::QuantizerMode::Quantile)
-        .value("Auto", miter::QuantizerMode::Auto);
+        .value("Auto", miter::QuantizerMode::Auto)
+        .value("AutoDataset", miter::QuantizerMode::AutoDataset);
 
     nb::class_<miter::Params>(m, "Params")
         .def(nb::init<>())
@@ -550,6 +551,8 @@ NB_MODULE(_core, m) {
         .def_rw("k_proj", &miter::Params::k_proj)
         .def_rw("oblique_max_depth", &miter::Params::oblique_max_depth)
         .def_rw("early_stopping_rounds", &miter::Params::early_stopping_rounds)
+        .def_rw("early_stopping_rate", &miter::Params::early_stopping_rate)
+        .def_rw("early_stopping_offset", &miter::Params::early_stopping_offset)
         .def_rw("time_limit", &miter::Params::time_limit)
         .def_rw("n_jobs", &miter::Params::n_jobs)
         .def_rw("random_state", &miter::Params::random_state)

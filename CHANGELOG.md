@@ -87,6 +87,23 @@ Models saved with them by 0.1.0 still load (the options only affected training).
 - `k_proj` above 3: never tested; `k_proj` is now 0 (2 or 3 at random), 2 or 3, which lignum
   always holds.
 
+### Added
+
+- **Adaptive early-stopping patience:** `early_stopping_rate` and `early_stopping_offset`. Training
+  stops after max(`early_stopping_rounds`, round(rate × best round + offset)) rounds without
+  improvement, the rule AutoGluon applies to its GBDTs (rate 0.3, offset 20). The defaults (0, 0)
+  keep the fixed patience, and models trained with them are unchanged.
+- **`quantizer="auto_dataset"`**: one choice per dataset, quantile codes for every numeric feature
+  when the median numeric feature is heavy-tailed (log1p(excess kurtosis) ≥ 3 on the training rows),
+  else linear codes. Exploratory runs: taiwanese_bankruptcy −18.8%, polish_companies_bankruptcy −11.1%
+  (1 − AUC); not the default: on fresh data (E17) it was 7/7 with two large losses.
+- **`early_stopping_rounds="adaptive"`**: AutoGluon's patience rule for its GBDTs, from the number of
+  training rows (`miter.booster.adaptive_early_stopping`).
+- **TabArena adapter:** early stopping now uses the patience AutoGluon gives CatBoost, LightGBM and
+  XGBoost (`get_early_stopping_rounds(..., strategy="adaptive")`) instead of a fixed 50 rounds, so
+  miter runs under the same conditions as the other GBDTs. The library default is unchanged (E15:
+  50 rounds kept). TabArena lite, 51 tasks: 35 wins, 12 ties, 4 losses against the old adapter.
+
 ## [0.1.0] — 2026-11-27
 
 The first public release.

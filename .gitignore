@@ -35,3 +35,4 @@ catboost_info/
 
 # Local working notes (design plan, decisions log, ideas, agent instructions); not part of the project.
 /notes/
+.venv_tabarena_es/

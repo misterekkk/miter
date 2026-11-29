@@ -19,6 +19,10 @@ enum class QuantizerMode : std::uint8_t {
     Linear = 0,
     Quantile = 1,
     Auto = 2,
+    /// One choice for the whole dataset: quantile codes for every numeric feature when the median
+    /// numeric feature is heavy-tailed (log1p(excess kurtosis) >= 3 on the training rows), else
+    /// linear.
+    AutoDataset = 3,
 };
 
 inline constexpr int kCtrComplexityAuto = -1;
@@ -49,6 +53,11 @@ struct Params {
     int k_proj = 0;
     int oblique_max_depth = -1;
     int early_stopping_rounds = 50;
+    /// Adaptive patience (AutoGluon's AdaptiveES): stop after
+    /// max(early_stopping_rounds, round(early_stopping_rate * best_round + early_stopping_offset))
+    /// rounds without improvement, best_round counted from 0. Rate 0 keeps the fixed patience.
+    double early_stopping_rate = 0.0;
+    int early_stopping_offset = 0;
     double time_limit = 0.0;
     int n_jobs = -1;
     std::uint64_t random_state = 0;

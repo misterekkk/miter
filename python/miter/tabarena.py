@@ -9,7 +9,10 @@ The wrapper adds nothing to miter's own behaviour: categorical columns (pandas `
 AutoGluon produces them; ``object`` columns are cast to ``category``) go to miter's native K1
 handling (and optional C++20 online ordered CTRs when configured), NaN stays NaN (miter handles
 it natively), and TabArena's ``time_limit`` is forwarded to miter's ``time_limit``. Early stopping
-(50 rounds) uses the bagging fold's validation set.
+uses the bagging fold's validation set with the patience AutoGluon gives its own GBDTs
+(``early_stopping_rounds="adaptive"``, the default here, from
+``get_early_stopping_rounds(..., strategy="adaptive")``: max(300 up to 10,000 training rows, else
+max(20, 300 * 10,000 / n); round(0.3 * best round + 20))). An int gives a fixed patience.
 
 Multiclass uses miter's native C++20 softmax objective (vector leaves).
 """
@@ -26,7 +29,7 @@ from autogluon.core.models import AbstractModel
 _DEFAULTS: dict[str, Any] = {
     "n_estimators": 10000,
     "learning_rate": 0.05,
-    "early_stopping_rounds": 50,
+    "early_stopping_rounds": "adaptive",  # AutoGluon's patience for its GBDTs
     "k_proj": 0,
 }
 
@@ -96,7 +99,27 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
                 X[c] = X[c].astype("category")
         return X
 
-    def _estimator(self, params: dict[str, Any], *, has_val: bool, time_limit: float | None, n_jobs: int) -> Any:
+    @staticmethod
+    def _early_stopping(value: Any, n_train: int) -> dict[str, Any]:
+        """miter's early-stopping arguments for an int (fixed patience) or "adaptive" (AutoGluon's)."""
+        if value != "adaptive":
+            return {"early_stopping_rounds": value}
+        from autogluon.core.models._utils import get_early_stopping_rounds
+        from autogluon.core.utils.early_stopping import AdaptiveES
+
+        es_cls, kw = get_early_stopping_rounds(num_rows_train=n_train, strategy="adaptive")
+        es = es_cls(**kw)
+        if not isinstance(es, AdaptiveES) or es.max_patience is not None:
+            raise ValueError(f"unexpected AutoGluon early-stopping strategy: {es_cls.__name__} {kw}")
+        return {
+            "early_stopping_rounds": int(es.min_patience or 0),
+            "early_stopping_rate": float(es.adaptive_rate),
+            "early_stopping_offset": int(es.adaptive_offset),
+        }
+
+    def _estimator(
+        self, params: dict[str, Any], *, has_val: bool, time_limit: float | None, n_jobs: int, n_train: int
+    ) -> Any:
         from miter import MiterClassifier, MiterRegressor
 
         unknown = sorted(set(params) - set(_FORWARDED) - {"early_stopping_rounds"})
@@ -106,7 +129,8 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
         cls = MiterRegressor if self.problem_type == REGRESSION else MiterClassifier
         return cls(
             **kwargs,
-            early_stopping_rounds=params.get("early_stopping_rounds") if has_val else None,
+            **(self._early_stopping(params.get("early_stopping_rounds"), n_train) if has_val
+               else {"early_stopping_rounds": None}),
             time_limit=time_limit,
             n_jobs=n_jobs,
             random_state=int(self.random_seed or 0),
@@ -133,7 +157,7 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
                 self._present_classes: Any = None
             else:
                 self._present_classes = present
-            self.model = self._estimator(params, has_val=has_val, time_limit=time_limit, n_jobs=int(num_cpus))
+            self.model = self._estimator(params, has_val=has_val, time_limit=time_limit, n_jobs=int(num_cpus), n_train=len(X))
             fit_kwargs: dict[str, Any] = {}
             if has_val:
                 Xv = self._prep(self.preprocess(X_val))
@@ -148,7 +172,7 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
             self.model.fit(X, y_arr, **fit_kwargs)
             self.params_trained["n_estimators"] = int(self.model.best_iteration_)
             return
-        self.model = self._estimator(params, has_val=has_val, time_limit=time_limit, n_jobs=int(num_cpus))
+        self.model = self._estimator(params, has_val=has_val, time_limit=time_limit, n_jobs=int(num_cpus), n_train=len(X))
         fit_kwargs = {}
         if has_val:
             fit_kwargs["eval_set"] = [(self._prep(self.preprocess(X_val)), np.asarray(y_val, dtype=np.float64))]

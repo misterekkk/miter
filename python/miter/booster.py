@@ -259,7 +259,9 @@ class _BaseMiterEstimator(_SklearnBase):
         ctr_min_cardinality: int = 16,
         ctr_model_size_reg: float = 0.5,
         quantizer: str = "linear",
-        early_stopping_rounds: int | None = 50,
+        early_stopping_rounds: int | str | None = 50,
+        early_stopping_rate: float = 0.0,
+        early_stopping_offset: int = 0,
         time_limit: float | None = None,
         n_jobs: int = -1,
         random_state: int = 0,
@@ -295,6 +297,8 @@ class _BaseMiterEstimator(_SklearnBase):
         self.ctr_model_size_reg = ctr_model_size_reg
         self.quantizer = quantizer
         self.early_stopping_rounds = early_stopping_rounds
+        self.early_stopping_rate = early_stopping_rate
+        self.early_stopping_offset = early_stopping_offset
         self.time_limit = time_limit
         self.n_jobs = n_jobs
         self.random_state = random_state
@@ -336,7 +340,18 @@ class _BaseMiterEstimator(_SklearnBase):
         if isinstance(self.k_proj, bool) or int(self.k_proj) not in (0, 2, 3):
             raise ValueError(f"k_proj must be 0 (2 or 3 at random), 2 or 3, got {self.k_proj!r}")
         p.k_proj = int(self.k_proj)
-        p.early_stopping_rounds = 0 if self.early_stopping_rounds is None else int(self.early_stopping_rounds)
+        if self.early_stopping_rounds == "adaptive":
+            p.early_stopping_rounds = 50  # replaced in fit, once the number of training rows is known
+        elif isinstance(self.early_stopping_rounds, str):
+            raise ValueError(f"early_stopping_rounds must be an int, None or 'adaptive', got {self.early_stopping_rounds!r}")
+        else:
+            p.early_stopping_rounds = 0 if self.early_stopping_rounds is None else int(self.early_stopping_rounds)
+        if not (np.isfinite(self.early_stopping_rate) and self.early_stopping_rate >= 0.0):
+            raise ValueError(f"early_stopping_rate must be finite and >= 0, got {self.early_stopping_rate!r}")
+        if isinstance(self.early_stopping_offset, bool) or int(self.early_stopping_offset) < 0:
+            raise ValueError(f"early_stopping_offset must be an int >= 0, got {self.early_stopping_offset!r}")
+        p.early_stopping_rate = float(self.early_stopping_rate)
+        p.early_stopping_offset = int(self.early_stopping_offset)
         p.time_limit = 0.0 if self.time_limit is None else float(self.time_limit)
         p.n_jobs = int(self.n_jobs)
         p.random_state = int(self.random_state)
@@ -390,9 +405,11 @@ class _BaseMiterEstimator(_SklearnBase):
             p.quantizer_mode = _core.QuantizerMode.Quantile
         elif self.quantizer == "auto":
             p.quantizer_mode = _core.QuantizerMode.Auto
+        elif self.quantizer == "auto_dataset":
+            p.quantizer_mode = _core.QuantizerMode.AutoDataset
         else:
             raise ValueError(
-                f"quantizer must be 'linear', 'quantile', or 'auto', got {self.quantizer!r}"
+                f"quantizer must be 'linear', 'quantile', 'auto' or 'auto_dataset', got {self.quantizer!r}"
             )
         return p
 
@@ -423,6 +440,10 @@ class _BaseMiterEstimator(_SklearnBase):
         params = self._build_params()
         name = type(self).__name__
         n_rows, _ = _check_input_X(X, name=name)
+        if self.early_stopping_rounds == "adaptive":
+            params.early_stopping_rounds, params.early_stopping_rate, params.early_stopping_offset = (
+                adaptive_early_stopping(n_rows)
+            )
         y = _check_target(y, n_rows, name=name)
         sw_arr = _check_sample_weight(sample_weight, n_rows)
         self._fitted_on_dataframe = _is_pandas_dataframe(X)
@@ -581,6 +602,8 @@ class _BaseMiterEstimator(_SklearnBase):
             m_mult=p.m_mult,
             k_proj=p.k_proj,
             early_stopping_rounds=None if p.early_stopping_rounds == 0 else p.early_stopping_rounds,
+            early_stopping_rate=p.early_stopping_rate,
+            early_stopping_offset=p.early_stopping_offset,
             time_limit=None if p.time_limit <= 0.0 else p.time_limit,
             n_jobs=p.n_jobs,
             random_state=p.random_state,
@@ -595,11 +618,11 @@ class _BaseMiterEstimator(_SklearnBase):
             ctr_max_borders=p.ctr_max_borders,
             ctr_min_cardinality=p.ctr_min_cardinality,
             ctr_model_size_reg=p.ctr_model_size_reg,
-            quantizer=(
-                "quantile"
-                if p.quantizer_mode == _core.QuantizerMode.Quantile
-                else ("auto" if p.quantizer_mode == _core.QuantizerMode.Auto else "linear")
-            ),
+            quantizer={
+                _core.QuantizerMode.Quantile: "quantile",
+                _core.QuantizerMode.Auto: "auto",
+                _core.QuantizerMode.AutoDataset: "auto_dataset",
+            }.get(p.quantizer_mode, "linear"),
         )
         est._model = model
         est._lignum_cache = {}
@@ -629,6 +652,17 @@ if not _HAS_SKLEARN:  # pragma: no cover - minimal parameter API without scikit-
 
     _BaseMiterEstimator.get_params = _get_params  # type: ignore[attr-defined]
     _BaseMiterEstimator.set_params = _set_params  # type: ignore[attr-defined]
+
+
+def adaptive_early_stopping(n_train: int) -> tuple[int, float, int]:
+    """(rounds, rate, offset) of AutoGluon's adaptive patience for its GBDTs.
+
+    Patience is max(rounds, round(0.3 * best round + 20)), with rounds 300 up to 10,000 training rows
+    and max(20, round(300 * 10,000 / n)) above (``autogluon.core.models._utils.get_early_stopping_rounds``
+    with ``strategy="adaptive"``).
+    """
+    rounds = 300 if n_train <= 10000 else max(20, round(300 * 10000 / n_train))
+    return int(rounds), 0.3, 20
 
 
 class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):

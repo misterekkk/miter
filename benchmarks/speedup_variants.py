@@ -39,4 +39,11 @@ VARIANTS: dict[str, dict[str, Any]] = {
     "SP_NONE": {"oblique_sample_rows": 0, "efb": False},
     "SP_E2_ONLY": {"efb": False},
     "SP_EFB_ONLY": {"oblique_sample_rows": 0},
+    # E9 (run on branch exp/e9): the CTR default, now the library default.
+    "E9_CTR_K16": {"max_ctr_complexity": 1, "ctr_n_permutations": 4, "ctr_min_cardinality": 16},
+    # The current default with the early-stopping patience AutoGluon gives its GBDTs (adapter alignment).
+    "DEF_AGES": {"early_stopping_rounds": "adaptive"},
+    # Exploratory (seen data): the adaptive quantizer on top of the current default.
+    "Q_AUTO": {"quantizer": "auto"},
+    "AGES_QAUTO": {"early_stopping_rounds": "adaptive", "quantizer": "auto"},
 }

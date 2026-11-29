@@ -26,6 +26,7 @@ class QuantizerMode(Enum):
     Linear = ...
     Quantile = ...
     Auto = ...
+    AutoDataset = ...
 
 class Params:
     n_estimators: int
@@ -48,6 +49,8 @@ class Params:
     k_proj: int
     oblique_max_depth: int
     early_stopping_rounds: int
+    early_stopping_rate: float
+    early_stopping_offset: int
     time_limit: float
     n_jobs: int
     random_state: int

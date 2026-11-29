@@ -1,7 +1,9 @@
 #include "data/dataset.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -104,6 +106,60 @@ void fill_cat_hashes(const std::vector<CategoricalColumnView>& cat_cols, std::si
     }
 }
 
+/// Excess kurtosis (population moments, as scipy.stats.kurtosis) of the finite values; 0 with
+/// fewer than 64 finite values or a constant column.
+double excess_kurtosis(const std::vector<double>& col) noexcept {
+    double sum = 0.0;
+    std::size_t n = 0U;
+    double lo = std::numeric_limits<double>::infinity();
+    double hi = -std::numeric_limits<double>::infinity();
+    for (const double v : col) {
+        if (std::isfinite(v)) {
+            sum += v;
+            ++n;
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
+        }
+    }
+    if (n < 64U || !(hi > lo)) {
+        return 0.0;
+    }
+    const double mean = sum / static_cast<double>(n);
+    double m2 = 0.0;
+    double m4 = 0.0;
+    for (const double v : col) {
+        if (std::isfinite(v)) {
+            const double d = (v - mean) * (v - mean);
+            m2 += d;
+            m4 += d * d;
+        }
+    }
+    m2 /= static_cast<double>(n);
+    m4 /= static_cast<double>(n);
+    return m2 > 0.0 ? m4 / (m2 * m2) - 3.0 : 0.0;
+}
+
+/// QuantizerMode::AutoDataset: quantile codes for every numeric column when the median column's
+/// log1p(max(excess kurtosis, 0)) is at least kAutoDatasetLogKurtosis, else linear codes.
+QuantizerMode resolve_auto_dataset(const std::vector<NumericColumnView>& num_cols,
+                                   std::size_t n_rows) {
+    constexpr double kAutoDatasetLogKurtosis = 3.0;
+    if (num_cols.empty()) {
+        return QuantizerMode::Linear;
+    }
+    std::vector<double> col(n_rows);
+    std::vector<double> lk;
+    lk.reserve(num_cols.size());
+    for (const NumericColumnView& view : num_cols) {
+        extract_numeric_column(view, n_rows, col);
+        lk.push_back(std::log1p(std::max(excess_kurtosis(col), 0.0)));
+    }
+    std::sort(lk.begin(), lk.end());
+    const std::size_t m = lk.size();
+    const double median = (m % 2U == 1U) ? lk[m / 2U] : 0.5 * (lk[m / 2U - 1U] + lk[m / 2U]);
+    return median >= kAutoDatasetLogKurtosis ? QuantizerMode::Quantile : QuantizerMode::Linear;
+}
+
 } // namespace
 
 Dataset Dataset::fit_numeric(const double* data, std::size_t n_rows, std::size_t n_cols,
@@ -186,6 +242,9 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
     std::int16_t* codes_ptr = ds.codes_col_major_.data();
     std::uint8_t* bins_ptr = ds.bins_col_major_.data();
     const int n_threads = resolve_num_threads(cfg.n_jobs);
+    const QuantizerMode qmode = cfg.quantizer_mode == QuantizerMode::AutoDataset
+                                    ? resolve_auto_dataset(num_cols, n_rows)
+                                    : cfg.quantizer_mode;
 
     const bool par_num =
         (n_threads > 1) && (ds.n_num_features_ >= 2U) && (n_rows * ds.n_num_features_ >= 50000U);
@@ -203,7 +262,7 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
                  j_signed < static_cast<std::ptrdiff_t>(ds.n_num_features_); ++j_signed) {
                 const auto j = static_cast<std::size_t>(j_signed);
                 extract_numeric_column(num_cols[j], n_rows, col_f64);
-                ds.quantizers_[j] = Q16Quantizer::fit(col_f64, cfg.quantizer_mode);
+                ds.quantizers_[j] = Q16Quantizer::fit(col_f64, qmode);
                 const Q16Quantizer& q = ds.quantizers_[j];
                 std::int16_t* dst_code_col = codes_ptr + j * n_rows;
                 for (std::size_t i = 0; i < n_rows; ++i) {
@@ -221,7 +280,7 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
         std::vector<std::uint16_t> u_col(n_rows);
         for (std::size_t j = 0; j < ds.n_num_features_; ++j) {
             extract_numeric_column(num_cols[j], n_rows, col_f64);
-            ds.quantizers_[j] = Q16Quantizer::fit(col_f64, cfg.quantizer_mode);
+            ds.quantizers_[j] = Q16Quantizer::fit(col_f64, qmode);
             const Q16Quantizer& q = ds.quantizers_[j];
             std::int16_t* dst_code_col = codes_ptr + j * n_rows;
             for (std::size_t i = 0; i < n_rows; ++i) {

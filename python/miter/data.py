@@ -111,8 +111,10 @@ def _parse_quantizer_mode(mode: str | _core.QuantizerMode) -> _core.QuantizerMod
         return _core.QuantizerMode.Quantile
     if mode == "auto":
         return _core.QuantizerMode.Auto
+    if mode == "auto_dataset":
+        return _core.QuantizerMode.AutoDataset
     raise ValueError(
-        f"quantizer_mode must be 'linear', 'quantile', or 'auto', got {mode!r}"
+        f"quantizer_mode must be 'linear', 'quantile', 'auto' or 'auto_dataset', got {mode!r}"
     )
 
 

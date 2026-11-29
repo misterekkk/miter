@@ -2,6 +2,7 @@
 
 #include <miter/miter.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -18,9 +19,27 @@ namespace miter {
 
 namespace {
 
+/// Rounds without improvement after which training stops. best_iter counts rounds (1 for the
+/// first), so AutoGluon's best_round, counted from 0, is best_iter - 1.
+int early_stopping_patience(const Params& params, std::size_t best_iter) {
+    if (params.early_stopping_rate == 0.0) {
+        return params.early_stopping_rounds;
+    }
+    const double best_round = best_iter > 0U ? static_cast<double>(best_iter - 1U) : 0.0;
+    const double adaptive = std::round(params.early_stopping_rate * best_round +
+                                       static_cast<double>(params.early_stopping_offset));
+    return std::max(params.early_stopping_rounds, static_cast<int>(adaptive));
+}
+
 void validate_params(const Params& params) {
     if (params.n_estimators < 1) {
         throw std::invalid_argument("n_estimators must be >= 1");
+    }
+    if (!std::isfinite(params.early_stopping_rate) || params.early_stopping_rate < 0.0) {
+        throw std::invalid_argument("early_stopping_rate must be finite and >= 0");
+    }
+    if (params.early_stopping_offset < 0) {
+        throw std::invalid_argument("early_stopping_offset must be >= 0");
     }
     if (!std::isfinite(params.learning_rate) || params.learning_rate <= 0.0) {
         throw std::invalid_argument("learning_rate must be finite and > 0");
@@ -101,8 +120,9 @@ void validate_params(const Params& params) {
     }
     if (params.quantizer_mode != QuantizerMode::Linear &&
         params.quantizer_mode != QuantizerMode::Quantile &&
-        params.quantizer_mode != QuantizerMode::Auto) {
-        throw std::invalid_argument("quantizer_mode must be Linear, Quantile, or Auto");
+        params.quantizer_mode != QuantizerMode::Auto &&
+        params.quantizer_mode != QuantizerMode::AutoDataset) {
+        throw std::invalid_argument("quantizer_mode must be Linear, Quantile, Auto or AutoDataset");
     }
 }
 
@@ -302,7 +322,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 } else {
                     ++since_best;
                     if (params.early_stopping_rounds > 0 &&
-                        since_best >= params.early_stopping_rounds) {
+                        since_best >= early_stopping_patience(params, best_iter)) {
                         break;
                     }
                 }
@@ -460,7 +480,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             } else {
                 ++since_best;
                 if (params.early_stopping_rounds > 0 &&
-                    since_best >= params.early_stopping_rounds) {
+                    since_best >= early_stopping_patience(params, best_iter)) {
                     break;
                 }
             }

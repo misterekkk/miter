@@ -506,6 +506,10 @@ std::string model_to_json(const Model& model) {
        << ", \"time_limit\": " << model.params.time_limit << ", \"n_jobs\": " << model.params.n_jobs
        << ", \"random_state\": " << model.params.random_state;
     // Written only when set, so models trained with defaults keep byte-identical JSON.
+    if (model.params.early_stopping_rate != 0.0 || model.params.early_stopping_offset != 0) {
+        os << ", \"early_stopping_rate\": " << model.params.early_stopping_rate
+           << ", \"early_stopping_offset\": " << model.params.early_stopping_offset;
+    }
     if (model.params.feature_fraction != 1.0) {
         os << ", \"feature_fraction\": " << model.params.feature_fraction;
     }
@@ -540,6 +544,8 @@ std::string model_to_json(const Model& model) {
         os << ", \"quantizer_mode\": \"quantile\"";
     } else if (model.params.quantizer_mode == QuantizerMode::Auto) {
         os << ", \"quantizer_mode\": \"auto\"";
+    } else if (model.params.quantizer_mode == QuantizerMode::AutoDataset) {
+        os << ", \"quantizer_mode\": \"auto_dataset\"";
     }
     os << "},\n";
 
@@ -808,6 +814,12 @@ Model model_from_json(std::string_view json_text) {
         }
         model.params.early_stopping_rounds =
             static_cast<int>(require_field(p, "early_stopping_rounds").as_i64());
+        if (const auto esr = p.find("early_stopping_rate"); esr != p.end()) {
+            model.params.early_stopping_rate = esr->second.as_double();
+        }
+        if (const auto eso = p.find("early_stopping_offset"); eso != p.end()) {
+            model.params.early_stopping_offset = static_cast<int>(eso->second.as_i64());
+        }
         model.params.time_limit = require_field(p, "time_limit").as_double();
         model.params.n_jobs = static_cast<int>(require_field(p, "n_jobs").as_i64());
         model.params.random_state =
@@ -869,6 +881,8 @@ Model model_from_json(std::string_view json_text) {
                 model.params.quantizer_mode = QuantizerMode::Quantile;
             } else if (qmv == "auto") {
                 model.params.quantizer_mode = QuantizerMode::Auto;
+            } else if (qmv == "auto_dataset") {
+                model.params.quantizer_mode = QuantizerMode::AutoDataset;
             } else {
                 throw std::runtime_error("Unknown quantizer_mode in model JSON");
             }
