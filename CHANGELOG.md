@@ -8,6 +8,16 @@ All notable changes to miter. The format follows
 
 ### Fixed
 
+- **Models saved for lignum now carry their categories of training**, so `lignum.load(...)
+  .predict(df)` gives miter's predictions bit for bit for models with categorical features
+  (needs lignum 0.5.1). Before, lignum read the frame's own pandas category codes: predictions of
+  such models outside miter were silently wrong, and models with CTR splits rejected frames.
+  Predictions through miter itself were always right.
+  - **Tests:** `tests/python/test_lignum_parity.py` trains every task × grow policy × quantizer
+    (numeric, axis-only, categorical, CTR and sparse feature sets in turn) and checks miter's
+    predictions against its evaluator, and the saved model on lignum's binned, direct and compiled
+    kernels; CI installs lignum's Python package for it.
+
 - **`min_sum_hessian_in_leaf` is now applied in symmetric trees when `lambda_l2 != 0`.** It was
   checked only when `lambda_l2 == 0`, so with the default `lambda_l2=1.0` symmetric trees ignored it
   (leaf-wise trees always applied it). A side of a split that holds only zero-weight rows counts as

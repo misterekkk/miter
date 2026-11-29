@@ -256,6 +256,7 @@ TEST(LignumBridgeTest, LignumPredictionsEqualMiterEvaluatorBitwise) {
         miter::Evaluator::predict_raw(res.model, test_rows.data(), m, p, false, ref.data());
         for (const bool binned : {false, true}) {
             const lignum::Model lm = miter::to_lignum(res.model, 0, binned);
+            EXPECT_EQ(lm.categories, nullptr); // a numeric model has no categories of training
             EXPECT_EQ(lm.n_oblique, n_oblique);
             if (binned) {
                 // The binned kernel takes the ONode path for oblique trees (no silent KNode
@@ -499,6 +500,24 @@ TEST(LignumBridgeTest, NativeCtrAndSymmetricMulticlassEqualEvaluatorBitwise) {
             lm.save(path);
             const lignum::Model loaded = lignum::load(path, "auto", binned);
             EXPECT_EQ(loaded.n_ctr_tables, res.model.ctr_tables.size());
+            // miter's categories of training travel with the model, so lignum.Model.predict can
+            // encode DataFrames as miter does: one text list per categorical column, in order.
+            for (const lignum::Model* mm : {&lm, &loaded}) {
+                ASSERT_NE(mm->categories, nullptr);
+                EXPECT_FALSE(mm->categories->by_position);
+                EXPECT_FALSE(mm->categories->unseen_is_missing);
+                EXPECT_EQ(mm->categories->features, (std::vector<std::uint32_t>{0U, 1U}));
+                ASSERT_EQ(mm->categories->lists.size(), 2U);
+                for (std::size_t c = 0; c < 2U; ++c) {
+                    const auto& want = res.model.cat_features[c].categories;
+                    const auto& list = mm->categories->lists[c];
+                    ASSERT_EQ(list.size(), want.size());
+                    for (std::size_t k = 0; k < want.size(); ++k) {
+                        EXPECT_EQ(list[k].kind, lignum::CategoryValue::Kind::Text);
+                        EXPECT_EQ(list[k].text, want[k]);
+                    }
+                }
+            }
             std::vector<double> again(m * K);
             miter::lignum_predict_raw(loaded, res.model, m, test_num, test_cat, again.data(), 2);
             for (std::size_t i = 0; i < m * K; ++i) {
