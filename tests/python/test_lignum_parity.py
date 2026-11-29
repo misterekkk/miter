@@ -155,6 +155,15 @@ def test_saved_model_equals_miter_on_every_lignum_kernel(lignum_module, tmp_path
     _same(binned.predict(Xt, raw_score=True), ref)
     _same(binned.predict(Xt, raw_score=True, n_jobs=1), ref)
     _same(lignum.load(path, binned=False).predict(Xt, raw_score=True), ref)
+    try:
+        import pyarrow as pa
+    except ImportError:
+        pa = None
+    if pa is not None:  # Arrow: lignum encodes the categories in C++
+        table = pa.Table.from_pandas(Xt, preserve_index=False)
+        _same(binned.predict(table, raw_score=True), ref)
+        _same(binned.predict(pa.RecordBatchReader.from_batches(table.schema, table.to_batches(max_chunksize=97)),
+                             raw_score=True), ref)
     rows = Xt.iloc[:10].astype(object).values.tolist()
     _same(np.vstack([np.atleast_2d(binned.predict(r, raw_score=True)) for r in rows]).reshape(10, -1), ref[:10])
     expected = est.predict(Xt) if task == "regression" else est.predict_proba(Xt)

@@ -82,7 +82,7 @@ jobs:
         shell: bash
         run: |
           ref=$(sed -n 's/^set(MITER_LIGNUM_TAG "\([^"]*\)".*/\1/p' CMakeLists.txt)
-          python -m pip install "pylignum @ git+https://github.com/misterekkk/lignum@${ref}"
+          python -m pip install pyarrow "pylignum @ git+https://github.com/misterekkk/lignum@${ref}"
 
       - name: Run pytest
         run: python -m pytest tests/python -v

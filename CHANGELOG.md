@@ -16,7 +16,7 @@ All notable changes to miter. The format follows
   - **Tests:** `tests/python/test_lignum_parity.py` trains every task × grow policy × quantizer
     (numeric, axis-only, categorical, CTR and sparse feature sets in turn) and checks miter's
     predictions against its evaluator, and the saved model on lignum's binned, direct and compiled
-    kernels; CI installs lignum's Python package for it.
+    kernels, from pandas and Arrow; CI installs lignum's Python package and pyarrow for it.
 
 - **`min_sum_hessian_in_leaf` is now applied in symmetric trees when `lambda_l2 != 0`.** It was
   checked only when `lambda_l2 == 0`, so with the default `lambda_l2=1.0` symmetric trees ignored it
