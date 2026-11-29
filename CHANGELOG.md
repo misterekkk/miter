@@ -96,7 +96,7 @@ Models saved with them by 0.1.0 still load (the options only affected training).
 - **`quantizer="auto_dataset"`**: one choice per dataset, quantile codes for every numeric feature
   when the median numeric feature is heavy-tailed (log1p(excess kurtosis) ≥ 3 on the training rows),
   else linear codes. Exploratory runs: taiwanese_bankruptcy −18.8%, polish_companies_bankruptcy −11.1%
-  (1 − AUC); not yet the default.
+  (1 − AUC); not the default: on fresh data (E17) it was 7/7 with two large losses.
 - **`early_stopping_rounds="adaptive"`**: AutoGluon's patience rule for its GBDTs, from the number of
   training rows (`miter.booster.adaptive_early_stopping`).
 - **TabArena adapter:** early stopping now uses the patience AutoGluon gives CatBoost, LightGBM and
