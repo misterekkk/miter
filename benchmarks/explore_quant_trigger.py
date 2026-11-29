@@ -81,6 +81,8 @@ def _rank(X: pd.DataFrame, Xa: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
     for c in cols:
         v = Xa[c].to_numpy(dtype=np.float64, na_value=np.nan)
         v = v[np.isfinite(v)]
+        if len(v) < 2:
+            continue  # nothing to rank on (a column without finite training values stays as it is)
         qs = np.quantile(v, np.linspace(0, 1, 1025))
         knots, idx = np.unique(qs, return_index=True)
         cdf = np.linspace(0, 1, 1025)[idx]
