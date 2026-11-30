@@ -28,7 +28,67 @@ int early_stopping_patience(const Params& params, std::size_t best_iter) {
     const double best_round = best_iter > 0U ? static_cast<double>(best_iter - 1U) : 0.0;
     const double adaptive = std::round(params.early_stopping_rate * best_round +
                                        static_cast<double>(params.early_stopping_offset));
-    return std::max(params.early_stopping_rounds, static_cast<int>(adaptive));
+    constexpr double kMaxInt = static_cast<double>(std::numeric_limits<int>::max());
+    const int clamped = (!std::isfinite(adaptive) || adaptive >= kMaxInt)
+                            ? std::numeric_limits<int>::max()
+                            : static_cast<int>(std::max(0.0, adaptive));
+    return std::max(params.early_stopping_rounds, clamped);
+}
+
+void prune_unused_ctr_tables(Model& model) {
+    if (model.ctr_tables.empty()) {
+        return;
+    }
+    const std::size_t n_tables = model.ctr_tables.size();
+    std::vector<std::uint8_t> table_used(n_tables, 0U);
+    for (const Tree& tree : model.trees) {
+        for (const Node& nd : tree.nodes) {
+            if (nd.kind == NodeKind::Ctr && nd.feature < n_tables) {
+                table_used[nd.feature] = 1U;
+            }
+        }
+    }
+
+    std::vector<std::uint32_t> table_remap(n_tables, 0U);
+    std::vector<CtrTable> kept_tables;
+    kept_tables.reserve(n_tables);
+    std::vector<std::uint8_t> proj_used(model.ctr_projections.size(), 0U);
+    for (std::size_t id = 0; id < n_tables; ++id) {
+        if (table_used[id] != 0U) {
+            table_remap[id] = static_cast<std::uint32_t>(kept_tables.size());
+            const std::uint32_t pid = model.ctr_tables[id].projection;
+            if (pid < proj_used.size()) {
+                proj_used[pid] = 1U;
+            }
+            kept_tables.push_back(std::move(model.ctr_tables[id]));
+        }
+    }
+    if (kept_tables.size() == n_tables) {
+        model.ctr_tables = std::move(kept_tables);
+        return;
+    }
+
+    std::vector<std::uint32_t> proj_remap(model.ctr_projections.size(), 0U);
+    std::vector<CtrProjection> kept_projs;
+    kept_projs.reserve(model.ctr_projections.size());
+    for (std::size_t p = 0; p < model.ctr_projections.size(); ++p) {
+        if (proj_used[p] != 0U) {
+            proj_remap[p] = static_cast<std::uint32_t>(kept_projs.size());
+            kept_projs.push_back(std::move(model.ctr_projections[p]));
+        }
+    }
+    for (CtrTable& tbl : kept_tables) {
+        tbl.projection = proj_remap[tbl.projection];
+    }
+    for (Tree& tree : model.trees) {
+        for (Node& nd : tree.nodes) {
+            if (nd.kind == NodeKind::Ctr) {
+                nd.feature = table_remap[nd.feature];
+            }
+        }
+    }
+    model.ctr_tables = std::move(kept_tables);
+    model.ctr_projections = std::move(kept_projs);
 }
 
 void validate_params(const Params& params) {
@@ -146,6 +206,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         std::span<const double> y_valid,
                         std::span<const double> valid_sample_weight, const Params& params) {
     validate_params(params);
+    if (y.size() != ds.n_rows()) {
+        throw std::invalid_argument("Target array y length must match dataset n_rows");
+    }
     if (objective == Objective::Multiclass) {
         const std::uint32_t k_classes = infer_and_validate_multiclass_targets(y, sample_weight, 0U);
         if (k_classes < 2U) {
@@ -329,9 +392,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             }
         }
 
-        if (has_valid && best_iter > 0U) {
+        if (has_valid && params.early_stopping_rounds > 0 && best_iter > 0U) {
             model.best_iteration = best_iter;
             model.trees.resize(best_iter * K);
+            prune_unused_ctr_tables(model);
         } else {
             model.best_iteration = model.trees.size() / K;
         }
@@ -487,9 +551,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
     }
 
-    if (has_valid && best_iter > 0U) {
+    if (has_valid && params.early_stopping_rounds > 0 && best_iter > 0U) {
         model.best_iteration = best_iter;
         model.trees.resize(best_iter);
+        prune_unused_ctr_tables(model);
     } else {
         model.best_iteration = model.trees.size();
     }

@@ -1,11 +1,14 @@
 #include "model/json_io.hpp"
 
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <locale>
 #include <map>
 #include <sstream>
@@ -20,6 +23,38 @@ namespace miter {
 namespace {
 
 constexpr int kJsonFormatVersion = 1;
+constexpr std::size_t kMaxJsonDepth = 128U;
+constexpr std::int64_t kMaxClasses = 4096;
+constexpr std::size_t kMaxCategories = 253U;
+constexpr std::size_t kMaxQuantizerKnots = 257U;
+
+void append_utf8(std::string& out, unsigned int cp) {
+    if (cp <= 0x7FU) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp <= 0x7FFU) {
+        out.push_back(static_cast<char>(0xC0U | (cp >> 6U)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    } else if (cp <= 0xFFFFU) {
+        out.push_back(static_cast<char>(0xE0U | (cp >> 12U)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    } else if (cp <= 0x10FFFFU) {
+        out.push_back(static_cast<char>(0xF0U | (cp >> 18U)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 12U) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    } else {
+        throw std::runtime_error("Invalid Unicode code point in JSON string");
+    }
+}
+
+void write_finite_double(std::ostringstream& os, double v, const char* field_name) {
+    if (!std::isfinite(v)) {
+        throw std::runtime_error(std::string("Cannot serialize non-finite JSON number for ") +
+                                 field_name);
+    }
+    os << v;
+}
 
 void write_escaped_string(std::ostringstream& os, std::string_view sv) {
     os << '"';
@@ -59,15 +94,21 @@ void write_escaped_string(std::ostringstream& os, std::string_view sv) {
     os << '"';
 }
 
+struct JsonNumber {
+    double d = 0.0;
+    std::uint64_t u = 0U;
+    bool exact_u64 = false;
+};
+
 struct JsonValue;
 using JsonArray = std::vector<JsonValue>;
 using JsonObject = std::map<std::string, JsonValue, std::less<>>;
 
 struct JsonValue {
-    std::variant<std::nullptr_t, bool, double, std::string, JsonArray, JsonObject> data;
+    std::variant<std::nullptr_t, bool, JsonNumber, std::string, JsonArray, JsonObject> data;
 
     bool is_bool() const noexcept { return std::holds_alternative<bool>(data); }
-    bool is_number() const noexcept { return std::holds_alternative<double>(data); }
+    bool is_number() const noexcept { return std::holds_alternative<JsonNumber>(data); }
     bool is_string() const noexcept { return std::holds_alternative<std::string>(data); }
     bool is_array() const noexcept { return std::holds_alternative<JsonArray>(data); }
     bool is_object() const noexcept { return std::holds_alternative<JsonObject>(data); }
@@ -83,11 +124,19 @@ struct JsonValue {
         if (!is_number()) {
             throw std::runtime_error("Expected JSON number");
         }
-        return std::get<double>(data);
+        return std::get<JsonNumber>(data).d;
     }
 
     std::int64_t as_i64() const {
-        const double v = as_double();
+        if (!is_number()) {
+            throw std::runtime_error("Expected JSON integer");
+        }
+        const JsonNumber& num = std::get<JsonNumber>(data);
+        if (num.exact_u64 &&
+            num.u <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+            return static_cast<std::int64_t>(num.u);
+        }
+        const double v = num.d;
         // [-2^63, 2^63): the doubles a static_cast to int64 is defined for.
         if (!std::isfinite(v) || std::floor(v) != v || v < -9223372036854775808.0 ||
             v >= 9223372036854775808.0) {
@@ -96,10 +145,15 @@ struct JsonValue {
         return static_cast<std::int64_t>(v);
     }
 
-    // [0, 2^64): what training writes for a uint64 (random_state). The parser reads numbers as
-    // doubles, so values above 2^53 come back rounded, as they always have.
     std::uint64_t as_u64() const {
-        const double v = as_double();
+        if (!is_number()) {
+            throw std::runtime_error("Expected JSON non-negative integer");
+        }
+        const JsonNumber& num = std::get<JsonNumber>(data);
+        if (num.exact_u64) {
+            return num.u;
+        }
+        const double v = num.d;
         if (!std::isfinite(v) || std::floor(v) != v || v < 0.0 || v >= 18446744073709551616.0) {
             throw std::runtime_error("Expected JSON non-negative integer");
         }
@@ -238,24 +292,42 @@ private:
                     out.push_back('\t');
                     break;
                 case 'u': {
-                    if (pos_ + 4U > input_.size()) {
-                        throw std::runtime_error("Invalid \\u escape");
-                    }
-                    unsigned int cp = 0U;
-                    for (int k = 0; k < 4; ++k) {
-                        const char h = get();
-                        cp <<= 4U;
-                        if (h >= '0' && h <= '9') {
-                            cp |= static_cast<unsigned int>(h - '0');
-                        } else if (h >= 'a' && h <= 'f') {
-                            cp |= static_cast<unsigned int>(10 + (h - 'a'));
-                        } else if (h >= 'A' && h <= 'F') {
-                            cp |= static_cast<unsigned int>(10 + (h - 'A'));
-                        } else {
-                            throw std::runtime_error("Invalid hex digit in \\u escape");
+                    auto parse_hex4 = [this]() -> unsigned int {
+                        if (pos_ + 4U > input_.size()) {
+                            throw std::runtime_error("Invalid \\u escape");
                         }
+                        unsigned int val = 0U;
+                        for (int k = 0; k < 4; ++k) {
+                            const char h = get();
+                            val <<= 4U;
+                            if (h >= '0' && h <= '9') {
+                                val |= static_cast<unsigned int>(h - '0');
+                            } else if (h >= 'a' && h <= 'f') {
+                                val |= static_cast<unsigned int>(10 + (h - 'a'));
+                            } else if (h >= 'A' && h <= 'F') {
+                                val |= static_cast<unsigned int>(10 + (h - 'A'));
+                            } else {
+                                throw std::runtime_error("Invalid hex digit in \\u escape");
+                            }
+                        }
+                        return val;
+                    };
+                    unsigned int cp = parse_hex4();
+                    if (cp >= 0xD800U && cp <= 0xDBFFU) {
+                        if (pos_ + 2U > input_.size() || input_[pos_] != '\\' ||
+                            input_[pos_ + 1U] != 'u') {
+                            throw std::runtime_error("Unpaired UTF-16 high surrogate in JSON");
+                        }
+                        pos_ += 2U;
+                        const unsigned int low = parse_hex4();
+                        if (low < 0xDC00U || low > 0xDFFFU) {
+                            throw std::runtime_error("Invalid UTF-16 low surrogate in JSON");
+                        }
+                        cp = 0x10000U + (((cp - 0xD800U) << 10U) | (low - 0xDC00U));
+                    } else if (cp >= 0xDC00U && cp <= 0xDFFFU) {
+                        throw std::runtime_error("Unpaired UTF-16 low surrogate in JSON");
                     }
-                    out.push_back(static_cast<char>(cp & 0xFFU));
+                    append_utf8(out, cp);
                     break;
                 }
                 default:
@@ -268,9 +340,12 @@ private:
         throw std::runtime_error("Unterminated JSON string");
     }
 
-    double parse_number() {
+    JsonNumber parse_number() {
         const std::size_t start = pos_;
+        bool is_neg = false;
+        bool has_frac_or_exp = false;
         if (input_[pos_] == '-') {
+            is_neg = true;
             ++pos_;
         }
         if (pos_ >= input_.size() || std::isdigit(static_cast<unsigned char>(input_[pos_])) == 0) {
@@ -281,6 +356,7 @@ private:
             ++pos_;
         }
         if (pos_ < input_.size() && input_[pos_] == '.') {
+            has_frac_or_exp = true;
             ++pos_;
             if (pos_ >= input_.size() ||
                 std::isdigit(static_cast<unsigned char>(input_[pos_])) == 0) {
@@ -292,6 +368,7 @@ private:
             }
         }
         if (pos_ < input_.size() && (input_[pos_] == 'e' || input_[pos_] == 'E')) {
+            has_frac_or_exp = true;
             ++pos_;
             if (pos_ < input_.size() && (input_[pos_] == '+' || input_[pos_] == '-')) {
                 ++pos_;
@@ -306,17 +383,40 @@ private:
             }
         }
 
-        std::istringstream iss(std::string(input_.substr(start, pos_ - start)));
+        const std::string_view token = input_.substr(start, pos_ - start);
+        std::istringstream iss{std::string(token)};
         iss.imbue(std::locale::classic());
         double val = 0.0;
         iss >> val;
         if (iss.fail() || !iss.eof() || !std::isfinite(val)) {
             throw std::runtime_error("Failed to parse finite JSON number");
         }
-        return val;
+        JsonNumber res;
+        res.d = val;
+        if (!is_neg && !has_frac_or_exp) {
+            std::uint64_t uval = 0U;
+            const auto [ptr, ec] = std::from_chars(token.data(), token.data() + token.size(), uval);
+            if (ec == std::errc{} && ptr == token.data() + token.size()) {
+                res.u = uval;
+                res.exact_u64 = true;
+            }
+        }
+        return res;
     }
 
+    struct DepthGuard {
+        std::size_t& depth;
+        explicit DepthGuard(std::size_t& d) : depth(d) {
+            if (depth >= kMaxJsonDepth) {
+                throw std::runtime_error("JSON nesting depth exceeds maximum allowed limit");
+            }
+            ++depth;
+        }
+        ~DepthGuard() { --depth; }
+    };
+
     JsonValue parse_array() {
+        const DepthGuard guard(depth_);
         get(); // '['
         JsonArray arr;
         skip_ws();
@@ -339,6 +439,7 @@ private:
     }
 
     JsonValue parse_object() {
+        const DepthGuard guard(depth_);
         get(); // '{'
         JsonObject obj;
         skip_ws();
@@ -368,6 +469,7 @@ private:
 
     std::string_view input_;
     std::size_t pos_ = 0U;
+    std::size_t depth_ = 0U;
 };
 
 const JsonValue& require_field(const JsonObject& obj, std::string_view key) {
@@ -481,7 +583,9 @@ std::string model_to_json(const Model& model) {
     os << "  \"objective\": ";
     write_escaped_string(os, objective_to_str(model.objective));
     os << ",\n";
-    os << "  \"init_score\": " << model.init_score << ",\n";
+    os << "  \"init_score\": ";
+    write_finite_double(os, model.init_score, "init_score");
+    os << ",\n";
     if (model.objective == Objective::Multiclass || model.n_classes > 1U) {
         os << "  \"n_classes\": " << model.n_classes << ",\n";
         os << "  \"init_scores\": [";
@@ -489,11 +593,13 @@ std::string model_to_json(const Model& model) {
             if (k > 0U) {
                 os << ", ";
             }
-            os << model.init_scores[k];
+            write_finite_double(os, model.init_scores[k], "init_scores");
         }
         os << "],\n";
     }
-    os << "  \"learning_rate\": " << model.learning_rate << ",\n";
+    os << "  \"learning_rate\": ";
+    write_finite_double(os, model.learning_rate, "learning_rate");
+    os << ",\n";
     os << "  \"n_features\": " << model.n_features << ",\n";
     os << "  \"best_iteration\": " << model.best_iteration << ",\n";
 
@@ -679,13 +785,15 @@ std::string model_to_json(const Model& model) {
             os << "      {\"kind\": ";
             write_escaped_string(os, node_kind_to_str(nd.kind));
             if (nd.kind == NodeKind::Leaf) {
-                os << ", \"leaf_value\": " << nd.leaf_value;
+                os << ", \"leaf_value\": ";
+                write_finite_double(os, nd.leaf_value, "leaf_value");
             } else if (nd.kind == NodeKind::Axis) {
                 os << ", \"left_child\": " << nd.left_child
                    << ", \"right_child\": " << nd.right_child << ", \"feature\": " << nd.feature
                    << ", \"threshold_u16\": " << nd.threshold_u16
                    << ", \"nan_go_left\": " << (nd.nan_go_left ? "true" : "false")
-                   << ", \"split_gain\": " << nd.split_gain;
+                   << ", \"split_gain\": ";
+                write_finite_double(os, nd.split_gain, "split_gain");
             } else if (nd.kind == NodeKind::Categorical) {
                 const auto& bs = tree.cat_bitsets[nd.cat_bitset_offset];
                 os << ", \"left_child\": " << nd.left_child
@@ -703,7 +811,8 @@ std::string model_to_json(const Model& model) {
                 }
                 os << "]"
                    << ", \"default_go_left\": " << (nd.nan_go_left ? "true" : "false")
-                   << ", \"split_gain\": " << nd.split_gain;
+                   << ", \"split_gain\": ";
+                write_finite_double(os, nd.split_gain, "split_gain");
             } else if (nd.kind == NodeKind::Oblique) {
                 const std::uint8_t k = nd.oblique_k;
                 const std::uint32_t* feats =
@@ -733,12 +842,15 @@ std::string model_to_json(const Model& model) {
                 }
                 os << "], \"threshold\": " << thr
                    << ", \"nan_go_left\": " << (nd.nan_go_left ? "true" : "false")
-                   << ", \"split_gain\": " << nd.split_gain;
+                   << ", \"split_gain\": ";
+                write_finite_double(os, nd.split_gain, "split_gain");
             } else if (nd.kind == NodeKind::Ctr) {
                 os << ", \"left_child\": " << nd.left_child
                    << ", \"right_child\": " << nd.right_child << ", \"ctr_id\": " << nd.feature
-                   << ", \"ctr_threshold\": " << static_cast<double>(nd.ctr_threshold)
-                   << ", \"split_gain\": " << nd.split_gain;
+                   << ", \"ctr_threshold\": ";
+                write_finite_double(os, static_cast<double>(nd.ctr_threshold), "ctr_threshold");
+                os << ", \"split_gain\": ";
+                write_finite_double(os, nd.split_gain, "split_gain");
             }
             os << "}" << (n_idx + 1U < tree.nodes.size() ? "," : "") << "\n";
         }
@@ -834,7 +946,7 @@ Model model_from_json(std::string_view json_text) {
     model.init_score = require_field(root, "init_score").as_double();
     if (const auto nc_it = root.find("n_classes"); nc_it != root.end()) {
         const std::int64_t nc = nc_it->second.as_i64();
-        if (nc < 1) {
+        if (nc < 1 || nc > kMaxClasses) {
             throw std::runtime_error("Invalid n_classes in model JSON");
         }
         model.n_classes = static_cast<std::uint32_t>(nc);
@@ -988,8 +1100,9 @@ Model model_from_json(std::string_view json_text) {
         if (const auto kn = qo.find("knots"); kn != qo.end()) {
             const auto& karr = kn->second.as_array();
             if (!karr.empty()) {
-                if (karr.size() < 2U) {
-                    throw std::runtime_error("Quantizer knots must have size >= 2 in model JSON");
+                if (karr.size() < 2U || karr.size() > kMaxQuantizerKnots) {
+                    throw std::runtime_error(
+                        "Quantizer knots must have size in [2, 257] in model JSON");
                 }
                 q.knots.reserve(karr.size());
                 for (const auto& kv : karr) {
@@ -1015,8 +1128,14 @@ Model model_from_json(std::string_view json_text) {
 
     if (const auto cf_it = root.find("cat_features"); cf_it != root.end()) {
         for (const auto& cf_arr : cf_it->second.as_array()) {
+            const auto& cats_arr = cf_arr.as_array();
+            if (cats_arr.size() > kMaxCategories) {
+                throw std::runtime_error(
+                    "Categorical feature exceeds 253 categories in model JSON");
+            }
             CatFeatureInfo info;
-            for (const auto& cat_s : cf_arr.as_array()) {
+            info.categories.reserve(cats_arr.size());
+            for (const auto& cat_s : cats_arr) {
                 info.categories.push_back(cat_s.as_string());
             }
             model.cat_features.push_back(std::move(info));
@@ -1095,7 +1214,7 @@ Model model_from_json(std::string_view json_text) {
         const auto& to = tv.as_object();
         Tree tree;
         const std::int64_t nl_i64 = require_field(to, "n_leaves").as_i64();
-        if (nl_i64 < 1) {
+        if (nl_i64 < 1 || nl_i64 > 0xFFFFFFFFLL) {
             throw std::runtime_error("Invalid tree n_leaves in model JSON");
         }
         tree.n_leaves = static_cast<std::uint32_t>(nl_i64);
@@ -1122,6 +1241,11 @@ Model model_from_json(std::string_view json_text) {
                 }
                 if (model.feature_kinds[static_cast<std::size_t>(feat)] != 0U) {
                     throw std::runtime_error("Axis split on a categorical feature in model JSON");
+                }
+                if (model.quantizers[static_cast<std::size_t>(feat)].is_constant && thr >= 1 &&
+                    thr <= 65534) {
+                    throw std::runtime_error(
+                        "Invalid threshold_u16 on constant feature in model JSON");
                 }
                 nd.left_child = static_cast<std::uint32_t>(lc);
                 nd.right_child = static_cast<std::uint32_t>(rc);
@@ -1243,14 +1367,28 @@ Model model_from_json(std::string_view json_text) {
 }
 
 void save_model_json(const Model& model, const std::string& path) {
-    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
-    if (!ofs) {
-        throw std::runtime_error("Failed to open model file for writing: " + path);
-    }
     const std::string content = model_to_json(model);
-    ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
-    if (!ofs) {
-        throw std::runtime_error("Failed to write model file: " + path);
+    const std::filesystem::path target(path);
+    const std::filesystem::path tmp =
+        target.parent_path() / (target.filename().string() + ".tmp." +
+                                std::to_string(reinterpret_cast<std::uintptr_t>(&content)));
+    try {
+        {
+            std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
+            if (!ofs) {
+                throw std::runtime_error("Failed to open model file for writing: " + path);
+            }
+            ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
+            ofs.flush();
+            if (!ofs) {
+                throw std::runtime_error("Failed to write model file: " + path);
+            }
+        }
+        std::filesystem::rename(tmp, target);
+    } catch (...) {
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
+        throw;
     }
 }
 

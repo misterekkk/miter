@@ -32,6 +32,8 @@ benchmarks/results/*
 .clangd/
 .cache/
 catboost_info/
+AutogluonModels/
+.claude/
 
 # Local working notes (design plan, decisions log, ideas, agent instructions); not part of the project.
 /notes/

@@ -21,6 +21,10 @@ Q16Quantizer fit_strided_impl(const FloatT* data, std::size_t n, std::size_t str
     if (stride == 0) {
         throw std::invalid_argument("Q16Quantizer::fit requires stride >= 1");
     }
+    if (mode == QuantizerMode::AutoDataset) {
+        throw std::invalid_argument(
+            "QuantizerMode::AutoDataset must be resolved per-dataset via Dataset::fit");
+    }
 
     std::vector<double> vals;
     vals.reserve(n);
