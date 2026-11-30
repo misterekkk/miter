@@ -14,7 +14,6 @@
 #endif
 
 #include "core/categorical.hpp"
-#include "core/exp_flags.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_internal.hpp"
 #include "core/tree_learner.hpp"
@@ -436,12 +435,11 @@ void project3_i32(const std::int16_t* x0, const std::int16_t* x1, const std::int
     hi_out = hi;
 }
 
-// Row of the t-th sample. Default: every stride-th row. E19B: one row from each block of stride
-// rows, at a fixed pseudo-random offset, so the sample cannot follow a period of the row order.
-inline std::size_t sample_row_index(std::size_t t, std::size_t stride, std::size_t n,
-                                    bool spread) noexcept {
+// Row of the t-th sample: one row from each block of stride rows, at a fixed pseudo-random offset
+// (a hash of the block number), so the sample cannot follow a period of the row order (E19b).
+inline std::size_t sample_row_index(std::size_t t, std::size_t stride, std::size_t n) noexcept {
     const std::size_t base = t * stride;
-    if (!spread || stride <= 1U) {
+    if (stride <= 1U) {
         return base;
     }
     const std::size_t span = std::min(stride, n - base);
@@ -1049,9 +1047,8 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     double sh[kSymMaxLeaves] = {};
     std::int32_t sc[kSymMaxLeaves] = {};
     double sps[kSymMaxLeaves] = {};
-    static const bool kE19b = exp_flag("MITER_EXP_E19B");
     for (std::size_t t = 0; t < n_s; ++t) {
-        const std::size_t i = sample_row_index(t, stride, n_root, kE19b);
+        const std::size_t i = sample_row_index(t, stride, n_root);
         sym.samp_rows[t] = is_contiguous ? static_cast<std::uint32_t>(i) : rows[i];
         sym.samp_g[t] = g_seq[i];
         sym.samp_h[t] = h_seq[i];
@@ -1065,11 +1062,9 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     ps.min_data_in_leaf = std::max(1, static_cast<int>(std::floor(params.min_data_in_leaf * frac)));
     ps.min_sum_hessian_in_leaf = params.min_sum_hessian_in_leaf * frac;
     ps.min_gain_to_split = 0.0;
-    if (kE19b) {
-        // The sample's gradient and hessian sums are about frac times the node's: scale L2 too,
-        // as min_data_in_leaf and min_sum_hessian_in_leaf already are.
-        ps.lambda_l2 = params.lambda_l2 * frac;
-    }
+    // The sample's gradient and hessian sums are about frac times the node's: L2 is scaled too, as
+    // min_data_in_leaf and min_sum_hessian_in_leaf are (E19b).
+    ps.lambda_l2 = params.lambda_l2 * frac;
     for (std::size_t l = 0; l < n_leaves; ++l) {
         sps[l] = (sg[l] * sg[l]) / (sh[l] + ps.lambda_l2);
     }
@@ -1087,7 +1082,7 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
             const std::int16_t* col = src + f * n_all;
             std::int16_t* dst = sym.samp_codes.data() + f * n_s;
             for (std::size_t t = 0; t < n_s; ++t) {
-                dst[t] = col[sample_row_index(t, stride, n_all, kE19b)];
+                dst[t] = col[sample_row_index(t, stride, n_all)];
             }
         }
         sym.samp_codes_stride = stride;
@@ -1193,13 +1188,11 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
         return best;
     }
     if (pmin >= pmax) {
-        // One value among the rows that have one. E19B: missing rows can still be split from it,
-        // as the full search does; otherwise there is nothing to split.
+        // One value among the rows that have one: missing rows can still be split from it, as the
+        // full search does (E19b); without missing rows there is nothing to split.
         bool has_miss = false;
-        if (kE19b) {
-            for (std::size_t i = 0; i < n_root && !has_miss; ++i) {
-                has_miss = narrow ? (projv32[i] == kNanProj32) : (projv[i] == kNanProj);
-            }
+        for (std::size_t i = 0; i < n_root && !has_miss; ++i) {
+            has_miss = narrow ? (projv32[i] == kNanProj32) : (projv[i] == kNanProj);
         }
         if (!has_miss) {
             return best;
