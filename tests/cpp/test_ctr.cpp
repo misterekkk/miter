@@ -179,6 +179,10 @@ TEST(CtrTest, DynamicPairDiscoveryRecoversXor) {
     const std::span<const double> y_tr(y.data(), kTr);
 
     miter::Params p_off{};
+    // Pairs at any size and from every feature, as before E18's defaults (row gate, 4 partners).
+    p_off.ctr_combo_min_rows = 0;
+    p_off.ctr_max_combo_partners = 0;
+    p_off.max_ctr_complexity = 1; // single-feature CTRs (the default before E18)
     p_off.n_estimators = 12;
     p_off.learning_rate = 0.2;
     p_off.grow_policy = miter::GrowPolicy::Symmetric;
@@ -405,6 +409,9 @@ TEST(CtrTest, MultiCatPairThreadDeterminismAndEvalBitExact) {
         {{v0, c0.data()}, {v1, c1.data()}, {v2, c2.data()}, {v3, c3.data()}});
 
     miter::Params p1{};
+    // Pairs at any size and from every feature, as before E18's defaults (row gate, 4 partners).
+    p1.ctr_combo_min_rows = 0;
+    p1.ctr_max_combo_partners = 0;
     p1.n_estimators = 15;
     p1.learning_rate = 0.1;
     p1.grow_policy = miter::GrowPolicy::Symmetric;
@@ -573,6 +580,9 @@ TEST(CtrTest, SupportGateAndComplexityPenalty) {
         {"c0", "c1", "c2"}, {}, {{v0, c0.data()}, {v1, c1.data()}, {v2, c2.data()}});
 
     miter::Params p_low{};
+    // Pairs at any size and from every feature, as before E18's defaults (row gate, 4 partners).
+    p_low.ctr_combo_min_rows = 0;
+    p_low.ctr_max_combo_partners = 0;
     p_low.n_estimators = 12;
     p_low.learning_rate = 0.1;
     p_low.grow_policy = miter::GrowPolicy::Symmetric;

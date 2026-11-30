@@ -262,6 +262,10 @@ int resolve_effective_ctr_complexity(const Dataset& ds,
                                      const std::vector<std::size_t>& cat_cardinalities,
                                      const Params& params, std::size_t n_classes) noexcept {
     if (params.max_ctr_complexity >= 0) {
+        if (params.max_ctr_complexity > 1 && params.ctr_combo_min_rows > 0 &&
+            ds.n_rows() < static_cast<std::size_t>(params.ctr_combo_min_rows)) {
+            return 1;
+        }
         return params.max_ctr_complexity;
     }
     if (params.max_ctr_complexity != kCtrComplexityAuto) {

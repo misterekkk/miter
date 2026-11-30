@@ -15,7 +15,9 @@ def test_default_is_symmetric_s6_m4(cls) -> None:
     assert (p.min_data_in_leaf, p.lambda_l2, p.m_mult) == (1, 3.0, 4)
     assert p.quantizer_mode == _core.QuantizerMode.Linear
     # E9 (exp_e9_ctr_prereg.md): CTR splits on categorical features above 16 categories.
-    assert (p.max_ctr_complexity, p.ctr_n_permutations, p.ctr_min_cardinality) == (1, 4, 16)
+    assert (p.ctr_n_permutations, p.ctr_min_cardinality) == (4, 16)
+    # E18 (exp_e18_ctr_combos_prereg.md): pairs, 4 partner features, from 1000 training rows.
+    assert (p.max_ctr_complexity, p.ctr_max_combo_partners, p.ctr_combo_min_rows) == (2, 4, 1000)
     assert p.oblique_sample_rows == 65536  # E2, exp_speedups_e2_prereg.md
     assert p.efb is True  # E3, exp_speedups_e3_prereg.md
 

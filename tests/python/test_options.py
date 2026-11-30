@@ -178,7 +178,7 @@ def test_ctr_max_combo_partners_bounds_combinations(tmp_path: Any) -> None:
         projs = json.loads(_core.model_to_json(m._model))["ctr_projections"]
         return [p for p in projs if len(p) == 2]
 
-    full = MiterRegressor(**kw).fit(X, y)
+    full = MiterRegressor(ctr_max_combo_partners=0, **kw).fit(X, y)
     # A bound at least the number of categorical features changes nothing.
     same = MiterRegressor(ctr_max_combo_partners=8, **kw).fit(X, y)
     np.testing.assert_array_equal(same.predict(X), full.predict(X))
@@ -192,3 +192,25 @@ def test_ctr_max_combo_partners_bounds_combinations(tmp_path: Any) -> None:
     np.testing.assert_array_equal(type(one).load_model(str(path)).predict(X), one.predict(X))
     with pytest.raises(ValueError, match="ctr_max_combo_partners"):
         MiterRegressor(ctr_max_combo_partners=-1).fit(X, y)
+
+
+def test_ctr_combo_min_rows_gates_combinations() -> None:
+    import pandas as pd
+
+    rng = np.random.default_rng(7)
+
+    def data(n: int) -> tuple[Any, Any]:
+        a, b = rng.integers(0, 30, n), rng.integers(0, 30, n)
+        x = rng.normal(size=n)
+        X = pd.DataFrame({"a": pd.Categorical(a), "b": pd.Categorical(b), "x": x})
+        return X, np.sin(a * 5 + b) + x
+
+    kw = dict(n_estimators=30, random_state=0, early_stopping_rounds=None)
+    X, y = data(900)  # below the default 1000 rows: single-feature CTRs, as max_ctr_complexity=1
+    np.testing.assert_array_equal(
+        MiterRegressor(**kw).fit(X, y).predict(X), MiterRegressor(max_ctr_complexity=1, **kw).fit(X, y).predict(X)
+    )
+    gated_off = MiterRegressor(ctr_combo_min_rows=0, **kw).fit(X, y)
+    assert not np.array_equal(gated_off.predict(X), MiterRegressor(**kw).fit(X, y).predict(X))
+    with pytest.raises(ValueError, match="ctr_combo_min_rows"):
+        MiterRegressor(ctr_combo_min_rows=-1).fit(X, y)
