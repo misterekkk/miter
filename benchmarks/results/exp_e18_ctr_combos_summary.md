@@ -4,7 +4,7 @@ Pre-registration: `exp_e18_ctr_combos_prereg.md` (sha256 `9a5a3fce0c68d28587d580
 commit `5bdef68`), run on that build. 150 results, no failure. Raw output of `bench_exp_e18.py summarize`
 at the end.
 
-## H1: `K2P4G` against `K1` — rules 1 and 2 pass; rule 3 (TabArena) pending
+## H1: `K2P4G` against `K1` — passes all three rules; the new default
 
 | rule | required | result |
 |---|---|---|
@@ -22,6 +22,29 @@ winners. Before TabArena, the gate and the bound became the library default
 (`max_ctr_complexity=2`, `ctr_max_combo_partners=4`, `ctr_combo_min_rows=1000`), and an arm with
 the new defaults and no options reproduced `K2P4G` bit for bit on all 30 folds (metric, trees and
 number of CTR pairs).
+
+### Rule 3: TabArena (51 lite tasks, early stopping "adaptive", against the cached `MITER_DEF_AGES`)
+
+Full per-task table: `tabarena_speedup_e18_51_summary.md`.
+
+| rule | required | result |
+|---|---|---|
+| median relative error | ≤ +0.25% | 0.000% (13 better, 32 identical, 6 worse; mean −0.66%) |
+| one-sided Wilcoxon (worse) | p ≥ 0.05 | p = 0.986 |
+| tasks with a categorical feature of > 16 categories (13) | median < 0 | −0.79% (10 better, 1 worse) |
+| tasks with < 1000 training rows (10; 14 counting the rows of each bagged fit) | median ≤ +0.25% | 0.00%, all identical (the gate) |
+| Elo, table with the GBDT baselines | ≥ `MITER_DEF_AGES` | 1072.1 vs 1049.8 (CAT tuned 1093.3, CAT default 986.0) |
+
+Elo in the table of all 120 methods: 1361.3 (position 51) vs 1342.0 (55); CAT (default) 1338.7.
+
+Largest changes: Amazon_employee_access −19.7%, customer_satisfaction_in_airline −5.4%,
+Is-this-a-good-customer −2.5%, in_vehicle_coupon_recommendation −2.2%, online_shoppers_intention
+−1.8%; worst splice +2.25%, E-CommereShippingData +0.66%. anneal and credit-g, which made
+`max_ctr_complexity="auto"` fail its confirmation, are unchanged (the gate).
+
+Training time was 0.63× `MITER_DEF_AGES`'s, also on tasks whose models are identical, so the
+difference is the machine's load, not the change (E18 on the 6 datasets: 0.99×). The 1–2 h estimate
+of the pre-registration was wrong: the run took about 30 min (3 shards).
 
 ## H2: the gate (reported)
 
