@@ -3,6 +3,7 @@
 #include <miter/model.hpp>
 #include <miter/params.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -37,7 +38,6 @@ struct SymmetricWorkspace {
     std::size_t max_chunks = 0;
 
     AlignedBuffer<std::uint8_t> leaf_ids;
-    AlignedBuffer<HistBin> axis_thread_hists;
     std::vector<HistBin> ctr_group_hists; // CTR jobs' histograms, built kGroup at a time
     // CTR histograms of the previous level, one per scored job, for histogram subtraction. Valid
     // only for (ctr_prev_tree, ctr_prev_depth); an empty hist means the job's was not kept.
@@ -62,6 +62,7 @@ struct SymmetricWorkspace {
     AlignedBuffer<float> small_h;
     std::vector<std::size_t> chunk_small_counts;
     std::vector<std::size_t> chunk_small_offs;
+    bool unit_h = false;
     std::vector<double> chunk_leaf_g;
     std::vector<double> chunk_leaf_h;
     std::vector<std::int32_t> chunk_leaf_c;

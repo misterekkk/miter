@@ -122,20 +122,26 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     max_chunks = (n + kDetChunkRows - 1U) / kDetChunkRows;
 
     leaf_ids.resize(n);
-    axis_thread_hists.resize(max_threads * max_level_leaves * 256U);
     oblique_thread_hists.resize(max_threads * max_level_leaves *
                                 (static_cast<std::size_t>(kObliqueBins) + 1U));
-    // Grouped histograms: 4 per thread (oblique pass2 and axis features).
+    // Grouped histograms: 4 per thread (oblique pass2 and axis/cat features).
     multi_hists.resize(max_threads * 4U * max_level_leaves *
                        (static_cast<std::size_t>(kObliqueBins) + 1U));
     axis_multi_hists.resize(max_threads * 4U * max_level_leaves * 256U);
     const std::size_t wave_slots = (max_chunks > 1U) ? std::min(max_chunks, kWaveChunks) : 0U;
     wave_hists.resize(wave_slots * max_level_leaves * 256U);
 
+    // Build EFB bundles FIRST so bundled member features do not reserve unused slots in
+    // prev_axis_hists.
+    std::size_t total_bins = 0U;
+    build_efb_bundles(ds, params, *this, total_bins);
+
     const std::size_t p_feat = ds.n_features();
     prev_axis_offsets.assign(p_feat, 0U);
-    std::size_t total_bins = 0U;
     for (std::size_t f = 0U; f < p_feat; ++f) {
+        if (!efb_bundle_of.empty() && efb_bundle_of[f] >= 0) {
+            continue;
+        }
         prev_axis_offsets[f] = total_bins;
         if (ds.feature_kinds()[f] == FeatureKind::Categorical) {
             const std::uint16_t nc = ds.cat_encoder(f).num_codes();
@@ -150,8 +156,6 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
             }
         }
     }
-    prev_axis_total_bins = total_bins;
-    build_efb_bundles(ds, params, *this, total_bins);
     prev_axis_total_bins = total_bins;
     // Previous-level histograms for subtraction, up to 256 MiB (was 2M bins = 48 MiB, which turned
     // subtraction off from about 245 features x 255 bins at depth 6).
@@ -254,6 +258,16 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         leaf_g[0] = gs;
         leaf_h[0] = hs;
         leaf_c[0] = static_cast<std::int32_t>(n_root);
+        bool all_one = (hs == static_cast<double>(n_root));
+        if (all_one) {
+            for (std::size_t t = 0U; t < n_root; ++t) {
+                if (h_seq[t] != 1.0f) {
+                    all_one = false;
+                    break;
+                }
+            }
+        }
+        sym.unit_h = all_one;
     }
 
     const std::uint8_t* bins_base = ds.bins_col_major().data();
@@ -323,7 +337,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
         }
         if (n_num_act == 1U) {
-            HistBin* hist_f = sym.axis_thread_hists.data();
+            HistBin* hist_f = sym.axis_multi_hists.data();
             const bool allow_wave = (n_num_act == 1U);
             for (const std::uint32_t f : active_num) {
                 const std::uint16_t nb = ws.layout.num_regular_bins[f];
@@ -463,7 +477,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     const std::size_t tid = 0U;
 #endif
                     HistBin* hist_f =
-                        sym.axis_thread_hists.data() + tid * sym.max_level_leaves * 256U;
+                        sym.axis_multi_hists.data() + tid * 4U * sym.max_level_leaves * 256U;
                     HistBin* prev_f = sym.use_axis_sub
                                           ? (sym.prev_axis_hists.data() +
                                              sym.prev_axis_offsets[f] * sym.max_prev_leaves)
@@ -482,7 +496,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     }
                 }
             } else {
-                HistBin* hist_f = sym.axis_thread_hists.data();
+                HistBin* hist_f = sym.axis_multi_hists.data();
                 const bool allow_wave = (n_cat_act == 1U);
                 for (const std::uint32_t f : active_cat) {
                     const std::uint16_t nb = ws.layout.num_regular_bins[f];
