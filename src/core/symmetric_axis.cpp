@@ -14,6 +14,7 @@
 #endif
 
 #include "core/categorical.hpp"
+#include "core/exp_flags.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_internal.hpp"
 #include "core/tree_learner.hpp"
@@ -465,23 +466,40 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     std::int32_t rare_c = 0;
     double rare_g = 0.0;
     double rare_h = 0.0;
-    const std::int32_t min_grp = std::max(params.min_data_per_group, 1);
+    std::int32_t min_grp = std::max(params.min_data_per_group, 1);
 
-    for (std::uint16_t b = 0; b < nb; ++b) {
-        if (tot_c[b] <= 0) {
-            continue;
+    auto build_groups = [&](std::int32_t threshold) noexcept {
+        n_groups = 0;
+        rare_c = 0;
+        rare_g = 0.0;
+        rare_h = 0.0;
+        for (std::uint16_t b = 0; b < nb; ++b) {
+            if (tot_c[b] <= 0) {
+                continue;
+            }
+            if (tot_c[b] >= threshold) {
+                groups[n_groups++] =
+                    CatGroup{tot_g[b], tot_h[b], 0.0, tot_c[b], static_cast<std::int16_t>(b)};
+            } else {
+                rare_g += tot_g[b];
+                rare_h += tot_h[b];
+                rare_c += tot_c[b];
+            }
         }
-        if (tot_c[b] >= min_grp) {
-            groups[n_groups++] =
-                CatGroup{tot_g[b], tot_h[b], 0.0, tot_c[b], static_cast<std::int16_t>(b)};
-        } else {
-            rare_g += tot_g[b];
-            rare_h += tot_h[b];
-            rare_c += tot_c[b];
+        if (rare_c > 0) {
+            groups[n_groups++] = CatGroup{rare_g, rare_h, 0.0, rare_c, -1};
         }
-    }
-    if (rare_c > 0) {
-        groups[n_groups++] = CatGroup{rare_g, rare_h, 0.0, rare_c, -1};
+    };
+
+    build_groups(min_grp);
+    static const bool kCatFallback = exp_flag("MITER_EXP_E19_CAT_FALLBACK");
+    if (kCatFallback && n_groups < 2 && min_grp > 1) {
+        min_grp = std::min(min_grp, std::max(params.min_data_in_leaf, 1));
+        build_groups(min_grp);
+        if (n_groups < 2 && min_grp > 1) {
+            min_grp = 1;
+            build_groups(min_grp);
+        }
     }
     if (n_groups < 2) {
         return cand;

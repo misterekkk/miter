@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "core/exp_flags.hpp"
+
 namespace miter {
 
 namespace {
@@ -31,6 +33,8 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
     const std::int32_t min_c = params.min_data_in_leaf;
     const double min_gain = params.min_gain_to_split;
     const double parent_score = (parent_g * parent_g) / (parent_h + lam);
+    static const bool kCatFallback = exp_flag("MITER_EXP_E19_CAT_FALLBACK");
+    static const bool kLwL2 = exp_flag("MITER_EXP_E19_LW_L2");
 
     for (const std::uint32_t f : layout.active_cat_features) {
         const std::uint16_t nb = layout.num_regular_bins[f];
@@ -94,28 +98,42 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
 
         CatGroup groups[256];
         int n_groups = 0;
-        double rare_g = 0.0;
-        double rare_h = 0.0;
-        std::int32_t rare_c = 0;
-        const std::int32_t min_grp = std::max(params.min_data_per_group, 1);
+        std::int32_t min_grp = std::max(params.min_data_per_group, 1);
 
-        for (std::uint16_t b = 0; b < nb; ++b) {
-            const std::int32_t c = fh[b].c;
-            if (c <= 0) {
-                continue;
+        auto build_groups = [&](std::int32_t threshold) noexcept {
+            n_groups = 0;
+            double rare_g = 0.0;
+            double rare_h = 0.0;
+            std::int32_t rare_c = 0;
+            for (std::uint16_t b = 0; b < nb; ++b) {
+                const std::int32_t c = fh[b].c;
+                if (c <= 0) {
+                    continue;
+                }
+                if (c >= threshold) {
+                    groups[n_groups] =
+                        CatGroup{fh[b].g, fh[b].h, 0.0, c, static_cast<std::int16_t>(b)};
+                    ++n_groups;
+                } else {
+                    rare_g += fh[b].g;
+                    rare_h += fh[b].h;
+                    rare_c += c;
+                }
             }
-            if (c >= min_grp) {
-                groups[n_groups] = CatGroup{fh[b].g, fh[b].h, 0.0, c, static_cast<std::int16_t>(b)};
+            if (rare_c > 0) {
+                groups[n_groups] = CatGroup{rare_g, rare_h, 0.0, rare_c, -1};
                 ++n_groups;
-            } else {
-                rare_g += fh[b].g;
-                rare_h += fh[b].h;
-                rare_c += c;
             }
-        }
-        if (rare_c > 0) {
-            groups[n_groups] = CatGroup{rare_g, rare_h, 0.0, rare_c, -1};
-            ++n_groups;
+        };
+
+        build_groups(min_grp);
+        if (kCatFallback && n_groups < 2 && min_grp > 1) {
+            min_grp = std::min(min_grp, std::max(params.min_data_in_leaf, 1));
+            build_groups(min_grp);
+            if (n_groups < 2 && min_grp > 1) {
+                min_grp = 1;
+                build_groups(min_grp);
+            }
         }
         if (n_groups < 2) {
             continue;
@@ -135,6 +153,9 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
         });
 
         const double lam2 = lam + params.cat_l2;
+        // E19 LW_L2: score the parent with the same L2 as the children (as the symmetric learner).
+        const double parent_score_k =
+            kLwL2 ? (parent_g * parent_g) / (parent_h + lam2) : parent_score;
         const int lim = std::min(std::max(params.max_cat_threshold, 1), n_groups - 1);
         double best_feat_gain = -std::numeric_limits<double>::infinity();
         int best_dir = -1;
@@ -160,7 +181,7 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
                 }
                 const double gr = parent_g - gl;
                 const double gain =
-                    (gl * gl) / (hl + lam2) + (gr * gr) / (hr + lam2) - parent_score;
+                    (gl * gl) / (hl + lam2) + (gr * gr) / (hr + lam2) - parent_score_k;
                 if (gain > best_feat_gain && gain > min_gain) {
                     best_feat_gain = gain;
                     best_dir = dir;

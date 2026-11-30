@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import warnings
 from collections.abc import Sequence
@@ -465,11 +466,14 @@ class _BaseMiterEstimator(_SklearnBase):
         self._fitted_on_dataframe = _is_pandas_dataframe(X)
         y_arr = self._encode_targets(y, is_fit=True)
 
+        enc_min_grp = int(self.min_data_per_group)
+        if os.environ.get("MITER_EXP_E19_ENC_MIN_GRP") == "1":  # E19 switch, removed after it
+            enc_min_grp = min(enc_min_grp, max(1, n_rows // 20))
         ds = Dataset(
             X,
             categorical_feature=categorical_feature,
             max_bin=self.max_bin,
-            min_data_per_group=self.min_data_per_group,
+            min_data_per_group=enc_min_grp,
             max_categories=self.max_categories,
             n_jobs=int(self.n_jobs),
             quantizer_mode=self.quantizer,

@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "core/exp_flags.hpp"
 #include "data/quantizer.hpp"
 
 namespace miter {
@@ -83,6 +84,20 @@ AxisBinner AxisBinner::fit(std::span<const std::uint16_t> codes, int max_bin) {
             run_end.push_back(cum);
             run_code.push_back(static_cast<std::uint16_t>(u));
         }
+    }
+    // E19 EXACT_BINS: when every distinct code fits in max_bin, one bin per code (edges at the
+    // midpoints), so rare values are not merged by the quantiles.
+    static const bool kExactBins = exp_flag("MITER_EXP_E19_EXACT_BINS");
+    if (kExactBins && n_distinct <= static_cast<std::size_t>(max_bin)) {
+        binner.edges.reserve(n_distinct - 1U);
+        for (std::size_t i = 1U; i < n_distinct; ++i) {
+            binner.edges.push_back(
+                static_cast<std::uint16_t>((static_cast<std::uint32_t>(run_code[i - 1U]) +
+                                            static_cast<std::uint32_t>(run_code[i]) + 1U) /
+                                           2U));
+        }
+        binner.num_bins = static_cast<std::uint16_t>(n_distinct);
+        return binner;
     }
     const auto sorted_at = [&](std::size_t idx) -> double {
         const auto it = std::upper_bound(run_end.begin(), run_end.end(), idx);
