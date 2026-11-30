@@ -1127,7 +1127,7 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     std::int64_t* cmin = sym.samp_chunk_min.data();
     std::int64_t* cmax = sym.samp_chunk_max.data();
 #ifdef _OPENMP
-#pragma omp parallel for schedule(static) num_threads(n_threads) if (n_chunks > 1U)
+#pragma omp parallel for schedule(static) num_threads(n_threads) if (n_threads > 1 && n_chunks > 1U)
 #endif
     for (std::ptrdiff_t ci = 0; ci < static_cast<std::ptrdiff_t>(n_chunks); ++ci) {
         const std::size_t c0 = static_cast<std::size_t>(ci) * kRefitChunk;
@@ -1209,7 +1209,7 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     FastDiv64 div;
     div.prepare(static_cast<std::uint64_t>(range));
 #ifdef _OPENMP
-#pragma omp parallel for schedule(static) num_threads(n_threads) if (n_chunks > 1U)
+#pragma omp parallel for schedule(static) num_threads(n_threads) if (n_threads > 1 && n_chunks > 1U)
 #endif
     for (std::ptrdiff_t ci = 0; ci < static_cast<std::ptrdiff_t>(n_chunks); ++ci) {
         const std::size_t c0 = static_cast<std::size_t>(ci) * kRefitChunk;

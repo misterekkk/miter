@@ -48,6 +48,7 @@ from miter.data import (
     _is_pandas_dataframe,
     _numeric_frame_to_numpy,
     _prepare_numeric_1d,
+    _try_zero_copy_df_2d,
 )
 
 _MAX_LIGNUM_CACHE = 8  # predictors kept per estimator (one per num_iteration)
@@ -456,14 +457,23 @@ class _BaseMiterEstimator(_SklearnBase):
         params = self._build_params()
         name = type(self).__name__
         n_rows, _ = _check_input_X(X, name=name)
+        y = _check_target(y, n_rows, name=name)
+        sw_arr = _check_sample_weight(sample_weight, n_rows)
+        self._fitted_on_dataframe = _is_pandas_dataframe(X)
+        if sw_arr is not None and not np.all(sw_arr > 0.0):
+            # A row with weight 0 is the same as no row: it must not shape the bins, the
+            # categories kept, the CTR statistics, the row counts of min_data_in_leaf or the
+            # classes (a label seen only in such rows is not a class of the model).
+            keep = sw_arr > 0.0
+            X = X.iloc[keep] if self._fitted_on_dataframe else np.asarray(X)[keep]
+            y = y[keep]
+            sw_arr = np.ascontiguousarray(sw_arr[keep])
+            n_rows = int(keep.sum())
+        y_arr = self._encode_targets(y, is_fit=True)
         if self.early_stopping_rounds == "adaptive":
             params.early_stopping_rounds, params.early_stopping_rate, params.early_stopping_offset = (
                 adaptive_early_stopping(n_rows)
             )
-        y = _check_target(y, n_rows, name=name)
-        sw_arr = _check_sample_weight(sample_weight, n_rows)
-        self._fitted_on_dataframe = _is_pandas_dataframe(X)
-        y_arr = self._encode_targets(y, is_fit=True)
 
         ds = Dataset(
             X,
@@ -560,7 +570,20 @@ class _BaseMiterEstimator(_SklearnBase):
             if predictor is None:
                 return _core.predict_raw_mixed(model, n_rows, num_cols, cat_vocabs, cat_indices, n_iter)
             return predictor.predict_raw_mixed(n_rows, num_cols, cat_vocabs, cat_indices)
-        arr = _to_numeric_matrix_view(
+        arr_zc = _try_zero_copy_df_2d(X) if _is_pandas_dataframe(X) else None
+        if _is_pandas_dataframe(X) and arr_zc is None:
+            # Several blocks or dtypes: columns go to lignum one by one, without a 2D copy.
+            n_rows, num_cols, cat_vocabs, cat_indices = _extract_mixed_predict_inputs(
+                X, model, fitted_on_dataframe=fitted_on_df
+            )
+            if predictor is None:
+                return _core.predict_raw_mixed(model, n_rows, num_cols, cat_vocabs, cat_indices, n_iter)
+            return predictor.predict_raw_mixed(n_rows, num_cols, cat_vocabs, cat_indices)
+        if arr_zc is not None and fitted_on_df:
+            cols = [str(c) for c in X.columns]
+            if cols != model.feature_names:
+                raise ValueError(f"Feature names mismatch: expected {model.feature_names}, got {cols}")
+        arr = arr_zc if arr_zc is not None else _to_numeric_matrix_view(
             X,
             expected_features=model.n_features,
             fitted_on_dataframe=fitted_on_df,

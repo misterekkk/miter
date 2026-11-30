@@ -125,6 +125,46 @@ double eval_tree_u16(const Tree& tree, const std::uint16_t* row_codes, const Mod
     }
 }
 
+/// The layout `SymmetricTreeLearner` writes: level d is nodes 2^d - 1 .. 2^(d+1) - 2, all with
+/// the same split (only the first holds its gain).
+bool is_symmetric_tree_layout(const Tree& tree) noexcept {
+    const std::size_t nl = tree.n_leaves;
+    if (nl < 2U || (nl & (nl - 1U)) != 0U || tree.nodes.size() != 2U * nl - 1U) {
+        return false;
+    }
+    std::size_t depth = 0U;
+    for (std::size_t v = nl; v > 1U; v >>= 1U) {
+        ++depth;
+    }
+    for (std::size_t d = 0U; d < depth; ++d) {
+        const std::size_t start = (std::size_t{1} << d) - 1U;
+        const std::size_t cnt = std::size_t{1} << d;
+        const Node& first = tree.nodes[start];
+        if (first.kind == NodeKind::Leaf) {
+            return false;
+        }
+        for (std::size_t k = 0U; k < cnt; ++k) {
+            const std::size_t u = start + k;
+            const Node& nd = tree.nodes[u];
+            if (nd.kind != first.kind || nd.left_child != static_cast<std::uint32_t>(2U * u + 1U) ||
+                nd.right_child != static_cast<std::uint32_t>(2U * u + 2U)) {
+                return false;
+            }
+            if (nd.kind == NodeKind::Axis || nd.kind == NodeKind::Categorical ||
+                nd.kind == NodeKind::Ctr) {
+                if (nd.feature != first.feature) {
+                    return false;
+                }
+            } else if (nd.kind == NodeKind::Oblique) {
+                if (nd.oblique_k != first.oblique_k) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 std::vector<std::uint64_t> Model::feature_importances_split() const {
@@ -132,40 +172,51 @@ std::vector<std::uint64_t> Model::feature_importances_split() const {
     const std::size_t stride_k =
         (objective == Objective::Multiclass && n_classes > 1U) ? n_classes : 1U;
     const std::size_t n_trees = std::min(best_iteration * stride_k, trees.size());
-    for (std::size_t t = 0; t < n_trees; ++t) {
-        const auto& tree = trees[t];
-        for (const Node& node : tree.nodes) {
-            if (node.kind == NodeKind::Axis || node.kind == NodeKind::Categorical) {
-                if (node.feature < n_features) {
-                    counts[node.feature] += 1U;
-                }
-            } else if (node.kind == NodeKind::Ctr) {
-                if (node.feature < ctr_tables.size()) {
-                    const std::uint32_t pi = ctr_tables[node.feature].projection;
-                    if (pi < ctr_projections.size()) {
-                        for (const std::uint32_t f : ctr_projections[pi].cat_features) {
-                            if (f < n_features) {
-                                counts[f] += 1U;
-                            }
-                        }
-                    }
-                }
-            } else if (node.kind == NodeKind::Oblique) {
-                const std::uint8_t k = node.oblique_k;
-                if (k <= 3U) {
-                    for (std::uint8_t q = 0; q < k; ++q) {
-                        if (node.oblique_features[q] < n_features) {
-                            counts[node.oblique_features[q]] += 1U;
-                        }
-                    }
-                } else {
-                    const auto& ov = tree.oblique_overflow[node.overflow_offset];
-                    for (const std::uint32_t f : ov.features) {
+    // A symmetric tree's level is one split, written into each of its 2^d nodes: count it once.
+    auto count_node = [&](const Tree& tree, const Node& node) {
+        if (node.kind == NodeKind::Axis || node.kind == NodeKind::Categorical) {
+            if (node.feature < n_features) {
+                counts[node.feature] += 1U;
+            }
+        } else if (node.kind == NodeKind::Ctr) {
+            if (node.feature < ctr_tables.size()) {
+                const std::uint32_t pi = ctr_tables[node.feature].projection;
+                if (pi < ctr_projections.size()) {
+                    for (const std::uint32_t f : ctr_projections[pi].cat_features) {
                         if (f < n_features) {
                             counts[f] += 1U;
                         }
                     }
                 }
+            }
+        } else if (node.kind == NodeKind::Oblique) {
+            const std::uint8_t k = node.oblique_k;
+            if (k <= 3U) {
+                for (std::uint8_t q = 0; q < k; ++q) {
+                    if (node.oblique_features[q] < n_features) {
+                        counts[node.oblique_features[q]] += 1U;
+                    }
+                }
+            } else {
+                const auto& ov = tree.oblique_overflow[node.overflow_offset];
+                for (const std::uint32_t f : ov.features) {
+                    if (f < n_features) {
+                        counts[f] += 1U;
+                    }
+                }
+            }
+        }
+    };
+    for (std::size_t t = 0; t < n_trees; ++t) {
+        const auto& tree = trees[t];
+        if (params.grow_policy == GrowPolicy::Symmetric && is_symmetric_tree_layout(tree)) {
+            for (std::size_t level_start = 0U; level_start < tree.n_leaves - 1U;
+                 level_start = 2U * level_start + 1U) {
+                count_node(tree, tree.nodes[level_start]);
+            }
+        } else {
+            for (const Node& node : tree.nodes) {
+                count_node(tree, node);
             }
         }
     }
@@ -329,12 +380,16 @@ void Evaluator::predict_raw_views(const Model& model, std::size_t n_rows,
 
     if (n_threads > 1 && n_rows >= 4096U && n_blocks >= 2U) {
 #ifdef _OPENMP
+        const std::size_t block_elems = kEvalBlockRows * p;
+        std::vector<std::uint16_t> all_block_codes(static_cast<std::size_t>(n_threads) *
+                                                   block_elems);
 #pragma omp parallel num_threads(n_threads)
         {
-            std::vector<std::uint16_t> block_codes(kEvalBlockRows * p);
+            const auto tid = static_cast<std::size_t>(omp_get_thread_num());
+            std::uint16_t* block_codes = all_block_codes.data() + tid * block_elems;
 #pragma omp for schedule(static)
             for (std::ptrdiff_t bi = 0; bi < static_cast<std::ptrdiff_t>(n_blocks); ++bi) {
-                eval_block(static_cast<std::size_t>(bi), block_codes.data());
+                eval_block(static_cast<std::size_t>(bi), block_codes);
             }
         }
 #endif
@@ -524,14 +579,20 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
     const std::size_t cat_buf_elems = has_ctrs ? (kEvalBlockRows * expected_cat) : 0U;
     if (n_threads > 1 && n_rows >= 4096U && n_blocks >= 2U) {
 #ifdef _OPENMP
+        const std::size_t block_elems = kEvalBlockRows * p;
+        std::vector<std::uint16_t> all_block_codes(static_cast<std::size_t>(n_threads) *
+                                                   block_elems);
+        std::vector<std::uint32_t> all_block_cats(static_cast<std::size_t>(n_threads) *
+                                                  cat_buf_elems);
 #pragma omp parallel num_threads(n_threads)
         {
-            std::vector<std::uint16_t> block_codes(kEvalBlockRows * p);
-            std::vector<std::uint32_t> block_cat_hashes(cat_buf_elems);
+            const auto tid = static_cast<std::size_t>(omp_get_thread_num());
+            std::uint16_t* block_codes = all_block_codes.data() + tid * block_elems;
+            std::uint32_t* block_cat_hashes =
+                (cat_buf_elems > 0U) ? (all_block_cats.data() + tid * cat_buf_elems) : nullptr;
 #pragma omp for schedule(static)
             for (std::ptrdiff_t bi = 0; bi < static_cast<std::ptrdiff_t>(n_blocks); ++bi) {
-                eval_block(static_cast<std::size_t>(bi), block_codes.data(),
-                           block_cat_hashes.data());
+                eval_block(static_cast<std::size_t>(bi), block_codes, block_cat_hashes);
             }
         }
 #endif

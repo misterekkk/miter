@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import sys
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -24,26 +24,8 @@ def _canonical_cat_str(val: Any) -> str:
     return str(val)
 
 
-def _factorize_categorical_values(values: Any, *, is_pandas: bool) -> tuple[list[str], NDArray[np.int32]]:
-    if is_pandas:
-        import pandas as pd
-
-        if isinstance(values.dtype, pd.CategoricalDtype):
-            return (
-                [_canonical_cat_str(v) for v in values.cat.categories.tolist()],
-                np.ascontiguousarray(values.cat.codes.to_numpy(dtype=np.int32)),
-            )
-
-        isna = pd.isna(values).to_numpy(dtype=bool)
-        raw = values.to_numpy()
-    else:
-        arr = np.asarray(values)
-        if np.issubdtype(arr.dtype, np.floating):
-            isna = np.isnan(arr)
-        else:
-            isna = np.array([v is None or (isinstance(v, float) and math.isnan(v)) for v in arr], dtype=bool)
-        raw = arr
-
+def _factorize_rows(raw: Any, isna: NDArray[np.bool_]) -> tuple[list[str], NDArray[np.int32]]:
+    """Row by row: each value's own text (object columns: True stays "True" and 1 is "1")."""
     vocab: list[str] = []
     seen: dict[str, int] = {}
     codes = np.empty(len(raw), dtype=np.int32)
@@ -59,6 +41,64 @@ def _factorize_categorical_values(values: Any, *, is_pandas: bool) -> tuple[list
                 vocab.append(key)
             codes[i] = idx
     return vocab, codes
+
+
+def _by_distinct_value(dtype: Any) -> bool:
+    """Whether a column of this dtype can be factorized once per distinct value with the same text
+    as row by row: integers, booleans, strings and float64. Not float32/float16 (a Python float
+    prints more digits than numpy's float32), object columns (True == 1 == 1.0 for hashing) nor
+    dates (a Timestamp prints differently from numpy's datetime64)."""
+    kind = getattr(dtype, "kind", "O")
+    return kind in "iubUS" or (kind == "f" and getattr(dtype, "itemsize", 0) == 8)
+
+
+def _factorize_categorical_values(values: Any, *, is_pandas: bool) -> tuple[list[str], NDArray[np.int32]]:
+    """(distinct categories as text, codes into them; -1 = missing). Typed columns are factorized
+    once per distinct value, others row by row; both give each row the same text."""
+    if is_pandas:
+        import pandas as pd
+
+        if isinstance(values.dtype, pd.CategoricalDtype):
+            raw_cats = values.cat.categories.tolist()
+            raw_codes = np.ascontiguousarray(values.cat.codes.to_numpy(dtype=np.int32))
+        elif _by_distinct_value(values.dtype) or isinstance(values.dtype, pd.StringDtype):
+            codes_i, uniques = pd.factorize(values, sort=False, use_na_sentinel=True)
+            raw_cats = uniques.tolist()
+            raw_codes = np.ascontiguousarray(codes_i, dtype=np.int32)
+        else:
+            return _factorize_rows(values.to_numpy(), pd.isna(values).to_numpy(dtype=bool))
+    else:
+        arr = np.asarray(values)
+        if np.issubdtype(arr.dtype, np.floating):
+            isna = np.isnan(arr)
+        else:
+            isna = np.array([v is None or (isinstance(v, float) and math.isnan(v)) for v in arr], dtype=bool)
+        if not _by_distinct_value(arr.dtype) or arr.size == 0:
+            return _factorize_rows(arr, isna)
+        valid = ~isna
+        uniques, inv = np.unique(arr[valid], return_inverse=True)
+        raw_cats = uniques.tolist()
+        raw_codes = np.full(len(arr), -1, dtype=np.int32)
+        raw_codes[valid] = inv.astype(np.int32, copy=False)
+
+    # Text once per distinct value; values with the same text (3 and 3.0 -> "3") share a code.
+    vocab: list[str] = []
+    seen: dict[str, int] = {}
+    remap = np.empty(len(raw_cats) + 1, dtype=np.int32)
+    need_remap = False
+    for k, v in enumerate(raw_cats):
+        key = _canonical_cat_str(v)
+        idx = seen.get(key)
+        if idx is None:
+            idx = len(vocab)
+            seen[key] = idx
+            vocab.append(key)
+        need_remap |= idx != k
+        remap[k] = idx
+    remap[-1] = -1  # code -1 (missing) stays -1
+    if need_remap:
+        raw_codes = np.ascontiguousarray(remap[raw_codes], dtype=np.int32)
+    return vocab, raw_codes
 
 
 def _resolve_categorical_indices(
@@ -101,6 +141,22 @@ def _numeric_frame_to_numpy(X: Any) -> NDArray[Any]:
     if all(dt == np.float64 or dt == np.float32 for dt in X.dtypes):
         return np.asarray(X.to_numpy())
     return np.asarray(X.to_numpy(dtype=np.float64, na_value=np.nan))
+
+
+def _try_zero_copy_df_2d(X: Any) -> NDArray[np.float64] | NDArray[np.float32] | None:
+    """A single-block float64/float32 DataFrame as a 2D view without a copy, else None."""
+    mgr = getattr(X, "_mgr", None)
+    blocks = getattr(mgr, "blocks", None) if mgr is not None else None
+    if blocks is None or len(blocks) != 1:
+        return None
+    dtype = blocks[0].dtype
+    if dtype != np.float64 and dtype != np.float32:
+        return None
+    arr = X.to_numpy(copy=False)
+    n_rows, n_features = arr.shape
+    if (n_rows <= 1 or arr.strides[0] > 0) and (n_features <= 1 or arr.strides[1] > 0):
+        return arr
+    return None
 
 
 def _prepare_numeric_1d(col: Any, *, is_pandas: bool) -> NDArray[np.float64] | NDArray[np.float32]:
@@ -195,14 +251,23 @@ class Dataset:
                 n_features, resolved_names, categorical_feature, auto_cats
             )
             if not cat_idx:
-                arr = _numeric_frame_to_numpy(X)
-                if arr.dtype == np.float64 and (n_rows <= 1 or arr.strides[0] > 0) and (n_features <= 1 or arr.strides[1] > 0):
-                    self._inner = _core.fit_numeric_f64(arr, max_bin, resolved_names, self._n_jobs, qmode)
-                elif arr.dtype == np.float32 and (n_rows <= 1 or arr.strides[0] > 0) and (n_features <= 1 or arr.strides[1] > 0):
-                    self._inner = _core.fit_numeric_f32(arr, max_bin, resolved_names, self._n_jobs, qmode)
-                else:
-                    arr_f64 = np.ascontiguousarray(arr, dtype=np.float64)
-                    self._inner = _core.fit_numeric_f64(arr_f64, max_bin, resolved_names, self._n_jobs, qmode)
+                arr_zc = _try_zero_copy_df_2d(X)
+                if arr_zc is not None:
+                    if arr_zc.dtype == np.float64:
+                        self._inner = _core.fit_numeric_f64(
+                            cast(NDArray[np.float64], arr_zc), max_bin, resolved_names, self._n_jobs, qmode
+                        )
+                    else:
+                        self._inner = _core.fit_numeric_f32(
+                            cast(NDArray[np.float32], arr_zc), max_bin, resolved_names, self._n_jobs, qmode
+                        )
+                    return
+                # Several blocks or dtypes: one view per column instead of a 2D copy of the frame.
+                num_cols_only = [_prepare_numeric_1d(X.iloc[:, j], is_pandas=True) for j in range(n_features)]
+                self._inner = _core.fit_mixed(
+                    n_rows, [False] * n_features, resolved_names, num_cols_only, [], [], max_bin,
+                    min_data_per_group, max_categories, self._n_jobs, qmode,
+                )
                 return
 
             cat_set = set(cat_idx)
@@ -349,14 +414,17 @@ class Dataset:
                         f"Feature names mismatch: expected {self.feature_names}, got {cols}"
                     )
             if self.n_cat_features == 0:
-                arr = _numeric_frame_to_numpy(X)
-                if arr.dtype == np.float64 and (n_rows <= 1 or arr.strides[0] > 0) and (n_features <= 1 or arr.strides[1] > 0):
-                    return TransformedData(self._inner.transform_numeric_f64(arr, self._n_jobs))
-                if arr.dtype == np.float32 and (n_rows <= 1 or arr.strides[0] > 0) and (n_features <= 1 or arr.strides[1] > 0):
-                    return TransformedData(self._inner.transform_numeric_f32(arr, self._n_jobs))
-                return TransformedData(
-                    self._inner.transform_numeric_f64(np.ascontiguousarray(arr, dtype=np.float64), self._n_jobs)
-                )
+                arr_zc = _try_zero_copy_df_2d(X)
+                if arr_zc is not None:
+                    if arr_zc.dtype == np.float64:
+                        return TransformedData(
+                            self._inner.transform_numeric_f64(cast(NDArray[np.float64], arr_zc), self._n_jobs)
+                        )
+                    return TransformedData(
+                        self._inner.transform_numeric_f32(cast(NDArray[np.float32], arr_zc), self._n_jobs)
+                    )
+                num_cols_only = [_prepare_numeric_1d(X.iloc[:, j], is_pandas=True) for j in range(n_features)]
+                return TransformedData(self._inner.transform_mixed(n_rows, num_cols_only, [], [], self._n_jobs))
 
             is_cat = self.is_categorical
             num_cols: list[NDArray[np.float64] | NDArray[np.float32]] = []

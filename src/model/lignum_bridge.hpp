@@ -5,11 +5,26 @@
 #include <lignum/model.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 #include "data/dataset.hpp"
 
 namespace miter {
+
+/**
+ * @brief Lightweight metadata needed by lignum_predict_raw without copying Model::trees / CTRs.
+ */
+struct LignumModelMeta {
+    Objective objective = Objective::Regression;
+    std::uint32_t n_classes = 1;
+    std::size_t n_features = 0;
+    std::vector<std::uint8_t> feature_kinds;
+    std::vector<CatFeatureInfo> cat_features;
+    bool has_ctr = false;
+
+    static LignumModelMeta from_model(const Model& model);
+};
 
 /**
  * @brief Builds a lignum model from a miter model (ARCHITECTURE.md, "Prediction").
@@ -22,14 +37,18 @@ namespace miter {
 lignum::Model to_lignum(const Model& model, std::size_t num_iteration = 0, bool binned = true);
 
 /**
- * @brief Raw scores of `lm` (built by to_lignum from `model`) for miter's column views.
+ * @brief Raw scores of `lm` (built by to_lignum from `meta`) for miter's column views.
  *
- * Numeric columns: raw values (float32 widened exactly); categorical columns: miter's codes,
- * assigned exactly as Evaluator::predict_raw_mixed does (unknown category -> OTHER, missing or
- * out-of-range index -> MISSING). `num_cols` / `cat_cols` follow the model's numeric /
- * categorical feature order. Equal to Evaluator::predict_raw_mixed / predict_raw_views bit for bit.
- * A C-contiguous float64 matrix of a numeric model is passed to lignum without a copy.
+ * Uses lignum::predict_columns when the binned kernel is available (zero row-major copy for
+ * DataFrames, float32, strided arrays, and mixed inputs), or passes C-contiguous float64 arrays
+ * directly to lm.predict_raw. Equal to Evaluator::predict_raw_mixed / predict_raw_views bit for
+ * bit.
  */
+void lignum_predict_raw(const lignum::Model& lm, const LignumModelMeta& meta, std::size_t n_rows,
+                        const std::vector<NumericColumnView>& num_cols,
+                        const std::vector<CategoricalColumnView>& cat_cols, double* out,
+                        int n_jobs);
+
 void lignum_predict_raw(const lignum::Model& lm, const Model& model, std::size_t n_rows,
                         const std::vector<NumericColumnView>& num_cols,
                         const std::vector<CategoricalColumnView>& cat_cols, double* out,
