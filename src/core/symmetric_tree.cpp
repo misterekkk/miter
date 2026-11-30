@@ -551,6 +551,21 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         if (!choice.valid) {
             break;
         }
+        if (allow_ctr && (choice.kind == NodeKind::Categorical || choice.kind == NodeKind::Ctr)) {
+            auto& gain = ctr_ctx->state->cat_split_gain;
+            if (choice.kind == NodeKind::Categorical) {
+                if (choice.cat.feature < gain.size()) {
+                    gain[choice.cat.feature] += choice.gain;
+                }
+            } else {
+                const auto& feats = choice.ctr.proj.cat_features;
+                for (const std::uint32_t f : feats) {
+                    if (f < gain.size()) {
+                        gain[f] += choice.gain / static_cast<double>(feats.size());
+                    }
+                }
+            }
+        }
         if (choice.kind == NodeKind::Categorical) {
             add_unique_ctr_proj(used_projs, CtrProjection{{choice.cat.feature}});
         } else if (choice.kind == NodeKind::Ctr) {

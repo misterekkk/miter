@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <locale>
 #include <map>
 #include <sstream>
@@ -549,6 +550,9 @@ std::string model_to_json(const Model& model) {
         os << ", \"ctr_prior_weight\": " << model.params.ctr_prior_weight
            << ", \"ctr_max_borders\": " << model.params.ctr_max_borders;
     }
+    if (model.params.ctr_max_combo_partners != 0) {
+        os << ", \"ctr_max_combo_partners\": " << model.params.ctr_max_combo_partners;
+    }
     if (model.params.ctr_model_size_reg != 0.5) {
         os << ", \"ctr_model_size_reg\": " << model.params.ctr_model_size_reg;
     }
@@ -949,6 +953,13 @@ Model model_from_json(std::string_view json_text) {
         }
         if (const auto cmc = p.find("ctr_min_cardinality"); cmc != p.end()) {
             model.params.ctr_min_cardinality = static_cast<int>(cmc->second.as_i64());
+        }
+        if (const auto cmp = p.find("ctr_max_combo_partners"); cmp != p.end()) {
+            const std::int64_t v = cmp->second.as_i64();
+            if (v < 0 || v > std::numeric_limits<int>::max()) {
+                throw std::runtime_error("ctr_max_combo_partners must be a non-negative int");
+            }
+            model.params.ctr_max_combo_partners = static_cast<int>(v);
         }
         if (const auto csr = p.find("ctr_model_size_reg"); csr != p.end()) {
             model.params.ctr_model_size_reg = csr->second.as_double();

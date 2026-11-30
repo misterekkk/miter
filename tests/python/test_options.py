@@ -158,3 +158,37 @@ def test_ctr_min_cardinality_leaves_low_cardinality_features_to_k1(tmp_path: Any
     np.testing.assert_array_equal(type(some).load_model(str(path)).predict(X), some.predict(X))
     with pytest.raises(ValueError, match="ctr_min_cardinality"):
         MiterRegressor(ctr_min_cardinality=-1).fit(X, y)
+
+
+def test_ctr_max_combo_partners_bounds_combinations(tmp_path: Any) -> None:
+    import json
+
+    import pandas as pd
+    from miter import _core
+
+    rng = np.random.default_rng(6)
+    n = 4000
+    cats = {f"c{j}": rng.integers(0, 40, n) for j in range(8)}
+    x = rng.normal(size=n)
+    y = np.sin(cats["c0"] * 7 + cats["c1"]) + 0.5 * np.cos(cats["c2"] * 3 + cats["c3"]) + x
+    X = pd.DataFrame({k: pd.Categorical(v) for k, v in cats.items()} | {"x": x})
+    kw = dict(n_estimators=40, random_state=0, max_ctr_complexity=2, early_stopping_rounds=None)
+
+    def pairs(m: Any) -> list[list[int]]:
+        projs = json.loads(_core.model_to_json(m._model))["ctr_projections"]
+        return [p for p in projs if len(p) == 2]
+
+    full = MiterRegressor(**kw).fit(X, y)
+    # A bound at least the number of categorical features changes nothing.
+    same = MiterRegressor(ctr_max_combo_partners=8, **kw).fit(X, y)
+    np.testing.assert_array_equal(same.predict(X), full.predict(X))
+    one = MiterRegressor(ctr_max_combo_partners=1, **kw).fit(X, y)
+    # One partner per level: combinations are still built, but from a narrower search.
+    assert pairs(full) and pairs(one)
+    assert not np.array_equal(one.predict(X), full.predict(X))
+    path = tmp_path / "m.json"
+    one.save_model(str(path))
+    assert '"ctr_max_combo_partners": 1' in path.read_text()
+    np.testing.assert_array_equal(type(one).load_model(str(path)).predict(X), one.predict(X))
+    with pytest.raises(ValueError, match="ctr_max_combo_partners"):
+        MiterRegressor(ctr_max_combo_partners=-1).fit(X, y)

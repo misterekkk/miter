@@ -324,6 +324,7 @@ void CtrTrainingState::prepare(const Dataset& ds, const Params& params, std::siz
         ts.sample_vals.reserve(2048U);
     }
 
+    cat_split_gain.assign(ds.n_features(), 0.0);
     cat_cardinalities.assign(ds.n_cat_features(), 0U);
     const std::uint32_t* hash_base = ds.cat_hashes_col_major().data();
     if (hash_base != nullptr && n_rows > 0U) {

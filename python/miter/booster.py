@@ -258,6 +258,7 @@ class _BaseMiterEstimator(_SklearnBase):
         ctr_max_borders: int = 15,
         ctr_min_cardinality: int = 16,
         ctr_model_size_reg: float = 0.5,
+        ctr_max_combo_partners: int = 0,
         quantizer: str = "linear",
         early_stopping_rounds: int | str | None = 50,
         early_stopping_rate: float = 0.0,
@@ -295,6 +296,7 @@ class _BaseMiterEstimator(_SklearnBase):
         self.ctr_max_borders = ctr_max_borders
         self.ctr_min_cardinality = ctr_min_cardinality
         self.ctr_model_size_reg = ctr_model_size_reg
+        self.ctr_max_combo_partners = ctr_max_combo_partners
         self.quantizer = quantizer
         self.early_stopping_rounds = early_stopping_rounds
         self.early_stopping_rate = early_stopping_rate
@@ -399,6 +401,9 @@ class _BaseMiterEstimator(_SklearnBase):
                 f"ctr_model_size_reg must be finite and >= 0, got {self.ctr_model_size_reg!r}"
             )
         p.ctr_model_size_reg = reg
+        if isinstance(self.ctr_max_combo_partners, bool) or int(self.ctr_max_combo_partners) < 0:
+            raise ValueError(f"ctr_max_combo_partners must be an int >= 0, got {self.ctr_max_combo_partners!r}")
+        p.ctr_max_combo_partners = int(self.ctr_max_combo_partners)
         if self.quantizer == "linear":
             p.quantizer_mode = _core.QuantizerMode.Linear
         elif self.quantizer == "quantile":
@@ -618,6 +623,7 @@ class _BaseMiterEstimator(_SklearnBase):
             ctr_max_borders=p.ctr_max_borders,
             ctr_min_cardinality=p.ctr_min_cardinality,
             ctr_model_size_reg=p.ctr_model_size_reg,
+            ctr_max_combo_partners=p.ctr_max_combo_partners,
             quantizer={
                 _core.QuantizerMode.Quantile: "quantile",
                 _core.QuantizerMode.Auto: "auto",

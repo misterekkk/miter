@@ -88,6 +88,10 @@ struct Params {
     int ctr_min_cardinality = 16;
     /// Sample-size-aware complexity regularization weight for native CTR combinations (>= 0).
     double ctr_model_size_reg = 0.5;
+    /// CTR combinations: each projection used in the tree is extended with at most this many
+    /// categorical features, those with the most split gain in this fit's earlier trees (ties: more
+    /// categories first, then the lower index). 0 = every active categorical feature.
+    int ctr_max_combo_partners = 0;
     /// Per-feature 16-bit numeric quantization mode (Linear, Quantile, or Auto).
     QuantizerMode quantizer_mode = QuantizerMode::Linear;
 };

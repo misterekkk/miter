@@ -102,6 +102,9 @@ public:
     CtrScratch scratch;
     std::vector<CtrThreadScratch> thread_scratches;
     std::vector<std::size_t> cat_cardinalities;
+    // Split gain of each feature (indexed by feature) in the trees grown so far: categorical
+    // splits, and CTR splits shared among their projection's features. Ranks combination partners.
+    std::vector<double> cat_split_gain;
 
     // Quantized 1-byte CTR cache across levels and trees.
     std::unordered_map<CtrCacheKey, CtrCachedCol, CtrCacheKeyHash> cache;

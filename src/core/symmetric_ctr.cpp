@@ -194,11 +194,37 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
     }
     if (depth >= 1U && eff_max_cplx >= 2) {
         const auto max_cplx = static_cast<std::size_t>(eff_max_cplx);
+        // Combination partners: every active categorical feature, or the ctr_max_combo_partners
+        // with the most split gain so far (an unbounded search costs as many CTR columns as
+        // projections x features: 600+ per level on 60 categorical features).
+        std::vector<std::uint32_t> partners(active_cat.begin(), active_cat.end());
+        const auto max_partners =
+            static_cast<std::size_t>(std::max(params.ctr_max_combo_partners, 0));
+        if (max_partners > 0U && partners.size() > max_partners) {
+            const auto& gain = state.cat_split_gain;
+            const auto rank = [&](std::uint32_t a, std::uint32_t b) {
+                const double ga = a < gain.size() ? gain[a] : 0.0;
+                const double gb = b < gain.size() ? gain[b] : 0.0;
+                if (ga != gb) {
+                    return ga > gb;
+                }
+                const std::size_t ca = state.cat_cardinalities[ds.cat_sub_index(a)];
+                const std::size_t cb = state.cat_cardinalities[ds.cat_sub_index(b)];
+                if (ca != cb) {
+                    return ca > cb;
+                }
+                return a < b;
+            };
+            std::partial_sort(partners.begin(),
+                              partners.begin() + static_cast<std::ptrdiff_t>(max_partners),
+                              partners.end(), rank);
+            partners.resize(max_partners);
+        }
         for (const auto& base : used_projs) {
             if (base.complexity() >= max_cplx) {
                 continue;
             }
-            for (const std::uint32_t f : active_cat) {
+            for (const std::uint32_t f : partners) {
                 if (std::find(base.cat_features.begin(), base.cat_features.end(), f) !=
                     base.cat_features.end()) {
                     continue;

@@ -67,6 +67,7 @@ See [Oblique splits](../../concepts/oblique-splits/) for how candidates are draw
 | `ctr_prior_weight` | 1.0 | prior weight of the CTR smoothing |
 | `ctr_max_borders` | 15 | thresholds tried per CTR |
 | `ctr_model_size_reg` | 0.5 | penalty on larger combinations |
+| `ctr_max_combo_partners` | 0 | features each combination may add, those with the most split gain so far (0 = all) |
 
 See [Categorical features](../categorical/).
 
