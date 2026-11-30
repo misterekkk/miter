@@ -135,6 +135,8 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
         });
 
         const double lam2 = lam + params.cat_l2;
+        // The parent is scored with the same L2 as the children, as in the symmetric learner (E19).
+        const double parent_score2 = (parent_g * parent_g) / (parent_h + lam2);
         const int lim = std::min(std::max(params.max_cat_threshold, 1), n_groups - 1);
         double best_feat_gain = -std::numeric_limits<double>::infinity();
         int best_dir = -1;
@@ -160,7 +162,7 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
                 }
                 const double gr = parent_g - gl;
                 const double gain =
-                    (gl * gl) / (hl + lam2) + (gr * gr) / (hr + lam2) - parent_score;
+                    (gl * gl) / (hl + lam2) + (gr * gr) / (hr + lam2) - parent_score2;
                 if (gain > best_feat_gain && gain > min_gain) {
                     best_feat_gain = gain;
                     best_dir = dir;

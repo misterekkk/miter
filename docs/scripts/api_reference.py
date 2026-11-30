@@ -30,7 +30,7 @@ METHODS = {
 
 ATTRIBUTES = {
     "best_iteration_": "Number of trees kept (the best validation iteration with early stopping).",
-    "feature_importances_": "Split counts per input feature (oblique splits count for each feature they use).",
+    "feature_importances_": "Split counts per input feature (a level of a symmetric tree counts once; oblique splits count for each feature they use).",
     "feature_importances_gain_": "Total gain per input feature.",
     "n_features_in_": "Number of features seen in `fit`.",
     "feature_names_in_": "Column names seen in `fit` (DataFrame input only).",

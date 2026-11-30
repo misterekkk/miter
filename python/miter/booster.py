@@ -457,14 +457,23 @@ class _BaseMiterEstimator(_SklearnBase):
         params = self._build_params()
         name = type(self).__name__
         n_rows, _ = _check_input_X(X, name=name)
+        y = _check_target(y, n_rows, name=name)
+        sw_arr = _check_sample_weight(sample_weight, n_rows)
+        self._fitted_on_dataframe = _is_pandas_dataframe(X)
+        if sw_arr is not None and not np.all(sw_arr > 0.0):
+            # A row with weight 0 is the same as no row: it must not shape the bins, the
+            # categories kept, the CTR statistics, the row counts of min_data_in_leaf or the
+            # classes (a label seen only in such rows is not a class of the model).
+            keep = sw_arr > 0.0
+            X = X.iloc[keep] if self._fitted_on_dataframe else np.asarray(X)[keep]
+            y = y[keep]
+            sw_arr = np.ascontiguousarray(sw_arr[keep])
+            n_rows = int(keep.sum())
+        y_arr = self._encode_targets(y, is_fit=True)
         if self.early_stopping_rounds == "adaptive":
             params.early_stopping_rounds, params.early_stopping_rate, params.early_stopping_offset = (
                 adaptive_early_stopping(n_rows)
             )
-        y = _check_target(y, n_rows, name=name)
-        sw_arr = _check_sample_weight(sample_weight, n_rows)
-        self._fitted_on_dataframe = _is_pandas_dataframe(X)
-        y_arr = self._encode_targets(y, is_fit=True)
 
         ds = Dataset(
             X,

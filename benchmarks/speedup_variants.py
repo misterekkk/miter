@@ -46,6 +46,9 @@ VARIANTS: dict[str, dict[str, Any]] = {
     # E18 (exp_e18_ctr_combos_prereg.md): the DEF_AGES configuration on the E18 build, whose new
     # defaults are CTR pairs with 4 partner features from 1000 training rows.
     "E18": {"early_stopping_rounds": "adaptive"},
+    # E19 (exp_e19_audit_prereg.md): the same configuration on the E19 build (exact bins for
+    # numeric features with at most max_bin distinct values).
+    "E19": {"early_stopping_rounds": "adaptive"},
     # Exploratory (seen data): the adaptive quantizer on top of the current default.
     "Q_AUTO": {"quantizer": "auto"},
     "AGES_QAUTO": {"early_stopping_rounds": "adaptive", "quantizer": "auto"},

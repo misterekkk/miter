@@ -8,6 +8,17 @@ All notable changes to miter. The format follows
 
 ### Fixed
 
+- **Rows with `sample_weight` 0 are dropped before training,** so a weight of 0 is now the same as
+  removing the row, as these notes already said.
+  - **What was wrong:** such rows still shaped the bins, the categories kept, the CTR statistics,
+    the row counts of `min_data_in_leaf` and the adaptive early-stopping patience.
+  - **Classes:** a label seen only in such rows is no longer a class of the model. Before,
+    `classes_` listed it while `predict_proba` had no column for it.
+  - **Unchanged:** models trained without weights, or with all weights positive.
+- **`feature_importances_` counts each level of a symmetric tree once.** A level's split is stored
+  in each of the level's 2^d nodes, so it was counted 2^d times, and features chosen deep in the
+  tree looked up to 32 times more important than the root's. Models and
+  `feature_importances_gain_` are unchanged; the gain already counted each level once.
 - **Fixes from an audit of the code. Models do not change:** all 62 reference configurations
   (`benchmarks/ci/model_hashes.py`) give the same model files and predictions, bit for bit. The
   one exception is the first item.
@@ -100,7 +111,19 @@ All notable changes to miter. The format follows
   - Symmetric trees skip summing hessians when every hessian is 1 (regression without weights).
   - The lignum predictor keeps only the inputs' metadata, not a copy of the model, and releases the
     GIL while it is built and while probabilities are computed.
-
+- **Leaf-wise trees score categorical splits with one L2:** in the split on a sorted set of
+  categories, the parent is now scored with `lambda_l2 + cat_l2` like both sides, as symmetric trees
+  already did. Before, the extra `cat_l2` lowered the gain of every such split.
+  - **Scope:** only `grow_policy="leafwise"` models with categorical features change. The default
+    symmetric trees do not.
+  - **Evidence** (pre-registered E19, `benchmarks/results/exp_e19_audit_summary.md`): non-inferior
+    on 16 new OpenML data sets. Of the 4 that changed and are not near zero, 3 were better; median
+    −0.10%, worst +0.04%.
+  - **Rejected in the same experiment:**
+    - exact bins for numeric features with at most `max_bin` values: better on new data, but
+      TabArena Elo 1.4 lower;
+    - a `min_data_per_group` fallback for categorical splits: no effect;
+    - a lower category threshold on small data: worst data set +3.7%.
 - **CTR splits on pairs of categorical features are now on by default** (symmetric trees, from
   1000 training rows): `max_ctr_complexity=2`, with the new `ctr_max_combo_partners=4` and
   `ctr_combo_min_rows=1000`.

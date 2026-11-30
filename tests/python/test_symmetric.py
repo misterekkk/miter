@@ -173,3 +173,29 @@ def test_min_sum_hessian_in_leaf_applies_with_l2() -> None:
     weighted = MiterRegressor(**kw).fit(X, y, sample_weight=w)
     removed = MiterRegressor(**kw).fit(X[w > 0], y[w > 0])
     assert np.isfinite(weighted.predict(X)).all() and np.isfinite(removed.predict(X)).all()
+
+
+def test_split_importance_counts_each_symmetric_level_once() -> None:
+    """A symmetric tree writes a level's split into each of its 2^d nodes; feature_importances_
+    counts the split once (it counted 2^d), as feature_importances_gain_ always did."""
+    from miter import _core
+
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(2000, 5))
+    y = X[:, 0] + X[:, 1] ** 2 + 0.1 * rng.normal(size=2000)
+    m = MiterRegressor(n_estimators=5, max_depth=4, early_stopping_rounds=None).fit(X, y)
+    trees = json.loads(_core.model_to_json(m._model))["trees"]
+    once = np.zeros(5, dtype=np.int64)
+    per_node = np.zeros(5, dtype=np.int64)
+    for t in trees:
+        nodes = t["nodes"]
+        for u, nd in enumerate(nodes):
+            if nd["kind"] == "leaf":
+                continue
+            feats = nd["features"] if nd["kind"] == "oblique" else [nd["feature"]]
+            for f in feats:
+                per_node[f] += 1
+                if ((u + 1) & u) == 0:  # first node of its level
+                    once[f] += 1
+    np.testing.assert_array_equal(m.feature_importances_, once)
+    assert per_node.sum() > once.sum()
