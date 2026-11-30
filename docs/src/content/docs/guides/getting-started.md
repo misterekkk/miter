@@ -51,7 +51,8 @@ and iteration).
 
 - The default trains symmetric (oblivious) trees of depth 6. `grow_policy="leafwise"` switches to
   LightGBM-style best-first trees, which train about twice as fast.
-- CatBoost-style CTRs are on for categorical features with more than 16 categories;
-  `max_ctr_complexity=0` turns them off, `"auto"` adds feature combinations.
+- CatBoost-style CTRs are on for categorical features with more than 16 categories, and for pairs
+  of categorical features from 1000 training rows; `max_ctr_complexity=1` keeps single features,
+  0 turns CTRs off.
 
 All parameters are on the [Parameters](../parameters/) page.

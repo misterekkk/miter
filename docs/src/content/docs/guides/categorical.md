@@ -38,9 +38,12 @@ target statistics (CTRs):
 - **Ordered statistics.** Each row's statistic is computed only from rows before it in a random
   permutation, so the model never sees its own target. `ctr_n_permutations` permutations are cycled
   across trees.
-- **Combinations.** Splits can use combinations of up to `max_ctr_complexity` categorical features,
-  built greedily from the features already used in the tree. `ctr_model_size_reg` penalises larger
-  combinations.
+- **Combinations.** Splits can use combinations of up to `max_ctr_complexity` categorical features
+  (default 2: pairs), built greedily: a CTR or categorical split already in the tree is extended with
+  one more feature. Only the `ctr_max_combo_partners` features (default 4) with the most split gain
+  in the earlier trees are tried as the extra feature, which keeps the search cheap with many
+  categorical features. With fewer than `ctr_combo_min_rows` training rows (default 1000), single
+  features only. `ctr_model_size_reg` penalises larger combinations.
 - **`max_ctr_complexity="auto"`.** Picks the complexity from the data:
   - with a small sample (under 1500 rows, or under 300 rows per class), CTRs are on only if some
     feature has more than 16 categories;

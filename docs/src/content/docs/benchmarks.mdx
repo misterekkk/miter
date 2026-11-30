@@ -71,7 +71,9 @@ Symmetric trees are clearly stronger than the leaf-wise default miter used durin
 adding CTRs helps further, mostly in binary classification with categorical features. On held-out
 data CTRs on all categorical features were neutral. Since 0.2, CTRs on features with more than 16
 categories are the default (E9: better on 12 of 13 new data sets, TabArena median unchanged and
-−0.55% on its 13 tasks with such features).
+−0.55% on its 13 tasks with such features). Also since 0.2, pairs of categorical features, from 1000
+training rows (E18: better on 5 of 6 new data sets; on TabArena median unchanged, −0.79% on the 13
+tasks with such features, Amazon_employee_access −19.7%, smaller tasks unchanged).
 
 <BarChart
   title="Elo of single miter configurations, GBDT pool, 51 tasks"
