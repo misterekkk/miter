@@ -102,6 +102,19 @@ Versions follow [Semantic Versioning](https://semver.org/). Install a specific v
 
 ### Changed
 
+- **Faster prediction and data preparation; models unchanged** (all 62 reference model files and
+  predictions identical, bit for bit). On 200,000 rows with 20 numeric and 4 categorical columns
+  (default threads, macOS arm64), prediction took about 33 ms instead of 39 ms and training a
+  regression 0.74 s instead of 0.83 s.
+  - DataFrames go to lignum column by column (`lignum::predict_columns`, lignum 0.5.2) instead of
+    through a row-major copy; float DataFrames of one block are used without a copy, in training
+    too.
+  - Categorical columns of integers, booleans, strings and float64 are turned into text once per
+    distinct value instead of once per row; object, date and float32 columns still go row by row,
+    which gives every row the same text as before (a test compares both on 16 kinds of column).
+  - Symmetric trees skip summing hessians when every hessian is 1 (regression without weights).
+  - The lignum predictor keeps only the inputs' metadata, not a copy of the model, and releases the
+    GIL while it is built and while probabilities are computed.
 - **Leaf-wise trees score categorical splits with one L2:** in the split on a sorted set of
   categories, the parent is now scored with `lambda_l2 + cat_l2` like both sides, as symmetric trees
   already did. Before, the extra `cat_l2` lowered the gain of every such split.

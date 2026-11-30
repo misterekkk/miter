@@ -380,12 +380,16 @@ void Evaluator::predict_raw_views(const Model& model, std::size_t n_rows,
 
     if (n_threads > 1 && n_rows >= 4096U && n_blocks >= 2U) {
 #ifdef _OPENMP
+        const std::size_t block_elems = kEvalBlockRows * p;
+        std::vector<std::uint16_t> all_block_codes(static_cast<std::size_t>(n_threads) *
+                                                   block_elems);
 #pragma omp parallel num_threads(n_threads)
         {
-            std::vector<std::uint16_t> block_codes(kEvalBlockRows * p);
+            const auto tid = static_cast<std::size_t>(omp_get_thread_num());
+            std::uint16_t* block_codes = all_block_codes.data() + tid * block_elems;
 #pragma omp for schedule(static)
             for (std::ptrdiff_t bi = 0; bi < static_cast<std::ptrdiff_t>(n_blocks); ++bi) {
-                eval_block(static_cast<std::size_t>(bi), block_codes.data());
+                eval_block(static_cast<std::size_t>(bi), block_codes);
             }
         }
 #endif
@@ -575,14 +579,20 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
     const std::size_t cat_buf_elems = has_ctrs ? (kEvalBlockRows * expected_cat) : 0U;
     if (n_threads > 1 && n_rows >= 4096U && n_blocks >= 2U) {
 #ifdef _OPENMP
+        const std::size_t block_elems = kEvalBlockRows * p;
+        std::vector<std::uint16_t> all_block_codes(static_cast<std::size_t>(n_threads) *
+                                                   block_elems);
+        std::vector<std::uint32_t> all_block_cats(static_cast<std::size_t>(n_threads) *
+                                                  cat_buf_elems);
 #pragma omp parallel num_threads(n_threads)
         {
-            std::vector<std::uint16_t> block_codes(kEvalBlockRows * p);
-            std::vector<std::uint32_t> block_cat_hashes(cat_buf_elems);
+            const auto tid = static_cast<std::size_t>(omp_get_thread_num());
+            std::uint16_t* block_codes = all_block_codes.data() + tid * block_elems;
+            std::uint32_t* block_cat_hashes =
+                (cat_buf_elems > 0U) ? (all_block_cats.data() + tid * cat_buf_elems) : nullptr;
 #pragma omp for schedule(static)
             for (std::ptrdiff_t bi = 0; bi < static_cast<std::ptrdiff_t>(n_blocks); ++bi) {
-                eval_block(static_cast<std::size_t>(bi), block_codes.data(),
-                           block_cat_hashes.data());
+                eval_block(static_cast<std::size_t>(bi), block_codes, block_cat_hashes);
             }
         }
 #endif

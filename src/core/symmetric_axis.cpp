@@ -140,41 +140,76 @@ void build_axis_hist_small_pairs(const std::uint8_t* col, const std::uint32_t* s
 // G features' histograms in one sweep over the rows (or the small-child rows): each histogram is
 // filled in the same row order as build_axis_hist_feat / build_axis_hist_small_pairs, so the sums
 // are identical; the G independent read-modify-write chains overlap.
-template <std::size_t G>
+template <std::size_t G, bool UnitH>
 void build_axis_hist_multi(const std::uint8_t* const* cols, const std::uint32_t* leaf_rows,
                            std::size_t n_root, bool is_contiguous, const std::uint8_t* leaf_ids,
                            const std::size_t* strides, const float* g_seq, const float* h_seq,
-                           HistBin* const* hists) noexcept {
+                           std::size_t n_leaves, HistBin* const* hists) noexcept {
     for (std::size_t t = 0; t < n_root; ++t) {
         const std::size_t r = is_contiguous ? t : leaf_rows[t];
         const std::size_t l = leaf_ids[t];
         const double gv = static_cast<double>(g_seq[t]);
-        const double hv = static_cast<double>(h_seq[t]);
+        if constexpr (UnitH) {
+            for (std::size_t gi = 0; gi < G; ++gi) {
+                HistBin& dst = hists[gi][l * strides[gi] + cols[gi][r]];
+                dst.g += gv;
+                dst.c += 1;
+            }
+        } else {
+            const double hv = static_cast<double>(h_seq[t]);
+            for (std::size_t gi = 0; gi < G; ++gi) {
+                HistBin& dst = hists[gi][l * strides[gi] + cols[gi][r]];
+                dst.g += gv;
+                dst.h += hv;
+                dst.c += 1;
+            }
+        }
+    }
+    if constexpr (UnitH) {
         for (std::size_t gi = 0; gi < G; ++gi) {
-            HistBin& dst = hists[gi][l * strides[gi] + cols[gi][r]];
-            dst.g += gv;
-            dst.h += hv;
-            dst.c += 1;
+            const std::size_t elems = n_leaves * strides[gi];
+            HistBin* dst = hists[gi];
+            for (std::size_t b = 0; b < elems; ++b) {
+                dst[b].h = static_cast<double>(dst[b].c);
+            }
         }
     }
 }
 
-template <std::size_t G>
+template <std::size_t G, bool UnitH>
 void build_axis_hist_small_pairs_multi(const std::uint8_t* const* cols,
                                        const std::uint32_t* small_rows,
                                        const std::uint8_t* small_pairs, const float* small_g,
                                        const float* small_h, std::size_t n_small,
-                                       const std::size_t* strides, HistBin* const* hists) noexcept {
+                                       std::size_t n_pairs, const std::size_t* strides,
+                                       HistBin* const* hists) noexcept {
     for (std::size_t s = 0; s < n_small; ++s) {
         const std::size_t r = small_rows[s];
         const std::size_t pr = small_pairs[s];
         const double gv = static_cast<double>(small_g[s]);
-        const double hv = static_cast<double>(small_h[s]);
+        if constexpr (UnitH) {
+            for (std::size_t gi = 0; gi < G; ++gi) {
+                HistBin& dst = hists[gi][pr * strides[gi] + cols[gi][r]];
+                dst.g += gv;
+                dst.c += 1;
+            }
+        } else {
+            const double hv = static_cast<double>(small_h[s]);
+            for (std::size_t gi = 0; gi < G; ++gi) {
+                HistBin& dst = hists[gi][pr * strides[gi] + cols[gi][r]];
+                dst.g += gv;
+                dst.h += hv;
+                dst.c += 1;
+            }
+        }
+    }
+    if constexpr (UnitH) {
         for (std::size_t gi = 0; gi < G; ++gi) {
-            HistBin& dst = hists[gi][pr * strides[gi] + cols[gi][r]];
-            dst.g += gv;
-            dst.h += hv;
-            dst.c += 1;
+            const std::size_t elems = n_pairs * strides[gi];
+            HistBin* dst = hists[gi];
+            for (std::size_t b = 0; b < elems; ++b) {
+                dst[b].h = static_cast<double>(dst[b].c);
+            }
         }
     }
 }
@@ -797,46 +832,88 @@ void build_sym_feature_hist_group(std::size_t n_feat, const std::uint8_t* const*
         std::memset(static_cast<void*>(hist_fs[gi]), 0, elems * sizeof(HistBin));
     }
     if (!use_sub) {
-        switch (n_feat) {
-        case 4U:
-            build_axis_hist_multi<4U>(cols, rows, n_root, is_contiguous, leaf_ids, strides, g_seq,
-                                      h_seq, hist_fs);
-            break;
-        case 3U:
-            build_axis_hist_multi<3U>(cols, rows, n_root, is_contiguous, leaf_ids, strides, g_seq,
-                                      h_seq, hist_fs);
-            break;
-        case 2U:
-            build_axis_hist_multi<2U>(cols, rows, n_root, is_contiguous, leaf_ids, strides, g_seq,
-                                      h_seq, hist_fs);
-            break;
-        default:
-            build_axis_hist_multi<1U>(cols, rows, n_root, is_contiguous, leaf_ids, strides, g_seq,
-                                      h_seq, hist_fs);
-            break;
+        if (sym.unit_h) {
+            switch (n_feat) {
+            case 4U:
+                build_axis_hist_multi<4U, true>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                                strides, g_seq, h_seq, n_leaves, hist_fs);
+                break;
+            case 3U:
+                build_axis_hist_multi<3U, true>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                                strides, g_seq, h_seq, n_leaves, hist_fs);
+                break;
+            case 2U:
+                build_axis_hist_multi<2U, true>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                                strides, g_seq, h_seq, n_leaves, hist_fs);
+                break;
+            default:
+                build_axis_hist_multi<1U, true>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                                strides, g_seq, h_seq, n_leaves, hist_fs);
+                break;
+            }
+        } else {
+            switch (n_feat) {
+            case 4U:
+                build_axis_hist_multi<4U, false>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                                 strides, g_seq, h_seq, n_leaves, hist_fs);
+                break;
+            case 3U:
+                build_axis_hist_multi<3U, false>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                                 strides, g_seq, h_seq, n_leaves, hist_fs);
+                break;
+            case 2U:
+                build_axis_hist_multi<2U, false>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                                 strides, g_seq, h_seq, n_leaves, hist_fs);
+                break;
+            default:
+                build_axis_hist_multi<1U, false>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                                 strides, g_seq, h_seq, n_leaves, hist_fs);
+                break;
+            }
         }
     } else {
         const std::uint32_t* s_rows = sym.small_rows.data();
         const std::uint8_t* s_pairs = sym.small_pairs.data();
         const float* sg = sym.small_g.data();
         const float* sh = sym.small_h.data();
-        switch (n_feat) {
-        case 4U:
-            build_axis_hist_small_pairs_multi<4U>(cols, s_rows, s_pairs, sg, sh, n_small, strides,
-                                                  hist_fs);
-            break;
-        case 3U:
-            build_axis_hist_small_pairs_multi<3U>(cols, s_rows, s_pairs, sg, sh, n_small, strides,
-                                                  hist_fs);
-            break;
-        case 2U:
-            build_axis_hist_small_pairs_multi<2U>(cols, s_rows, s_pairs, sg, sh, n_small, strides,
-                                                  hist_fs);
-            break;
-        default:
-            build_axis_hist_small_pairs_multi<1U>(cols, s_rows, s_pairs, sg, sh, n_small, strides,
-                                                  hist_fs);
-            break;
+        if (sym.unit_h) {
+            switch (n_feat) {
+            case 4U:
+                build_axis_hist_small_pairs_multi<4U, true>(cols, s_rows, s_pairs, sg, sh, n_small,
+                                                            n_pairs, strides, hist_fs);
+                break;
+            case 3U:
+                build_axis_hist_small_pairs_multi<3U, true>(cols, s_rows, s_pairs, sg, sh, n_small,
+                                                            n_pairs, strides, hist_fs);
+                break;
+            case 2U:
+                build_axis_hist_small_pairs_multi<2U, true>(cols, s_rows, s_pairs, sg, sh, n_small,
+                                                            n_pairs, strides, hist_fs);
+                break;
+            default:
+                build_axis_hist_small_pairs_multi<1U, true>(cols, s_rows, s_pairs, sg, sh, n_small,
+                                                            n_pairs, strides, hist_fs);
+                break;
+            }
+        } else {
+            switch (n_feat) {
+            case 4U:
+                build_axis_hist_small_pairs_multi<4U, false>(cols, s_rows, s_pairs, sg, sh, n_small,
+                                                             n_pairs, strides, hist_fs);
+                break;
+            case 3U:
+                build_axis_hist_small_pairs_multi<3U, false>(cols, s_rows, s_pairs, sg, sh, n_small,
+                                                             n_pairs, strides, hist_fs);
+                break;
+            case 2U:
+                build_axis_hist_small_pairs_multi<2U, false>(cols, s_rows, s_pairs, sg, sh, n_small,
+                                                             n_pairs, strides, hist_fs);
+                break;
+            default:
+                build_axis_hist_small_pairs_multi<1U, false>(cols, s_rows, s_pairs, sg, sh, n_small,
+                                                             n_pairs, strides, hist_fs);
+                break;
+            }
         }
         for (std::size_t gi = 0; gi < n_feat; ++gi) {
             reconstruct_sym_hist_from_small(hist_fs[gi], prev_fs[gi], small_bit, n_pairs,

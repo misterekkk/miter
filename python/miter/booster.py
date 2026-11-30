@@ -48,6 +48,7 @@ from miter.data import (
     _is_pandas_dataframe,
     _numeric_frame_to_numpy,
     _prepare_numeric_1d,
+    _try_zero_copy_df_2d,
 )
 
 _MAX_LIGNUM_CACHE = 8  # predictors kept per estimator (one per num_iteration)
@@ -569,7 +570,20 @@ class _BaseMiterEstimator(_SklearnBase):
             if predictor is None:
                 return _core.predict_raw_mixed(model, n_rows, num_cols, cat_vocabs, cat_indices, n_iter)
             return predictor.predict_raw_mixed(n_rows, num_cols, cat_vocabs, cat_indices)
-        arr = _to_numeric_matrix_view(
+        arr_zc = _try_zero_copy_df_2d(X) if _is_pandas_dataframe(X) else None
+        if _is_pandas_dataframe(X) and arr_zc is None:
+            # Several blocks or dtypes: columns go to lignum one by one, without a 2D copy.
+            n_rows, num_cols, cat_vocabs, cat_indices = _extract_mixed_predict_inputs(
+                X, model, fitted_on_dataframe=fitted_on_df
+            )
+            if predictor is None:
+                return _core.predict_raw_mixed(model, n_rows, num_cols, cat_vocabs, cat_indices, n_iter)
+            return predictor.predict_raw_mixed(n_rows, num_cols, cat_vocabs, cat_indices)
+        if arr_zc is not None and fitted_on_df:
+            cols = [str(c) for c in X.columns]
+            if cols != model.feature_names:
+                raise ValueError(f"Feature names mismatch: expected {model.feature_names}, got {cols}")
+        arr = arr_zc if arr_zc is not None else _to_numeric_matrix_view(
             X,
             expected_features=model.n_features,
             fitted_on_dataframe=fitted_on_df,

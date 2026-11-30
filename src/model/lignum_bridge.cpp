@@ -1,8 +1,10 @@
 #include "model/lignum_bridge.hpp"
 
 #include <lignum/build.hpp>
+#include <lignum/columns.hpp>
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -14,6 +16,17 @@
 #include "model/lignum_export.hpp"
 
 namespace miter {
+
+LignumModelMeta LignumModelMeta::from_model(const Model& model) {
+    LignumModelMeta meta;
+    meta.objective = model.objective;
+    meta.n_classes = model.n_classes;
+    meta.n_features = model.n_features;
+    meta.feature_kinds = model.feature_kinds;
+    meta.cat_features = model.cat_features;
+    meta.has_ctr = !model.ctr_tables.empty();
+    return meta;
+}
 
 lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binned) {
     const RawForest raw = export_raw_forest(model, num_iteration);
@@ -164,24 +177,27 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
     return lignum::build_model(f, binned);
 }
 
-void lignum_predict_raw(const lignum::Model& lm, const Model& model, std::size_t n_rows,
+void lignum_predict_raw(const lignum::Model& lm, const LignumModelMeta& meta, std::size_t n_rows,
                         const std::vector<NumericColumnView>& num_cols,
                         const std::vector<CategoricalColumnView>& cat_cols, double* out,
                         int n_jobs) {
-    const std::size_t p = model.n_features;
+    const std::size_t p = meta.n_features;
     if (n_rows == 0U) {
         return;
+    }
+    if (p == 0U) {
+        throw std::invalid_argument("lignum_predict_raw requires at least 1 feature");
     }
     if (out == nullptr) {
         throw std::invalid_argument("lignum_predict_raw received null output pointer");
     }
-    if (model.feature_kinds.size() != p || model.cat_features.size() != p) {
+    if (meta.feature_kinds.size() != p || meta.cat_features.size() != p) {
         throw std::invalid_argument("Model feature metadata size mismatch");
     }
-    const std::size_t k_out = (model.objective == Objective::Multiclass && model.n_classes > 1U)
-                                  ? static_cast<std::size_t>(model.n_classes)
+    const std::size_t k_out = (meta.objective == Objective::Multiclass && meta.n_classes > 1U)
+                                  ? static_cast<std::size_t>(meta.n_classes)
                                   : 1U;
-    const bool has_ctr = !model.ctr_tables.empty();
+    const bool has_ctr = meta.has_ctr;
     struct Col {
         bool is_cat = false;
         std::size_t sub = 0;
@@ -190,15 +206,17 @@ void lignum_predict_raw(const lignum::Model& lm, const Model& model, std::size_t
         std::uint8_t missing = 1U;
     };
     std::vector<Col> cols(p);
+    std::vector<std::size_t> cat_sub_to_feat;
     std::size_t n_num = 0;
     std::size_t n_cat = 0;
     for (std::size_t f = 0; f < p; ++f) {
-        if (model.feature_kinds[f] == 0U) {
+        if (meta.feature_kinds[f] == 0U) {
             cols[f].sub = n_num++;
             continue;
         }
         cols[f].is_cat = true;
         cols[f].sub = n_cat++;
+        cat_sub_to_feat.push_back(f);
     }
     if (num_cols.size() != n_num || cat_cols.size() != n_cat) {
         throw std::invalid_argument("Feature count mismatch in predict");
@@ -211,7 +229,7 @@ void lignum_predict_raw(const lignum::Model& lm, const Model& model, std::size_t
         if (!cols[f].is_cat) {
             continue;
         }
-        const auto& cats = model.cat_features[f].categories;
+        const auto& cats = meta.cat_features[f].categories;
         const auto other = static_cast<std::uint8_t>(cats.size());
         cols[f].missing = static_cast<std::uint8_t>(cats.size() + 1U);
         std::unordered_map<std::string_view, std::uint8_t> map;
@@ -237,7 +255,7 @@ void lignum_predict_raw(const lignum::Model& lm, const Model& model, std::size_t
         }
     }
 
-    // Fast path: a C-contiguous float64 matrix of a numeric model goes to lignum as it is.
+    // Fast path 1: a C-contiguous float64 matrix of a numeric model goes to lignum as it is.
     if (n_cat == 0U && !has_ctr) {
         bool contiguous = true;
         for (std::size_t j = 0; j < p && contiguous; ++j) {
@@ -250,9 +268,99 @@ void lignum_predict_raw(const lignum::Model& lm, const Model& model, std::size_t
         }
     }
 
-    // Otherwise row-major blocks: numeric values as doubles, categorical codes (and appended
-    // 32-bit string hashes when the model uses native CTR tables).
-    constexpr std::size_t kBlock = 65536;
+    // Fast path 2: columnar streaming directly into lignum's binned kernel (zero row-major
+    // transpose/copy; column reads run in parallel across OpenMP chunks).
+    constexpr std::size_t kMinRowsForColumnar = 64U;
+    if (lm.binned != nullptr && n_rows >= kMinRowsForColumnar) {
+        class MiterColumnSource final : public lignum::ColumnSource {
+        public:
+            MiterColumnSource(std::size_t p_in, const std::vector<Col>& cols_in,
+                              const std::vector<std::size_t>& cat_sub_to_feat_in,
+                              const std::vector<NumericColumnView>& num_cols_in,
+                              const std::vector<CategoricalColumnView>& cat_cols_in) noexcept
+                : p_(p_in), cols_(cols_in), cat_sub_to_feat_(cat_sub_to_feat_in),
+                  num_cols_(num_cols_in), cat_cols_(cat_cols_in) {}
+
+            void read(std::size_t column, std::size_t begin, std::size_t count,
+                      double* dst) const override {
+                if (column < p_) {
+                    const Col& c = cols_[column];
+                    if (!c.is_cat) {
+                        const NumericColumnView& v = num_cols_[c.sub];
+                        if (v.f64 != nullptr) {
+                            if (v.row_stride == 1U) {
+                                std::memcpy(dst, v.f64 + begin, count * sizeof(double));
+                            } else {
+                                const double* src = v.f64 + begin * v.row_stride;
+                                const std::size_t rs = v.row_stride;
+                                for (std::size_t r = 0; r < count; ++r) {
+                                    dst[r] = src[r * rs];
+                                }
+                            }
+                        } else if (v.row_stride == 1U) {
+                            const float* src = v.f32 + begin;
+                            for (std::size_t r = 0; r < count; ++r) {
+                                dst[r] = static_cast<double>(src[r]);
+                            }
+                        } else {
+                            const float* src = v.f32 + begin * v.row_stride;
+                            const std::size_t rs = v.row_stride;
+                            for (std::size_t r = 0; r < count; ++r) {
+                                dst[r] = static_cast<double>(src[r * rs]);
+                            }
+                        }
+                    } else {
+                        const CategoricalColumnView& v = cat_cols_[c.sub];
+                        const std::size_t vocab_sz = c.vocab_to_code.size();
+                        const std::uint8_t* map_code = c.vocab_to_code.data();
+                        const std::uint8_t miss = c.missing;
+                        const std::int32_t* indices = v.indices + begin;
+                        for (std::size_t r = 0; r < count; ++r) {
+                            const std::int32_t idx = indices[r];
+                            const std::uint8_t code =
+                                (idx < 0 || static_cast<std::size_t>(idx) >= vocab_sz)
+                                    ? miss
+                                    : map_code[static_cast<std::size_t>(idx)];
+                            dst[r] = static_cast<double>(code);
+                        }
+                    }
+                } else {
+                    const std::size_t f = cat_sub_to_feat_[column - p_];
+                    const Col& c = cols_[f];
+                    const CategoricalColumnView& v = cat_cols_[c.sub];
+                    const std::size_t vocab_sz = c.vocab_to_hash.size();
+                    const std::uint32_t* map_hash = c.vocab_to_hash.data();
+                    const std::int32_t* indices = v.indices + begin;
+                    for (std::size_t r = 0; r < count; ++r) {
+                        const std::int32_t idx = indices[r];
+                        const std::uint32_t h =
+                            (idx >= 0 && static_cast<std::size_t>(idx) < vocab_sz)
+                                ? map_hash[static_cast<std::size_t>(idx)]
+                                : kMissingCatHash;
+                        dst[r] = static_cast<double>(h);
+                    }
+                }
+            }
+
+        private:
+            std::size_t p_;
+            const std::vector<Col>& cols_;
+            const std::vector<std::size_t>& cat_sub_to_feat_;
+            const std::vector<NumericColumnView>& num_cols_;
+            const std::vector<CategoricalColumnView>& cat_cols_;
+        };
+
+        const MiterColumnSource source(p, cols, cat_sub_to_feat, num_cols, cat_cols);
+        lignum::predict_columns(lm, source, n_rows, stride, out, true, n_jobs,
+                                lignum::Strategy::Auto);
+        return;
+    }
+
+    // Fallback for tiny batches (< 64 rows) or non-binned models: bounded-memory row-major blocks
+    // (<= ~4 MiB even for wide datasets with thousands of features).
+    constexpr std::size_t kTargetBufDoubles = 524288U; // 4 MiB
+    const std::size_t kBlock = std::clamp<std::size_t>(
+        kTargetBufDoubles / std::max<std::size_t>(stride, 1U), 256U, 65536U);
     std::vector<double> buf(std::min(kBlock, n_rows) * stride);
     for (std::size_t base = 0; base < n_rows; base += kBlock) {
         const std::size_t blk = std::min(kBlock, n_rows - base);
@@ -294,6 +402,14 @@ void lignum_predict_raw(const lignum::Model& lm, const Model& model, std::size_t
         }
         lm.predict_raw(buf.data(), blk, stride, out + base * k_out, n_jobs);
     }
+}
+
+void lignum_predict_raw(const lignum::Model& lm, const Model& model, std::size_t n_rows,
+                        const std::vector<NumericColumnView>& num_cols,
+                        const std::vector<CategoricalColumnView>& cat_cols, double* out,
+                        int n_jobs) {
+    lignum_predict_raw(lm, LignumModelMeta::from_model(model), n_rows, num_cols, cat_cols, out,
+                       n_jobs);
 }
 
 } // namespace miter
