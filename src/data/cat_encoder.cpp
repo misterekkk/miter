@@ -64,11 +64,19 @@ CatEncoder CatEncoder::fit_indexed(std::span<const std::string> vocab,
         ++counts[static_cast<std::size_t>(idx)];
     }
 
+    std::unordered_map<std::string_view, std::size_t> merged;
+    merged.reserve(vocab.size());
     std::vector<std::pair<std::string, std::size_t>> entries;
     entries.reserve(vocab.size());
     for (std::size_t i = 0; i < vocab.size(); ++i) {
-        if (counts[i] > 0) {
+        if (counts[i] == 0) {
+            continue;
+        }
+        const auto [it, inserted] = merged.emplace(vocab[i], entries.size());
+        if (inserted) {
             entries.emplace_back(vocab[i], counts[i]);
+        } else {
+            entries[it->second].second += counts[i];
         }
     }
     return build_encoder_from_counts(entries, min_data_per_group, max_categories);

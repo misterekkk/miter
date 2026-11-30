@@ -28,10 +28,15 @@ void validate_targets_and_weights(Objective obj, std::span<const double> y,
         throw std::invalid_argument("sample_weight length must match y length");
     }
 
+    constexpr double kMaxSafeFloatScale = 1e30;
     for (std::size_t i = 0; i < y.size(); ++i) {
         const double yi = y[i];
         if (!std::isfinite(yi)) {
             throw std::invalid_argument("Target array y contains NaN or Inf");
+        }
+        if (obj == Objective::Regression && std::abs(yi) > kMaxSafeFloatScale) {
+            throw std::invalid_argument(
+                "Regression target magnitude exceeds float32-safe gradient limit (1e30)");
         }
         if (obj == Objective::Binary && (yi < 0.0 || yi > 1.0)) {
             throw std::invalid_argument("Binary objective requires targets in [0, 1]");
@@ -40,14 +45,20 @@ void validate_targets_and_weights(Objective obj, std::span<const double> y,
 
     if (!sample_weight.empty()) {
         double weight_sum = 0.0;
-        for (const double w : sample_weight) {
+        for (std::size_t i = 0; i < sample_weight.size(); ++i) {
+            const double w = sample_weight[i];
             if (!std::isfinite(w) || w < 0.0) {
                 throw std::invalid_argument("sample_weight must be finite and non-negative");
             }
+            if (w > kMaxSafeFloatScale || !std::isfinite(static_cast<float>(w)) ||
+                (obj == Objective::Regression && !std::isfinite(static_cast<float>(w * y[i])))) {
+                throw std::invalid_argument(
+                    "sample_weight magnitude exceeds float32-safe gradient limit");
+            }
             weight_sum += w;
         }
-        if (weight_sum <= 0.0) {
-            throw std::invalid_argument("Sum of sample_weight must be positive");
+        if (!std::isfinite(weight_sum) || weight_sum <= 0.0) {
+            throw std::invalid_argument("Sum of sample_weight must be finite and positive");
         }
     }
 }
@@ -450,11 +461,13 @@ void compute_multiclass_gradients(const double* scores_class_major, std::size_t 
 
     if (use_omp) {
 #ifdef _OPENMP
+        std::vector<double> thread_probs((K > 64U) ? (static_cast<std::size_t>(n_threads) * K)
+                                                   : 0U);
 #pragma omp parallel num_threads(n_threads)
         {
             double stack_probs[64];
-            std::vector<double> heap_probs((K > 64U) ? K : 0U);
-            double* probs_buf = (K <= 64U) ? stack_probs : heap_probs.data();
+            const auto tid = static_cast<std::size_t>(omp_get_thread_num());
+            double* probs_buf = (K <= 64U) ? stack_probs : (thread_probs.data() + tid * K);
 #pragma omp for schedule(static)
             for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(n); ++i) {
                 process_row(static_cast<std::size_t>(i), probs_buf);

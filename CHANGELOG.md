@@ -8,6 +8,47 @@ All notable changes to miter. The format follows
 
 ### Fixed
 
+- **Fixes from an audit of the code. Models do not change:** all 62 reference configurations
+  (`benchmarks/ci/model_hashes.py`) give the same model files and predictions, bit for bit. The
+  one exception is the first item.
+  - **`eval_set` with `early_stopping_rounds=None` cut the model to its best iteration** on the
+    validation set, although early stopping was off (300 trees asked for, 5 kept in one example).
+    Now the model keeps all its trees. Models with early stopping are unchanged.
+  - **Non-ASCII text in model files written by other tools:** a `\uXXXX` escape kept only its
+    low byte (`"\u017c"`, ż, was read as `|`), and UTF-16 surrogate pairs were not decoded. Files
+    miter writes store UTF-8 directly and were not affected. Integers in model files are now read
+    exactly up to 2^64 (`random_state` above 2^53 was rounded). Nesting deeper than 128 levels,
+    more than 253 categories per feature and other values training never writes are rejected.
+  - **Numeric DataFrames with nullable columns** (`Int64`, `Float64`, `boolean` holding `pd.NA`)
+    raised `TypeError` in `fit` and `predict`; `pd.NA` now counts as missing, as NaN does.
+  - **Errors inside parallel regions** (CTR scoring, dataset building, such as running out of
+    memory) ended the process (`std::terminate`); they are now raised as Python exceptions.
+  - **Inputs that overflowed:**
+    - regression targets, or sample weights times targets, beyond float32's range gave infinite
+      gradients and are now rejected;
+    - `Inf` in classification labels is rejected like NaN;
+    - a huge adaptive early-stopping patience overflowed `int`;
+    - `n_rows × n_features` beyond `size_t` and CTR hash tables too large for `size_t` are rejected;
+    - kurtosis (`quantizer="auto"`) of columns with values near 1e77 and beyond overflowed to NaN.
+      It is now computed on rescaled values, and only for such columns.
+  - **Invalid arguments are rejected:** a negative `random_state` or `num_iteration`, `True` or
+    `False` in `categorical_feature`, a target whose length differs from the data's.
+  - **Native calls with non-float arrays** (`miter._core`, not used by the Python API) kept a
+    pointer to a temporary converted copy that was freed at once (use after free). Such arrays are
+    now rejected.
+  - **Categories that become the same text** (`3` and `"3"`) passed to `miter._core` directly
+    counted as two categories.
+  - **CTR:**
+    - the cache of CTR columns, once full, stopped caching anything; it now evicts the oldest
+      columns first (models unchanged);
+    - CTR tables no tree uses after early stopping are dropped from the model;
+    - data sets on which `max_ctr_complexity="auto"` turns CTR off no longer allocate CTR buffers.
+  - **Thread safety:** predicting from several threads at once could build lignum's predictor
+    twice. An estimator now keeps at most 8 predictors (one per `num_iteration`).
+  - **`feature_names_in_`** is set only when fitting on a DataFrame, as scikit-learn specifies.
+  - **TabArena adapter:** pandas `string` columns are treated as categorical; `sample_weight`,
+    `early_stopping_rate` and `early_stopping_offset` are forwarded.
+
 - **Model files a trained model never produces are rejected at load** (`load_model` and
   unpickling) instead of misbehaving. The new fuzzer found these in its first runs:
   - **Trees with cycles or shared nodes:** prediction never ended.

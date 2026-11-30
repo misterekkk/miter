@@ -79,6 +79,8 @@ def _resolve_categorical_indices(
     name_to_idx = {name: idx for idx, name in enumerate(feature_names)}
     resolved: set[int] = set()
     for item in categorical_feature:
+        if isinstance(item, (bool, np.bool_)):
+            raise TypeError(f"Invalid categorical feature specifier: {item!r}")
         if isinstance(item, (int, np.integer)):
             idx = int(item)
             if idx < 0 or idx >= n_features:
@@ -93,7 +95,18 @@ def _resolve_categorical_indices(
     return sorted(resolved)
 
 
+def _numeric_frame_to_numpy(X: Any) -> NDArray[Any]:
+    """A numeric DataFrame as a 2D array. Float frames convert as before; nullable and other
+    non-float columns (Int64, Float64, boolean with pd.NA) become float64 with NA as NaN."""
+    if all(dt == np.float64 or dt == np.float32 for dt in X.dtypes):
+        return np.asarray(X.to_numpy())
+    return np.asarray(X.to_numpy(dtype=np.float64, na_value=np.nan))
+
+
 def _prepare_numeric_1d(col: Any, *, is_pandas: bool) -> NDArray[np.float64] | NDArray[np.float32]:
+    if is_pandas and col.dtype != np.float64 and col.dtype != np.float32:
+        # Nullable and other non-float columns (Int64, Float64, boolean with pd.NA): NA is NaN.
+        return np.ascontiguousarray(col.to_numpy(dtype=np.float64, na_value=np.nan))
     arr = col.to_numpy() if is_pandas else np.asarray(col)
     if arr.dtype == np.float64 or arr.dtype == np.float32:
         if arr.ndim == 1 and (len(arr) <= 1 or arr.strides[0] > 0):
@@ -182,7 +195,7 @@ class Dataset:
                 n_features, resolved_names, categorical_feature, auto_cats
             )
             if not cat_idx:
-                arr = X.to_numpy()
+                arr = _numeric_frame_to_numpy(X)
                 if arr.dtype == np.float64 and (n_rows <= 1 or arr.strides[0] > 0) and (n_features <= 1 or arr.strides[1] > 0):
                     self._inner = _core.fit_numeric_f64(arr, max_bin, resolved_names, self._n_jobs, qmode)
                 elif arr.dtype == np.float32 and (n_rows <= 1 or arr.strides[0] > 0) and (n_features <= 1 or arr.strides[1] > 0):
@@ -336,7 +349,7 @@ class Dataset:
                         f"Feature names mismatch: expected {self.feature_names}, got {cols}"
                     )
             if self.n_cat_features == 0:
-                arr = X.to_numpy()
+                arr = _numeric_frame_to_numpy(X)
                 if arr.dtype == np.float64 and (n_rows <= 1 or arr.strides[0] > 0) and (n_features <= 1 or arr.strides[1] > 0):
                     return TransformedData(self._inner.transform_numeric_f64(arr, self._n_jobs))
                 if arr.dtype == np.float32 and (n_rows <= 1 or arr.strides[0] > 0) and (n_features <= 1 or arr.strides[1] > 0):

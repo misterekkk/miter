@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -103,8 +104,9 @@ public:
     std::vector<CtrThreadScratch> thread_scratches;
     std::vector<std::size_t> cat_cardinalities;
 
-    // Quantized 1-byte CTR cache across levels and trees.
+    // Quantized 1-byte CTR cache across levels and trees (FIFO-bounded to kMaxCtrCacheBytes).
     std::unordered_map<CtrCacheKey, CtrCachedCol, CtrCacheKeyHash> cache;
+    std::deque<CtrCacheKey> cache_order;
     std::size_t cache_bytes = 0;
 
     // Winning split bins copied once per level for advancing tree leaf_ids.
@@ -113,6 +115,7 @@ public:
 
     // Model-wide deduplicated CTR definitions registered during boosting.
     std::vector<CtrRegisteredSpec> specs;
+    std::vector<std::uint8_t> finalized;
     std::size_t finalized_count = 0;
 
     std::uint32_t register_ctr(const CtrProjection& proj, CtrKind kind, std::uint32_t target_id,
