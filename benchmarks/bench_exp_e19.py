@@ -63,6 +63,9 @@ ARMS: dict[str, tuple[dict[str, Any], frozenset[str]]] = {
     "CAT_FB_ENC": ({}, frozenset({"CAT_FALLBACK", "ENC_MIN_GRP"})),
     "LW": (LEAFWISE, frozenset()),
     "LW_L2": (LEAFWISE, frozenset({"LW_L2"})),
+    # After the decision (switches removed): the library build must reproduce EXACT_BINS / LW_L2.
+    "LIB": ({}, frozenset()),
+    "LIB_LW": (LEAFWISE, frozenset()),
 }
 # decision: arm, its base, kind of rule
 DECISIONS = [("EXACT_BINS", "BASE", "improve"), ("CAT_FB", "BASE", "improve"),

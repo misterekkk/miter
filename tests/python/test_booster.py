@@ -82,3 +82,55 @@ def test_pandas_feature_name_validation_and_sample_weight() -> None:
 
     with pytest.raises(ValueError, match="Feature names mismatch"):
         reg.predict(df.rename(columns={"b": "z"}))
+
+
+@pytest.mark.parametrize("frame", [False, True])
+@pytest.mark.parametrize("cls", [MiterRegressor, MiterClassifier])
+def test_zero_weight_rows_are_removed(cls: type, frame: bool) -> None:
+    """A row with sample_weight 0 is the same as no row: the bins, the categories, the CTR
+    statistics, the row counts and the adaptive early stopping all see only the other rows."""
+    import json
+
+    import pandas as pd
+    from miter import _core
+
+    rng = np.random.default_rng(5)
+    n = 900
+    X = rng.normal(size=(n, 3))
+    w = rng.uniform(0.5, 2.0, size=n)
+    zero = rng.random(n) < 0.3
+    w[zero] = 0.0
+    X[zero, 0] *= 50.0  # rows that would move the quantile bins if they were counted
+    score = X[:, 0] + np.sin(3 * X[:, 1])
+    if frame:
+        code = rng.integers(0, 40, size=n)
+        score = score + (code % 3)
+        cat = code.astype(str).astype(object)
+        cat[zero] = "only_in_zero_weight_rows"
+        df = pd.DataFrame({"a": X[:, 0], "b": X[:, 1], "c": X[:, 2], "k": pd.Categorical(cat)})
+        Xin: object = df
+    else:
+        Xin = X
+    y = score + 0.3 * rng.normal(size=n) if cls is MiterRegressor else (score > np.median(score)).astype(int)
+
+    kw = dict(n_estimators=30, early_stopping_rounds="adaptive", n_jobs=1, random_state=3)
+    weighted = cls(**kw).fit(Xin, y, sample_weight=w)
+    keep = w > 0
+    Xk = df.iloc[keep] if frame else X[keep]
+    removed = cls(**kw).fit(Xk, y[keep], sample_weight=w[keep])
+    assert json.loads(_core.model_to_json(weighted._model)) == json.loads(
+        _core.model_to_json(removed._model)
+    )
+    np.testing.assert_array_equal(weighted.predict(Xin), removed.predict(Xin))
+
+
+def test_class_seen_only_in_zero_weight_rows_is_not_a_class() -> None:
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(300, 3))
+    y = np.r_[np.zeros(140), np.ones(140), np.full(20, 2)].astype(int)
+    w = np.where(y == 2, 0.0, 1.0)
+    m = MiterClassifier(n_estimators=10).fit(X, y, sample_weight=w)
+    np.testing.assert_array_equal(m.classes_, [0, 1])
+    assert m.predict_proba(X).shape == (300, 2)
+    with pytest.raises(ValueError, match="at least 2 distinct classes"):
+        MiterClassifier(n_estimators=10).fit(X, y, sample_weight=np.where(y == 0, 1.0, 0.0))
