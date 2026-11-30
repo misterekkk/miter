@@ -84,19 +84,6 @@ AxisBinner AxisBinner::fit(std::span<const std::uint16_t> codes, int max_bin) {
             run_code.push_back(static_cast<std::uint16_t>(u));
         }
     }
-    // When every distinct code fits in max_bin, one bin per code (edges at the midpoints), so the
-    // quantiles cannot merge a rare value into its neighbour's bin (E19).
-    if (n_distinct <= static_cast<std::size_t>(max_bin)) {
-        binner.edges.reserve(n_distinct - 1U);
-        for (std::size_t i = 1U; i < n_distinct; ++i) {
-            binner.edges.push_back(
-                static_cast<std::uint16_t>((static_cast<std::uint32_t>(run_code[i - 1U]) +
-                                            static_cast<std::uint32_t>(run_code[i]) + 1U) /
-                                           2U));
-        }
-        binner.num_bins = static_cast<std::uint16_t>(n_distinct);
-        return binner;
-    }
     const auto sorted_at = [&](std::size_t idx) -> double {
         const auto it = std::upper_bound(run_end.begin(), run_end.end(), idx);
         return static_cast<double>(run_code[static_cast<std::size_t>(it - run_end.begin())]);

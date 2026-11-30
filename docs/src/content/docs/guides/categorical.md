@@ -26,8 +26,8 @@ LightGBM-style splits on a set of categories:
 - **Few categories in a node** (at most `max_cat_to_onehot`): miter tries each category against the
   rest.
 - **Otherwise:** categories are sorted by `G / (H + cat_smooth)` and miter scans prefixes of at most
-  `max_cat_threshold` categories. The gain uses `lambda_l2 + cat_l2`, which damps overfitting on
-  rare categories.
+  `max_cat_threshold` categories. The gain uses `lambda_l2 + cat_l2` for the node and both sides,
+  which damps overfitting on rare categories.
 - **Categories not in the node:** they go to the side with more data.
 
 ## Ordered CTRs (symmetric trees)
