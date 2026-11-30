@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import csv
 import math
+import os
 import re
 import time
 from pathlib import Path
@@ -33,6 +34,10 @@ RAW_DIR = HERE / "results" / "raw" / "exp_external_holdout"
 SUMMARY_PATH = HERE / "results" / "exp_external_holdout_summary.md"
 OPENML_CACHE = HERE / "results" / "raw" / "openml_cache_pandas3"
 openml.config.set_root_cache_directory(str(OPENML_CACHE))
+# www.openml.org may serve a certificate for openml.org only; MITER_OPENML_SERVER switches to
+# another address of the same server (https://openml.org/api/v1/xml).
+if os.environ.get("MITER_OPENML_SERVER"):
+    openml.config.server = os.environ["MITER_OPENML_SERVER"]
 
 # Zero-overlap Suite A: Categorical & Mixed datasets (small/multiclass guard + medium/large CTR)
 SUITE_A_DATASETS: list[tuple[str, str, int]] = [
@@ -137,7 +142,9 @@ def assert_zero_overlap() -> None:
             seen_dids.add(did)
 
 
-def load_dataset(kind: str, did: int) -> tuple[pd.DataFrame, np.ndarray, list[str], int, int]:
+def load_dataset(
+    kind: str, did: int, max_rows: int = 25000
+) -> tuple[pd.DataFrame, np.ndarray, list[str], int, int]:
     d = openml.datasets.get_dataset(did, download_data=True, download_qualities=False)
     t = d.default_target_attribute
     X_df, y_s, cat_ind, _ = d.get_data(target=t, dataset_format="dataframe")
@@ -164,12 +171,12 @@ def load_dataset(kind: str, did: int) -> tuple[pd.DataFrame, np.ndarray, list[st
         n_classes = int(len(np.unique(y)))
 
     n = len(X)
-    if n > 25000:
+    if n > max_rows:
         if kind == "reg":
             rng = np.random.default_rng(42)
-            pick = np.sort(rng.choice(n, size=25000, replace=False))
+            pick = np.sort(rng.choice(n, size=max_rows, replace=False))
         else:
-            _, pick = train_test_split(np.arange(n), test_size=25000, random_state=42, stratify=y)
+            _, pick = train_test_split(np.arange(n), test_size=max_rows, random_state=42, stratify=y)
             pick = np.sort(pick)
         X = X.iloc[pick].reset_index(drop=True)
         y = y[pick]
