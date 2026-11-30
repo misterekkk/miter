@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <limits>
@@ -45,7 +46,8 @@ struct CtrScoreJob {
 };
 
 void compute_ctr_miss_group(const Dataset& ds, const CtrProjection& proj,
-                            std::span<const std::uint32_t> perm, const CtrGrowContext& ctr_ctx,
+                            std::span<const std::uint32_t> perm, const std::uint32_t* active_rows,
+                            std::size_t n_active, bool full_rows, const CtrGrowContext& ctr_ctx,
                             const Params& params, CtrMissGroup& mg, CtrThreadScratch& ts) {
     const std::size_t n = ds.n_rows();
     compute_projection_hashes(ds, proj, ts.proj_hashes.data());
@@ -59,17 +61,54 @@ void compute_ctr_miss_group(const Dataset& ds, const CtrProjection& proj,
             ts.proj_hashes.data(), n, perm, ctr_ctx.target_y, ctr_ctx.sample_weight, prior_span,
             params.ctr_prior_weight, ts.scratch, ts.ctr_vals.data());
         mg.tm_cols.resize(prior_span.size());
+        std::vector<std::uint8_t> compact_bins;
         for (std::size_t p_idx = 0U; p_idx < prior_span.size(); ++p_idx) {
             CtrCachedCol& col = mg.tm_cols[p_idx];
-            col.bins.resize(n);
+            col.bins.assign(n, std::uint8_t{0});
             col.n_unique_keys = n_uniq;
             const float* src_vals = ts.ctr_vals.data() + p_idx * n;
-            if (ctr_ctx.is_unit_target) {
-                (void)build_uniform_unit_borders_and_bins(src_vals, n, params.ctr_max_borders,
-                                                          col.borders, col.bins.data());
+            if (full_rows) {
+                if (ctr_ctx.is_unit_target) {
+                    (void)build_uniform_unit_borders_and_bins(src_vals, n, params.ctr_max_borders,
+                                                              col.borders, col.bins.data());
+                } else {
+                    (void)build_ctr_borders_and_bins(src_vals, nullptr, n, true,
+                                                     params.ctr_max_borders, ts.sample_vals,
+                                                     col.borders, col.bins.data());
+                }
+            } else if (ctr_ctx.is_unit_target) {
+                col.borders.clear();
+                if (n_active >= 2U && params.ctr_max_borders >= 1) {
+                    const int nb = std::clamp(params.ctr_max_borders, 1, 255);
+                    const float f_steps = static_cast<float>(nb + 1);
+                    col.borders.resize(static_cast<std::size_t>(nb));
+                    for (int m = 0; m < nb; ++m) {
+                        col.borders[static_cast<std::size_t>(m)] =
+                            static_cast<float>(m + 1) / f_steps;
+                    }
+                    const float* bp = col.borders.data();
+                    for (std::size_t t = 0; t < n_active; ++t) {
+                        const std::uint32_t r = active_rows[t];
+                        const float v = src_vals[r];
+                        int b = static_cast<int>(v * f_steps);
+                        b = std::clamp(b, 0, nb);
+                        while (b > 0 && v < bp[b - 1]) {
+                            --b;
+                        }
+                        while (b < nb && !(v < bp[b])) {
+                            ++b;
+                        }
+                        col.bins[r] = static_cast<std::uint8_t>(b);
+                    }
+                }
             } else {
-                (void)build_ctr_borders_and_bins(src_vals, nullptr, n, true, params.ctr_max_borders,
-                                                 ts.sample_vals, col.borders, col.bins.data());
+                compact_bins.resize(n_active);
+                (void)build_ctr_borders_and_bins(src_vals, active_rows, n_active, false,
+                                                 params.ctr_max_borders, ts.sample_vals,
+                                                 col.borders, compact_bins.data());
+                for (std::size_t t = 0; t < n_active; ++t) {
+                    col.bins[active_rows[t]] = compact_bins[t];
+                }
             }
         }
     }
@@ -246,7 +285,31 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
 
     const std::size_t n_projs = cand_projs.size();
     const auto perm_idx = static_cast<std::uint32_t>(tree_index % state.n_perms);
-    const auto& perm = state.perms[perm_idx];
+    const auto& full_perm = state.perms[perm_idx];
+    // E18 variant 4 (experimental, MITER_EXP_CTR_BAG_PERM=1): with bagging, the online target
+    // statistics see only the bagged rows (in permutation order), so out-of-bag targets do not
+    // leak into the CTR values the split is scored on. Off: all rows, as before.
+    static const bool bag_on = [] {
+        const char* v = std::getenv("MITER_EXP_CTR_BAG_PERM");
+        return v != nullptr && v[0] == '1';
+    }();
+    const bool full_rows = is_contiguous || !bag_on;
+    std::vector<std::uint32_t> bag_perm;
+    if (!full_rows) {
+        std::vector<std::uint8_t> in_bag(n, 0U);
+        for (std::size_t t = 0; t < n_root; ++t) {
+            in_bag[rows[t]] = 1U;
+        }
+        bag_perm.reserve(n_root);
+        for (const std::uint32_t r : full_perm) {
+            if (in_bag[r] != 0U) {
+                bag_perm.push_back(r);
+            }
+        }
+    }
+    const std::span<const std::uint32_t> perm = full_rows
+                                                    ? std::span<const std::uint32_t>(full_perm)
+                                                    : std::span<const std::uint32_t>(bag_perm);
     const std::size_t n_priors = ctr_ctx.is_unit_target ? 3U : 1U;
     constexpr std::array<double, 3> kUnitPriors = {0.0, 0.5, 1.0};
 
@@ -258,15 +321,19 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
 
     for (std::size_t pi = 0U; pi < n_projs; ++pi) {
         bool need_tm = false;
-        for (std::size_t p_idx = 0U; p_idx < n_priors; ++p_idx) {
-            CtrCacheKey key{cand_projs[pi], CtrKind::TargetMean, ctr_ctx.target_id, perm_idx,
-                            static_cast<std::uint8_t>(p_idx)};
-            if (const auto it = state.cache.find(key); it != state.cache.end()) {
-                tm_ptrs[pi][p_idx] = &it->second;
-                pinned_cols.insert(&it->second);
-            } else {
-                need_tm = true;
+        if (full_rows) {
+            for (std::size_t p_idx = 0U; p_idx < n_priors; ++p_idx) {
+                CtrCacheKey key{cand_projs[pi], CtrKind::TargetMean, ctr_ctx.target_id, perm_idx,
+                                static_cast<std::uint8_t>(p_idx)};
+                if (const auto it = state.cache.find(key); it != state.cache.end()) {
+                    tm_ptrs[pi][p_idx] = &it->second;
+                    pinned_cols.insert(&it->second);
+                } else {
+                    need_tm = true;
+                }
             }
+        } else {
+            need_tm = true; // bag-dependent: never cached
         }
         bool need_cnt = false;
         CtrCacheKey cnt_key{cand_projs[pi], CtrKind::Counter, 0U, 0U, 0U};
@@ -342,7 +409,8 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                     const std::size_t tid = 0U;
 #endif
                     CtrMissGroup& mg = miss_groups[static_cast<std::size_t>(mi)];
-                    compute_ctr_miss_group(ds, cand_projs[mg.proj_idx], perm, ctr_ctx, params, mg,
+                    compute_ctr_miss_group(ds, cand_projs[mg.proj_idx], perm, rows, n_root,
+                                           full_rows, ctr_ctx, params, mg,
                                            state.thread_scratches[tid]);
                 } catch (...) {
 #ifdef _OPENMP
@@ -358,8 +426,8 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             }
         } else {
             for (CtrMissGroup& mg : miss_groups) {
-                compute_ctr_miss_group(ds, cand_projs[mg.proj_idx], perm, ctr_ctx, params, mg,
-                                       state.thread_scratches[0]);
+                compute_ctr_miss_group(ds, cand_projs[mg.proj_idx], perm, rows, n_root, full_rows,
+                                       ctr_ctx, params, mg, state.thread_scratches[0]);
             }
         }
 
@@ -370,11 +438,15 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                     if (tm_ptrs[pi][p_idx] != nullptr) {
                         continue;
                     }
-                    CtrCacheKey key{cand_projs[pi], CtrKind::TargetMean, ctr_ctx.target_id,
-                                    perm_idx, static_cast<std::uint8_t>(p_idx)};
-                    const CtrCachedCol* cached =
-                        cache_insert_with_evict(std::move(key), std::move(mg.tm_cols[p_idx]));
-                    tm_ptrs[pi][p_idx] = (cached != nullptr) ? cached : &mg.tm_cols[p_idx];
+                    if (full_rows) {
+                        CtrCacheKey key{cand_projs[pi], CtrKind::TargetMean, ctr_ctx.target_id,
+                                        perm_idx, static_cast<std::uint8_t>(p_idx)};
+                        const CtrCachedCol* cached =
+                            cache_insert_with_evict(std::move(key), std::move(mg.tm_cols[p_idx]));
+                        tm_ptrs[pi][p_idx] = (cached != nullptr) ? cached : &mg.tm_cols[p_idx];
+                    } else {
+                        tm_ptrs[pi][p_idx] = &mg.tm_cols[p_idx];
+                    }
                 }
             }
             if (mg.need_cnt && cnt_ptrs[pi] == nullptr) {
