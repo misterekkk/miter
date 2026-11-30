@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <exception>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -136,7 +137,39 @@ double excess_kurtosis(const std::vector<double>& col) noexcept {
     }
     m2 /= static_cast<double>(n);
     m4 /= static_cast<double>(n);
-    return m2 > 0.0 ? m4 / (m2 * m2) - 3.0 : 0.0;
+    const double k = m2 > 0.0 ? m4 / (m2 * m2) - 3.0 : 0.0;
+    if (std::isfinite(k)) {
+        return k;
+    }
+    // Huge values (|v| around 1e77 and beyond): the moments overflowed. Kurtosis does not depend
+    // on scale, so compute it again on values mapped into [0, 1] (halved first, so that hi - lo
+    // itself cannot overflow). Columns that did not overflow keep the result above, bit for bit.
+    const double half_lo = 0.5 * lo;
+    const double half_span = 0.5 * hi - half_lo;
+    if (!(half_span > 0.0) || !std::isfinite(half_span)) {
+        return 0.0;
+    }
+    const double inv = 1.0 / half_span;
+    double mean_z = 0.0;
+    for (const double v : col) {
+        if (std::isfinite(v)) {
+            mean_z += (0.5 * v - half_lo) * inv;
+        }
+    }
+    mean_z /= static_cast<double>(n);
+    double z2 = 0.0;
+    double z4 = 0.0;
+    for (const double v : col) {
+        if (std::isfinite(v)) {
+            const double z = (0.5 * v - half_lo) * inv - mean_z;
+            z2 += z * z;
+            z4 += z * z * z * z;
+        }
+    }
+    z2 /= static_cast<double>(n);
+    z4 /= static_cast<double>(n);
+    const double kz = z2 > 0.0 ? z4 / (z2 * z2) - 3.0 : 0.0;
+    return std::isfinite(kz) ? kz : 0.0;
 }
 
 /// QuantizerMode::AutoDataset: quantile codes for every numeric column when the median column's
@@ -233,6 +266,9 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
     validate_numeric_views(num_cols);
     validate_categorical_views(n_rows, cat_cols);
 
+    if (ds.n_features_ > std::numeric_limits<std::size_t>::max() / n_rows) {
+        throw std::overflow_error("Dataset size (n_rows * n_features) overflows size_t");
+    }
     ds.quantizers_.resize(ds.n_num_features_);
     ds.binners_.resize(ds.n_num_features_);
     ds.cat_encoders_.resize(ds.n_cat_features_);
@@ -249,31 +285,61 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
     const bool par_num =
         (n_threads > 1) && (ds.n_num_features_ >= 2U) && (n_rows * ds.n_num_features_ >= 50000U);
     if (par_num) {
+        std::exception_ptr first_exc;
 #ifdef _OPENMP
 #pragma omp parallel num_threads(n_threads)
 #endif
         {
-            std::vector<double> col_f64(n_rows);
-            std::vector<std::uint16_t> u_col(n_rows);
+            std::vector<double> col_f64;
+            std::vector<std::uint16_t> u_col;
+            bool ok = true;
+            try {
+                col_f64.resize(n_rows);
+                u_col.resize(n_rows);
+            } catch (...) {
+                ok = false;
+#ifdef _OPENMP
+#pragma omp critical
+#endif
+                if (!first_exc) {
+                    first_exc = std::current_exception();
+                }
+            }
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic, 1)
 #endif
             for (std::ptrdiff_t j_signed = 0;
                  j_signed < static_cast<std::ptrdiff_t>(ds.n_num_features_); ++j_signed) {
-                const auto j = static_cast<std::size_t>(j_signed);
-                extract_numeric_column(num_cols[j], n_rows, col_f64);
-                ds.quantizers_[j] = Q16Quantizer::fit(col_f64, qmode);
-                const Q16Quantizer& q = ds.quantizers_[j];
-                std::int16_t* dst_code_col = codes_ptr + j * n_rows;
-                for (std::size_t i = 0; i < n_rows; ++i) {
-                    const std::uint16_t u = q.encode_u16(col_f64[i]);
-                    u_col[i] = u;
-                    dst_code_col[i] = Q16Quantizer::to_signed_code(u);
+                if (!ok) {
+                    continue;
                 }
-                ds.binners_[j] = AxisBinner::fit(u_col, cfg.max_bin);
-                const std::size_t f = ds.num_feature_indices_[j];
-                ds.binners_[j].transform(u_col, bins_ptr + f * n_rows);
+                try {
+                    const auto j = static_cast<std::size_t>(j_signed);
+                    extract_numeric_column(num_cols[j], n_rows, col_f64);
+                    ds.quantizers_[j] = Q16Quantizer::fit(col_f64, qmode);
+                    const Q16Quantizer& q = ds.quantizers_[j];
+                    std::int16_t* dst_code_col = codes_ptr + j * n_rows;
+                    for (std::size_t i = 0; i < n_rows; ++i) {
+                        const std::uint16_t u = q.encode_u16(col_f64[i]);
+                        u_col[i] = u;
+                        dst_code_col[i] = Q16Quantizer::to_signed_code(u);
+                    }
+                    ds.binners_[j] = AxisBinner::fit(u_col, cfg.max_bin);
+                    const std::size_t f = ds.num_feature_indices_[j];
+                    ds.binners_[j].transform(u_col, bins_ptr + f * n_rows);
+                } catch (...) {
+                    ok = false;
+#ifdef _OPENMP
+#pragma omp critical
+#endif
+                    if (!first_exc) {
+                        first_exc = std::current_exception();
+                    }
+                }
             }
+        }
+        if (first_exc) {
+            std::rethrow_exception(first_exc);
         }
     } else if (ds.n_num_features_ > 0U) {
         std::vector<double> col_f64(n_rows);
@@ -342,6 +408,9 @@ TransformedData Dataset::transform_mixed(std::size_t n_rows,
     validate_numeric_views(num_cols);
     validate_categorical_views(n_rows, cat_cols);
 
+    if (n_features_ > std::numeric_limits<std::size_t>::max() / n_rows) {
+        throw std::overflow_error("TransformedData size (n_rows * n_features) overflows size_t");
+    }
     TransformedData out;
     out.n_rows = n_rows;
     out.n_num_features = n_num_features_;
@@ -356,29 +425,59 @@ TransformedData Dataset::transform_mixed(std::size_t n_rows,
     const bool par_num =
         (n_threads > 1) && (n_num_features_ >= 2U) && (n_rows * n_num_features_ >= 50000U);
     if (par_num) {
+        std::exception_ptr first_exc;
 #ifdef _OPENMP
 #pragma omp parallel num_threads(n_threads)
 #endif
         {
-            std::vector<double> col_f64(n_rows);
-            std::vector<std::uint16_t> u_col(n_rows);
+            std::vector<double> col_f64;
+            std::vector<std::uint16_t> u_col;
+            bool ok = true;
+            try {
+                col_f64.resize(n_rows);
+                u_col.resize(n_rows);
+            } catch (...) {
+                ok = false;
+#ifdef _OPENMP
+#pragma omp critical
+#endif
+                if (!first_exc) {
+                    first_exc = std::current_exception();
+                }
+            }
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic, 1)
 #endif
             for (std::ptrdiff_t j_signed = 0;
                  j_signed < static_cast<std::ptrdiff_t>(n_num_features_); ++j_signed) {
-                const auto j = static_cast<std::size_t>(j_signed);
-                extract_numeric_column(num_cols[j], n_rows, col_f64);
-                const Q16Quantizer& q = quantizers_[j];
-                std::int16_t* dst_code_col = codes_ptr + j * n_rows;
-                for (std::size_t i = 0; i < n_rows; ++i) {
-                    const std::uint16_t u = q.encode_u16(col_f64[i]);
-                    u_col[i] = u;
-                    dst_code_col[i] = Q16Quantizer::to_signed_code(u);
+                if (!ok) {
+                    continue;
                 }
-                const std::size_t f = num_feature_indices_[j];
-                binners_[j].transform(u_col, bins_ptr + f * n_rows);
+                try {
+                    const auto j = static_cast<std::size_t>(j_signed);
+                    extract_numeric_column(num_cols[j], n_rows, col_f64);
+                    const Q16Quantizer& q = quantizers_[j];
+                    std::int16_t* dst_code_col = codes_ptr + j * n_rows;
+                    for (std::size_t i = 0; i < n_rows; ++i) {
+                        const std::uint16_t u = q.encode_u16(col_f64[i]);
+                        u_col[i] = u;
+                        dst_code_col[i] = Q16Quantizer::to_signed_code(u);
+                    }
+                    const std::size_t f = num_feature_indices_[j];
+                    binners_[j].transform(u_col, bins_ptr + f * n_rows);
+                } catch (...) {
+                    ok = false;
+#ifdef _OPENMP
+#pragma omp critical
+#endif
+                    if (!first_exc) {
+                        first_exc = std::current_exception();
+                    }
+                }
             }
+        }
+        if (first_exc) {
+            std::rethrow_exception(first_exc);
         }
     } else if (n_num_features_ > 0U) {
         std::vector<double> col_f64(n_rows);

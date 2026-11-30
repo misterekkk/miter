@@ -66,6 +66,8 @@ _FORWARDED = (
     "ctr_min_cardinality",
     "ctr_model_size_reg",
     "ctr_max_combo_partners",
+    "early_stopping_rate",
+    "early_stopping_offset",
 )
 
 
@@ -93,7 +95,14 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
 
     @staticmethod
     def _prep(X: Any) -> Any:
-        obj = [c for c in X.columns if str(X[c].dtype) == "object"]
+        import pandas as pd
+
+        obj = [
+            c
+            for c in X.columns
+            if not isinstance(X[c].dtype, pd.CategoricalDtype)
+            and (pd.api.types.is_object_dtype(X[c].dtype) or pd.api.types.is_string_dtype(X[c].dtype))
+        ]
         if obj:
             X = X.copy()
             for c in obj:
@@ -145,8 +154,10 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
         y_val: Any = None,
         time_limit: float | None = None,
         num_cpus: int = 1,
+        sample_weight: Any = None,
         **kwargs: Any,
     ) -> None:
+        del kwargs
         params = self._get_model_params()
         X = self._prep(self.preprocess(X, is_train=True))
         has_val = X_val is not None
@@ -160,6 +171,8 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
                 self._present_classes = present
             self.model = self._estimator(params, has_val=has_val, time_limit=time_limit, n_jobs=int(num_cpus), n_train=len(X))
             fit_kwargs: dict[str, Any] = {}
+            if sample_weight is not None:
+                fit_kwargs["sample_weight"] = sample_weight
             if has_val:
                 Xv = self._prep(self.preprocess(X_val))
                 yv = np.asarray(y_val, dtype=np.int64)
@@ -175,6 +188,8 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
             return
         self.model = self._estimator(params, has_val=has_val, time_limit=time_limit, n_jobs=int(num_cpus), n_train=len(X))
         fit_kwargs = {}
+        if sample_weight is not None:
+            fit_kwargs["sample_weight"] = sample_weight
         if has_val:
             fit_kwargs["eval_set"] = [(self._prep(self.preprocess(X_val)), np.asarray(y_val, dtype=np.float64))]
         self.model.fit(X, np.asarray(y, dtype=np.float64), **fit_kwargs)

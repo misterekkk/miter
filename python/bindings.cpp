@@ -190,7 +190,7 @@ std::vector<miter::NumericColumnView> extract_num_col_views(const nb::list& num_
     views.reserve(num_cols.size());
     for (nb::handle item : num_cols) {
         nb::ndarray<const double, nb::ndim<1>, nb::device::cpu> arr_f64;
-        if (nb::try_cast(item, arr_f64)) {
+        if (nb::try_cast(item, arr_f64, false)) {
             if (arr_f64.shape(0) != n_rows) {
                 throw std::invalid_argument("Numeric column length does not match n_rows");
             }
@@ -203,7 +203,7 @@ std::vector<miter::NumericColumnView> extract_num_col_views(const nb::list& num_
             continue;
         }
         nb::ndarray<const float, nb::ndim<1>, nb::device::cpu> arr_f32;
-        if (nb::try_cast(item, arr_f32)) {
+        if (nb::try_cast(item, arr_f32, false)) {
             if (arr_f32.shape(0) != n_rows) {
                 throw std::invalid_argument("Numeric column length does not match n_rows");
             }

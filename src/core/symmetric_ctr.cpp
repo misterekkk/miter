@@ -6,7 +6,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <limits>
+#include <unordered_set>
 #include <vector>
 
 #ifdef _OPENMP
@@ -250,6 +252,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
 
     std::vector<std::array<const CtrCachedCol*, 3>> tm_ptrs(n_projs, {nullptr, nullptr, nullptr});
     std::vector<const CtrCachedCol*> cnt_ptrs(n_projs, nullptr);
+    std::unordered_set<const CtrCachedCol*> pinned_cols;
     std::vector<CtrMissGroup> miss_groups;
     miss_groups.reserve(n_projs);
 
@@ -260,6 +263,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                             static_cast<std::uint8_t>(p_idx)};
             if (const auto it = state.cache.find(key); it != state.cache.end()) {
                 tm_ptrs[pi][p_idx] = &it->second;
+                pinned_cols.insert(&it->second);
             } else {
                 need_tm = true;
             }
@@ -268,6 +272,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
         CtrCacheKey cnt_key{cand_projs[pi], CtrKind::Counter, 0U, 0U, 0U};
         if (const auto it = state.cache.find(cnt_key); it != state.cache.end()) {
             cnt_ptrs[pi] = &it->second;
+            pinned_cols.insert(&it->second);
         } else {
             need_cnt = true;
         }
@@ -280,23 +285,76 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
         }
     }
 
+    auto cache_insert_with_evict = [&](CtrCacheKey&& key,
+                                       CtrCachedCol&& col) -> const CtrCachedCol* {
+        const std::size_t bytes = col.byte_size();
+        if (bytes > kMaxCtrCacheBytes) {
+            return nullptr;
+        }
+        // FIFO eviction of entries not pinned by this level.
+        std::size_t scanned = 0U;
+        const std::size_t max_scan = state.cache_order.size();
+        while (state.cache_bytes + bytes > kMaxCtrCacheBytes && !state.cache_order.empty() &&
+               scanned < max_scan) {
+            CtrCacheKey oldest = std::move(state.cache_order.front());
+            state.cache_order.pop_front();
+            ++scanned;
+            const auto it = state.cache.find(oldest);
+            if (it == state.cache.end()) {
+                continue;
+            }
+            if (pinned_cols.find(&it->second) != pinned_cols.end()) {
+                state.cache_order.push_back(std::move(oldest));
+                continue;
+            }
+            const std::size_t ev_bytes = it->second.byte_size();
+            state.cache_bytes =
+                (state.cache_bytes >= ev_bytes) ? (state.cache_bytes - ev_bytes) : 0U;
+            state.cache.erase(it);
+        }
+        if (state.cache_bytes + bytes > kMaxCtrCacheBytes) {
+            return nullptr;
+        }
+        state.cache_bytes += bytes;
+        CtrCacheKey order_key = key;
+        auto [it, inserted] = state.cache.emplace(std::move(key), std::move(col));
+        if (inserted) {
+            state.cache_order.push_back(std::move(order_key));
+        }
+        pinned_cols.insert(&it->second);
+        return &it->second;
+    };
+
     if (!miss_groups.empty()) {
         const int ctr_threads =
             std::min(n_threads, static_cast<int>(state.thread_scratches.size()));
         if (ctr_threads > 1 && miss_groups.size() >= 2U) {
+            std::exception_ptr first_exc;
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1) num_threads(ctr_threads)
 #endif
             for (std::ptrdiff_t mi = 0; mi < static_cast<std::ptrdiff_t>(miss_groups.size());
                  ++mi) {
+                try {
 #ifdef _OPENMP
-                const auto tid = static_cast<std::size_t>(omp_get_thread_num());
+                    const auto tid = static_cast<std::size_t>(omp_get_thread_num());
 #else
-                const std::size_t tid = 0U;
+                    const std::size_t tid = 0U;
 #endif
-                CtrMissGroup& mg = miss_groups[static_cast<std::size_t>(mi)];
-                compute_ctr_miss_group(ds, cand_projs[mg.proj_idx], perm, ctr_ctx, params, mg,
-                                       state.thread_scratches[tid]);
+                    CtrMissGroup& mg = miss_groups[static_cast<std::size_t>(mi)];
+                    compute_ctr_miss_group(ds, cand_projs[mg.proj_idx], perm, ctr_ctx, params, mg,
+                                           state.thread_scratches[tid]);
+                } catch (...) {
+#ifdef _OPENMP
+#pragma omp critical
+#endif
+                    if (!first_exc) {
+                        first_exc = std::current_exception();
+                    }
+                }
+            }
+            if (first_exc) {
+                std::rethrow_exception(first_exc);
             }
         } else {
             for (CtrMissGroup& mg : miss_groups) {
@@ -312,32 +370,18 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                     if (tm_ptrs[pi][p_idx] != nullptr) {
                         continue;
                     }
-                    const std::size_t bytes = mg.tm_cols[p_idx].byte_size();
-                    if (state.cache_bytes + bytes <= kMaxCtrCacheBytes) {
-                        state.cache_bytes += bytes;
-                        CtrCacheKey key{cand_projs[pi], CtrKind::TargetMean, ctr_ctx.target_id,
-                                        perm_idx, static_cast<std::uint8_t>(p_idx)};
-                        auto [it, inserted] =
-                            state.cache.emplace(std::move(key), std::move(mg.tm_cols[p_idx]));
-                        (void)inserted;
-                        tm_ptrs[pi][p_idx] = &it->second;
-                    } else {
-                        tm_ptrs[pi][p_idx] = &mg.tm_cols[p_idx];
-                    }
+                    CtrCacheKey key{cand_projs[pi], CtrKind::TargetMean, ctr_ctx.target_id,
+                                    perm_idx, static_cast<std::uint8_t>(p_idx)};
+                    const CtrCachedCol* cached =
+                        cache_insert_with_evict(std::move(key), std::move(mg.tm_cols[p_idx]));
+                    tm_ptrs[pi][p_idx] = (cached != nullptr) ? cached : &mg.tm_cols[p_idx];
                 }
             }
             if (mg.need_cnt && cnt_ptrs[pi] == nullptr) {
-                const std::size_t bytes = mg.cnt_col.byte_size();
-                if (state.cache_bytes + bytes <= kMaxCtrCacheBytes) {
-                    state.cache_bytes += bytes;
-                    CtrCacheKey cnt_key{cand_projs[pi], CtrKind::Counter, 0U, 0U, 0U};
-                    auto [it, inserted] =
-                        state.cache.emplace(std::move(cnt_key), std::move(mg.cnt_col));
-                    (void)inserted;
-                    cnt_ptrs[pi] = &it->second;
-                } else {
-                    cnt_ptrs[pi] = &mg.cnt_col;
-                }
+                CtrCacheKey cnt_key{cand_projs[pi], CtrKind::Counter, 0U, 0U, 0U};
+                const CtrCachedCol* cached =
+                    cache_insert_with_evict(std::move(cnt_key), std::move(mg.cnt_col));
+                cnt_ptrs[pi] = (cached != nullptr) ? cached : &mg.cnt_col;
             }
         }
     }
@@ -564,16 +608,29 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
     };
 
     if (group_threads > 1) {
+        std::exception_ptr first_exc;
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static) num_threads(group_threads)
 #endif
         for (std::ptrdiff_t gi = 0; gi < static_cast<std::ptrdiff_t>(n_groups); ++gi) {
+            try {
 #ifdef _OPENMP
-            const auto tid = static_cast<std::size_t>(omp_get_thread_num());
+                const auto tid = static_cast<std::size_t>(omp_get_thread_num());
 #else
-            const std::size_t tid = 0U;
+                const std::size_t tid = 0U;
 #endif
-            score_group(static_cast<std::size_t>(gi), tid);
+                score_group(static_cast<std::size_t>(gi), tid);
+            } catch (...) {
+#ifdef _OPENMP
+#pragma omp critical
+#endif
+                if (!first_exc) {
+                    first_exc = std::current_exception();
+                }
+            }
+        }
+        if (first_exc) {
+            std::rethrow_exception(first_exc);
         }
     } else {
         for (std::size_t gi = 0U; gi < n_groups; ++gi) {

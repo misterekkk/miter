@@ -1,9 +1,11 @@
 #include "core/ctr.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <stdexcept>
 #include <utility>
 
 #include "core/rng.hpp"
@@ -156,12 +158,16 @@ std::uint64_t city_hash64(const char* s, std::size_t len) noexcept {
                       hash_len16(v.second, w.second) + x);
 }
 
-std::size_t next_pow2_min(std::size_t min_cap) noexcept {
-    std::size_t cap = 256U;
-    while (cap < min_cap) {
-        cap <<= 1U;
+std::size_t next_pow2_min(std::size_t min_cap) {
+    if (min_cap <= 256U) {
+        return 256U;
     }
-    return cap;
+    constexpr std::size_t kMaxPow2 = std::size_t{1}
+                                     << (std::numeric_limits<std::size_t>::digits - 1);
+    if (min_cap > kMaxPow2) {
+        throw std::overflow_error("CTR hash table capacity overflows size_t");
+    }
+    return std::bit_ceil(min_cap);
 }
 
 std::size_t find_or_insert_slot(CtrScratch& s, std::uint64_t key, bool& is_new_out) noexcept {
@@ -298,6 +304,47 @@ int resolve_effective_ctr_complexity(const Dataset& ds,
 void CtrTrainingState::prepare(const Dataset& ds, const Params& params, std::size_t n_classes) {
     n_rows = ds.n_rows();
     n_perms = static_cast<std::size_t>(std::max(params.ctr_n_permutations, 1));
+    cache.clear();
+    cache_order.clear();
+    cache_bytes = 0U;
+    win_ctr_bin_idx = 0U;
+    specs.clear();
+    finalized.clear();
+    finalized_count = 0U;
+
+    // Resolve effective complexity BEFORE allocating per-thread hash tables and permutations so
+    // datasets where auto-CTR disables itself pay zero CTR memory overhead.
+    cat_split_gain.assign(ds.n_features(), 0.0);
+    cat_cardinalities.assign(ds.n_cat_features(), 0U);
+    const std::uint32_t* hash_base = ds.cat_hashes_col_major().data();
+    if (hash_base != nullptr && n_rows > 0U && ds.n_cat_features() > 0U) {
+        scratch.prepare(n_rows);
+        for (const std::size_t f : ds.cat_feature_indices()) {
+            const std::size_t cm = ds.cat_sub_index(f);
+            const std::uint32_t* hcol = hash_base + cm * n_rows;
+            scratch.next_generation();
+            std::size_t uniq = 0U;
+            for (std::size_t i = 0U; i < n_rows; ++i) {
+                bool is_new = false;
+                (void)find_or_insert_slot(scratch, static_cast<std::uint64_t>(hcol[i]), is_new);
+                if (is_new) {
+                    ++uniq;
+                }
+            }
+            cat_cardinalities[cm] = uniq;
+        }
+    }
+
+    effective_max_complexity =
+        resolve_effective_ctr_complexity(ds, cat_cardinalities, params, n_classes);
+    if (effective_max_complexity == 0) {
+        scratch = CtrScratch{};
+        perms.clear();
+        thread_scratches.clear();
+        win_ctr_bins.clear();
+        return;
+    }
+
     perms.resize(n_perms);
     constexpr std::uint64_t kPurposeCtrPerm = 7U;
     for (std::size_t p = 0; p < n_perms; ++p) {
@@ -313,7 +360,9 @@ void CtrTrainingState::prepare(const Dataset& ds, const Params& params, std::siz
         }
     }
 
-    scratch.prepare(n_rows);
+    if (scratch.keys.empty()) {
+        scratch.prepare(n_rows);
+    }
     const std::size_t n_thr =
         static_cast<std::size_t>(std::clamp(resolve_num_threads(params.n_jobs), 1, 8));
     thread_scratches.resize(n_thr);
@@ -324,35 +373,7 @@ void CtrTrainingState::prepare(const Dataset& ds, const Params& params, std::siz
         ts.sample_vals.reserve(2048U);
     }
 
-    cat_split_gain.assign(ds.n_features(), 0.0);
-    cat_cardinalities.assign(ds.n_cat_features(), 0U);
-    const std::uint32_t* hash_base = ds.cat_hashes_col_major().data();
-    if (hash_base != nullptr && n_rows > 0U) {
-        CtrScratch& sc = thread_scratches[0].scratch;
-        for (const std::size_t f : ds.cat_feature_indices()) {
-            const std::size_t cm = ds.cat_sub_index(f);
-            const std::uint32_t* hcol = hash_base + cm * n_rows;
-            sc.next_generation();
-            std::size_t uniq = 0U;
-            for (std::size_t i = 0U; i < n_rows; ++i) {
-                bool is_new = false;
-                (void)find_or_insert_slot(sc, static_cast<std::uint64_t>(hcol[i]), is_new);
-                if (is_new) {
-                    ++uniq;
-                }
-            }
-            cat_cardinalities[cm] = uniq;
-        }
-    }
-
-    effective_max_complexity =
-        resolve_effective_ctr_complexity(ds, cat_cardinalities, params, n_classes);
-    cache.clear();
-    cache_bytes = 0U;
     win_ctr_bins.resize(n_rows);
-    win_ctr_bin_idx = 0U;
-    specs.clear();
-    finalized_count = 0U;
 }
 
 std::uint32_t CtrTrainingState::register_ctr(const CtrProjection& proj, CtrKind kind,
@@ -452,7 +473,7 @@ std::size_t compute_online_ctr_multi_prior(const std::uint64_t* proj_hashes, std
     scratch.next_generation();
     const std::size_t n_priors = priors.size();
     std::size_t n_unique = 0U;
-    for (std::size_t pos = 0; pos < n_rows; ++pos) {
+    for (std::size_t pos = 0; pos < perm.size(); ++pos) {
         const std::size_t i = perm[pos];
         const std::uint64_t key = proj_hashes[i];
         bool is_new = false;
@@ -614,16 +635,25 @@ void finalize_pending_ctr_tables(const Dataset& ds, CtrTrainingState& state, con
                                  std::uint32_t current_target_id, Model& model,
                                  CtrScratch& scratch) {
     (void)prior;
+    if (state.finalized.size() < state.specs.size()) {
+        state.finalized.resize(state.specs.size(), 0U);
+    }
     if (state.finalized_count >= state.specs.size()) {
         return;
     }
     const std::size_t n = ds.n_rows();
-    std::vector<std::uint64_t> hashes(n);
+    std::vector<std::uint64_t> hashes;
 
-    for (std::size_t id = state.finalized_count; id < state.specs.size(); ++id) {
+    for (std::size_t id = 0; id < state.specs.size(); ++id) {
+        if (state.finalized[id] != 0U) {
+            continue;
+        }
         const CtrRegisteredSpec& spec = state.specs[id];
         if (spec.target_id != current_target_id) {
             continue;
+        }
+        if (hashes.empty()) {
+            hashes.resize(n);
         }
         compute_projection_hashes(ds, spec.proj, hashes.data());
         scratch.next_generation();
@@ -691,8 +721,9 @@ void finalize_pending_ctr_tables(const Dataset& ds, CtrTrainingState& state, con
             dst.keys[t_idx] = key;
             dst.slots[t_idx] = static_cast<std::uint32_t>(e + 1U);
         }
+        state.finalized[id] = 1U;
+        ++state.finalized_count;
     }
-    state.finalized_count = state.specs.size();
 }
 
 } // namespace miter

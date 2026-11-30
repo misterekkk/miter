@@ -125,8 +125,8 @@ void AxisBinner::transform(std::span<const std::uint16_t> codes, std::uint8_t* o
         return;
     }
 
-    // Build an exact 64K lookup table in L1 so transform avoids binary search per row.
-    std::array<std::uint8_t, 65536> lut;
+    // Build an exact 64K lookup table (heap-allocated to keep OpenMP worker stacks small).
+    std::vector<std::uint8_t> lut(65536U);
     std::size_t cur = 0U;
     for (std::size_t b = 0; b < edges.size(); ++b) {
         const std::size_t next_u = std::min<std::size_t>(edges[b], kQ16NanCode);

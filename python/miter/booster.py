@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import warnings
 from collections.abc import Sequence
 from typing import Any, cast
@@ -45,8 +46,11 @@ from miter.data import (
     Dataset,
     _factorize_categorical_values,
     _is_pandas_dataframe,
+    _numeric_frame_to_numpy,
     _prepare_numeric_1d,
 )
+
+_MAX_LIGNUM_CACHE = 8  # predictors kept per estimator (one per num_iteration)
 
 
 def _check_input_X(X: Any, *, name: str) -> tuple[int, int]:
@@ -203,7 +207,7 @@ def _to_numeric_matrix_view(
                 raise ValueError(
                     f"Feature names mismatch: expected {expected_feature_names}, got {cols}"
                 )
-        arr = X.to_numpy()
+        arr = _numeric_frame_to_numpy(X)
     else:
         arr = np.asarray(X)
         if arr.ndim != 2:
@@ -356,6 +360,8 @@ class _BaseMiterEstimator(_SklearnBase):
         p.early_stopping_offset = int(self.early_stopping_offset)
         p.time_limit = 0.0 if self.time_limit is None else float(self.time_limit)
         p.n_jobs = int(self.n_jobs)
+        if isinstance(self.random_state, bool) or int(self.random_state) < 0:
+            raise ValueError(f"random_state must be a non-negative integer, got {self.random_state!r}")
         p.random_state = int(self.random_state)
         p.feature_fraction = float(self.feature_fraction)
         p.bagging_fraction = float(self.bagging_fraction)
@@ -487,9 +493,13 @@ class _BaseMiterEstimator(_SklearnBase):
         )
         self._model = result.model
         self._lignum_cache: dict[int, _core.LignumPredictor | None] = {}
+        self._lignum_lock = threading.Lock()
         self.best_iteration_ = result.model.best_iteration
         self.n_features_in_ = result.model.n_features
-        self.feature_names_in_ = np.array(result.model.feature_names, dtype=object)
+        if self._fitted_on_dataframe:
+            self.feature_names_in_ = np.array(result.model.feature_names, dtype=object)
+        elif hasattr(self, "feature_names_in_"):
+            delattr(self, "feature_names_in_")
         self.feature_importances_ = result.model.feature_importances_split()
         self.feature_importances_gain_ = result.model.feature_importances_gain()
         self.train_loss_ = list(result.train_loss)
@@ -504,16 +514,23 @@ class _BaseMiterEstimator(_SklearnBase):
         evaluator predicts it then, with the same results.
         """
         model = self._check_fitted()
-        cache: dict[int, _core.LignumPredictor | None] | None = getattr(self, "_lignum_cache", None)
-        if cache is None:
-            cache = {}
-            self._lignum_cache = cache
-        if n_iter not in cache:
-            try:
-                cache[n_iter] = _core.LignumPredictor(model, n_iter)
-            except ValueError:
-                cache[n_iter] = None
-        return cache[n_iter]
+        lock: threading.Lock | None = getattr(self, "_lignum_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._lignum_lock = lock
+        with lock:  # predict from several threads: build each predictor once
+            cache: dict[int, _core.LignumPredictor | None] | None = getattr(self, "_lignum_cache", None)
+            if cache is None:
+                cache = {}
+                self._lignum_cache = cache
+            if n_iter not in cache:
+                if len(cache) >= _MAX_LIGNUM_CACHE:
+                    cache.pop(next(iter(cache)))
+                try:
+                    cache[n_iter] = _core.LignumPredictor(model, n_iter)
+                except ValueError:
+                    cache[n_iter] = None
+            return cache[n_iter]
 
     def _predict_raw(self, X: Any, num_iteration: int | None = None) -> NDArray[np.float64]:
         """Raw scores through lignum (M6); bitwise equal to miter's own evaluator."""
@@ -524,6 +541,8 @@ class _BaseMiterEstimator(_SklearnBase):
                 f"X has {n_features} features, but {type(self).__name__} is expecting "
                 f"{model.n_features} features as input."
             )
+        if num_iteration is not None and (isinstance(num_iteration, bool) or int(num_iteration) < 0):
+            raise ValueError(f"num_iteration must be a non-negative integer or None, got {num_iteration!r}")
         n_iter = 0 if num_iteration is None else int(num_iteration)
         predictor = self._lignum(n_iter)
         fitted_on_df = getattr(self, "_fitted_on_dataframe", False)
@@ -554,6 +573,7 @@ class _BaseMiterEstimator(_SklearnBase):
         base = getattr(super(), "__getstate__", None)
         state = dict(base()) if _HAS_SKLEARN and base is not None else self.__dict__.copy()
         state.pop("_lignum_cache", None)  # rebuilt on the next prediction
+        state.pop("_lignum_lock", None)
         model = state.pop("_model", None)
         if model is not None:
             # The fitted model travels as miter's JSON, which round-trips bit for bit.
@@ -571,6 +591,7 @@ class _BaseMiterEstimator(_SklearnBase):
         if model_json is not None:
             self._model = _core.model_from_json(model_json)
         self._lignum_cache = {}
+        self._lignum_lock = threading.Lock()
 
     def __sklearn_tags__(self) -> Any:
         tags = super().__sklearn_tags__()  # type: ignore[misc]
@@ -632,10 +653,10 @@ class _BaseMiterEstimator(_SklearnBase):
         )
         est._model = model
         est._lignum_cache = {}
+        est._lignum_lock = threading.Lock()
         est._fitted_on_dataframe = False
         est.best_iteration_ = model.best_iteration
         est.n_features_in_ = model.n_features
-        est.feature_names_in_ = np.array(model.feature_names, dtype=object)
         est.feature_importances_ = model.feature_importances_split()
         est.feature_importances_gain_ = model.feature_importances_gain()
         return est
@@ -723,10 +744,13 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
         arr = np.asarray(y)
         if arr.ndim != 1:
             arr = arr.ravel()
-        if arr.dtype.kind == "f" and np.isnan(arr).any():
-            raise ValueError("Input y contains NaN.")
-        if arr.dtype.kind == "O" and any(v is None or (isinstance(v, float) and np.isnan(v)) for v in arr):
-            raise ValueError("Input y contains NaN.")
+        if arr.dtype.kind == "f" and not np.isfinite(arr).all():
+            raise ValueError("Input y contains NaN or Inf.")
+        if arr.dtype.kind == "O" and any(
+            v is None or (isinstance(v, (float, np.floating)) and not np.isfinite(float(v)))
+            for v in arr
+        ):
+            raise ValueError("Input y contains NaN or Inf.")
         if arr.dtype.kind == "f" and not np.array_equal(arr, np.round(arr)):
             raise ValueError("Unknown label type: continuous. Discrete class labels are expected.")
         if is_fit:
