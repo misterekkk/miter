@@ -87,6 +87,25 @@ All notable changes to miter. The format follows
 
 ### Changed
 
+- **CTR splits on pairs of categorical features are now on by default** (symmetric trees, from
+  1000 training rows): `max_ctr_complexity=2`, with the new `ctr_max_combo_partners=4` and
+  `ctr_combo_min_rows=1000`.
+  - **What changes:** a CTR or categorical split already in the tree can be extended with a second
+    categorical feature. Only the 4 features with the most split gain in the earlier trees are tried
+    as that second feature (the unbounded search cost up to 11× the time with 60 categorical
+    features); below 1000 training rows, single features only, as before. Models without
+    categorical features are unchanged.
+  - **Evidence** (pre-registered E18, `benchmarks/results/exp_e18_ctr_combos_summary.md`): on 6
+    new OpenML data sets, 5 better, median −0.20%, worst +0.04%, time 0.99×. TabArena (51 tasks):
+    median unchanged (13 better, 32 identical, 6 worse; worst splice +2.25%), the 13 tasks with a
+    feature above 16 categories median −0.79% (Amazon_employee_access −19.7%), tasks under 1000
+    training rows identical; Elo 1072 vs 1050 among the GBDTs.
+  - **To keep the old behaviour:** `max_ctr_complexity=1`.
+  - **Model files** now always store the two new parameters; a file without them is read as before
+    (no bound, no row gate).
+  - **Not adopted:** CTR statistics over only the bagged rows when bagging (E18's H3): worse on all
+    6 data sets and 1.4× slower.
+
 - **CTR splits on high-cardinality categorical features are now on by default** (symmetric
   trees): `max_ctr_complexity=1`, `ctr_n_permutations=4` and the new `ctr_min_cardinality=16`.
   - **What changes:** categorical features with more than 16 categories also get CatBoost-style

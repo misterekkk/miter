@@ -655,6 +655,9 @@ std::string model_to_json(const Model& model) {
         os << ", \"ctr_prior_weight\": " << model.params.ctr_prior_weight
            << ", \"ctr_max_borders\": " << model.params.ctr_max_borders;
     }
+    // Always written: absent means the behaviour before E18 (no bound, no row gate).
+    os << ", \"ctr_max_combo_partners\": " << model.params.ctr_max_combo_partners
+       << ", \"ctr_combo_min_rows\": " << model.params.ctr_combo_min_rows;
     if (model.params.ctr_model_size_reg != 0.5) {
         os << ", \"ctr_model_size_reg\": " << model.params.ctr_model_size_reg;
     }
@@ -1061,6 +1064,23 @@ Model model_from_json(std::string_view json_text) {
         }
         if (const auto cmc = p.find("ctr_min_cardinality"); cmc != p.end()) {
             model.params.ctr_min_cardinality = static_cast<int>(cmc->second.as_i64());
+        }
+        // Files written before E18 omit these: no bound and no row gate.
+        model.params.ctr_max_combo_partners = 0;
+        model.params.ctr_combo_min_rows = 0;
+        if (const auto cmr = p.find("ctr_combo_min_rows"); cmr != p.end()) {
+            const std::int64_t v = cmr->second.as_i64();
+            if (v < 0 || v > std::numeric_limits<int>::max()) {
+                throw std::runtime_error("ctr_combo_min_rows must be a non-negative int");
+            }
+            model.params.ctr_combo_min_rows = static_cast<int>(v);
+        }
+        if (const auto cmp = p.find("ctr_max_combo_partners"); cmp != p.end()) {
+            const std::int64_t v = cmp->second.as_i64();
+            if (v < 0 || v > std::numeric_limits<int>::max()) {
+                throw std::runtime_error("ctr_max_combo_partners must be a non-negative int");
+            }
+            model.params.ctr_max_combo_partners = static_cast<int>(v);
         }
         if (const auto csr = p.find("ctr_model_size_reg"); csr != p.end()) {
             model.params.ctr_model_size_reg = csr->second.as_double();

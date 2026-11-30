@@ -262,6 +262,10 @@ int resolve_effective_ctr_complexity(const Dataset& ds,
                                      const std::vector<std::size_t>& cat_cardinalities,
                                      const Params& params, std::size_t n_classes) noexcept {
     if (params.max_ctr_complexity >= 0) {
+        if (params.max_ctr_complexity > 1 && params.ctr_combo_min_rows > 0 &&
+            ds.n_rows() < static_cast<std::size_t>(params.ctr_combo_min_rows)) {
+            return 1;
+        }
         return params.max_ctr_complexity;
     }
     if (params.max_ctr_complexity != kCtrComplexityAuto) {
@@ -314,6 +318,7 @@ void CtrTrainingState::prepare(const Dataset& ds, const Params& params, std::siz
 
     // Resolve effective complexity BEFORE allocating per-thread hash tables and permutations so
     // datasets where auto-CTR disables itself pay zero CTR memory overhead.
+    cat_split_gain.assign(ds.n_features(), 0.0);
     cat_cardinalities.assign(ds.n_cat_features(), 0U);
     const std::uint32_t* hash_base = ds.cat_hashes_col_major().data();
     if (hash_base != nullptr && n_rows > 0U && ds.n_cat_features() > 0U) {

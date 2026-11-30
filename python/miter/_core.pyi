@@ -65,6 +65,8 @@ class Params:
     ctr_max_borders: int
     ctr_min_cardinality: int
     ctr_model_size_reg: float
+    ctr_max_combo_partners: int
+    ctr_combo_min_rows: int
     quantizer_mode: QuantizerMode
     def __init__(self) -> None: ...
 

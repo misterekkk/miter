@@ -43,6 +43,9 @@ VARIANTS: dict[str, dict[str, Any]] = {
     "E9_CTR_K16": {"max_ctr_complexity": 1, "ctr_n_permutations": 4, "ctr_min_cardinality": 16},
     # The current default with the early-stopping patience AutoGluon gives its GBDTs (adapter alignment).
     "DEF_AGES": {"early_stopping_rounds": "adaptive"},
+    # E18 (exp_e18_ctr_combos_prereg.md): the DEF_AGES configuration on the E18 build, whose new
+    # defaults are CTR pairs with 4 partner features from 1000 training rows.
+    "E18": {"early_stopping_rounds": "adaptive"},
     # Exploratory (seen data): the adaptive quantizer on top of the current default.
     "Q_AUTO": {"quantizer": "auto"},
     "AGES_QAUTO": {"early_stopping_rounds": "adaptive", "quantizer": "auto"},

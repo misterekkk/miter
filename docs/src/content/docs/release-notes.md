@@ -8,7 +8,196 @@ description: What changed in each miter version.
 Versions follow [Semantic Versioning](https://semver.org/). Install a specific version with
 `pip install miter==<version>`.
 
-## [Unreleased]: first public release
+## [Unreleased]
+
+### Fixed
+
+- **Fixes from an audit of the code. Models do not change:** all 62 reference configurations
+  (`benchmarks/ci/model_hashes.py`) give the same model files and predictions, bit for bit. The
+  one exception is the first item.
+  - **`eval_set` with `early_stopping_rounds=None` cut the model to its best iteration** on the
+    validation set, although early stopping was off (300 trees asked for, 5 kept in one example).
+    Now the model keeps all its trees. Models with early stopping are unchanged.
+  - **Non-ASCII text in model files written by other tools:** a `\uXXXX` escape kept only its
+    low byte (`"\u017c"`, ż, was read as `|`), and UTF-16 surrogate pairs were not decoded. Files
+    miter writes store UTF-8 directly and were not affected. Integers in model files are now read
+    exactly up to 2^64 (`random_state` above 2^53 was rounded). Nesting deeper than 128 levels,
+    more than 253 categories per feature and other values training never writes are rejected.
+  - **Numeric DataFrames with nullable columns** (`Int64`, `Float64`, `boolean` holding `pd.NA`)
+    raised `TypeError` in `fit` and `predict`; `pd.NA` now counts as missing, as NaN does.
+  - **Errors inside parallel regions** (CTR scoring, dataset building, such as running out of
+    memory) ended the process (`std::terminate`); they are now raised as Python exceptions.
+  - **Inputs that overflowed:**
+    - regression targets, or sample weights times targets, beyond float32's range gave infinite
+      gradients and are now rejected;
+    - `Inf` in classification labels is rejected like NaN;
+    - a huge adaptive early-stopping patience overflowed `int`;
+    - `n_rows × n_features` beyond `size_t` and CTR hash tables too large for `size_t` are rejected;
+    - kurtosis (`quantizer="auto"`) of columns with values near 1e77 and beyond overflowed to NaN.
+      It is now computed on rescaled values, and only for such columns.
+  - **Invalid arguments are rejected:** a negative `random_state` or `num_iteration`, `True` or
+    `False` in `categorical_feature`, a target whose length differs from the data's.
+  - **Native calls with non-float arrays** (`miter._core`, not used by the Python API) kept a
+    pointer to a temporary converted copy that was freed at once (use after free). Such arrays are
+    now rejected.
+  - **Categories that become the same text** (`3` and `"3"`) passed to `miter._core` directly
+    counted as two categories.
+  - **CTR:**
+    - the cache of CTR columns, once full, stopped caching anything; it now evicts the oldest
+      columns first (models unchanged);
+    - CTR tables no tree uses after early stopping are dropped from the model;
+    - data sets on which `max_ctr_complexity="auto"` turns CTR off no longer allocate CTR buffers.
+  - **Thread safety:** predicting from several threads at once could build lignum's predictor
+    twice. An estimator now keeps at most 8 predictors (one per `num_iteration`).
+  - **`feature_names_in_`** is set only when fitting on a DataFrame, as scikit-learn specifies.
+  - **TabArena adapter:** pandas `string` columns are treated as categorical; `sample_weight`,
+    `early_stopping_rate` and `early_stopping_offset` are forwarded.
+
+- **Model files a trained model never produces are rejected at load** (`load_model` and
+  unpickling) instead of misbehaving. The new fuzzer found these in its first runs:
+  - **Trees with cycles or shared nodes:** prediction never ended.
+  - **A linear quantizer with scale 0:** undefined behaviour, and miter and lignum predicted
+    differently.
+  - **Integers outside int64 and float `ctr_threshold`s beyond float's range:** undefined
+    behaviour, or a file miter could not read back.
+  - **Axis or oblique splits on categorical features**, and **malformed CTR tables:** a lookup that
+    never ended.
+
+  Trained models load as before.
+
+- **Models saved for lignum now carry their categories of training**, so `lignum.load(...)
+  .predict(df)` gives miter's predictions bit for bit for models with categorical features
+  (needs lignum 0.5.1). Before, lignum read the frame's own pandas category codes: predictions of
+  such models outside miter were silently wrong, and models with CTR splits rejected frames.
+  Predictions through miter itself were always right.
+  - **Fuzzing:** `tests/fuzz/fuzz_model_json.cpp` (libFuzzer, ASan + UBSan) loads mutated model
+    files and checks that a loaded model predicts the same after a JSON round trip and, through
+    lignum, on both of its kernels and after a `.bin` round trip. CI (`fuzz.yml`) runs it for a
+    minute on each push and 15 minutes every night; inputs that crashed once stay in
+    `tests/fuzz/regressions/`.
+  - **Tests:** `tests/python/test_lignum_parity.py` trains every task × grow policy × quantizer
+    (numeric, axis-only, categorical, CTR and sparse feature sets in turn) and checks miter's
+    predictions against its evaluator, and the saved model on lignum's binned, direct and compiled
+    kernels, from pandas and Arrow; CI installs lignum's Python package and pyarrow for it.
+
+- **`min_sum_hessian_in_leaf` is now applied in symmetric trees when `lambda_l2 != 0`.** It was
+  checked only when `lambda_l2 == 0`, so with the default `lambda_l2=1.0` symmetric trees ignored it
+  (leaf-wise trees always applied it). A side of a split that holds only zero-weight rows counts as
+  empty, as a side without rows does, so `sample_weight=0` stays equivalent to removing the row.
+  - **Effect at the default bound (1e-3):** none of the 62 cross-platform reference models changes;
+    in experiment E8 the fix alone was neutral (median +0.02% over the datasets it changes,
+    `benchmarks/results/exp_e8_defaults_summary.md` on branch `exp/e8`). It matters when the bound
+    is raised.
+
+### Changed
+
+- **CTR splits on pairs of categorical features are now on by default** (symmetric trees, from
+  1000 training rows): `max_ctr_complexity=2`, with the new `ctr_max_combo_partners=4` and
+  `ctr_combo_min_rows=1000`.
+  - **What changes:** a CTR or categorical split already in the tree can be extended with a second
+    categorical feature. Only the 4 features with the most split gain in the earlier trees are tried
+    as that second feature (the unbounded search cost up to 11× the time with 60 categorical
+    features); below 1000 training rows, single features only, as before. Models without
+    categorical features are unchanged.
+  - **Evidence** (pre-registered E18, `benchmarks/results/exp_e18_ctr_combos_summary.md`): on 6
+    new OpenML data sets, 5 better, median −0.20%, worst +0.04%, time 0.99×. TabArena (51 tasks):
+    median unchanged (13 better, 32 identical, 6 worse; worst splice +2.25%), the 13 tasks with a
+    feature above 16 categories median −0.79% (Amazon_employee_access −19.7%), tasks under 1000
+    training rows identical; Elo 1072 vs 1050 among the GBDTs.
+  - **To keep the old behaviour:** `max_ctr_complexity=1`.
+  - **Model files** now always store the two new parameters; a file without them is read as before
+    (no bound, no row gate).
+  - **Not adopted:** CTR statistics over only the bagged rows when bagging (E18's H3): worse on all
+    6 data sets and 1.4× slower.
+
+- **CTR splits on high-cardinality categorical features are now on by default** (symmetric
+  trees): `max_ctr_complexity=1`, `ctr_n_permutations=4` and the new `ctr_min_cardinality=16`.
+  - **What changes:** categorical features with more than 16 categories also get CatBoost-style
+    ordered target-statistic splits; features with fewer stay with categorical subset splits.
+    Models without such features are unchanged (same predictions).
+  - **Evidence** (pre-registered E9, `benchmarks/results/exp_e9_ctr_summary.md`): better on 12 of 13
+    new OpenML data sets (median −0.53%, p = 0.0012; profb −34%, meta −21%, Traffic_violations
+    −14%); 1.33× the default's time per tree. TabArena (51 tasks): median unchanged, the 13 tasks
+    with such features median −0.55% (Amazon_employee_access −25%), Elo 1002.8 vs 1001.1.
+  - **To keep the old behaviour:** `max_ctr_complexity=0`.
+  - **Model files** now always store these three parameters; a file without them is read with the
+    old defaults (CTR off).
+
+- **Faster native CTR splits** (`max_ctr_complexity` > 0): same models, bit for bit.
+  - **How it works:** the CTR histograms of a level are built only from the smaller child of every
+    pair of leaves; the larger child is the parent's histogram minus the smaller one, as for numeric
+    features. Several CTR histograms are filled in one pass over the rows.
+  - **Speed** (100 trees, 50,000 rows, 24 categorical columns; CI Linux): 31–39% faster on x86 and
+    ARM, 7–17% with 4 categorical columns. On the E9 data sets, CTR's time per tree fell from
+    2.32× to 1.33× the default's.
+  - **Identity:** all 62 reference model hashes unchanged on x86 and ARM, and the 130 E9 results
+    identical.
+- **Histogram subtraction on wider data:** symmetric trees now keep the previous level's
+  histograms up to 256 MiB (was 2M bins, about 245 features at depth 6). Beyond the old limit
+  models can change at rounding level; they stay deterministic.
+
+- **Faster training on large data:** `oblique_sample_rows=65536` is now the default (symmetric
+  trees).
+  - **How it works:** above 65,536 rows, the oblique directions are chosen on a strided sample of
+    the rows. The winning direction's threshold and gain are then computed exactly on all rows, in
+    parallel and deterministically.
+  - **Speed:** training is about 2.4× faster on 500k rows (100 trees: 19.7 s → 8.3 s on one
+    thread, 4.5 s → 2.2 s on 10 threads, Apple M4) and 2.4× faster on covertype.
+  - **Quality:** the pre-registered quality checks, run with the much more aggressive 4,096-row
+    sample, showed no loss: median 0.00% on 32 held-out OpenML datasets and on 51 TabArena tasks
+    (`benchmarks/results/exp_speedups_e2_*`).
+
+- **Faster training on one-hot and sparse columns:** `efb=True` is now the default (symmetric
+  trees).
+  - **How it works:** numeric features that are never non-default in the same row (e.g. one-hot
+    columns) share one axis-histogram pass. Each feature's histogram is recovered exactly, so the
+    models are unchanged (bit-identical on all 160 held-out folds and 51 TabArena tasks).
+  - **Speed:** covertype (44 of 54 columns one-hot), 100 trees, trains 2.1× faster on one thread
+    (22.5 s → 10.5 s). Together with the row sampling above, that is 5.4× faster than 0.1.0
+    (57 s → 10.5 s).
+- **Faster histograms, models unchanged:** up to four histograms are filled per sweep over the
+  rows, the oblique row sample is gathered once per fit, and its refit is vectorized. Saved models
+  and predictions are bit-identical to before. 100 trees, one thread: 30% faster on covertype and
+  13–19% on 500k × 50 (x86_64 and aarch64 Linux, Apple M4).
+
+### Removed
+
+Options that did nothing, or that failed their pre-registered test and stayed off by default.
+Models saved with them by 0.1.0 still load (the options only affected training).
+
+- `robust` (raised for `True`) and `cat_mode` (accepted only `"k1"`).
+- `cat_oblique_ts` and `cat_ts_smooth`: out-of-fold target statistics in oblique projections
+  (median −0.04%, p = 0.52; `benchmarks/results/exp_cat_oblique_ts_summary.md`). Interactions
+  between categories are covered by the CTR splits (`max_ctr_complexity`).
+- `oblique_min_distinct` (E1), `oblique_binary_penalty` and `oblique_gain_margin` (E4): no
+  effect on held-out quality (`benchmarks/results/exp_speedups_e{1,4}_summary.md`).
+- `preset` (E6): `"accurate"` (twice the oblique candidates) gained nothing (median −0.00% on 32
+  held-out datasets, 16/32 wins) for 1.2× the training time; `"fast"` (oblique splits at depth 0–1
+  only) cost +0.6% error and saved only 17–26% of the time on large data
+  (`benchmarks/results/exp_e6_presets_summary.md`). `m_mult` still sets the number of candidates.
+- `k_proj` above 3: never tested; `k_proj` is now 0 (2 or 3 at random), 2 or 3, which lignum
+  always holds.
+
+### Added
+
+- **Adaptive early-stopping patience:** `early_stopping_rate` and `early_stopping_offset`. Training
+  stops after max(`early_stopping_rounds`, round(rate × best round + offset)) rounds without
+  improvement, the rule AutoGluon applies to its GBDTs (rate 0.3, offset 20). The defaults (0, 0)
+  keep the fixed patience, and models trained with them are unchanged.
+- **`quantizer="auto_dataset"`**: one choice per dataset, quantile codes for every numeric feature
+  when the median numeric feature is heavy-tailed (log1p(excess kurtosis) ≥ 3 on the training rows),
+  else linear codes. Exploratory runs: taiwanese_bankruptcy −18.8%, polish_companies_bankruptcy −11.1%
+  (1 − AUC); not the default: on fresh data (E17) it was 7/7 with two large losses.
+- **`early_stopping_rounds="adaptive"`**: AutoGluon's patience rule for its GBDTs, from the number of
+  training rows (`miter.booster.adaptive_early_stopping`).
+- **TabArena adapter:** early stopping now uses the patience AutoGluon gives CatBoost, LightGBM and
+  XGBoost (`get_early_stopping_rounds(..., strategy="adaptive")`) instead of a fixed 50 rounds, so
+  miter runs under the same conditions as the other GBDTs. The library default is unchanged (E15:
+  50 rounds kept). TabArena lite, 51 tasks: 35 wins, 12 ties, 4 losses against the old adapter.
+
+## [0.1.0] — 2026-11-27
+
+The first public release.
 
 ### Added
 
@@ -42,6 +231,6 @@ Versions follow [Semantic Versioning](https://semver.org/). Install a specific v
   - `MiterRegressor` and `MiterClassifier`, scikit-learn compatible (they pass `check_estimator`).
   - Exact pickling and JSON `save_model` / `load_model`.
   - `miter.tabarena.MiterModel` for AutoGluon and TabArena.
-- **Wheels** for Linux (x86_64, aarch64), macOS (arm64) and Windows (x64), Python 3.10+ (abi3 from
+- **Wheels** for Linux (x86_64, aarch64), macOS 15+ (arm64, x86_64) and Windows (x64), Python 3.10+ (abi3 from
   3.12).
 - **License:** Apache License 2.0.

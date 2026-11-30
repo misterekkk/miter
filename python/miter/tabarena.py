@@ -65,6 +65,8 @@ _FORWARDED = (
     "ctr_max_borders",
     "ctr_min_cardinality",
     "ctr_model_size_reg",
+    "ctr_max_combo_partners",
+    "ctr_combo_min_rows",
     "early_stopping_rate",
     "early_stopping_offset",
 )
