@@ -1,5 +1,7 @@
 #include <lignum/lignum.hpp>
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -11,10 +13,12 @@
 #include <vector>
 
 #include "core/booster.hpp"
+#include "core/symmetric_internal.hpp"
 #include "data/dataset.hpp"
 #include "model/evaluator.hpp"
 #include "model/json_io.hpp"
 #include "model/lignum_bridge.hpp"
+#include "util/fast_div.hpp"
 
 namespace {
 
@@ -291,6 +295,169 @@ TEST(SymmetricTreeTest, MixedCategoricalExactnessAndThreadDeterminism) {
         } else {
             EXPECT_EQ(json, single_ref);
         }
+    }
+}
+
+TEST(SymmetricTreeTest, ObliqueFastBinExactness) {
+    using miter::FastDiv64;
+    using miter::sym_detail::ObliqueFastBin;
+    constexpr std::uint64_t kBins = static_cast<std::uint64_t>(miter::kObliqueBins);
+    constexpr std::uint64_t kMaxFastR = (std::uint64_t{1} << 31) - 1U;
+
+    const auto exact_bin = [](std::uint32_t d, std::uint64_t r) -> std::uint8_t {
+        return static_cast<std::uint8_t>((static_cast<std::uint64_t>(d) * kBins) / r);
+    };
+
+    const auto add_boundary_diffs = [](std::uint64_t r, std::vector<std::uint32_t>& out) {
+        out.push_back(0U);
+        if (r > 1U) {
+            out.push_back(1U);
+            out.push_back(static_cast<std::uint32_t>(r - 1U));
+        }
+        if (r > 2U) {
+            out.push_back(2U);
+            out.push_back(static_cast<std::uint32_t>(r - 2U));
+        }
+        for (std::uint64_t k = 1U; k < kBins; ++k) {
+            const std::uint64_t num = k * r;
+            const std::uint64_t lo = num / kBins;
+            const std::uint64_t hi = (num + kBins - 1U) / kBins;
+            for (const std::uint64_t center : {lo, hi}) {
+                for (int off = -2; off <= 2; ++off) {
+                    const std::int64_t cand = static_cast<std::int64_t>(center) + off;
+                    if (cand >= 0 && static_cast<std::uint64_t>(cand) < r) {
+                        out.push_back(static_cast<std::uint32_t>(cand));
+                    }
+                }
+            }
+        }
+        std::sort(out.begin(), out.end());
+        out.erase(std::unique(out.begin(), out.end()), out.end());
+    };
+
+    const auto check_range = [&](std::uint64_t r, const std::vector<std::uint32_t>& diffs) {
+        FastDiv64 fdiv;
+        fdiv.prepare(r);
+        ObliqueFastBin bdiv;
+        bdiv.init(fdiv);
+        const bool expect_fast = (r > kBins) && (r < (std::uint64_t{1} << 31));
+        ASSERT_EQ(bdiv.range32 != 0U, expect_fast) << "R=" << r;
+
+        for (const std::uint32_t d : diffs) {
+            ASSERT_LT(static_cast<std::uint64_t>(d), r);
+            const std::uint8_t ref = exact_bin(d, r);
+            const std::uint8_t ref_div64 =
+                static_cast<std::uint8_t>(fdiv.div(static_cast<std::uint64_t>(d) * kBins));
+            ASSERT_EQ(ref_div64, ref) << "FastDiv64 mismatch R=" << r << " d=" << d;
+            ASSERT_EQ(bdiv.bin_diff(d), ref) << "ObliqueFastBin mismatch R=" << r << " d=" << d;
+        }
+
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+        if (expect_fast && !diffs.empty()) {
+            const uint32x2_t vM_lo = vdup_n_u32(bdiv.mul32);
+            const uint32x4_t vM = vdupq_n_u32(bdiv.mul32);
+            const uint32x2_t vR_lo = vdup_n_u32(bdiv.range32);
+            const uint32x4_t vR = vdupq_n_u32(bdiv.range32);
+            const uint32x4_t v1 = vdupq_n_u32(1U);
+            for (std::size_t i = 0U; i < diffs.size(); i += 4U) {
+                std::array<std::uint32_t, 4> batch{};
+                for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                    batch[lane] = diffs[std::min(i + lane, diffs.size() - 1U)];
+                }
+                const uint32x4_t vd = vld1q_u32(batch.data());
+                const uint32x4_t vb =
+                    miter::sym_detail::neon_bin4_u32(vd, vM_lo, vM, vR_lo, vR, v1);
+                std::array<std::uint32_t, 4> got{};
+                vst1q_u32(got.data(), vb);
+                for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                    ASSERT_EQ(got[lane], static_cast<std::uint32_t>(exact_bin(batch[lane], r)))
+                        << "NEON mismatch R=" << r << " d=" << batch[lane];
+                }
+            }
+        }
+#endif
+    };
+
+    // 1. Exact threshold boundary R = 65 (exhaustive) and small fallback R <= 64 (exhaustive).
+    for (const std::uint64_t r : {std::uint64_t{1}, std::uint64_t{2}, std::uint64_t{3},
+                                  std::uint64_t{63}, std::uint64_t{64}, std::uint64_t{65}}) {
+        std::vector<std::uint32_t> diffs(r);
+        for (std::uint64_t d = 0U; d < r; ++d) {
+            diffs[d] = static_cast<std::uint32_t>(d);
+        }
+        check_range(r, diffs);
+    }
+
+    // 2. Maximum 31-bit fast-path range R = 2^31 - 1 and 64-bit fallback boundary R >= 2^31.
+    for (const std::uint64_t r : {kMaxFastR - 1U, kMaxFastR, std::uint64_t{1} << 31,
+                                  (std::uint64_t{1} << 31) + 1U, std::uint64_t{0xFFFFFFFFU}}) {
+        std::vector<std::uint32_t> diffs;
+        add_boundary_diffs(r, diffs);
+        check_range(r, diffs);
+    }
+
+    // 3. All powers of two inside the fast path (2^7 .. 2^30) and their +-1 neighbors.
+    for (int e = 7; e <= 30; ++e) {
+        const std::uint64_t p2 = std::uint64_t{1} << e;
+        for (const std::uint64_t r : {p2 - 1U, p2, p2 + 1U}) {
+            std::vector<std::uint32_t> diffs;
+            add_boundary_diffs(r, diffs);
+            check_range(r, diffs);
+        }
+    }
+
+    // 4. Randomized stress: 4,000,000 (R, d) pairs across 40,000 ranges x 100 diffs per range.
+    std::mt19937_64 rng(0xE21F457B1FULL);
+    std::vector<std::uint32_t> r_diffs(100U);
+    constexpr std::size_t kRandRanges = 40000U;
+    for (std::size_t ri = 0U; ri < kRandRanges; ++ri) {
+        std::uint64_t r = 65U;
+        const std::uint64_t bucket = ri % 3U;
+        if (bucket == 0U) {
+            r = 65U + (rng() % (kMaxFastR - 64U));
+        } else if (bucket == 1U) {
+            const int bits = 7 + static_cast<int>(rng() % 25U); // 7..31
+            const std::uint64_t hi = std::min(kMaxFastR, (std::uint64_t{1} << bits) - 1U);
+            const std::uint64_t lo = std::max(std::uint64_t{65}, std::uint64_t{1} << (bits - 1));
+            r = lo + (rng() % (hi - lo + 1U));
+        } else {
+            r = (ri & 1U) ? (65U + (rng() % 2048U)) : (kMaxFastR - (rng() % 2048U));
+        }
+        FastDiv64 fdiv;
+        fdiv.prepare(r);
+        ObliqueFastBin bdiv;
+        bdiv.init(fdiv);
+        ASSERT_NE(bdiv.range32, 0U) << "R=" << r;
+
+        r_diffs[0] = 0U;
+        r_diffs[1] = static_cast<std::uint32_t>(r - 1U);
+        for (std::size_t j = 2U; j < 100U; ++j) {
+            r_diffs[j] = static_cast<std::uint32_t>(rng() % r);
+        }
+        for (const std::uint32_t d : r_diffs) {
+            const std::uint8_t ref = exact_bin(d, r);
+            ASSERT_EQ(bdiv.bin_diff(d), ref) << "rand scalar mismatch R=" << r << " d=" << d;
+            ASSERT_EQ(static_cast<std::uint8_t>(fdiv.div(static_cast<std::uint64_t>(d) * kBins)),
+                      ref)
+                << "rand FastDiv64 mismatch R=" << r << " d=" << d;
+        }
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+        const uint32x2_t vM_lo = vdup_n_u32(bdiv.mul32);
+        const uint32x4_t vM = vdupq_n_u32(bdiv.mul32);
+        const uint32x2_t vR_lo = vdup_n_u32(bdiv.range32);
+        const uint32x4_t vR = vdupq_n_u32(bdiv.range32);
+        const uint32x4_t v1 = vdupq_n_u32(1U);
+        for (std::size_t j = 0U; j < 100U; j += 4U) {
+            const uint32x4_t vd = vld1q_u32(&r_diffs[j]);
+            const uint32x4_t vb = miter::sym_detail::neon_bin4_u32(vd, vM_lo, vM, vR_lo, vR, v1);
+            std::array<std::uint32_t, 4> got{};
+            vst1q_u32(got.data(), vb);
+            for (std::size_t lane = 0U; lane < 4U; ++lane) {
+                ASSERT_EQ(got[lane], static_cast<std::uint32_t>(exact_bin(r_diffs[j + lane], r)))
+                    << "rand NEON mismatch R=" << r << " d=" << r_diffs[j + lane];
+            }
+        }
+#endif
     }
 }
 
