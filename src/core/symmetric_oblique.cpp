@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +12,10 @@
 
 #ifdef _OPENMP
 #include <omp.h>
+#endif
+
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+#include <arm_neon.h>
 #endif
 
 #include "core/categorical.hpp"
@@ -155,32 +160,161 @@ void sym_oblique_pass1_chunk(const std::int16_t* codes, std::size_t n_rows,
     }
 }
 
+// Exact 32-bit unsigned division floor((64 * d) / R) without 64-bit FastDiv64 when
+// 64 < R < 2^31 and 0 <= d < R (which holds for k_proj <= 3 whenever range < 2^31).
+//
+// Proof: let M = floor((64 * 2^32) / R) < 2^32 (so M fits in uint32_t) and e = 64 * 2^32 - M * R
+// with 0 <= e < R. Writing d * M = q0 * 2^32 + rem (0 <= rem < 2^32), we get
+//   (64 * d - q0 * R) * 2^32 = rem * R + d * e.
+// Since RHS >= 0, q0 <= floor((64 * d) / R). Since rem < 2^32 and d, e < R < 2^31,
+//   RHS < 2^32 * R + R^2 < 1.5 * 2^32 * R < 2 * 2^32 * R,
+// so floor((64 * d) / R) - q0 is either 0 or 1. One compare (q0 + 1) * R <= 64 * d resolves it.
+struct ObliqueFastBin {
+    std::uint32_t range32 = 0U; // non-zero iff 64 < R < 2^31
+    std::uint32_t mul32 = 0U;
+    const FastDiv64* slow = nullptr;
+
+    void init(const FastDiv64& div) noexcept {
+        slow = &div;
+        if (div.divisor > static_cast<std::uint64_t>(kObliqueBins) &&
+            div.divisor < (std::uint64_t{1} << 31)) {
+            range32 = static_cast<std::uint32_t>(div.divisor);
+            mul32 = static_cast<std::uint32_t>((static_cast<std::uint64_t>(kObliqueBins) << 32U) /
+                                               div.divisor);
+        } else {
+            range32 = 0U;
+            mul32 = 0U;
+        }
+    }
+
+    std::uint8_t bin_diff(std::uint32_t d) const noexcept {
+        if (range32 != 0U) {
+            assert(d < range32);
+            std::uint32_t q =
+                static_cast<std::uint32_t>((static_cast<std::uint64_t>(d) * mul32) >> 32U);
+            q += static_cast<std::uint32_t>(static_cast<std::uint64_t>(q + 1U) * range32 <=
+                                            (static_cast<std::uint64_t>(d) << 6U));
+            assert(static_cast<std::uint64_t>(q) ==
+                   (static_cast<std::uint64_t>(d) * kObliqueBins) / range32);
+            return static_cast<std::uint8_t>(q);
+        }
+        return static_cast<std::uint8_t>(
+            slow->div(static_cast<std::uint64_t>(d) * static_cast<std::uint64_t>(kObliqueBins)));
+    }
+};
+
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+inline uint32x4_t neon_bin4_u32(uint32x4_t vd, uint32x2_t vM_lo, uint32x4_t vM, uint32x2_t vR_lo,
+                                uint32x4_t vR, uint32x4_t v1) noexcept {
+    const uint64x2_t p_lo = vmull_u32(vget_low_u32(vd), vM_lo);
+    const uint64x2_t p_hi = vmull_high_u32(vd, vM);
+    const uint32x4_t vq = vshrn_high_n_u64(vshrn_n_u64(p_lo, 32), p_hi, 32);
+    const uint32x4_t vq1 = vaddq_u32(vq, v1);
+    const uint64x2_t lhs_lo = vmull_u32(vget_low_u32(vq1), vR_lo);
+    const uint64x2_t lhs_hi = vmull_high_u32(vq1, vR);
+    const uint64x2_t rhs_lo = vshlq_n_u64(vmovl_u32(vget_low_u32(vd)), 6);
+    const uint64x2_t rhs_hi = vshlq_n_u64(vmovl_high_u32(vd), 6);
+    const uint32x4_t corr =
+        vcombine_u32(vmovn_u64(vcleq_u64(lhs_lo, rhs_lo)), vmovn_u64(vcleq_u64(lhs_hi, rhs_hi)));
+    // vcleq yields 0xFFFFFFFF (-1) where (q+1)*R <= (d<<6), so vq - corr adds 1.
+    return vsubq_u32(vq, corr);
+}
+
+inline void store_4bytes_u32(std::uint8_t* dst, uint32x4_t vb) noexcept {
+    const uint16x4_t v16 = vmovn_u32(vb);
+    const uint8x8_t v8 = vmovn_u16(vcombine_u16(v16, v16));
+    const std::uint32_t packed = vget_lane_u32(vreinterpret_u32_u8(v8), 0);
+    std::memcpy(dst, &packed, 4U);
+}
+#endif
+
 // Bins of one candidate's projections for rows [mb0, mb0 + len): from the stored projections
 // when store_proj, else computed from the codes (kMissingBinSentinel where a code is missing).
 void sym_oblique_pass2_bins(const std::int16_t* codes, std::size_t n_rows,
                             const std::uint32_t* leaf_rows, bool is_contiguous, std::size_t mb0,
                             std::size_t len, const ObliqueCandMeta& cm, std::int32_t pmin,
-                            const FastDiv64& div, bool store_proj, const std::int32_t* p_col,
+                            const ObliqueFastBin& bdiv, bool store_proj, const std::int32_t* p_col,
                             std::uint8_t* bins) noexcept {
-    const std::int64_t pmin64 = pmin;
+    assert(cm.k <= 3U);
+    if (bdiv.range32 != 0U) {
+        assert(bdiv.slow->divisor > static_cast<std::uint64_t>(kObliqueBins) &&
+               bdiv.slow->divisor < (std::uint64_t{1} << 31));
+    }
+    const auto pmin_u32 = static_cast<std::uint32_t>(pmin);
     if (store_proj) {
         const std::int32_t* pm = p_col + mb0;
+        std::size_t i = 0U;
         if (cm.has_nan == 0U) {
-            for (std::size_t i = 0; i < len; ++i) {
-                const auto num =
-                    static_cast<std::uint64_t>(static_cast<std::int64_t>(pm[i]) - pmin64) *
-                    static_cast<std::uint64_t>(kObliqueBins);
-                bins[i] = static_cast<std::uint8_t>(div.div(num));
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+            if (bdiv.range32 != 0U) {
+                const uint32x4_t vpmin = vdupq_n_u32(pmin_u32);
+                const uint32x2_t vM_lo = vdup_n_u32(bdiv.mul32);
+                const uint32x4_t vM = vdupq_n_u32(bdiv.mul32);
+                const uint32x2_t vR_lo = vdup_n_u32(bdiv.range32);
+                const uint32x4_t vR = vdupq_n_u32(bdiv.range32);
+                const uint32x4_t v1 = vdupq_n_u32(1U);
+                for (; i + 8U <= len; i += 8U) {
+                    const uint32x4_t d0 =
+                        vsubq_u32(vreinterpretq_u32_s32(vld1q_s32(pm + i)), vpmin);
+                    const uint32x4_t d1 =
+                        vsubq_u32(vreinterpretq_u32_s32(vld1q_s32(pm + i + 4U)), vpmin);
+                    const uint32x4_t b0 = neon_bin4_u32(d0, vM_lo, vM, vR_lo, vR, v1);
+                    const uint32x4_t b1 = neon_bin4_u32(d1, vM_lo, vM, vR_lo, vR, v1);
+                    const uint8x8_t v8 = vmovn_u16(vcombine_u16(vmovn_u32(b0), vmovn_u32(b1)));
+                    vst1_u8(bins + i, v8);
+                }
+                for (; i + 4U <= len; i += 4U) {
+                    const uint32x4_t d = vsubq_u32(vreinterpretq_u32_s32(vld1q_s32(pm + i)), vpmin);
+                    store_4bytes_u32(bins + i, neon_bin4_u32(d, vM_lo, vM, vR_lo, vR, v1));
+                }
+            }
+#endif
+            for (; i < len; ++i) {
+                const std::uint32_t d = static_cast<std::uint32_t>(pm[i]) - pmin_u32;
+                bins[i] = bdiv.bin_diff(d);
             }
         } else {
-            for (std::size_t i = 0; i < len; ++i) {
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+            if (bdiv.range32 != 0U) {
+                const int32x4_t vmiss_sent = vdupq_n_s32(kMissingProjSentinel);
+                const uint32x4_t vpmin = vdupq_n_u32(pmin_u32);
+                const uint32x2_t vM_lo = vdup_n_u32(bdiv.mul32);
+                const uint32x4_t vM = vdupq_n_u32(bdiv.mul32);
+                const uint32x2_t vR_lo = vdup_n_u32(bdiv.range32);
+                const uint32x4_t vR = vdupq_n_u32(bdiv.range32);
+                const uint32x4_t v1 = vdupq_n_u32(1U);
+                const uint32x4_t vnan_bin = vdupq_n_u32(kMissingBinSentinel);
+                for (; i + 8U <= len; i += 8U) {
+                    const int32x4_t vp0 = vld1q_s32(pm + i);
+                    const int32x4_t vp1 = vld1q_s32(pm + i + 4U);
+                    const uint32x4_t m0 = vceqq_s32(vp0, vmiss_sent);
+                    const uint32x4_t m1 = vceqq_s32(vp1, vmiss_sent);
+                    const uint32x4_t d0 =
+                        vbicq_u32(vsubq_u32(vreinterpretq_u32_s32(vp0), vpmin), m0);
+                    const uint32x4_t d1 =
+                        vbicq_u32(vsubq_u32(vreinterpretq_u32_s32(vp1), vpmin), m1);
+                    const uint32x4_t b0 =
+                        vbslq_u32(m0, vnan_bin, neon_bin4_u32(d0, vM_lo, vM, vR_lo, vR, v1));
+                    const uint32x4_t b1 =
+                        vbslq_u32(m1, vnan_bin, neon_bin4_u32(d1, vM_lo, vM, vR_lo, vR, v1));
+                    vst1_u8(bins + i, vmovn_u16(vcombine_u16(vmovn_u32(b0), vmovn_u32(b1))));
+                }
+                for (; i + 4U <= len; i += 4U) {
+                    const int32x4_t vp = vld1q_s32(pm + i);
+                    const uint32x4_t miss_m = vceqq_s32(vp, vmiss_sent);
+                    const uint32x4_t d =
+                        vbicq_u32(vsubq_u32(vreinterpretq_u32_s32(vp), vpmin), miss_m);
+                    const uint32x4_t vb =
+                        vbslq_u32(miss_m, vnan_bin, neon_bin4_u32(d, vM_lo, vM, vR_lo, vR, v1));
+                    store_4bytes_u32(bins + i, vb);
+                }
+            }
+#endif
+            for (; i < len; ++i) {
                 const std::int32_t p32 = pm[i];
                 const bool miss = (p32 == kMissingProjSentinel);
-                const std::uint64_t num =
-                    miss ? 0ULL
-                         : static_cast<std::uint64_t>(static_cast<std::int64_t>(p32) - pmin64) *
-                               static_cast<std::uint64_t>(kObliqueBins);
-                const auto b = static_cast<std::uint8_t>(div.div(num));
+                const std::uint32_t d = miss ? 0U : (static_cast<std::uint32_t>(p32) - pmin_u32);
+                const std::uint8_t b = bdiv.bin_diff(d);
                 bins[i] = miss ? kMissingBinSentinel : b;
             }
         }
@@ -196,47 +330,105 @@ void sym_oblique_pass2_bins(const std::int16_t* codes, std::size_t n_rows,
     if (cm.has_nan == 0U) {
         if (cm.k == 2U) {
             if (is_contiguous) {
-                for (std::size_t i = 0; i < len; ++i) {
+                std::size_t i = 0U;
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+                if (bdiv.range32 != 0U) {
+                    const uint32x4_t vpmin = vdupq_n_u32(pmin_u32);
+                    const uint32x2_t vM_lo = vdup_n_u32(bdiv.mul32);
+                    const uint32x4_t vM = vdupq_n_u32(bdiv.mul32);
+                    const uint32x2_t vR_lo = vdup_n_u32(bdiv.range32);
+                    const uint32x4_t vR = vdupq_n_u32(bdiv.range32);
+                    const uint32x4_t v1 = vdupq_n_u32(1U);
+                    for (; i + 4U <= len; i += 4U) {
+                        const std::size_t t = mb0 + i;
+                        const int32x4_t x0 = vmovl_s16(vld1_s16(col0 + t));
+                        const int32x4_t x1 = vmovl_s16(vld1_s16(col1 + t));
+                        const int32x4_t vp = vmlaq_n_s32(vmulq_n_s32(x0, w0), x1, w1);
+                        const uint32x4_t d = vsubq_u32(vreinterpretq_u32_s32(vp), vpmin);
+                        store_4bytes_u32(bins + i, neon_bin4_u32(d, vM_lo, vM, vR_lo, vR, v1));
+                    }
+                }
+#endif
+                for (; i < len; ++i) {
                     const std::size_t t = mb0 + i;
                     const std::int32_t p32 = w0 * col0[t] + w1 * col1[t];
-                    const auto num =
-                        static_cast<std::uint64_t>(static_cast<std::int64_t>(p32) - pmin64) *
-                        static_cast<std::uint64_t>(kObliqueBins);
-                    bins[i] = static_cast<std::uint8_t>(div.div(num));
+                    bins[i] = bdiv.bin_diff(static_cast<std::uint32_t>(p32) - pmin_u32);
                 }
             } else {
                 for (std::size_t i = 0; i < len; ++i) {
                     const std::uint32_t r = leaf_rows[mb0 + i];
                     const std::int32_t p32 = w0 * col0[r] + w1 * col1[r];
-                    const auto num =
-                        static_cast<std::uint64_t>(static_cast<std::int64_t>(p32) - pmin64) *
-                        static_cast<std::uint64_t>(kObliqueBins);
-                    bins[i] = static_cast<std::uint8_t>(div.div(num));
+                    bins[i] = bdiv.bin_diff(static_cast<std::uint32_t>(p32) - pmin_u32);
                 }
             }
         } else {
             if (is_contiguous) {
-                for (std::size_t i = 0; i < len; ++i) {
+                std::size_t i = 0U;
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+                if (bdiv.range32 != 0U) {
+                    const uint32x4_t vpmin = vdupq_n_u32(pmin_u32);
+                    const uint32x2_t vM_lo = vdup_n_u32(bdiv.mul32);
+                    const uint32x4_t vM = vdupq_n_u32(bdiv.mul32);
+                    const uint32x2_t vR_lo = vdup_n_u32(bdiv.range32);
+                    const uint32x4_t vR = vdupq_n_u32(bdiv.range32);
+                    const uint32x4_t v1 = vdupq_n_u32(1U);
+                    for (; i + 4U <= len; i += 4U) {
+                        const std::size_t t = mb0 + i;
+                        const int32x4_t x0 = vmovl_s16(vld1_s16(col0 + t));
+                        const int32x4_t x1 = vmovl_s16(vld1_s16(col1 + t));
+                        const int32x4_t x2 = vmovl_s16(vld1_s16(col2 + t));
+                        const int32x4_t vp =
+                            vmlaq_n_s32(vmlaq_n_s32(vmulq_n_s32(x0, w0), x1, w1), x2, w2);
+                        const uint32x4_t d = vsubq_u32(vreinterpretq_u32_s32(vp), vpmin);
+                        store_4bytes_u32(bins + i, neon_bin4_u32(d, vM_lo, vM, vR_lo, vR, v1));
+                    }
+                }
+#endif
+                for (; i < len; ++i) {
                     const std::size_t t = mb0 + i;
                     const std::int32_t p32 = w0 * col0[t] + w1 * col1[t] + w2 * col2[t];
-                    const auto num =
-                        static_cast<std::uint64_t>(static_cast<std::int64_t>(p32) - pmin64) *
-                        static_cast<std::uint64_t>(kObliqueBins);
-                    bins[i] = static_cast<std::uint8_t>(div.div(num));
+                    bins[i] = bdiv.bin_diff(static_cast<std::uint32_t>(p32) - pmin_u32);
                 }
             } else {
                 for (std::size_t i = 0; i < len; ++i) {
                     const std::uint32_t r = leaf_rows[mb0 + i];
                     const std::int32_t p32 = w0 * col0[r] + w1 * col1[r] + w2 * col2[r];
-                    const auto num =
-                        static_cast<std::uint64_t>(static_cast<std::int64_t>(p32) - pmin64) *
-                        static_cast<std::uint64_t>(kObliqueBins);
-                    bins[i] = static_cast<std::uint8_t>(div.div(num));
+                    bins[i] = bdiv.bin_diff(static_cast<std::uint32_t>(p32) - pmin_u32);
                 }
             }
         }
     } else if (is_contiguous) {
-        for (std::size_t i = 0; i < len; ++i) {
+        std::size_t i = 0U;
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+        if (bdiv.range32 != 0U) {
+            const int16x4_t vnan16 = vdup_n_s16(kQ16SignedNanCode);
+            const uint32x4_t vpmin = vdupq_n_u32(pmin_u32);
+            const uint32x2_t vM_lo = vdup_n_u32(bdiv.mul32);
+            const uint32x4_t vM = vdupq_n_u32(bdiv.mul32);
+            const uint32x2_t vR_lo = vdup_n_u32(bdiv.range32);
+            const uint32x4_t vR = vdupq_n_u32(bdiv.range32);
+            const uint32x4_t v1 = vdupq_n_u32(1U);
+            const uint32x4_t vnan_bin = vdupq_n_u32(kMissingBinSentinel);
+            for (; i + 4U <= len; i += 4U) {
+                const std::size_t t = mb0 + i;
+                const int16x4_t s0 = vld1_s16(col0 + t);
+                const int16x4_t s1 = vld1_s16(col1 + t);
+                const int16x4_t s2 = vld1_s16(col2 + t);
+                const uint16x4_t m16 = vorr_u16(
+                    vorr_u16(vceq_s16(s0, vnan16), vceq_s16(s1, vnan16)), vceq_s16(s2, vnan16));
+                const uint32x4_t miss_m =
+                    vreinterpretq_u32_s32(vmovl_s16(vreinterpret_s16_u16(m16)));
+                const int32x4_t vp =
+                    vmlaq_n_s32(vmlaq_n_s32(vmulq_n_s32(vmovl_s16(s0), w0), vmovl_s16(s1), w1),
+                                vmovl_s16(s2), w2);
+                const uint32x4_t d = vbicq_u32(vsubq_u32(vreinterpretq_u32_s32(vp), vpmin), miss_m);
+                const uint32x4_t vb =
+                    vbslq_u32(miss_m, vnan_bin, neon_bin4_u32(d, vM_lo, vM, vR_lo, vR, v1));
+                store_4bytes_u32(bins + i, vb);
+            }
+        }
+#endif
+        for (; i < len; ++i) {
             const std::size_t t = mb0 + i;
             const std::int16_t x0 = col0[t];
             const std::int16_t x1 = col1[t];
@@ -244,11 +436,8 @@ void sym_oblique_pass2_bins(const std::int16_t* codes, std::size_t n_rows,
             const bool miss =
                 (x0 == kQ16SignedNanCode) | (x1 == kQ16SignedNanCode) | (x2 == kQ16SignedNanCode);
             const std::int32_t p32 = w0 * x0 + w1 * x1 + w2 * x2;
-            const std::uint64_t num =
-                miss ? 0ULL
-                     : static_cast<std::uint64_t>(static_cast<std::int64_t>(p32) - pmin64) *
-                           static_cast<std::uint64_t>(kObliqueBins);
-            const auto b = static_cast<std::uint8_t>(div.div(num));
+            const std::uint32_t d = miss ? 0U : (static_cast<std::uint32_t>(p32) - pmin_u32);
+            const std::uint8_t b = bdiv.bin_diff(d);
             bins[i] = miss ? kMissingBinSentinel : b;
         }
     } else {
@@ -260,11 +449,8 @@ void sym_oblique_pass2_bins(const std::int16_t* codes, std::size_t n_rows,
             const bool miss =
                 (x0 == kQ16SignedNanCode) | (x1 == kQ16SignedNanCode) | (x2 == kQ16SignedNanCode);
             const std::int32_t p32 = w0 * x0 + w1 * x1 + w2 * x2;
-            const std::uint64_t num =
-                miss ? 0ULL
-                     : static_cast<std::uint64_t>(static_cast<std::int64_t>(p32) - pmin64) *
-                           static_cast<std::uint64_t>(kObliqueBins);
-            const auto b = static_cast<std::uint8_t>(div.div(num));
+            const std::uint32_t d = miss ? 0U : (static_cast<std::uint32_t>(p32) - pmin_u32);
+            const std::uint8_t b = bdiv.bin_diff(d);
             bins[i] = miss ? kMissingBinSentinel : b;
         }
     }
@@ -277,10 +463,12 @@ void sym_oblique_pass2_cand(const std::int16_t* codes, std::size_t n_rows,
                             const std::int32_t* p_col, const std::uint8_t* leaf_ids,
                             const float* g_seq, const float* h_seq, HistBin* hist_out) noexcept {
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
+    ObliqueFastBin bdiv;
+    bdiv.init(div);
     std::uint8_t bins[kObliqueMicroBlock];
     for (std::size_t mb0 = r0; mb0 < r1; mb0 += kObliqueMicroBlock) {
         const std::size_t len = std::min(kObliqueMicroBlock, r1 - mb0);
-        sym_oblique_pass2_bins(codes, n_rows, leaf_rows, is_contiguous, mb0, len, cm, pmin, div,
+        sym_oblique_pass2_bins(codes, n_rows, leaf_rows, is_contiguous, mb0, len, cm, pmin, bdiv,
                                store_proj, p_col, bins);
         std::size_t i = 0U;
         for (; i + 4U <= len; i += 4U) {
@@ -328,12 +516,16 @@ void sym_oblique_pass2_multi(const std::int16_t* codes, std::size_t n_rows,
                              const float* g_seq, const float* h_seq,
                              HistBin* const* hists) noexcept {
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
+    ObliqueFastBin bdivs[G];
+    for (std::size_t gi = 0; gi < G; ++gi) {
+        bdivs[gi].init(divs[gi]);
+    }
     std::uint8_t bins[G][kObliqueMicroBlock];
     for (std::size_t mb0 = 0; mb0 < n_root; mb0 += kObliqueMicroBlock) {
         const std::size_t len = std::min(kObliqueMicroBlock, n_root - mb0);
         for (std::size_t gi = 0; gi < G; ++gi) {
             sym_oblique_pass2_bins(codes, n_rows, leaf_rows, is_contiguous, mb0, len, *cms[gi],
-                                   pmins[gi], divs[gi], store_proj, p_cols[gi], bins[gi]);
+                                   pmins[gi], bdivs[gi], store_proj, p_cols[gi], bins[gi]);
         }
         for (std::size_t i = 0; i < len; ++i) {
             const std::size_t t = mb0 + i;
