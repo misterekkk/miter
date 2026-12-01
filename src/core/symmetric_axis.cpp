@@ -13,6 +13,10 @@
 #include <omp.h>
 #endif
 
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+#include <arm_neon.h>
+#endif
+
 #include "core/categorical.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_internal.hpp"
@@ -226,14 +230,21 @@ void reconstruct_sym_hist_from_small(HistBin* hist_f, const HistBin* prev_f,
         const std::size_t small_l = 2U * pp + sb;
         const std::size_t large_l = 2U * pp + (1U - sb);
         const HistBin* src_small = hist_f + pp * stride;
-        const HistBin* src_prev = prev_f + pp * stride;
+        const HistBin* __restrict src_prev = prev_f + pp * stride;
         HistBin* dst_small = hist_f + small_l * stride;
-        HistBin* dst_large = hist_f + large_l * stride;
+        HistBin* __restrict dst_large = hist_f + large_l * stride;
         for (std::size_t b = 0U; b < stride; ++b) {
             const HistBin sh = src_small[b];
             const HistBin ph = src_prev[b];
             dst_small[b] = sh;
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+            const float64x2_t vsh = vld1q_f64(&sh.g);
+            const float64x2_t vph = vld1q_f64(&ph.g);
+            vst1q_f64(&dst_large[b].g, vsubq_f64(vph, vsh));
+            dst_large[b].c = ph.c - sh.c;
+#else
             dst_large[b] = HistBin{ph.g - sh.g, ph.h - sh.h, ph.c - sh.c};
+#endif
         }
     }
 }
@@ -253,24 +264,23 @@ AxisSplitCandidate scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std
     const auto& edges = ds.binner(f).edges;
 
     std::int32_t total_c_nan = 0;
-    double total_h_nan = 0.0;
     if (has_nan) {
         for (std::size_t l = 0; l < n_leaves; ++l) {
             total_c_nan += fh[l * stride + nb].c;
-            total_h_nan += fh[l * stride + nb].h;
         }
     }
     const bool active_nan = has_nan && (total_c_nan > 0);
     if (nb < 2U && !active_nan) {
         return cand;
     }
+    if (static_cast<std::size_t>(nb) > SymScanAccum::kMaxBins - 1U) {
+        return cand;
+    }
 
-    double gl[kSymMaxLeaves] = {};
-    double hl[kSymMaxLeaves] = {};
-    std::int32_t cl[kSymMaxLeaves] = {};
-    double gl_with_nan[kSymMaxLeaves] = {};
-    double hl_with_nan[kSymMaxLeaves] = {};
-    std::int32_t cl_with_nan[kSymMaxLeaves] = {};
+    const std::size_t T = (nb > 0U) ? static_cast<std::size_t>(nb - 1U) : 0U;
+    SymScanAccum acc;
+    acc.run(fh, stride, n_leaves, T, nb, active_nan, leaf_g, leaf_h, leaf_c, parent_score, lam,
+            min_h, min_c);
 
     if (params.extra_trees) {
         struct Pos {
@@ -281,55 +291,28 @@ AxisSplitCandidate scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std
         };
         std::array<Pos, 257> pos{};
         std::size_t nv = 0U;
-        double cum_hl = 0.0;
-
-        for (std::uint16_t b = 0; b + 1U < nb; ++b) {
-            for (std::size_t l = 0; l < n_leaves; ++l) {
-                const HistBin& hb = fh[l * stride + b];
-                gl[l] += hb.g;
-                hl[l] += hb.h;
-                cl[l] += hb.c;
-                cum_hl += hb.h;
-            }
-            if (!active_nan) {
-                double g_val = 0.0;
-                if (eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, parent_score, n_leaves,
-                                         lam, min_h, min_c, min_gain, g_val)) {
-                    pos[nv++] = Pos{g_val, b, (cum_hl >= (total_h - cum_hl)), false};
-                }
-            } else {
+        if (!active_nan) {
+            double cum_hl = 0.0;
+            for (std::uint16_t b = 0; b + 1U < nb; ++b) {
                 for (std::size_t l = 0; l < n_leaves; ++l) {
-                    const HistBin& nb_nan = fh[l * stride + nb];
-                    gl_with_nan[l] = gl[l] + nb_nan.g;
-                    hl_with_nan[l] = hl[l] + nb_nan.h;
-                    cl_with_nan[l] = cl[l] + nb_nan.c;
+                    cum_hl += fh[l * stride + b].h;
                 }
-                double gain_a = 0.0;
-                double gain_b = 0.0;
-                const bool ok_a = eval_multi_leaf_gain(
-                    gl_with_nan, hl_with_nan, cl_with_nan, leaf_g, leaf_h, leaf_c, parent_score,
-                    n_leaves, lam, min_h, min_c, min_gain, gain_a);
-                const bool ok_b =
-                    eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, parent_score, n_leaves,
-                                         lam, min_h, min_c, min_gain, gain_b);
-                if (ok_a && (!ok_b || gain_a >= gain_b)) {
-                    pos[nv++] = Pos{gain_a, b, true, false};
+                if (!acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain) {
+                    pos[nv++] = Pos{acc.totB[b], b, (cum_hl >= (total_h - cum_hl)), false};
+                }
+            }
+        } else {
+            for (std::uint16_t b = 0; b + 1U < nb; ++b) {
+                const bool ok_a = !acc.badA[b] && acc.anyA[b] && acc.totA[b] > min_gain;
+                const bool ok_b = !acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain;
+                if (ok_a && (!ok_b || acc.totA[b] >= acc.totB[b])) {
+                    pos[nv++] = Pos{acc.totA[b], b, true, false};
                 } else if (ok_b) {
-                    pos[nv++] = Pos{gain_b, b, false, false};
+                    pos[nv++] = Pos{acc.totB[b], b, false, false};
                 }
             }
-        }
-        if (active_nan) {
-            for (std::size_t l = 0; l < n_leaves; ++l) {
-                const HistBin& hb = fh[l * stride + (nb - 1U)];
-                gl[l] += hb.g;
-                hl[l] += hb.h;
-                cl[l] += hb.c;
-            }
-            double g_val = 0.0;
-            if (eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, parent_score, n_leaves,
-                                     lam, min_h, min_c, min_gain, g_val)) {
-                pos[nv++] = Pos{g_val, static_cast<std::uint16_t>(nb - 1U), false, true};
+            if (nb >= 1U && !acc.badB[T] && acc.anyB[T] && acc.totB[T] > min_gain) {
+                pos[nv++] = Pos{acc.totB[T], static_cast<std::uint16_t>(T), false, true};
             }
         }
         if (nv == 0U) {
@@ -348,50 +331,39 @@ AxisSplitCandidate scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std
         return cand;
     }
 
-    double cum_hl = 0.0;
-    for (std::uint16_t b = 0; b + 1U < nb; ++b) {
-        for (std::size_t l = 0; l < n_leaves; ++l) {
-            const HistBin& hb = fh[l * stride + b];
-            gl[l] += hb.g;
-            hl[l] += hb.h;
-            cl[l] += hb.c;
-            cum_hl += hb.h;
-        }
-        if (!active_nan) {
-            double gain = 0.0;
-            if (eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, parent_score, n_leaves,
-                                     lam, min_h, min_c, min_gain, gain) &&
-                gain > cand.gain) {
-                cand.gain = gain;
+    if (!active_nan) {
+        int best_b = -1;
+        for (std::uint16_t b = 0; b + 1U < nb; ++b) {
+            if (!acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain && acc.totB[b] > cand.gain) {
+                cand.gain = acc.totB[b];
                 cand.feature = f;
                 cand.bin_idx = static_cast<std::uint8_t>(b);
                 cand.threshold_u16 = edges[b];
-                cand.nan_go_left = (cum_hl >= (total_h - cum_hl));
                 cand.valid = true;
+                best_b = static_cast<int>(b);
             }
-        } else {
-            for (std::size_t l = 0; l < n_leaves; ++l) {
-                const HistBin& nb_nan = fh[l * stride + nb];
-                gl_with_nan[l] = gl[l] + nb_nan.g;
-                hl_with_nan[l] = hl[l] + nb_nan.h;
-                cl_with_nan[l] = cl[l] + nb_nan.c;
+        }
+        if (best_b >= 0) {
+            double cum_hl = 0.0;
+            for (int b = 0; b <= best_b; ++b) {
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    cum_hl += fh[l * stride + static_cast<std::size_t>(b)].h;
+                }
             }
-            double gain_a = 0.0;
-            if (eval_multi_leaf_gain(gl_with_nan, hl_with_nan, cl_with_nan, leaf_g, leaf_h, leaf_c,
-                                     parent_score, n_leaves, lam, min_h, min_c, min_gain, gain_a) &&
-                gain_a > cand.gain) {
-                cand.gain = gain_a;
+            cand.nan_go_left = (cum_hl >= (total_h - cum_hl));
+        }
+    } else {
+        for (std::uint16_t b = 0; b + 1U < nb; ++b) {
+            if (!acc.badA[b] && acc.anyA[b] && acc.totA[b] > min_gain && acc.totA[b] > cand.gain) {
+                cand.gain = acc.totA[b];
                 cand.feature = f;
                 cand.bin_idx = static_cast<std::uint8_t>(b);
                 cand.threshold_u16 = edges[b];
                 cand.nan_go_left = true;
                 cand.valid = true;
             }
-            double gain_b = 0.0;
-            if (eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, parent_score, n_leaves,
-                                     lam, min_h, min_c, min_gain, gain_b) &&
-                gain_b > cand.gain) {
-                cand.gain = gain_b;
+            if (!acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain && acc.totB[b] > cand.gain) {
+                cand.gain = acc.totB[b];
                 cand.feature = f;
                 cand.bin_idx = static_cast<std::uint8_t>(b);
                 cand.threshold_u16 = edges[b];
@@ -399,28 +371,16 @@ AxisSplitCandidate scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std
                 cand.valid = true;
             }
         }
-    }
-
-    if (active_nan) {
-        for (std::size_t l = 0; l < n_leaves; ++l) {
-            const HistBin& hb = fh[l * stride + (nb - 1U)];
-            gl[l] += hb.g;
-            hl[l] += hb.h;
-            cl[l] += hb.c;
-        }
-        double gain = 0.0;
-        if (eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, parent_score, n_leaves, lam,
-                                 min_h, min_c, min_gain, gain) &&
-            gain > cand.gain) {
-            cand.gain = gain;
+        if (nb >= 1U && !acc.badB[T] && acc.anyB[T] && acc.totB[T] > min_gain &&
+            acc.totB[T] > cand.gain) {
+            cand.gain = acc.totB[T];
             cand.feature = f;
-            cand.bin_idx = static_cast<std::uint8_t>(nb - 1U);
+            cand.bin_idx = static_cast<std::uint8_t>(T);
             cand.threshold_u16 = kQ16NanCode;
             cand.nan_go_left = false;
             cand.valid = true;
         }
     }
-    (void)total_h_nan;
     return cand;
 }
 

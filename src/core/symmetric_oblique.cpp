@@ -118,24 +118,33 @@ void sym_oblique_pass1_chunk(const std::int16_t* codes, std::size_t n_rows,
             } else {
                 const std::int16_t* c2 = col_ptrs[cm.uf[2]];
                 const std::int32_t w2 = cm.w[2];
+                constexpr std::int32_t kLo = std::numeric_limits<std::int32_t>::max();
+                constexpr std::int32_t kHi = std::numeric_limits<std::int32_t>::min();
                 std::int32_t vc = out_valid[j];
-                for (std::size_t i = 0; i < len; ++i) {
-                    const std::int16_t x0 = c0[i];
-                    const std::int16_t x1 = c1[i];
-                    const std::int16_t x2 = c2[i];
-                    if (x0 == kQ16SignedNanCode || x1 == kQ16SignedNanCode ||
-                        x2 == kQ16SignedNanCode) {
-                        if (store_proj) {
-                            p_dst[i] = kMissingProjSentinel;
-                        }
-                    } else {
+                if (store_proj) {
+                    for (std::size_t i = 0; i < len; ++i) {
+                        const std::int16_t x0 = c0[i];
+                        const std::int16_t x1 = c1[i];
+                        const std::int16_t x2 = c2[i];
+                        const bool miss = (x0 == kQ16SignedNanCode) | (x1 == kQ16SignedNanCode) |
+                                          (x2 == kQ16SignedNanCode);
                         const std::int32_t p32 = w0 * x0 + w1 * x1 + w2 * x2;
-                        if (store_proj) {
-                            p_dst[i] = p32;
-                        }
-                        lmin = (p32 < lmin) ? p32 : lmin;
-                        lmax = (p32 > lmax) ? p32 : lmax;
-                        ++vc;
+                        p_dst[i] = miss ? kMissingProjSentinel : p32;
+                        lmin = std::min(lmin, miss ? kLo : p32);
+                        lmax = std::max(lmax, miss ? kHi : p32);
+                        vc += static_cast<std::int32_t>(!miss);
+                    }
+                } else {
+                    for (std::size_t i = 0; i < len; ++i) {
+                        const std::int16_t x0 = c0[i];
+                        const std::int16_t x1 = c1[i];
+                        const std::int16_t x2 = c2[i];
+                        const bool miss = (x0 == kQ16SignedNanCode) | (x1 == kQ16SignedNanCode) |
+                                          (x2 == kQ16SignedNanCode);
+                        const std::int32_t p32 = w0 * x0 + w1 * x1 + w2 * x2;
+                        lmin = std::min(lmin, miss ? kLo : p32);
+                        lmax = std::max(lmax, miss ? kHi : p32);
+                        vc += static_cast<std::int32_t>(!miss);
                     }
                 }
                 out_pmin[j] = lmin;
@@ -166,14 +175,13 @@ void sym_oblique_pass2_bins(const std::int16_t* codes, std::size_t n_rows,
         } else {
             for (std::size_t i = 0; i < len; ++i) {
                 const std::int32_t p32 = pm[i];
-                if (p32 == kMissingProjSentinel) {
-                    bins[i] = kMissingBinSentinel;
-                } else {
-                    const auto num =
-                        static_cast<std::uint64_t>(static_cast<std::int64_t>(p32) - pmin64) *
-                        static_cast<std::uint64_t>(kObliqueBins);
-                    bins[i] = static_cast<std::uint8_t>(div.div(num));
-                }
+                const bool miss = (p32 == kMissingProjSentinel);
+                const std::uint64_t num =
+                    miss ? 0ULL
+                         : static_cast<std::uint64_t>(static_cast<std::int64_t>(p32) - pmin64) *
+                               static_cast<std::uint64_t>(kObliqueBins);
+                const auto b = static_cast<std::uint8_t>(div.div(num));
+                bins[i] = miss ? kMissingBinSentinel : b;
             }
         }
         return;
@@ -227,21 +235,37 @@ void sym_oblique_pass2_bins(const std::int16_t* codes, std::size_t n_rows,
                 }
             }
         }
+    } else if (is_contiguous) {
+        for (std::size_t i = 0; i < len; ++i) {
+            const std::size_t t = mb0 + i;
+            const std::int16_t x0 = col0[t];
+            const std::int16_t x1 = col1[t];
+            const std::int16_t x2 = col2[t];
+            const bool miss =
+                (x0 == kQ16SignedNanCode) | (x1 == kQ16SignedNanCode) | (x2 == kQ16SignedNanCode);
+            const std::int32_t p32 = w0 * x0 + w1 * x1 + w2 * x2;
+            const std::uint64_t num =
+                miss ? 0ULL
+                     : static_cast<std::uint64_t>(static_cast<std::int64_t>(p32) - pmin64) *
+                           static_cast<std::uint64_t>(kObliqueBins);
+            const auto b = static_cast<std::uint8_t>(div.div(num));
+            bins[i] = miss ? kMissingBinSentinel : b;
+        }
     } else {
         for (std::size_t i = 0; i < len; ++i) {
-            const std::size_t idx = is_contiguous ? (mb0 + i) : leaf_rows[mb0 + i];
+            const std::size_t idx = leaf_rows[mb0 + i];
             const std::int16_t x0 = col0[idx];
             const std::int16_t x1 = col1[idx];
             const std::int16_t x2 = col2[idx];
-            if (x0 == kQ16SignedNanCode || x1 == kQ16SignedNanCode || x2 == kQ16SignedNanCode) {
-                bins[i] = kMissingBinSentinel;
-            } else {
-                const std::int32_t p32 = w0 * x0 + w1 * x1 + w2 * x2;
-                const auto num =
-                    static_cast<std::uint64_t>(static_cast<std::int64_t>(p32) - pmin64) *
-                    static_cast<std::uint64_t>(kObliqueBins);
-                bins[i] = static_cast<std::uint8_t>(div.div(num));
-            }
+            const bool miss =
+                (x0 == kQ16SignedNanCode) | (x1 == kQ16SignedNanCode) | (x2 == kQ16SignedNanCode);
+            const std::int32_t p32 = w0 * x0 + w1 * x1 + w2 * x2;
+            const std::uint64_t num =
+                miss ? 0ULL
+                     : static_cast<std::uint64_t>(static_cast<std::int64_t>(p32) - pmin64) *
+                           static_cast<std::uint64_t>(kObliqueBins);
+            const auto b = static_cast<std::uint8_t>(div.div(num));
+            bins[i] = miss ? kMissingBinSentinel : b;
         }
     }
 }
@@ -333,76 +357,52 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
                            double& best_gain, std::int64_t& best_thr, bool& best_nan_left,
                            bool& found) noexcept {
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
-    double gl[kSymMaxLeaves] = {};
-    double hl[kSymMaxLeaves] = {};
-    std::int32_t cl[kSymMaxLeaves] = {};
-    double gl_nan[kSymMaxLeaves] = {};
-    double hl_nan[kSymMaxLeaves] = {};
-    std::int32_t cl_nan[kSymMaxLeaves] = {};
-    double total_h_all = 0.0;
-    for (std::size_t l = 0; l < n_leaves; ++l) {
-        total_h_all += leaf_h[l];
-    }
+    constexpr std::size_t kT = static_cast<std::size_t>(kObliqueBins - 1);
+    constexpr std::size_t kNanBin = static_cast<std::size_t>(kObliqueBins);
+    SymScanAccum acc;
+    acc.run(hist, kStride, n_leaves, kT, kNanBin, check_nan, leaf_g, leaf_h, leaf_c, parent_score,
+            lam, min_h, min_c);
 
-    double cum_hl = 0.0;
-    for (int b = 0; b < kObliqueBins - 1; ++b) {
-        for (std::size_t l = 0; l < n_leaves; ++l) {
-            const HistBin& hb = hist[l * kStride + static_cast<std::size_t>(b)];
-            gl[l] += hb.g;
-            hl[l] += hb.h;
-            cl[l] += hb.c;
-            cum_hl += hb.h;
-        }
-        if (!check_nan) {
-            double gain = 0.0;
-            if (eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, parent_score, n_leaves,
-                                     lam, min_h, min_c, min_gain, gain) &&
-                gain > best_gain) {
-                best_gain = gain;
+    if (!check_nan) {
+        int best_b = -1;
+        for (int b = 0; b < kObliqueBins - 1; ++b) {
+            if (!acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain && acc.totB[b] > best_gain) {
+                best_gain = acc.totB[b];
                 best_thr = oblique_bin_threshold(pmin, range, b);
-                best_nan_left = (cum_hl >= (total_h_all - cum_hl));
+                best_b = b;
                 found = true;
             }
-        } else {
+        }
+        if (best_b >= 0) {
+            double total_h_all = 0.0;
             for (std::size_t l = 0; l < n_leaves; ++l) {
-                const HistBin& hb = hist[l * kStride + kObliqueBins];
-                gl_nan[l] = gl[l] + hb.g;
-                hl_nan[l] = hl[l] + hb.h;
-                cl_nan[l] = cl[l] + hb.c;
+                total_h_all += leaf_h[l];
             }
-            double gain_a = 0.0;
-            if (eval_multi_leaf_gain(gl_nan, hl_nan, cl_nan, leaf_g, leaf_h, leaf_c, parent_score,
-                                     n_leaves, lam, min_h, min_c, min_gain, gain_a) &&
-                gain_a > best_gain) {
-                best_gain = gain_a;
+            double cum_hl = 0.0;
+            for (int b = 0; b <= best_b; ++b) {
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    cum_hl += hist[l * kStride + static_cast<std::size_t>(b)].h;
+                }
+            }
+            best_nan_left = (cum_hl >= (total_h_all - cum_hl));
+        }
+    } else {
+        for (int b = 0; b < kObliqueBins - 1; ++b) {
+            if (!acc.badA[b] && acc.anyA[b] && acc.totA[b] > min_gain && acc.totA[b] > best_gain) {
+                best_gain = acc.totA[b];
                 best_thr = oblique_bin_threshold(pmin, range, b);
                 best_nan_left = true;
                 found = true;
             }
-            double gain_b = 0.0;
-            if (eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, parent_score, n_leaves,
-                                     lam, min_h, min_c, min_gain, gain_b) &&
-                gain_b > best_gain) {
-                best_gain = gain_b;
+            if (!acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain && acc.totB[b] > best_gain) {
+                best_gain = acc.totB[b];
                 best_thr = oblique_bin_threshold(pmin, range, b);
                 best_nan_left = false;
                 found = true;
             }
         }
-    }
-
-    if (check_nan) {
-        for (std::size_t l = 0; l < n_leaves; ++l) {
-            const HistBin& hb = hist[l * kStride + static_cast<std::size_t>(kObliqueBins - 1)];
-            gl[l] += hb.g;
-            hl[l] += hb.h;
-            cl[l] += hb.c;
-        }
-        double gain = 0.0;
-        if (eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, parent_score, n_leaves, lam,
-                                 min_h, min_c, min_gain, gain) &&
-            gain > best_gain) {
-            best_gain = gain;
+        if (!acc.badB[kT] && acc.anyB[kT] && acc.totB[kT] > min_gain && acc.totB[kT] > best_gain) {
+            best_gain = acc.totB[kT];
             best_thr = pmin + range;
             best_nan_left = false;
             found = true;
