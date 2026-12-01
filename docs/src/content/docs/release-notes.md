@@ -102,6 +102,12 @@ Versions follow [Semantic Versioning](https://semver.org/). Install a specific v
 
 ### Changed
 
+- **Faster training of symmetric trees (the default); models unchanged** — all 62 reference
+  models and predictions identical, bit for bit. One thread, 200 trees, Apple M4: about 1.3–1.5×
+  faster below 1,000 rows, 1.1× at 1,000–5,000 rows, up to 1.1× above; up to 2× with many missing
+  values.
+  - The gain comes from a faster scan of split candidates across leaves, vectorized parent-minus-small
+    histogram subtraction, and branch-free handling of missing values in oblique splits.
 - **Faster prediction and data preparation; models unchanged** (all 62 reference model files and
   predictions identical, bit for bit). On 200,000 rows with 20 numeric and 4 categorical columns
   (default threads, macOS arm64), prediction took about 33 ms instead of 39 ms and training a

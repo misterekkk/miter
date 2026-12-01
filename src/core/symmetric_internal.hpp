@@ -4,8 +4,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <vector>
+
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+#include <arm_neon.h>
+#endif
 
 #include "core/ctr.hpp"
 #include "core/histogram.hpp"
@@ -70,6 +75,326 @@ inline bool eval_multi_leaf_gain(const double* gl_arr, const double* hl_arr,
     total_gain_out = total_gain;
     return true;
 }
+
+inline bool hist_cell_nz(const HistBin& hb) noexcept {
+    return (hb.c != 0) | (hb.g != 0.0) | (hb.h != 0.0);
+}
+
+// Per-leaf split gain term: (gl^2 / (hl + lam) + gr^2 / (hr + lam)) - parent_score.
+// Compiled with -ffp-contract=off, so 2-lane vdivq_f64 gives IEEE-754 bit-exact equality with
+// scalar (gl * gl) / (hl + lam) + (gr * gr) / (hr + lam) - ps.
+inline double sym_leaf_split_term(double gl, double hl, double gr, double hr, double ps,
+                                  double lam) noexcept {
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+    const float64x2_t vg = vsetq_lane_f64(gr, vdupq_n_f64(gl), 1);
+    const float64x2_t vh = vsetq_lane_f64(hr, vdupq_n_f64(hl), 1);
+    const float64x2_t vlam = vdupq_n_f64(lam);
+    const float64x2_t vq = vdivq_f64(vmulq_f64(vg, vg), vaddq_f64(vh, vlam));
+    return (vgetq_lane_f64(vq, 0) + vgetq_lane_f64(vq, 1)) - ps;
+#else
+    return (gl * gl) / (hl + lam) + (gr * gr) / (hr + lam) - ps;
+#endif
+}
+
+constexpr std::size_t kSymScanMaxBins = 258U;
+
+// Hybrid leaf accumulation for zero-NaN leaves (single [0, T) when Dual=false; dual B:[0, T] +
+// A:[0, T) when Dual=true). Leaf-outer order accumulates into totB[b]/totA[b] in increasing leaf
+// index l = 0..n_leaves-1, matching eval_multi_leaf_gain's exact floating-point addition order.
+// Empty bins (+0.0/+0.0/0) do not change IEEE-754 sums once c > 0 (g*g is insensitive to -0.0), so
+// the sparse path skips empty cells while keeping bit-exactness, and the dense path (lc * 4 >= len)
+// computes prefix sums sequentially before branch-free 2-lane NEON evaluation.
+template <bool Dual>
+inline void sym_accum_leaf_hybrid_no_nan(const HistBin* __restrict hp, std::size_t T, double lg,
+                                         double lh, std::int32_t lc, double ps, double lam,
+                                         double min_h, std::int32_t min_c, double* __restrict totB,
+                                         std::uint8_t* __restrict badB,
+                                         std::uint8_t* __restrict anyB,
+                                         [[maybe_unused]] double* __restrict totA,
+                                         [[maybe_unused]] std::uint8_t* __restrict badA,
+                                         [[maybe_unused]] std::uint8_t* __restrict anyA) noexcept {
+    if (lc <= 1) {
+        return;
+    }
+    const std::size_t len = Dual ? (T + 1U) : T;
+    if (len == 0U) {
+        return;
+    }
+    const double hz = 1e-12 * lh;
+
+    if (static_cast<std::size_t>(lc) * 4U >= len && len <= kSymScanMaxBins) {
+        alignas(64) double G[kSymScanMaxBins];
+        alignas(64) double H[kSymScanMaxBins];
+        alignas(64) std::int32_t C[kSymScanMaxBins];
+        double g = 0.0;
+        double h = 0.0;
+        std::int32_t c = 0;
+        unsigned neg = 0U;
+        for (std::size_t b = 0U; b < len; ++b) {
+            const HistBin& hb = hp[b];
+            neg |= static_cast<unsigned>(!(hb.h >= 0.0)) | static_cast<unsigned>(hb.c < 0);
+            g += hb.g;
+            h += hb.h;
+            c += hb.c;
+            G[b] = g;
+            H[b] = h;
+            C[b] = c;
+        }
+        // Only enter the branch-free path when counts and hessians are monotone non-negative and
+        // every bin in [b0, b1) clears min_c and min_h (otherwise fall back to exact scalar
+        // checks).
+        if (neg == 0U) {
+            std::size_t b0 = 0U;
+            while (b0 < len && C[b0] <= 0) {
+                ++b0;
+            }
+            std::size_t b1 = len;
+            while (b1 > b0 && C[b1 - 1U] >= lc) {
+                --b1;
+            }
+            if (b0 >= b1) {
+                return;
+            }
+            const std::int32_t req_c = min_c > 1 ? min_c : 1;
+            if (C[b0] >= req_c && (lc - C[b1 - 1U]) >= req_c && H[b0] >= min_h &&
+                (lh - H[b1 - 1U]) >= min_h) {
+                const std::size_t b1A = Dual ? (b1 < T ? b1 : T) : b1;
+                std::size_t b = b0;
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+                const float64x2_t vlg = vdupq_n_f64(lg);
+                const float64x2_t vlh = vdupq_n_f64(lh);
+                const float64x2_t vlam = vdupq_n_f64(lam);
+                const float64x2_t vps = vdupq_n_f64(ps);
+                for (; b + 1U < b1A; b += 2U) {
+                    const float64x2_t vgl = vld1q_f64(G + b);
+                    const float64x2_t vhl = vld1q_f64(H + b);
+                    const float64x2_t vgr = vsubq_f64(vlg, vgl);
+                    const float64x2_t vhr = vsubq_f64(vlh, vhl);
+                    const float64x2_t vql = vdivq_f64(vmulq_f64(vgl, vgl), vaddq_f64(vhl, vlam));
+                    const float64x2_t vqr = vdivq_f64(vmulq_f64(vgr, vgr), vaddq_f64(vhr, vlam));
+                    const float64x2_t vterm = vsubq_f64(vaddq_f64(vql, vqr), vps);
+                    vst1q_f64(totB + b, vaddq_f64(vld1q_f64(totB + b), vterm));
+                    anyB[b] = 1U;
+                    anyB[b + 1U] = 1U;
+                    if constexpr (Dual) {
+                        vst1q_f64(totA + b, vaddq_f64(vld1q_f64(totA + b), vterm));
+                        anyA[b] = 1U;
+                        anyA[b + 1U] = 1U;
+                    }
+                }
+#endif
+                for (; b < b1A; ++b) {
+                    const double gb = G[b];
+                    const double hb = H[b];
+                    const double term = sym_leaf_split_term(gb, hb, lg - gb, lh - hb, ps, lam);
+                    totB[b] += term;
+                    anyB[b] = 1U;
+                    if constexpr (Dual) {
+                        totA[b] += term;
+                        anyA[b] = 1U;
+                    }
+                }
+                if constexpr (Dual) {
+                    for (; b < b1; ++b) {
+                        const double gb = G[b];
+                        const double hb = H[b];
+                        const double term = sym_leaf_split_term(gb, hb, lg - gb, lh - hb, ps, lam);
+                        totB[b] += term;
+                        anyB[b] = 1U;
+                    }
+                }
+                return;
+            }
+        }
+    }
+
+    std::size_t b = 0U;
+    while (b < len && !hist_cell_nz(hp[b])) {
+        ++b;
+    }
+    if (b >= len) {
+        return;
+    }
+    double g = 0.0;
+    double h = 0.0;
+    std::int32_t c = 0;
+    double cur_term = 0.0;
+    std::uint8_t cur_state = 0U;
+    for (; b < len; ++b) {
+        const HistBin& hb = hp[b];
+        if (hist_cell_nz(hb)) {
+            g += hb.g;
+            h += hb.h;
+            c += hb.c;
+            const std::int32_t cr = lc - c;
+            if (cr <= 0) {
+                break;
+            }
+            if (c <= 0) {
+                cur_state = 0U;
+            } else if (c < min_c || cr < min_c) {
+                cur_state = 2U;
+            } else {
+                const double hr = lh - h;
+                if (h < min_h || hr < min_h) {
+                    cur_state = (h <= 0.0 || hr <= hz) ? 0U : 2U;
+                } else {
+                    const double gr = lg - g;
+                    cur_term = sym_leaf_split_term(g, h, gr, hr, ps, lam);
+                    cur_state = 1U;
+                }
+            }
+        }
+        if (cur_state == 1U) {
+            totB[b] += cur_term;
+            anyB[b] = 1U;
+            if constexpr (Dual) {
+                if (b < T) {
+                    totA[b] += cur_term;
+                    anyA[b] = 1U;
+                }
+            }
+        } else if (cur_state == 2U) {
+            badB[b] = 1U;
+            if constexpr (Dual) {
+                if (b < T) {
+                    badA[b] = 1U;
+                }
+            }
+        }
+    }
+}
+
+// Dual pass for a leaf with non-zero NaN bin when check_nan is true: accumulates (g, h, c)
+// starting from zero over [0, T) and adds nb last for Option A (matching gl_with_nan = gl + nb
+// in IEEE-754 floating-point order).
+inline void sym_accum_leaf_dual_with_nan(const HistBin* __restrict hp, const HistBin& nb,
+                                         std::size_t T, double lg, double lh, std::int32_t lc,
+                                         double ps, double lam, double min_h, std::int32_t min_c,
+                                         double* __restrict totB, std::uint8_t* __restrict badB,
+                                         std::uint8_t* __restrict anyB, double* __restrict totA,
+                                         std::uint8_t* __restrict badA,
+                                         std::uint8_t* __restrict anyA) noexcept {
+    if (lc <= 1) {
+        return;
+    }
+    const double hz = 1e-12 * lh;
+    double g = 0.0;
+    double h = 0.0;
+    std::int32_t c = 0;
+    double cur_termB = 0.0;
+    double cur_termA = 0.0;
+    std::uint8_t stateB = 0U;
+    std::uint8_t stateA = 0U;
+    bool ended = false;
+
+    auto eval_state = [&](double gv, double hv, std::int32_t cv,
+                          double& term_out) noexcept -> std::uint8_t {
+        const std::int32_t cr = lc - cv;
+        if (cv <= 0 || cr <= 0) {
+            return 0U;
+        }
+        if (cv < min_c || cr < min_c) {
+            return 2U;
+        }
+        const double hr = lh - hv;
+        if (hv < min_h || hr < min_h) {
+            return (hv <= 0.0 || hr <= hz) ? 0U : 2U;
+        }
+        const double gr = lg - gv;
+        term_out = sym_leaf_split_term(gv, hv, gr, hr, ps, lam);
+        return 1U;
+    };
+
+    for (std::size_t b = 0U; b < T; ++b) {
+        const HistBin& hb = hp[b];
+        if (b == 0U || hist_cell_nz(hb)) {
+            g += hb.g;
+            h += hb.h;
+            c += hb.c;
+            if (lc - c <= 0) {
+                ended = true;
+                break;
+            }
+            stateB = eval_state(g, h, c, cur_termB);
+            stateA = eval_state(g + nb.g, h + nb.h, c + nb.c, cur_termA);
+        }
+        if (stateB == 1U) {
+            totB[b] += cur_termB;
+            anyB[b] = 1U;
+        } else if (stateB == 2U) {
+            badB[b] = 1U;
+        }
+        if (stateA == 1U) {
+            totA[b] += cur_termA;
+            anyA[b] = 1U;
+        } else if (stateA == 2U) {
+            badA[b] = 1U;
+        }
+    }
+    if (!ended) {
+        const HistBin& hb = hp[T];
+        if (T == 0U || hist_cell_nz(hb)) {
+            g += hb.g;
+            h += hb.h;
+            c += hb.c;
+            if (lc - c <= 0) {
+                return;
+            }
+            stateB = eval_state(g, h, c, cur_termB);
+        }
+        if (stateB == 1U) {
+            totB[T] += cur_termB;
+            anyB[T] = 1U;
+        } else if (stateB == 2U) {
+            badB[T] = 1U;
+        }
+    }
+}
+
+struct SymScanAccum {
+    static constexpr std::size_t kMaxBins = kSymScanMaxBins;
+    double totB[kMaxBins];
+    std::uint8_t badB[kMaxBins];
+    std::uint8_t anyB[kMaxBins];
+    double totA[kMaxBins];
+    std::uint8_t badA[kMaxBins];
+    std::uint8_t anyA[kMaxBins];
+
+    void run(const HistBin* fh, std::size_t stride, std::size_t n_leaves, std::size_t T,
+             std::size_t nan_bin, bool check_nan, const double* leaf_g, const double* leaf_h,
+             const std::int32_t* leaf_c, const double* parent_score, double lam, double min_h,
+             std::int32_t min_c) noexcept {
+        const std::size_t nB = check_nan ? (T + 1U) : T;
+        std::memset(static_cast<void*>(totB), 0, nB * sizeof(double));
+        std::memset(static_cast<void*>(badB), 0, nB);
+        std::memset(static_cast<void*>(anyB), 0, nB);
+        if (check_nan) {
+            std::memset(static_cast<void*>(totA), 0, T * sizeof(double));
+            std::memset(static_cast<void*>(badA), 0, T);
+            std::memset(static_cast<void*>(anyA), 0, T);
+        }
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            const HistBin* hp = fh + l * stride;
+            if (!check_nan) {
+                sym_accum_leaf_hybrid_no_nan<false>(hp, T, leaf_g[l], leaf_h[l], leaf_c[l],
+                                                    parent_score[l], lam, min_h, min_c, totB, badB,
+                                                    anyB, nullptr, nullptr, nullptr);
+            } else {
+                const HistBin& nb = hp[nan_bin];
+                if (!hist_cell_nz(nb)) {
+                    sym_accum_leaf_hybrid_no_nan<true>(hp, T, leaf_g[l], leaf_h[l], leaf_c[l],
+                                                       parent_score[l], lam, min_h, min_c, totB,
+                                                       badB, anyB, totA, badA, anyA);
+                } else {
+                    sym_accum_leaf_dual_with_nan(hp, nb, T, leaf_g[l], leaf_h[l], leaf_c[l],
+                                                 parent_score[l], lam, min_h, min_c, totB, badB,
+                                                 anyB, totA, badA, anyA);
+                }
+            }
+        }
+    }
+};
 
 void add_unique_ctr_proj(std::vector<CtrProjection>& used, const CtrProjection& proj);
 
