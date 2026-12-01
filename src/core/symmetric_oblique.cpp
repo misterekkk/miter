@@ -573,7 +573,10 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
             double cum_hl = 0.0;
             for (int b = 0; b <= best_b; ++b) {
                 for (std::size_t l = 0; l < n_leaves; ++l) {
-                    cum_hl += hist[l * kStride + static_cast<std::size_t>(b)].h;
+                    const double hv = hist[l * kStride + static_cast<std::size_t>(b)].h;
+                    if (hv != 0.0) {
+                        cum_hl += hv;
+                    }
                 }
             }
             best_nan_left = (cum_hl >= (total_h_all - cum_hl));

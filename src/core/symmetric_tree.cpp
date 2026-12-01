@@ -357,7 +357,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 }
                 const AxisSplitCandidate c = scan_sym_axis_feature(
                     ds, f, nb, has_nan, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, parent_score,
-                    total_h, lam, min_h, min_c, min_gain, params, tree_index, static_cast<int>(d));
+                    total_h, lam, min_h, min_c, min_gain, params, tree_index, static_cast<int>(d),
+                    choice.axis.gain);
                 if (c.valid && c.gain > choice.axis.gain) {
                     choice.axis = c;
                 }
@@ -392,7 +393,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
             const std::size_t hist_cap = sym.max_level_leaves * 256U;
             std::vector<AxisSplitCandidate> cand_res(n_num_act);
-            const auto run_group = [&](std::size_t gidx, HistBin* bufs) noexcept {
+            const auto run_group = [&](std::size_t gidx, HistBin* bufs,
+                                       double floor_gain) noexcept {
                 const std::size_t i0 = groups[gidx].first;
                 const std::size_t len = groups[gidx].second;
                 std::size_t strides[kAxisGroup] = {};
@@ -421,11 +423,16 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 }
                 for (std::size_t gi = 0; gi < len; ++gi) {
                     const std::uint32_t f = active_num[i0 + gi];
-                    cand_res[i0 + gi] = scan_sym_axis_feature(
+                    const AxisSplitCandidate c = scan_sym_axis_feature(
                         ds, f, ws.layout.num_regular_bins[f], ws.layout.has_nan[f] != 0U, n_leaves,
                         hist_fs[gi], leaf_g, leaf_h, leaf_c, parent_score, total_h, lam, min_h,
-                        min_c, min_gain, params, tree_index, static_cast<int>(d));
+                        min_c, min_gain, params, tree_index, static_cast<int>(d), floor_gain);
+                    cand_res[i0 + gi] = c;
+                    if (!par && c.valid && c.gain > floor_gain) {
+                        floor_gain = c.gain;
+                    }
                 }
+                return floor_gain;
             };
             if (par) {
 #ifdef _OPENMP
@@ -437,12 +444,14 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
 #else
                     const std::size_t tid = 0U;
 #endif
-                    run_group(static_cast<std::size_t>(gs),
-                              sym.axis_multi_hists.data() + tid * kAxisGroup * hist_cap);
+                    (void)run_group(static_cast<std::size_t>(gs),
+                                    sym.axis_multi_hists.data() + tid * kAxisGroup * hist_cap,
+                                    -std::numeric_limits<double>::infinity());
                 }
             } else {
+                double floor_gain = -std::numeric_limits<double>::infinity();
                 for (std::size_t gidx = 0; gidx < groups.size(); ++gidx) {
-                    run_group(gidx, sym.axis_multi_hists.data());
+                    floor_gain = run_group(gidx, sym.axis_multi_hists.data(), floor_gain);
                 }
             }
             for (const AxisSplitCandidate& c : cand_res) {

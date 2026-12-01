@@ -415,13 +415,13 @@ void reconstruct_sym_hist_from_small(HistBin* hist_f, const HistBin* prev_f,
                                      const std::uint8_t* small_bit, std::size_t n_pairs,
                                      std::size_t stride) noexcept;
 
-AxisSplitCandidate scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std::uint16_t nb,
-                                         bool has_nan, std::size_t n_leaves, const HistBin* fh,
-                                         const double* leaf_g, const double* leaf_h,
-                                         const std::int32_t* leaf_c, const double* parent_score,
-                                         double total_h, double lam, double min_h,
-                                         std::int32_t min_c, double min_gain, const Params& params,
-                                         std::size_t tree_index, int level) noexcept;
+AxisSplitCandidate
+scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std::uint16_t nb, bool has_nan,
+                      std::size_t n_leaves, const HistBin* fh, const double* leaf_g,
+                      const double* leaf_h, const std::int32_t* leaf_c, const double* parent_score,
+                      double total_h, double lam, double min_h, std::int32_t min_c, double min_gain,
+                      const Params& params, std::size_t tree_index, int level,
+                      double gain_floor = -std::numeric_limits<double>::infinity()) noexcept;
 
 CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::size_t n_leaves,
                                        const HistBin* fh, const double* leaf_g,

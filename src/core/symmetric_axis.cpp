@@ -255,7 +255,8 @@ AxisSplitCandidate scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std
                                          const std::int32_t* leaf_c, const double* parent_score,
                                          double total_h, double lam, double min_h,
                                          std::int32_t min_c, double min_gain, const Params& params,
-                                         std::size_t tree_index, int level) noexcept {
+                                         std::size_t tree_index, int level,
+                                         double gain_floor) noexcept {
     AxisSplitCandidate cand;
     if (nb < 2U && !has_nan) {
         return cand;
@@ -343,11 +344,14 @@ AxisSplitCandidate scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std
                 best_b = static_cast<int>(b);
             }
         }
-        if (best_b >= 0) {
+        if (best_b >= 0 && cand.gain > gain_floor) {
             double cum_hl = 0.0;
             for (int b = 0; b <= best_b; ++b) {
                 for (std::size_t l = 0; l < n_leaves; ++l) {
-                    cum_hl += fh[l * stride + static_cast<std::size_t>(b)].h;
+                    const double hv = fh[l * stride + static_cast<std::size_t>(b)].h;
+                    if (hv != 0.0) {
+                        cum_hl += hv;
+                    }
                 }
             }
             cand.nan_go_left = (cum_hl >= (total_h - cum_hl));
