@@ -171,9 +171,19 @@ All notable changes to miter. The format follows
 
 - **Faster training on large data:** `oblique_sample_rows=65536` is now the default (symmetric
   trees).
-  - **How it works:** above 65,536 rows, the oblique directions are chosen on a strided sample of
-    the rows. The winning direction's threshold and gain are then computed exactly on all rows, in
-    parallel and deterministically.
+  - **How it works:** above 65,536 rows, the oblique directions are chosen on a sample of the
+    rows: one row from each block of rows, at a fixed pseudo-random offset per block, so the sample
+    cannot follow a period in the row order. The winning direction's threshold and gain are then
+    computed exactly on all rows, in parallel and deterministically.
+  - **The sampled search agrees with the full one** (pre-registered E19b,
+    `benchmarks/results/exp_e19b_oblique_sampled_summary.md`):
+    - `lambda_l2` is scaled to the sample, as `min_data_in_leaf` and `min_sum_hessian_in_leaf`
+      already were; before, L2 was relatively stronger on the sample;
+    - a direction with a single value but missing rows is kept in the exact pass, since the
+      missing rows can still be split off.
+    - Only nodes above 65,536 rows change. Non-inferior on 8 new OpenML datasets with 77k–96k
+      training rows (median +0.004%, worst +1.74%, 0.92× time); on TabArena 49 of 51 tasks are
+      identical, Elo unchanged (1067.2), 0.90× training time.
   - **Speed:** training is about 2.4× faster on 500k rows (100 trees: 19.7 s → 8.3 s on one
     thread, 4.5 s → 2.2 s on 10 threads, Apple M4) and 2.4× faster on covertype.
   - **Quality:** the pre-registered quality checks, run with the much more aggressive 4,096-row
