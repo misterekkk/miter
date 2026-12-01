@@ -2,6 +2,7 @@
 // split searches in symmetric_{axis,ctr,efb,oblique}.cpp export to symmetric_tree.cpp.
 #pragma once
 
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -12,12 +13,14 @@
 #include <arm_neon.h>
 #endif
 
+#include "core/categorical.hpp"
 #include "core/ctr.hpp"
 #include "core/histogram.hpp"
 #include "core/oblique.hpp"
 #include "core/symmetric_tree.hpp"
 #include "core/tree_learner.hpp"
 #include "data/dataset.hpp"
+#include "util/fast_div.hpp"
 
 namespace miter::sym_detail {
 
@@ -25,6 +28,67 @@ constexpr std::size_t kSymMaxLeaves = 256U; // max_depth <= 8 => 2^8 = 256 leave
 constexpr std::int32_t kMissingProjSentinel = std::numeric_limits<std::int32_t>::min();
 constexpr std::uint8_t kMissingBinSentinel = static_cast<std::uint8_t>(kObliqueBins);
 constexpr std::uint64_t kPurposeExtraTrees = 3U;
+
+// Exact 32-bit unsigned division floor((64 * d) / R) without 64-bit FastDiv64 when
+// 64 < R < 2^31 and 0 <= d < R (which holds for k_proj <= 3 whenever range < 2^31).
+//
+// Proof: let M = floor((64 * 2^32) / R) < 2^32 (so M fits in uint32_t) and e = 64 * 2^32 - M * R
+// with 0 <= e < R. Writing d * M = q0 * 2^32 + rem (0 <= rem < 2^32), we get
+//   (64 * d - q0 * R) * 2^32 = rem * R + d * e.
+// Since RHS >= 0, q0 <= floor((64 * d) / R). Since rem < 2^32 and d, e < R < 2^31,
+//   RHS < 2^32 * R + R^2 < 1.5 * 2^32 * R < 2 * 2^32 * R,
+// so floor((64 * d) / R) - q0 is either 0 or 1. One compare (q0 + 1) * R <= 64 * d resolves it.
+struct ObliqueFastBin {
+    std::uint32_t range32 = 0U; // non-zero iff 64 < R < 2^31
+    std::uint32_t mul32 = 0U;
+    const FastDiv64* slow = nullptr;
+
+    void init(const FastDiv64& div) noexcept {
+        slow = &div;
+        if (div.divisor > static_cast<std::uint64_t>(kObliqueBins) &&
+            div.divisor < (std::uint64_t{1} << 31)) {
+            range32 = static_cast<std::uint32_t>(div.divisor);
+            mul32 = static_cast<std::uint32_t>((static_cast<std::uint64_t>(kObliqueBins) << 32U) /
+                                               div.divisor);
+        } else {
+            range32 = 0U;
+            mul32 = 0U;
+        }
+    }
+
+    std::uint8_t bin_diff(std::uint32_t d) const noexcept {
+        if (range32 != 0U) {
+            assert(d < range32);
+            std::uint32_t q =
+                static_cast<std::uint32_t>((static_cast<std::uint64_t>(d) * mul32) >> 32U);
+            q += static_cast<std::uint32_t>(static_cast<std::uint64_t>(q + 1U) * range32 <=
+                                            (static_cast<std::uint64_t>(d) << 6U));
+            assert(static_cast<std::uint64_t>(q) ==
+                   (static_cast<std::uint64_t>(d) * kObliqueBins) / range32);
+            return static_cast<std::uint8_t>(q);
+        }
+        return static_cast<std::uint8_t>(
+            slow->div(static_cast<std::uint64_t>(d) * static_cast<std::uint64_t>(kObliqueBins)));
+    }
+};
+
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+inline uint32x4_t neon_bin4_u32(uint32x4_t vd, uint32x2_t vM_lo, uint32x4_t vM, uint32x2_t vR_lo,
+                                uint32x4_t vR, uint32x4_t v1) noexcept {
+    const uint64x2_t p_lo = vmull_u32(vget_low_u32(vd), vM_lo);
+    const uint64x2_t p_hi = vmull_high_u32(vd, vM);
+    const uint32x4_t vq = vshrn_high_n_u64(vshrn_n_u64(p_lo, 32), p_hi, 32);
+    const uint32x4_t vq1 = vaddq_u32(vq, v1);
+    const uint64x2_t lhs_lo = vmull_u32(vget_low_u32(vq1), vR_lo);
+    const uint64x2_t lhs_hi = vmull_high_u32(vq1, vR);
+    const uint64x2_t rhs_lo = vshlq_n_u64(vmovl_u32(vget_low_u32(vd)), 6);
+    const uint64x2_t rhs_hi = vshlq_n_u64(vmovl_high_u32(vd), 6);
+    const uint32x4_t corr =
+        vcombine_u32(vmovn_u64(vcleq_u64(lhs_lo, rhs_lo)), vmovn_u64(vcleq_u64(lhs_hi, rhs_hi)));
+    // vcleq yields 0xFFFFFFFF (-1) where (q+1)*R <= (d<<6), so vq - corr adds 1.
+    return vsubq_u32(vq, corr);
+}
+#endif
 
 struct SymSplitChoice {
     NodeKind kind = NodeKind::Leaf;
