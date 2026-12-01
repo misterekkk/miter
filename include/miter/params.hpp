@@ -68,8 +68,8 @@ struct Params {
     /// Axis candidates: one random valid threshold per feature instead of the best one.
     bool extra_trees = false;
     /// Symmetric trees: when a level has more rows than this, oblique directions are chosen on a
-    /// deterministic strided sample of this many rows; the winner's threshold and gain are then
-    /// computed exactly on all rows (0 = off).
+    /// deterministic sample of this many rows (one per block, at a hashed offset); the winner's
+    /// threshold and gain are then computed exactly on all rows (0 = off).
     int oblique_sample_rows = 0;
     /// Symmetric trees: bundle mutually exclusive sparse numeric features (e.g. one-hot columns)
     /// into one histogram pass per bundle; splits stay on the original features (false = off).
