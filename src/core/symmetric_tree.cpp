@@ -353,7 +353,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 } else {
                     build_sym_feature_hist(col, rows, n_root, is_contiguous, leaf_ids, g_seq, h_seq,
                                            d, depth_limit, n_leaves, stride, allow_wave, n_threads,
-                                           n_small, small_bit, sym, hist_f, prev_f);
+                                           n_small, small_bit, sym, hist_f, prev_f, leaf_c);
                 }
                 const AxisSplitCandidate c = scan_sym_axis_feature(
                     ds, f, nb, has_nan, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, parent_score,
@@ -417,9 +417,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     expand_efb_member(sym, active_num[i0], strides[0], n_leaves, leaf_g, leaf_h,
                                       leaf_c, hist_fs[0]);
                 } else {
-                    build_sym_feature_hist_group(len, cols, strides, hist_fs, prev_fs, rows, n_root,
-                                                 is_contiguous, leaf_ids, g_seq, h_seq, d,
-                                                 depth_limit, n_leaves, n_small, small_bit, sym);
+                    build_sym_feature_hist_group(
+                        len, cols, strides, hist_fs, prev_fs, rows, n_root, is_contiguous, leaf_ids,
+                        g_seq, h_seq, d, depth_limit, n_leaves, n_small, small_bit, sym, leaf_c);
                 }
                 for (std::size_t gi = 0; gi < len; ++gi) {
                     const std::uint32_t f = active_num[i0 + gi];
@@ -494,7 +494,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     const std::uint8_t* col = bins_base + static_cast<std::size_t>(f) * n;
                     build_sym_feature_hist(col, rows, n_root, is_contiguous, leaf_ids, g_seq, h_seq,
                                            d, depth_limit, n_leaves, nb, false, 1, n_small,
-                                           small_bit, sym, hist_f, prev_f);
+                                           small_bit, sym, hist_f, prev_f, leaf_c);
                     cand_res[idx] =
                         scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c,
                                              total_h, lam, min_h, min_c, min_gain, params);
@@ -516,7 +516,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     const std::uint8_t* col = bins_base + static_cast<std::size_t>(f) * n;
                     build_sym_feature_hist(col, rows, n_root, is_contiguous, leaf_ids, g_seq, h_seq,
                                            d, depth_limit, n_leaves, nb, allow_wave, n_threads,
-                                           n_small, small_bit, sym, hist_f, prev_f);
+                                           n_small, small_bit, sym, hist_f, prev_f, leaf_c);
                     const CatSplitCandidate c =
                         scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c,
                                              total_h, lam, min_h, min_c, min_gain, params);

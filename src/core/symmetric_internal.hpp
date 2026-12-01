@@ -409,11 +409,37 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                    std::size_t depth_limit, std::size_t n_small, const std::uint8_t* small_bit,
                    int n_threads, SymmetricWorkspace& sym, const CtrGrowContext& ctr_ctx);
 
+inline bool any_empty_leaf(const std::int32_t* leaf_c, std::size_t n_leaves) noexcept {
+    if (leaf_c == nullptr) {
+        return false;
+    }
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        if (leaf_c[l] == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+inline void zero_active_leaves(HistBin* dst, std::size_t n_leaves, std::size_t stride,
+                               const std::int32_t* leaf_c) noexcept {
+    if (!any_empty_leaf(leaf_c, n_leaves)) {
+        std::memset(static_cast<void*>(dst), 0, n_leaves * stride * sizeof(HistBin));
+        return;
+    }
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        if (leaf_c[l] > 0) {
+            std::memset(static_cast<void*>(dst + l * stride), 0, stride * sizeof(HistBin));
+        }
+    }
+}
+
 /// Level histogram of n_pairs * 2 leaves from the small children's (first n_pairs * stride entries
 /// of hist_f) and the previous level's (prev_f): large = parent - small, written in place.
 void reconstruct_sym_hist_from_small(HistBin* hist_f, const HistBin* prev_f,
                                      const std::uint8_t* small_bit, std::size_t n_pairs,
-                                     std::size_t stride) noexcept;
+                                     std::size_t stride,
+                                     const std::int32_t* leaf_c = nullptr) noexcept;
 
 AxisSplitCandidate
 scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std::uint16_t nb, bool has_nan,
@@ -440,7 +466,8 @@ void build_sym_feature_hist(const std::uint8_t* col, const std::uint32_t* rows, 
                             const float* h_seq, std::size_t d, std::size_t depth_limit,
                             std::size_t n_leaves, std::size_t stride, bool allow_wave,
                             int n_threads, std::size_t n_small, const std::uint8_t* small_bit,
-                            SymmetricWorkspace& sym, HistBin* hist_f, HistBin* prev_f) noexcept;
+                            SymmetricWorkspace& sym, HistBin* hist_f, HistBin* prev_f,
+                            const std::int32_t* leaf_c = nullptr) noexcept;
 
 ObliqueSplitCandidate find_sym_oblique_split(
     const Dataset& ds, const std::uint32_t* leaf_rows, std::size_t n_root, bool is_contiguous,
@@ -473,7 +500,8 @@ void build_sym_feature_hist_group(std::size_t n_feat, const std::uint8_t* const*
                                   const std::uint8_t* leaf_ids, const float* g_seq,
                                   const float* h_seq, std::size_t d, std::size_t depth_limit,
                                   std::size_t n_leaves, std::size_t n_small,
-                                  const std::uint8_t* small_bit, SymmetricWorkspace& sym) noexcept;
+                                  const std::uint8_t* small_bit, SymmetricWorkspace& sym,
+                                  const std::int32_t* leaf_c = nullptr) noexcept;
 
 // Histograms per task (4, 2 or 1) when n_tasks histograms are spread over nt threads: the largest
 // group that does not raise the per-thread work, i.e. rounds(g) * g <= rounds(1), where

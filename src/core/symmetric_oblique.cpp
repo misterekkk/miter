@@ -573,9 +573,11 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
             double cum_hl = 0.0;
             for (int b = 0; b <= best_b; ++b) {
                 for (std::size_t l = 0; l < n_leaves; ++l) {
-                    const double hv = hist[l * kStride + static_cast<std::size_t>(b)].h;
-                    if (hv != 0.0) {
-                        cum_hl += hv;
+                    if (leaf_c[l] > 0) {
+                        const double hv = hist[l * kStride + static_cast<std::size_t>(b)].h;
+                        if (hv != 0.0) {
+                            cum_hl += hv;
+                        }
                     }
                 }
             }
@@ -1039,7 +1041,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 g_divs[gi] = scratch.active_divs[a0 + gi];
                 g_pcols[gi] = store_proj ? (proj_buf + jj * n_root) : nullptr;
                 g_hists[gi] = sym.multi_hists.data() + (tid * 4U + gi) * hist_elems;
-                std::memset(static_cast<void*>(g_hists[gi]), 0, hist_elems * sizeof(HistBin));
+                zero_active_leaves(g_hists[gi], n_leaves, kStride, leaf_c);
             }
             switch (gl) {
             case 4U:
@@ -1137,7 +1139,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                     g_divs[gi] = scratch.active_divs[a + gi];
                     g_pcols[gi] = store_proj ? (proj_buf + jj * n_root) : nullptr;
                     g_hists[gi] = sym.multi_hists.data() + gi * hist_elems;
-                    std::memset(static_cast<void*>(g_hists[gi]), 0, hist_elems * sizeof(HistBin));
+                    zero_active_leaves(g_hists[gi], n_leaves, kStride, leaf_c);
                 }
                 sym_oblique_pass2_multi<kPass2Group>(
                     codes, n_rows, leaf_rows, n_root, is_contiguous, g_cms, g_pmins, g_divs,
@@ -1146,7 +1148,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             hist = sym.multi_hists.data() + slot * hist_elems;
         } else {
             hist = sym.oblique_thread_hists.data();
-            std::memset(static_cast<void*>(hist), 0, hist_elems * sizeof(HistBin));
+            zero_active_leaves(hist, n_leaves, kStride, leaf_c);
         }
 
         if (a < grouped) {
