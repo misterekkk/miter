@@ -37,9 +37,9 @@ jobs:
     name: model JSON
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -61,7 +61,7 @@ jobs:
           python tests/fuzz/make_corpus.py seeds
 
       - name: Restore the corpus of earlier runs
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: corpus
           key: fuzz-corpus-model-json-${{ github.run_id }}
@@ -107,7 +107,7 @@ jobs:
 
       - name: Upload crashing inputs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-crashes
           path: crashes/
