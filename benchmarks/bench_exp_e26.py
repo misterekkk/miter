@@ -283,6 +283,7 @@ def cmd_summarize_conf() -> None:
     for i, k in enumerate(order):
         still = still and res[k]["p"] < 0.05 / (m - i)
         holm_ok[k] = still
+    passed = {}
     for kind in tested:
         r = res[kind]
         rel = r["rel"]
@@ -303,6 +304,7 @@ def cmd_summarize_conf() -> None:
         for k_, v in rules.items():
             print(f"  rule {k_}: {'pass' if v else 'FAIL'}")
         verdict = all(rules.values())
+        via_fallback = False
         only3 = not verdict and all(v for k_, v in rules.items() if not k_.startswith("3"))
         if only3:
             g = r["gated"]
@@ -310,10 +312,15 @@ def cmd_summarize_conf() -> None:
             ok = glm <= LARGE_NO_HARM
             print(f"  fallback (only below {GATE_N_TRAIN} training rows): large median {glm:+.3f}% -> "
                   f"{'PASSES' if ok else 'fails'}")
-            verdict = ok
+            verdict = via_fallback = ok
         print(f"  {kind}: {r['a']} {'PASSES' if verdict else 'FAILS'}")
+        if verdict:
+            passed[kind] = {"switch": cand[kind], "gated": via_fallback}
         for name, grp in (("stratum", meta.n[r["ds"]].map(_stratum)),):
             print(f"  medians by {name}:", {k: round(float(v), 3) for k, v in rel.groupby(grp[rel.index]).median().items()})
+    out = HERE / "e26_passed.json"
+    out.write_text(json.dumps(passed, indent=1))
+    print(f"\nwrote {out.name} (stage 3 runs C for these types): {passed}")
 
 
 def _stratum(n: int) -> str:
