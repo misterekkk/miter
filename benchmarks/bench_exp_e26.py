@@ -235,6 +235,9 @@ def cmd_summarize_dev() -> None:
     for kind in ("clf", "mc", "reg"):
         arms = DEV_ARMS[kind]
         ds = [d for d in e.index if meta.kind[d] == kind]
+        if not ds:
+            print(f"\n[{kind}] no datasets")
+            continue
         near = [d for d in ds if e.loc[d, arms].max() < NEAR_ZERO[kind]]
         ds = [d for d in ds if d not in near]
         small = [d for d in ds if meta.n[d] <= SMALL_N]
