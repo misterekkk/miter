@@ -167,12 +167,12 @@ def _job(stage: str, idx: int, fold: int, kind: str) -> str:
     return "; ".join(fails)
 
 
-def cmd_run(stage: str, workers: int) -> None:
+def cmd_run(stage: str, workers: int, kinds: tuple[str, ...] | None = None) -> None:
     """A shared queue: `workers` threads take the next (dataset, fold), largest first (rows x sqrt(features)),
     so no worker idles while another has a backlog. Finished fits are skipped, so a rerun resumes."""
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
-    sset = {e["idx"]: e for e in _set(stage)}
+    sset = {e["idx"]: e for e in _set(stage) if kinds is None or e["kind"] in kinds}
     cost = {i: float(e["row"]["n"]) * float(e["row"]["p"]) ** 0.5 for i, e in sset.items()}
     jobs = sorted(((i, f) for i in sset for f in range(5)), key=lambda j: (-cost[j[0]], j[0], j[1]))
     print(f"{stage}: {len(jobs)} (dataset, fold) jobs on {workers} workers", flush=True)
@@ -329,6 +329,7 @@ if __name__ == "__main__":
     r = sp.add_parser("run")
     r.add_argument("--stage", choices=("dev", "conf"), required=True)
     r.add_argument("--workers", type=int, default=4)
+    r.add_argument("--kinds", help="comma-separated task types to run (default: all); only filters the jobs")
     f = sp.add_parser("fit")
     f.add_argument("--stage", choices=("dev", "conf"), required=True)
     f.add_argument("--idx", type=int, required=True)
@@ -339,7 +340,7 @@ if __name__ == "__main__":
     sm.add_argument("--stage", choices=("dev", "conf"), required=True)
     a = ap.parse_args()
     if a.cmd == "run":
-        cmd_run(a.stage, a.workers)
+        cmd_run(a.stage, a.workers, tuple(a.kinds.split(",")) if a.kinds else None)
     elif a.cmd == "fit":
         cmd_fit(a.stage, a.idx, a.fold, a.arm, a.switch)
     elif a.stage == "dev":
