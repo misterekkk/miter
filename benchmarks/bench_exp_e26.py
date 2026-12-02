@@ -4,7 +4,8 @@ task type (pre-registered in results/exp_e26_cb_mech_prereg.md).
 Stage `dev` (seen data, picks the candidates): `e26_dev_set.json`, built by `build-dev` from E25's
 dev and confirmation sets (binary, regression) and E24a's stage-1 set (multiclass).
 - Classification: `BASE`, the 2^3 factorial of R, Z, U, and `R1` (reference).
-- Regression: `BASE`, `R`, `R1`. Z and U do not change regression.
+- Regression: `BASE`, the 2^2 factorial of R and Z, and `R1`. U does not change regression (the
+  hessians are already the sample weights).
 Stage `conf` (fresh data): `BASE` and each type's candidate from `e26_candidates.json` (written by
 `summarize --stage dev`), on `e26_set.json`.
 
@@ -56,7 +57,8 @@ CELLS = {  # arm name -> switch value; the 2^3 factorial plus R1
     "BASE": "", "R": "R", "Z": "Z", "U": "U", "RZ": "R,Z", "RU": "R,U", "ZU": "Z,U",
     "RZU": "R,Z,U", "R1": "R1",
 }
-DEV_ARMS = {"clf": list(CELLS), "mc": list(CELLS), "reg": ["BASE", "R", "R1"]}
+DEV_ARMS = {"clf": list(CELLS), "mc": list(CELLS), "reg": ["BASE", "R", "Z", "RZ", "R1"]}
+DEV_FACTORS = {"clf": FACTORS, "mc": FACTORS, "reg": ("R", "Z")}  # U is a no-op on regression (h = weight)
 FIELDS = ["stage", "idx", "dataset", "kind", "n", "n_train", "fold", "seed", "arm", "switch", "err",
           "trees", "secs"]
 
@@ -246,13 +248,10 @@ def cmd_summarize_dev() -> None:
             print(f"  {a:5s} vs BASE: small median {r[small].median():+.2f}% better "
                   f"{int((r[small] < 0).sum())}/{len(small)}; large median {r[large].median():+.2f}%; time {t:.2f}x")
         kept = []
-        for fac in FACTORS if kind != "reg" else ("R",):
-            if kind == "reg":
-                eff = le["R"] - le["BASE"]
-            else:
-                on = [a for a in CELLS if a not in ("BASE", "R1") and fac in a]
-                off = [a.replace(fac, "") or "BASE" for a in on]
-                eff = sum(le[a] - le[b] for a, b in zip(on, off)) / len(on)
+        for fac in DEV_FACTORS[kind]:
+            on = [a for a in arms if a not in ("BASE", "R1") and fac in a]
+            off = [a.replace(fac, "") or "BASE" for a in on]
+            eff = sum(le[a] - le[b] for a, b in zip(on, off)) / len(on)
             r = _pct(eff)
             ok_small = bool(len(small) and r[small].median() < KEEP_SMALL_MEDIAN
                             and (r[small] < 0).mean() >= KEEP_SMALL_BETTER)

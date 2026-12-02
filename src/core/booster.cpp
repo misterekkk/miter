@@ -571,8 +571,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     model.miter_version = std::string(version());
     model.objective = objective;
     model.init_score = compute_init_score(objective, y, sample_weight, params.n_jobs);
-    if (e26_flags().zero_start && objective == Objective::Binary) {
-        model.init_score = 0.0; // E26 (Z)
+    if (e26_flags().zero_start) {
+        model.init_score = 0.0; // E26 (Z): binary and regression (multiclass above)
     }
     model.learning_rate = params.learning_rate;
     model.n_features = p;

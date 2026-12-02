@@ -8,7 +8,8 @@
 //       draw per candidate to compare candidates (categorical and CTR candidates get only this
 //       second draw).
 //   R1  only the per-candidate draw (E10's scheme, but per oblique direction, not per level).
-//   Z   classification starts from 0 instead of the class prior (binary and multiclass).
+//   Z   boosting starts from 0 instead of the class prior (binary, multiclass) or the weighted
+//       mean (regression). Applies to every tree type.
 //   U   classification split scores with unit hessians (the sample weight); leaf values stay
 //       Newton (true hessians).
 //
