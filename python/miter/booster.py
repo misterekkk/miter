@@ -266,6 +266,7 @@ class _BaseMiterEstimator(_SklearnBase):
         ctr_max_combo_partners: int = 4,
         ctr_combo_min_rows: int = 1000,
         quantizer: str = "linear",
+        multiclass_trees: str = "auto",
         early_stopping_rounds: int | str | None = 50,
         early_stopping_rate: float = 0.0,
         early_stopping_offset: int = 0,
@@ -305,6 +306,7 @@ class _BaseMiterEstimator(_SklearnBase):
         self.ctr_max_combo_partners = ctr_max_combo_partners
         self.ctr_combo_min_rows = ctr_combo_min_rows
         self.quantizer = quantizer
+        self.multiclass_trees = multiclass_trees
         self.early_stopping_rounds = early_stopping_rounds
         self.early_stopping_rate = early_stopping_rate
         self.early_stopping_offset = early_stopping_offset
@@ -428,6 +430,19 @@ class _BaseMiterEstimator(_SklearnBase):
             raise ValueError(
                 f"quantizer must be 'linear', 'quantile', 'auto' or 'auto_dataset', got {self.quantizer!r}"
             )
+        # Multiclass: "per_class" grows one tree per class per round; "shared" one symmetric
+        # structure per round (random projection of the class gradients) with per-class leaf
+        # values; "auto" is "shared" for symmetric trees without bagging and 4 to 64 classes (E24a).
+        mt = {
+            "auto": _core.MulticlassTrees.Auto,
+            "per_class": _core.MulticlassTrees.PerClass,
+            "shared": _core.MulticlassTrees.Shared,
+        }.get(self.multiclass_trees)
+        if mt is None:
+            raise ValueError(
+                f"multiclass_trees must be 'auto', 'per_class' or 'shared', got {self.multiclass_trees!r}"
+            )
+        p.multiclass_trees = mt
         return p
 
     def _check_fitted(self) -> _core.Model:
@@ -679,6 +694,10 @@ class _BaseMiterEstimator(_SklearnBase):
                 _core.QuantizerMode.Auto: "auto",
                 _core.QuantizerMode.AutoDataset: "auto_dataset",
             }.get(p.quantizer_mode, "linear"),
+            multiclass_trees={
+                _core.MulticlassTrees.PerClass: "per_class",
+                _core.MulticlassTrees.Shared: "shared",
+            }.get(p.multiclass_trees, "auto"),
         )
         est._model = model
         est._lignum_cache = {}

@@ -98,6 +98,25 @@ All notable changes to miter. The format follows
 
 ### Changed
 
+- **Multiclass with 4 or more classes grows one shared symmetric structure per round** (new
+  parameter `multiclass_trees`, default `"auto"`).
+  - **What changes:** each round grows one symmetric tree on a random projection of the K class
+    gradients, then fits every class's leaf values on it. The model still stores K trees per
+    round, so model files, prediction and lignum are unchanged in form.
+  - **Scope of `"auto"`:** symmetric trees, `bagging_fraction=1`, 4 to 64 classes. Binary,
+    regression, 3 classes, leaf-wise trees and bagging are unchanged: all 62 reference models and
+    predictions are identical, bit for bit.
+  - **Evidence** (pre-registered E24a, `benchmarks/results/exp_e24a_mc_shared_gated_prereg.md`):
+    - 11 new data sets with K ≥ 4: 8 not near zero, 7 better, median log-loss −2.38%, worst
+      +0.18%, training time 0.42×.
+    - BeyondArena Lite, 13 tasks with K ≥ 4: 10 better, median −4.34%; miter's Elo among all
+      methods (115 tasks) 1122 vs 1107.
+    - TabArena: MIC −5.22%, anneal −0.86%.
+  - **To keep the old behaviour:** `multiclass_trees="per_class"`. `"shared"` forces the shared
+    structure for any K (3 classes included).
+  - **Model files** store the parameter only when it is not `"auto"`; a file without it is read as
+    `"auto"`. It affects training only.
+
 - **Training with symmetric trees is a further ~5–10% faster; models are unchanged** — all 62
   reference models and predictions identical, bit for bit. One thread, 200 trees, Apple M4:
   1.06–1.14× faster on top of the previous speedup across small, medium, and large datasets

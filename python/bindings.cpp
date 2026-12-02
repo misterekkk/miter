@@ -539,6 +539,10 @@ NB_MODULE(_core, m) {
         .value("Quantile", miter::QuantizerMode::Quantile)
         .value("Auto", miter::QuantizerMode::Auto)
         .value("AutoDataset", miter::QuantizerMode::AutoDataset);
+    nb::enum_<miter::MulticlassTrees>(m, "MulticlassTrees")
+        .value("Auto", miter::MulticlassTrees::Auto)
+        .value("PerClass", miter::MulticlassTrees::PerClass)
+        .value("Shared", miter::MulticlassTrees::Shared);
 
     nb::class_<miter::Params>(m, "Params")
         .def(nb::init<>())
@@ -580,7 +584,8 @@ NB_MODULE(_core, m) {
         .def_rw("ctr_model_size_reg", &miter::Params::ctr_model_size_reg)
         .def_rw("ctr_max_combo_partners", &miter::Params::ctr_max_combo_partners)
         .def_rw("ctr_combo_min_rows", &miter::Params::ctr_combo_min_rows)
-        .def_rw("quantizer_mode", &miter::Params::quantizer_mode);
+        .def_rw("quantizer_mode", &miter::Params::quantizer_mode)
+        .def_rw("multiclass_trees", &miter::Params::multiclass_trees);
 
     nb::class_<miter::Model>(m, "Model")
         .def_ro("miter_version", &miter::Model::miter_version)

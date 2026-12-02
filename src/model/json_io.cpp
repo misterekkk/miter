@@ -668,6 +668,12 @@ std::string model_to_json(const Model& model) {
     } else if (model.params.quantizer_mode == QuantizerMode::AutoDataset) {
         os << ", \"quantizer_mode\": \"auto_dataset\"";
     }
+    // Written only when not the default "auto": it changes training, never prediction.
+    if (model.params.multiclass_trees == MulticlassTrees::PerClass) {
+        os << ", \"multiclass_trees\": \"per_class\"";
+    } else if (model.params.multiclass_trees == MulticlassTrees::Shared) {
+        os << ", \"multiclass_trees\": \"shared\"";
+    }
     os << "},\n";
 
     os << "  \"feature_names\": [";
@@ -1097,6 +1103,18 @@ Model model_from_json(std::string_view json_text) {
                 model.params.quantizer_mode = QuantizerMode::AutoDataset;
             } else {
                 throw std::runtime_error("Unknown quantizer_mode in model JSON");
+            }
+        }
+        if (const auto mt = p.find("multiclass_trees"); mt != p.end()) {
+            const std::string& mtv = mt->second.as_string();
+            if (mtv == "auto") {
+                model.params.multiclass_trees = MulticlassTrees::Auto;
+            } else if (mtv == "per_class") {
+                model.params.multiclass_trees = MulticlassTrees::PerClass;
+            } else if (mtv == "shared") {
+                model.params.multiclass_trees = MulticlassTrees::Shared;
+            } else {
+                throw std::runtime_error("Unknown multiclass_trees in model JSON");
             }
         }
     }
