@@ -33,6 +33,7 @@ leaf-wise trees take 20, 1.0 and 2.
 | `lambda_l2` | `None` | L2 regularisation of leaf values (symmetric 3.0, leaf-wise 1.0) |
 | `min_gain_to_split` | 0.0 | minimum gain to split |
 | `max_bin` | 255 | axis bins per numeric feature |
+| `multiclass_trees` | `"auto"` | multiclass: `"per_class"` (one tree per class per round), `"shared"` (one symmetric structure per round, grown on a random projection of the class gradients, with per-class leaf values; symmetric trees without bagging, up to 64 classes) or `"auto"` (`"shared"` from 4 classes when allowed, else `"per_class"`) |
 
 ## Oblique splits
 

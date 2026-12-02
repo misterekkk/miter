@@ -59,6 +59,7 @@ _FORWARDED = (
     "oblique_sample_rows",
     "efb",
     "quantizer",
+    "multiclass_trees",
     "max_ctr_complexity",
     "ctr_prior_weight",
     "ctr_n_permutations",

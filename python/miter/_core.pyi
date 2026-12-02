@@ -28,6 +28,11 @@ class QuantizerMode(Enum):
     Auto = ...
     AutoDataset = ...
 
+class MulticlassTrees(Enum):
+    Auto = ...
+    PerClass = ...
+    Shared = ...
+
 class Params:
     n_estimators: int
     learning_rate: float
@@ -68,6 +73,7 @@ class Params:
     ctr_max_combo_partners: int
     ctr_combo_min_rows: int
     quantizer_mode: QuantizerMode
+    multiclass_trees: MulticlassTrees
     def __init__(self) -> None: ...
 
 class Model:

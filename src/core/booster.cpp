@@ -12,12 +12,40 @@
 
 #include "core/ctr.hpp"
 #include "core/objective.hpp"
+#include "core/rng.hpp"
+#include "core/symmetric_tree.hpp"
 #include "core/tree_learner.hpp"
 #include "model/evaluator.hpp"
 
 namespace miter {
 
 namespace {
+
+constexpr std::uint64_t kPurposeSharedSketch = 0x5E12U;
+/// Shared multiclass trees: largest K (one random projection coefficient per class on the stack).
+constexpr std::size_t kSharedMaxClasses = 64U;
+/// `MulticlassTrees::Auto` uses shared trees from this many classes on (E24a: k0 = 4).
+constexpr std::size_t kSharedAutoMinClasses = 4U;
+
+/// Whether this multiclass fit grows one shared symmetric structure per round (E24a `SH_RP`)
+/// instead of one tree per class.
+bool use_shared_multiclass(const Params& params, std::size_t K) {
+    const bool eligible = params.grow_policy == GrowPolicy::Symmetric &&
+                          params.bagging_fraction >= 1.0 && K <= kSharedMaxClasses;
+    switch (params.multiclass_trees) {
+    case MulticlassTrees::PerClass:
+        return false;
+    case MulticlassTrees::Shared:
+        if (!eligible) {
+            throw std::invalid_argument("multiclass_trees='shared' requires symmetric trees, "
+                                        "bagging_fraction = 1 and at most 64 classes");
+        }
+        return true;
+    case MulticlassTrees::Auto:
+        return eligible && K >= kSharedAutoMinClasses;
+    }
+    return false;
+}
 
 /// Rounds without improvement after which training stops. best_iter counts rounds (1 for the
 /// first), so AutoGluon's best_round, counted from 0, is best_iter - 1.
@@ -311,6 +339,14 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             }
         }
 
+        const bool shared = use_shared_multiclass(params, K);
+        std::vector<float> sketch_g;
+        std::vector<float> sketch_h;
+        if (shared) {
+            sketch_g.resize(n);
+            sketch_h.resize(n);
+        }
+
         TrainResult result;
         result.train_loss.reserve(static_cast<std::size_t>(params.n_estimators));
         if (has_valid) {
@@ -334,26 +370,101 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
 
             compute_multiclass_gradients(scores.data(), n, k_classes, y, sample_weight, g.data(),
                                          h.data(), params.n_jobs);
-            for (std::size_t k = 0; k < K; ++k) {
-                CtrGrowContext ctr_ctx;
-                if (ctr_active) {
-                    ctr_ctx.state = &ctr_state;
-                    ctr_ctx.model = &model;
-                    ctr_ctx.target_y = mc_class_y.data() + k * n;
-                    ctr_ctx.prior = mc_class_prior[k];
-                    ctr_ctx.sample_weight = sample_weight.empty() ? nullptr : sample_weight.data();
-                    ctr_ctx.target_id = static_cast<std::uint32_t>(k);
-                    ctr_ctx.is_unit_target = true;
+            if (shared) {
+                // One symmetric structure per round, grown on a random projection of the K
+                // gradients (fresh Gaussian coefficients each round, unit hessians); each class
+                // then gets its own Newton leaf values on that structure.
+                double v[kSharedMaxClasses] = {};
+                CounterRng rng(params.random_state, static_cast<std::uint64_t>(t), 0U, 0U,
+                               kPurposeSharedSketch);
+                for (std::size_t k = 0U; k < K; ++k) {
+                    v[k] = rng.next_normal();
                 }
-                Tree tree = grow_tree(ds, g.data() + k * n, h.data() + k * n, params,
-                                      static_cast<std::size_t>(t) * K + k, ws,
-                                      scores.data() + k * n, ctr_active ? &ctr_ctx : nullptr);
-                if (ctr_active) {
-                    finalize_pending_ctr_tables(ds, ctr_state, ctr_ctx.target_y, ctr_ctx.prior,
-                                                ctr_ctx.sample_weight, params.ctr_prior_weight,
-                                                ctr_ctx.target_id, model, ctr_state.scratch);
+                for (std::size_t i = 0U; i < n; ++i) {
+                    double acc = 0.0;
+                    for (std::size_t k = 0U; k < K; ++k) {
+                        acc += v[k] * static_cast<double>(g[k * n + i]);
+                    }
+                    sketch_g[i] = static_cast<float>(acc);
+                    sketch_h[i] =
+                        sample_weight.empty() ? 1.0F : static_cast<float>(sample_weight[i]);
                 }
-                model.trees.push_back(std::move(tree));
+                // CTR tables of a shared round use one class's target, cycling over the classes.
+                CtrGrowContext shared_ctx;
+                const std::size_t ctr_k = static_cast<std::size_t>(t) % K;
+                if (ctr_active) {
+                    shared_ctx.state = &ctr_state;
+                    shared_ctx.model = &model;
+                    shared_ctx.target_y = mc_class_y.data() + ctr_k * n;
+                    shared_ctx.prior = mc_class_prior[ctr_k];
+                    shared_ctx.sample_weight =
+                        sample_weight.empty() ? nullptr : sample_weight.data();
+                    shared_ctx.target_id = static_cast<std::uint32_t>(ctr_k);
+                    shared_ctx.is_unit_target = true;
+                }
+                Tree shape = grow_tree(ds, sketch_g.data(), sketch_h.data(), params,
+                                       static_cast<std::size_t>(t) * K, ws, nullptr,
+                                       ctr_active ? &shared_ctx : nullptr);
+                if (ctr_active) {
+                    finalize_pending_ctr_tables(ds, ctr_state, shared_ctx.target_y,
+                                                shared_ctx.prior, shared_ctx.sample_weight,
+                                                params.ctr_prior_weight, shared_ctx.target_id,
+                                                model, ctr_state.scratch);
+                }
+                const std::size_t L = shape.n_leaves;
+                const std::uint8_t* leaf_of = ws.sym.leaf_ids.data();
+                const std::size_t first_leaf = shape.nodes.size() - L;
+                std::vector<double> G(L);
+                std::vector<double> H(L);
+                std::vector<std::int64_t> C(L);
+                for (std::size_t k = 0U; k < K; ++k) {
+                    std::fill(G.begin(), G.end(), 0.0);
+                    std::fill(H.begin(), H.end(), 0.0);
+                    std::fill(C.begin(), C.end(), 0);
+                    for (std::size_t i = 0U; i < n; ++i) {
+                        const std::size_t l = leaf_of[i];
+                        G[l] += static_cast<double>(g[k * n + i]);
+                        H[l] += static_cast<double>(h[k * n + i]);
+                        ++C[l];
+                    }
+                    Tree tree = (k + 1U < K) ? shape : std::move(shape);
+                    std::vector<double> val(L);
+                    for (std::size_t l = 0U; l < L; ++l) {
+                        const double denom = H[l] + params.lambda_l2;
+                        val[l] = (C[l] > 0 && denom > 0.0)
+                                     ? params.learning_rate * (-G[l] / denom)
+                                     : 0.0;
+                        tree.nodes[first_leaf + l].leaf_value = val[l];
+                    }
+                    double* sk = scores.data() + k * n;
+                    for (std::size_t i = 0U; i < n; ++i) {
+                        sk[i] += val[leaf_of[i]];
+                    }
+                    model.trees.push_back(std::move(tree));
+                }
+            } else {
+                for (std::size_t k = 0; k < K; ++k) {
+                    CtrGrowContext ctr_ctx;
+                    if (ctr_active) {
+                        ctr_ctx.state = &ctr_state;
+                        ctr_ctx.model = &model;
+                        ctr_ctx.target_y = mc_class_y.data() + k * n;
+                        ctr_ctx.prior = mc_class_prior[k];
+                        ctr_ctx.sample_weight =
+                            sample_weight.empty() ? nullptr : sample_weight.data();
+                        ctr_ctx.target_id = static_cast<std::uint32_t>(k);
+                        ctr_ctx.is_unit_target = true;
+                    }
+                    Tree tree = grow_tree(ds, g.data() + k * n, h.data() + k * n, params,
+                                          static_cast<std::size_t>(t) * K + k, ws,
+                                          scores.data() + k * n, ctr_active ? &ctr_ctx : nullptr);
+                    if (ctr_active) {
+                        finalize_pending_ctr_tables(ds, ctr_state, ctr_ctx.target_y, ctr_ctx.prior,
+                                                    ctr_ctx.sample_weight, params.ctr_prior_weight,
+                                                    ctr_ctx.target_id, model, ctr_state.scratch);
+                    }
+                    model.trees.push_back(std::move(tree));
+                }
             }
 
             result.train_loss.push_back(compute_multiclass_loss(scores.data(), n, k_classes, y,

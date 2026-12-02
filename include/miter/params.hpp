@@ -25,6 +25,20 @@ enum class QuantizerMode : std::uint8_t {
     AutoDataset = 3,
 };
 
+/**
+ * @brief Multiclass tree layout.
+ *
+ * `PerClass`: one tree per class per round. `Shared`: one symmetric structure per round, grown on a
+ * random projection of the class gradients, with per-class leaf values (needs symmetric trees,
+ * no bagging, at most 64 classes). `Auto`: `Shared` when those hold and there are at least 4
+ * classes, else `PerClass` (E24a).
+ */
+enum class MulticlassTrees : std::uint8_t {
+    Auto = 0,
+    PerClass = 1,
+    Shared = 2,
+};
+
 inline constexpr int kCtrComplexityAuto = -1;
 
 /**
@@ -98,6 +112,8 @@ struct Params {
     int ctr_combo_min_rows = 1000;
     /// Per-feature 16-bit numeric quantization mode (Linear, Quantile, or Auto).
     QuantizerMode quantizer_mode = QuantizerMode::Linear;
+    /// Multiclass tree layout (see MulticlassTrees). Default Auto (E24a).
+    MulticlassTrees multiclass_trees = MulticlassTrees::Auto;
 };
 
 } // namespace miter

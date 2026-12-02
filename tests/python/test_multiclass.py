@@ -89,3 +89,62 @@ def test_multiclass_unseen_eval_label_rejected() -> None:
     clf = miter.MiterClassifier(n_estimators=5, early_stopping_rounds=3)
     with pytest.raises(ValueError, match="unseen"):
         clf.fit(X[:40], y[:40], eval_set=[(X[40:], np.full(20, 3))])
+
+
+# --- multiclass_trees (E24a: shared symmetric structure from 4 classes) -------------------------
+
+
+def _fit(df: pd.DataFrame, y: np.ndarray, **kw) -> miter.MiterClassifier:
+    return miter.MiterClassifier(n_estimators=40, learning_rate=0.1, random_state=0, n_jobs=1, **kw).fit(df, y)
+
+
+def _structure(m: miter.MiterClassifier, n_classes: int, tmp_path: Path) -> list[bool]:
+    """Per round: whether the round's K trees share one split structure."""
+    import json
+
+    path = tmp_path / "s.json"
+    m.save_model(str(path))
+    trees = json.loads(path.read_text())["trees"]
+    rounds = [trees[i : i + n_classes] for i in range(0, len(trees), n_classes)]
+
+    def splits(t: dict) -> list:
+        return [node for node in t["nodes"] if node.get("kind") != "leaf"]
+
+    return [all(splits(t) == splits(r[0]) for t in r) for r in rounds]
+
+
+def test_auto_is_shared_from_four_classes_and_per_class_below(tmp_path: Path) -> None:
+    df4, y4 = _multiclass_data(n=400, n_classes=4, seed=3)
+    assert all(_structure(_fit(df4, y4), 4, tmp_path))
+    assert not all(_structure(_fit(df4, y4, multiclass_trees="per_class"), 4, tmp_path))
+    df3, y3 = _multiclass_data(n=400, n_classes=3, seed=3)
+    np.testing.assert_array_equal(
+        _fit(df3, y3).predict_proba(df3), _fit(df3, y3, multiclass_trees="per_class").predict_proba(df3)
+    )
+
+
+def test_auto_is_per_class_with_bagging_or_leafwise() -> None:
+    df, y = _multiclass_data(n=400, n_classes=5, seed=4)
+    for kw in ({"bagging_fraction": 0.8}, {"grow_policy": "leafwise"}):
+        np.testing.assert_array_equal(
+            _fit(df, y, **kw).predict_proba(df), _fit(df, y, multiclass_trees="per_class", **kw).predict_proba(df)
+        )
+
+
+def test_shared_rejects_bagging_and_unknown_values() -> None:
+    df, y = _multiclass_data(n=300, n_classes=4, seed=5)
+    with pytest.raises(ValueError, match="multiclass_trees"):
+        _fit(df, y, multiclass_trees="shared", bagging_fraction=0.8)
+    with pytest.raises(ValueError, match="multiclass_trees"):
+        _fit(df, y, multiclass_trees="tree_per_class")
+
+
+@pytest.mark.parametrize("mode", ["auto", "per_class", "shared"])
+def test_multiclass_trees_survives_save_and_load(mode: str, tmp_path: Path) -> None:
+    df, y = _multiclass_data(n=400, n_classes=4, seed=6)
+    m = _fit(df, y, multiclass_trees=mode)
+    path = tmp_path / "m.json"
+    m.save_model(str(path))
+    m2 = miter.MiterClassifier.load_model(str(path))
+    assert m2.get_params()["multiclass_trees"] == mode
+    np.testing.assert_array_equal(m2.predict_proba(df), m.predict_proba(df))
