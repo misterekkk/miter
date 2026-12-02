@@ -15,7 +15,9 @@ tasks of 10,000 to about 12,500 rows, which the library gate would change, count
 
 Usage (venv with tabarena + data-foundry + the exp/e26-cb-mech build of miter; set HISTREE_DIR
 when running from a worktree, so the TabArena caches resolve):
-    python run_e26_stage3.py plan                      # tasks per arm and type, and the commands
+    python run_e26_stage3.py plan                      # tasks per arm and type
+    python run_e26_stage3.py queue --workers 6         # everything: one shared queue, both arms, every type
+    (or by hand, one arm and type per process:)
                          python run_e26_stage3.py run --bench ba --arm BASE --shard 0 --nshards 3
     MITER_EXP_E26=R,Z    python run_e26_stage3.py run --bench ba --arm C --kind clf --shard 0 --nshards 2
     (the same with --bench ta)
@@ -158,7 +160,7 @@ def cmd_run(bench: str, arm: str, kind: str | None, shard: int, nshards: int, on
     label = arm if arm == "BASE" else f"C_{kind}"
     print(f"{bench} {label} shard {shard}/{nshards}: {len(mine)} tasks {mine}", flush=True)
     for name in mine:
-        if sorted((ROOT / f"{bench}_{label}" / name).glob("data/*/*/0_0/results.pkl")):
+        if _done(bench, label, name):
             print(f"SKIP {name} (done)", flush=True)
             continue
         t0 = time.time()
@@ -170,6 +172,55 @@ def cmd_run(bench: str, arm: str, kind: str | None, shard: int, nshards: int, on
             print(f"DONE {name} jobs={len(res)} wall={time.time() - t0:.1f}s", flush=True)
         except Exception as e:  # noqa: BLE001 (reported; the other tasks go on)
             print(f"FAIL {name} wall={time.time() - t0:.1f}s {type(e).__name__}: {e}", flush=True)
+
+
+def _done(bench: str, label: str, name: str) -> bool:
+    return bool(sorted((ROOT / f"{bench}_{label}" / name).glob("data/*/*/0_0/results.pkl")))
+
+
+def cmd_queue(benches: list[str], workers: int, only: list[str] | None = None) -> None:
+    """A shared queue over both arms and every passed type: `workers` threads each take the next (bench, arm,
+    type, task), largest task first, BASE and C of a task next to each other. Each job is a `run --only` process
+    with MITER_EXP_E26 set for its arm, so the switch check on entry still holds. Done tasks are skipped."""
+    import subprocess
+    import sys
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    passed = _passed()
+    jobs = []
+    for bench in benches:
+        tm = _meta(bench)
+        ch = _changed(tm, passed)
+        for name in tm.index:
+            cost = float(tm.loc[name].num_instances) * float(tm.loc[name].n_features) ** 0.5
+            jobs.append((cost, bench, "BASE", None, name))
+            jobs += [(cost, bench, "C", k, name) for k, names in ch.items() if name in names]
+    if only:
+        jobs = [j for j in jobs if j[4] in only]
+    jobs.sort(key=lambda j: (-j[0], j[1], j[4], j[2] != "BASE"))
+    todo = [j for j in jobs if not _done(j[1], "BASE" if j[2] == "BASE" else f"C_{j[3]}", j[4])]
+    print(f"{len(jobs)} jobs, {len(todo)} to run, {workers} workers", flush=True)
+    logs = ROOT / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+
+    def one(job: tuple) -> str:
+        _, bench, arm, kind, name = job
+        env = {k: v for k, v in os.environ.items() if k != "MITER_EXP_E26"}
+        if arm == "C":
+            env["MITER_EXP_E26"] = passed[kind]["switch"]
+        label = "BASE" if arm == "BASE" else f"C_{kind}"
+        cmd = [sys.executable, "-W", "ignore", __file__, "run", "--bench", bench, "--arm", arm, "--only", name]
+        if kind:
+            cmd += ["--kind", kind]
+        with (logs / f"{bench}_{label}_{name}.log").open("w") as f:
+            subprocess.run(cmd, env=env, stdout=f, stderr=subprocess.STDOUT)
+        return "DONE" if _done(bench, label, name) else "FAIL"
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = {ex.submit(one, j): j for j in todo}
+        for n, fut in enumerate(as_completed(futs), 1):
+            _, bench, arm, kind, name = futs[fut]
+            print(f"{fut.result()} {bench} {arm}{'_' + kind if kind else ''} {name} ({n}/{len(todo)})", flush=True)
 
 
 def _rows(root: Path, label: str) -> pd.DataFrame:
@@ -187,7 +238,7 @@ def _rows(root: Path, label: str) -> pd.DataFrame:
                      "method_type": "config", "method_subtype": "default", "config_type": f"[New] {label}",
                      "imputed": False, "impute_method": float("nan"), "method_metadata": float("nan"),
                      "ta_name": f"[New] {label}", "ta_suite": f"[New] {label}"})
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=["dataset", "metric_error", "time_train_s"] if not rows else None)
 
 
 def _arms(bench: str, tm: pd.DataFrame, ch: dict[str, list[str]]) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -279,6 +330,10 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
     sp.add_parser("plan")
+    q = sp.add_parser("queue")
+    q.add_argument("--bench", nargs="+", choices=("ba", "ta"), default=["ba", "ta"])
+    q.add_argument("--workers", type=int, default=6)
+    q.add_argument("--only", nargs="*", help="smoke tests: only these tasks")
     r = sp.add_parser("run")
     r.add_argument("--bench", choices=("ba", "ta"), required=True)
     r.add_argument("--arm", choices=("BASE", "C"), required=True)
@@ -290,6 +345,8 @@ if __name__ == "__main__":
     a = ap.parse_args()
     if a.cmd == "plan":
         cmd_plan()
+    elif a.cmd == "queue":
+        cmd_queue(a.bench, a.workers, a.only)
     elif a.cmd == "run":
         cmd_run(a.bench, a.arm, a.kind, a.shard, a.nshards, a.only)
     else:

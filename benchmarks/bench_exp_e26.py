@@ -10,13 +10,14 @@ Stage `conf` (fresh data): `BASE` and each type's candidate from `e26_candidates
 
 Protocol (E25 / E24a): 5 folds, early stopping 50 on the validation split, one thread, 3 model
 seeds per fold (random_state = 10 * fold + seed, the same for every arm). Each (dataset, fold,
-arm) runs in its own process with MITER_EXP_E26 set for its arm and checked on entry.
+arm) runs in its own process with MITER_EXP_E26 set for its arm and checked on entry. One `run`
+process keeps a shared queue of (dataset, fold) jobs, largest first, for its workers.
 Errors: binary 1 - AUC, multiclass log-loss, regression RMSE / std(y).
 
     python bench_exp_e26.py build-dev
-    python bench_exp_e26.py run --stage dev --shard 0 --nshards 4
+    python bench_exp_e26.py run --stage dev --workers 4
     python bench_exp_e26.py summarize --stage dev
-    python bench_exp_e26.py run --stage conf --shard 0 --nshards 4
+    python bench_exp_e26.py run --stage conf --workers 4
     python bench_exp_e26.py summarize --stage conf
 """
 
@@ -170,24 +171,38 @@ def cmd_fit(stage: str, idx: int, fold: int, arm: str, switch: str) -> None:
                         "secs": f"{secs:.6f}"})
 
 
-def cmd_run(stage: str, shard: int, nshards: int) -> None:
-    sset = {e["idx"]: e for e in _set(stage)}
-    jobs = [(i, f) for i in sset for f in range(5)]
-    for j, (idx, fold) in enumerate(jobs):
-        if j % nshards != shard:
+def _job(stage: str, idx: int, fold: int, kind: str) -> str:
+    """One (dataset, fold): its arms back to back, each fit in its own process."""
+    fails = []
+    for arm, switch in _arms(stage, kind).items():
+        if all(_csv(stage, arm, idx, fold, s).exists() for s in SEEDS):
             continue
-        for arm, switch in _arms(stage, sset[idx]["kind"]).items():  # the arms of a fold back to back
-            if all(_csv(stage, arm, idx, fold, s).exists() for s in SEEDS):
-                continue
-            env = {k: v for k, v in os.environ.items() if k != "MITER_EXP_E26"}
-            if switch:
-                env["MITER_EXP_E26"] = switch
-            r = subprocess.run([sys.executable, __file__, "fit", "--stage", stage, "--idx", str(idx),
-                                "--fold", str(fold), "--arm", arm, "--switch", switch],
-                               env=env, capture_output=True, text=True)
-            if r.returncode != 0:
-                print(f"FAIL {idx} f{fold} {arm}: {r.stderr.strip().splitlines()[-1:]}", flush=True)
-        print(f"DONE {idx} f{fold}", flush=True)
+        env = {k: v for k, v in os.environ.items() if k != "MITER_EXP_E26"}
+        if switch:
+            env["MITER_EXP_E26"] = switch
+        r = subprocess.run([sys.executable, __file__, "fit", "--stage", stage, "--idx", str(idx),
+                            "--fold", str(fold), "--arm", arm, "--switch", switch],
+                           env=env, capture_output=True, text=True)
+        if r.returncode != 0:
+            fails.append(f"{arm}: {r.stderr.strip().splitlines()[-1:]}")
+    return "; ".join(fails)
+
+
+def cmd_run(stage: str, workers: int) -> None:
+    """A shared queue: `workers` threads take the next (dataset, fold), largest first (rows x sqrt(features)),
+    so no worker idles while another has a backlog. Finished fits are skipped, so a rerun resumes."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    sset = {e["idx"]: e for e in _set(stage)}
+    cost = {i: float(e["row"]["n"]) * float(e["row"]["p"]) ** 0.5 for i, e in sset.items()}
+    jobs = sorted(((i, f) for i in sset for f in range(5)), key=lambda j: (-cost[j[0]], j[0], j[1]))
+    print(f"{stage}: {len(jobs)} (dataset, fold) jobs on {workers} workers", flush=True)
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = {ex.submit(_job, stage, i, f, sset[i]["kind"]): (i, f) for i, f in jobs}
+        for done, fut in enumerate(as_completed(futs), 1):
+            i, f = futs[fut]
+            err = fut.result()
+            print(f"{'FAIL' if err else 'DONE'} {i} f{f} ({done}/{len(jobs)}){' ' + err if err else ''}", flush=True)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -333,8 +348,7 @@ if __name__ == "__main__":
     sp.add_parser("build-dev")
     r = sp.add_parser("run")
     r.add_argument("--stage", choices=("dev", "conf"), required=True)
-    r.add_argument("--shard", type=int, default=0)
-    r.add_argument("--nshards", type=int, default=1)
+    r.add_argument("--workers", type=int, default=4)
     f = sp.add_parser("fit")
     f.add_argument("--stage", choices=("dev", "conf"), required=True)
     f.add_argument("--idx", type=int, required=True)
@@ -347,7 +361,7 @@ if __name__ == "__main__":
     if a.cmd == "build-dev":
         cmd_build_dev()
     elif a.cmd == "run":
-        cmd_run(a.stage, a.shard, a.nshards)
+        cmd_run(a.stage, a.workers)
     elif a.cmd == "fit":
         cmd_fit(a.stage, a.idx, a.fold, a.arm, a.switch)
     elif a.stage == "dev":
