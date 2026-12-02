@@ -1,0 +1,902 @@
+{
+ "chosen": [
+  {
+   "source": "pmlb",
+   "name": "movement_libras",
+   "k_meta": 15,
+   "n_meta": 360,
+   "n": 360,
+   "p": 90,
+   "p_cat": 0,
+   "k": 15,
+   "min_class": 24,
+   "stratum": "very_small",
+   "k_band": "10+"
+  },
+  {
+   "source": "openml",
+   "did": 1520,
+   "target": "Class",
+   "name": "robot-failures-lp5",
+   "k_meta": 5,
+   "n_meta": 164,
+   "n": 164,
+   "p": 90,
+   "p_cat": 0,
+   "k": 5,
+   "min_class": 21,
+   "stratum": "very_small",
+   "k_band": "4-5"
+  },
+  {
+   "source": "uci",
+   "uci_id": 942,
+   "name": "RT-IoT2022 ",
+   "k_meta": null,
+   "n_meta": 123117,
+   "n": 25000,
+   "p": 83,
+   "p_cat": 2,
+   "k": 12,
+   "min_class": 6,
+   "stratum": "large",
+   "k_band": "10+"
+  },
+  {
+   "source": "uci",
+   "uci_id": 503,
+   "name": "Hepatitis C Virus (HCV) for Egyptian patients",
+   "k_meta": null,
+   "n_meta": 1385,
+   "n": 1385,
+   "p": 28,
+   "p_cat": 9,
+   "k": 4,
+   "min_class": 332,
+   "stratum": "mid",
+   "k_band": "4-5"
+  },
+  {
+   "source": "openml",
+   "did": 4153,
+   "target": "Activity",
+   "name": "Smartphone-Based_Recognition_of_Human_Activities",
+   "k_meta": 6,
+   "n_meta": 180,
+   "n": 180,
+   "p": 66,
+   "p_cat": 0,
+   "k": 6,
+   "min_class": 30,
+   "stratum": "very_small",
+   "k_band": "6-9"
+  },
+  {
+   "source": "openml",
+   "did": 338,
+   "target": "GG_new",
+   "name": "grub-damage",
+   "k_meta": 4,
+   "n_meta": 155,
+   "n": 155,
+   "p": 8,
+   "p_cat": 6,
+   "k": 4,
+   "min_class": 19,
+   "stratum": "very_small",
+   "k_band": "4-5"
+  },
+  {
+   "source": "uci",
+   "uci_id": 763,
+   "name": "Land Mines",
+   "k_meta": null,
+   "n_meta": 338,
+   "n": 338,
+   "p": 3,
+   "p_cat": 0,
+   "k": 5,
+   "min_class": 65,
+   "stratum": "very_small",
+   "k_band": "4-5"
+  },
+  {
+   "source": "pmlb",
+   "name": "nursery",
+   "k_meta": 4,
+   "n_meta": 12958,
+   "n": 12958,
+   "p": 8,
+   "p_cat": 0,
+   "k": 4,
+   "min_class": 328,
+   "stratum": "large",
+   "k_band": "4-5"
+  },
+  {
+   "source": "uci",
+   "uci_id": 864,
+   "name": "Room Occupancy Estimation",
+   "k_meta": null,
+   "n_meta": 10129,
+   "n": 10129,
+   "p": 18,
+   "p_cat": 3,
+   "k": 4,
+   "min_class": 459,
+   "stratum": "large",
+   "k_band": "4-5"
+  },
+  {
+   "source": "openml",
+   "did": 46708,
+   "target": "class",
+   "name": "Wikipedia_Talk_Labels",
+   "k_meta": 16,
+   "n_meta": 855514,
+   "n": 25000,
+   "p": 12,
+   "p_cat": 8,
+   "k": 15,
+   "min_class": 7,
+   "stratum": "large",
+   "k_band": "10+"
+  },
+  {
+   "source": "uci",
+   "uci_id": 602,
+   "name": "Dry Bean",
+   "k_meta": null,
+   "n_meta": 13611,
+   "n": 13611,
+   "p": 16,
+   "p_cat": 0,
+   "k": 7,
+   "min_class": 522,
+   "stratum": "large",
+   "k_band": "6-9"
+  },
+  {
+   "source": "openml",
+   "did": 1413,
+   "target": "class",
+   "name": "MyIris",
+   "k_meta": 3,
+   "n_meta": 150,
+   "n": 150,
+   "p": 4,
+   "p_cat": 0,
+   "k": 3,
+   "min_class": 50,
+   "stratum": "very_small",
+   "k_band": "3"
+  },
+  {
+   "source": "uci",
+   "uci_id": 107,
+   "name": "Waveform Database Generator (Version 1)",
+   "k_meta": null,
+   "n_meta": 5000,
+   "n": 5000,
+   "p": 21,
+   "p_cat": 0,
+   "k": 3,
+   "min_class": 1647,
+   "stratum": "mid",
+   "k_band": "3"
+  },
+  {
+   "source": "uci",
+   "uci_id": 292,
+   "name": "Wholesale customers",
+   "k_meta": null,
+   "n_meta": 440,
+   "n": 440,
+   "p": 7,
+   "p_cat": 1,
+   "k": 3,
+   "min_class": 47,
+   "stratum": "very_small",
+   "k_band": "3"
+  },
+  {
+   "source": "pmlb",
+   "name": "ann_thyroid",
+   "k_meta": 3,
+   "n_meta": 7200,
+   "n": 7200,
+   "p": 21,
+   "p_cat": 0,
+   "k": 3,
+   "min_class": 166,
+   "stratum": "mid",
+   "k_band": "3"
+  },
+  {
+   "source": "pmlb",
+   "name": "new_thyroid",
+   "k_meta": 3,
+   "n_meta": 215,
+   "n": 215,
+   "p": 5,
+   "p_cat": 0,
+   "k": 3,
+   "min_class": 30,
+   "stratum": "very_small",
+   "k_band": "3"
+  },
+  {
+   "source": "openml",
+   "did": 329,
+   "target": "class",
+   "name": "hayes-roth",
+   "k_meta": 3,
+   "n_meta": 160,
+   "n": 160,
+   "p": 4,
+   "p_cat": 0,
+   "k": 3,
+   "min_class": 31,
+   "stratum": "very_small",
+   "k_band": "3"
+  }
+ ],
+ "rejected": [
+  {
+   "source": "uci",
+   "uci_id": 105,
+   "name": "Congressional Voting Records",
+   "k_meta": null,
+   "n_meta": 435,
+   "why": "ValueError: < 2 numeric features"
+  },
+  {
+   "source": "openml",
+   "did": 57,
+   "target": "Class",
+   "name": "hypothyroid",
+   "k_meta": 4,
+   "n_meta": 3772,
+   "why": "ValueError: smallest class has 2 rows (< 5)"
+  },
+  {
+   "source": "uci",
+   "uci_id": 373,
+   "name": "Drug Consumption (Quantified)",
+   "k_meta": null,
+   "n_meta": 1885,
+   "why": "ValueError: 19 target columns"
+  },
+  {
+   "source": "uci",
+   "uci_id": 159,
+   "name": "MAGIC Gamma Telescope",
+   "k_meta": null,
+   "n_meta": 19020,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "uci",
+   "uci_id": 336,
+   "name": "Chronic Kidney Disease",
+   "k_meta": null,
+   "n_meta": 400,
+   "why": "ValueError: smallest class has 2 rows (< 5)"
+  },
+  {
+   "source": "uci",
+   "uci_id": 172,
+   "name": "Ozone Level Detection",
+   "k_meta": null,
+   "n_meta": 2536,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "openml",
+   "did": 46334,
+   "target": "Type",
+   "name": "glass_clean",
+   "k_meta": 6,
+   "n_meta": 214,
+   "why": "ValueError: fingerprint (214, 9, 6) matches a seen dataset"
+  },
+  {
+   "source": "uci",
+   "uci_id": 17,
+   "name": "Breast Cancer Wisconsin (Diagnostic)",
+   "k_meta": null,
+   "n_meta": 569,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "uci",
+   "uci_id": 484,
+   "name": "Travel Reviews",
+   "k_meta": null,
+   "n_meta": 980,
+   "why": "ValueError: 0 target columns"
+  },
+  {
+   "source": "uci",
+   "uci_id": 15,
+   "name": "Breast Cancer Wisconsin (Original)",
+   "k_meta": null,
+   "n_meta": 699,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "pmlb",
+   "name": "cleveland_nominal",
+   "k_meta": 5,
+   "n_meta": 303,
+   "why": "ValueError: Dataset not found in PMLB."
+  },
+  {
+   "source": "uci",
+   "uci_id": 545,
+   "name": "Rice (Cammeo and Osmancik)",
+   "k_meta": null,
+   "n_meta": 3810,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "uci",
+   "uci_id": 536,
+   "name": "Pedestrians in Traffic",
+   "k_meta": null,
+   "n_meta": 4760,
+   "why": "ValueError: 0 target columns"
+  },
+  {
+   "source": "pmlb",
+   "name": "krkopt",
+   "k_meta": 18,
+   "n_meta": 28056,
+   "why": "ValueError: fingerprint (28056, 6, 18) matches a seen dataset"
+  },
+  {
+   "source": "uci",
+   "uci_id": 857,
+   "name": "Risk Factor Prediction of Chronic Kidney Disease",
+   "k_meta": null,
+   "n_meta": 200,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "uci",
+   "uci_id": 212,
+   "name": "Vertebral Column",
+   "k_meta": null,
+   "n_meta": 310,
+   "why": "ValueError: fingerprint (310, 6, 3) matches a seen dataset"
+  },
+  {
+   "source": "openml",
+   "did": 952,
+   "target": "type",
+   "name": "prnn_fglass",
+   "k_meta": 6,
+   "n_meta": 214,
+   "why": "ValueError: fingerprint (214, 9, 6) matches a seen dataset"
+  },
+  {
+   "source": "uci",
+   "uci_id": 43,
+   "name": "Haberman's Survival",
+   "k_meta": null,
+   "n_meta": 306,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "uci",
+   "uci_id": 70,
+   "name": "MONK's Problems",
+   "k_meta": null,
+   "n_meta": 432,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "uci",
+   "uci_id": 967,
+   "name": "PhiUSIIL Phishing URL (Website)",
+   "k_meta": null,
+   "n_meta": 235795,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "openml",
+   "did": 46593,
+   "target": "Category",
+   "name": "HCV_data",
+   "k_meta": 5,
+   "n_meta": 615,
+   "why": "ValueError: fingerprint (615, 12, 5) matches a seen dataset"
+  },
+  {
+   "source": "openml",
+   "did": 46475,
+   "target": "action_taken",
+   "name": "EDA-Home-Mortgage-NY",
+   "k_meta": 7,
+   "n_meta": 87931,
+   "why": "ValueError: smallest class has 1 rows (< 5)"
+  },
+  {
+   "source": "uci",
+   "uci_id": 329,
+   "name": "Diabetic Retinopathy Debrecen",
+   "k_meta": null,
+   "n_meta": 1151,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "uci",
+   "uci_id": 81,
+   "name": "Pen-Based Recognition of Handwritten Digits",
+   "k_meta": null,
+   "n_meta": 10992,
+   "why": "ValueError: fingerprint (10992, 16, 10) matches a seen dataset"
+  },
+  {
+   "source": "openml",
+   "did": 46709,
+   "target": "toxicity_level",
+   "name": "SOCC",
+   "k_meta": 14,
+   "n_meta": 1043,
+   "why": "ValueError: smallest class has 1 rows (< 5)"
+  },
+  {
+   "source": "uci",
+   "uci_id": 8,
+   "name": "Audiology (Standardized)",
+   "k_meta": null,
+   "n_meta": 226,
+   "why": "ValueError: < 2 numeric features"
+  },
+  {
+   "source": "uci",
+   "uci_id": 571,
+   "name": "HCV data",
+   "k_meta": null,
+   "n_meta": 615,
+   "why": "ValueError: fingerprint (615, 12, 5) matches a seen dataset"
+  },
+  {
+   "source": "uci",
+   "uci_id": 74,
+   "name": "Musk (Version 1)",
+   "k_meta": null,
+   "n_meta": 476,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "uci",
+   "uci_id": 732,
+   "name": "DARWIN",
+   "k_meta": null,
+   "n_meta": 174,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "uci",
+   "uci_id": 461,
+   "name": "Drug Reviews (Druglib.com)",
+   "k_meta": null,
+   "n_meta": 4143,
+   "why": "ValueError: 0 target columns"
+  },
+  {
+   "source": "uci",
+   "uci_id": 16,
+   "name": "Breast Cancer Wisconsin (Prognostic)",
+   "k_meta": null,
+   "n_meta": 198,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "uci",
+   "uci_id": 52,
+   "name": "Ionosphere",
+   "k_meta": null,
+   "n_meta": 351,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "uci",
+   "uci_id": 80,
+   "name": "Optical Recognition of Handwritten Digits",
+   "k_meta": null,
+   "n_meta": 5620,
+   "why": "ValueError: fingerprint (5620, 64, 10) matches a seen dataset"
+  },
+  {
+   "source": "uci",
+   "uci_id": 915,
+   "name": "Differentiated Thyroid Cancer Recurrence",
+   "k_meta": null,
+   "n_meta": 383,
+   "why": "ValueError: < 2 numeric features"
+  },
+  {
+   "source": "uci",
+   "uci_id": 579,
+   "name": "Myocardial infarction complications",
+   "k_meta": null,
+   "n_meta": 1700,
+   "why": "ValueError: 12 target columns"
+  },
+  {
+   "source": "uci",
+   "uci_id": 357,
+   "name": "Occupancy Detection ",
+   "k_meta": null,
+   "n_meta": 20560,
+   "why": "ValueError: < 2 numeric features"
+  },
+  {
+   "source": "uci",
+   "uci_id": 911,
+   "name": "Recipe Reviews and User Feedback",
+   "k_meta": null,
+   "n_meta": 18182,
+   "why": "ValueError: 0 target columns"
+  },
+  {
+   "source": "uci",
+   "uci_id": 799,
+   "name": "Single Elder Home Monitoring: Gas and Position",
+   "k_meta": null,
+   "n_meta": 444631,
+   "why": "ValueError: 0 target columns"
+  },
+  {
+   "source": "openml",
+   "did": 46342,
+   "target": "result",
+   "name": "odds",
+   "k_meta": 4,
+   "n_meta": 297,
+   "why": "ValueError: smallest class has 2 rows (< 5)"
+  },
+  {
+   "source": "uci",
+   "uci_id": 591,
+   "name": "Gender by Name",
+   "k_meta": null,
+   "n_meta": 147270,
+   "why": "ValueError: 0 target columns"
+  },
+  {
+   "source": "uci",
+   "uci_id": 485,
+   "name": "Travel Review Ratings",
+   "k_meta": null,
+   "n_meta": 5456,
+   "why": "ValueError: 0 target columns"
+  },
+  {
+   "source": "uci",
+   "uci_id": 445,
+   "name": "Absenteeism at work",
+   "k_meta": null,
+   "n_meta": 740,
+   "why": "ValueError: smallest class has 1 rows (< 5)"
+  },
+  {
+   "source": "uci",
+   "uci_id": 312,
+   "name": "Dow Jones Index",
+   "k_meta": null,
+   "n_meta": 750,
+   "why": "ValueError: 745 classes"
+  },
+  {
+   "source": "pmlb",
+   "name": "dermatology",
+   "k_meta": 6,
+   "n_meta": 366,
+   "why": "ValueError: fingerprint (366, 34, 6) matches a seen dataset"
+  },
+  {
+   "source": "openml",
+   "did": 5,
+   "target": "class",
+   "name": "arrhythmia",
+   "k_meta": 13,
+   "n_meta": 452,
+   "why": "ValueError: smallest class has 2 rows (< 5)"
+  },
+  {
+   "source": "uci",
+   "uci_id": 151,
+   "name": "Connectionist Bench (Sonar, Mines vs. Rocks)",
+   "k_meta": null,
+   "n_meta": 208,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "openml",
+   "did": 42169,
+   "target": "Diagnostic",
+   "name": "epiparo_extract",
+   "k_meta": 6,
+   "n_meta": 224,
+   "why": "ValueError: smallest class has 1 rows (< 5)"
+  },
+  {
+   "source": "uci",
+   "uci_id": 352,
+   "name": "Online Retail",
+   "k_meta": null,
+   "n_meta": 541909,
+   "why": "ValueError: 0 target columns"
+  },
+  {
+   "source": "uci",
+   "uci_id": 601,
+   "name": "AI4I 2020 Predictive Maintenance Dataset",
+   "k_meta": null,
+   "n_meta": 10000,
+   "why": "ValueError: 6 target columns"
+  },
+  {
+   "source": "uci",
+   "uci_id": 96,
+   "name": "SPECTF Heart",
+   "k_meta": null,
+   "n_meta": 267,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "uci",
+   "uci_id": 247,
+   "name": "ISTANBUL STOCK EXCHANGE",
+   "k_meta": null,
+   "n_meta": 536,
+   "why": "ValueError: 0 target columns"
+  },
+  {
+   "source": "uci",
+   "uci_id": 850,
+   "name": "Raisin",
+   "k_meta": null,
+   "n_meta": 900,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "openml",
+   "did": 46467,
+   "target": "Loan_Type",
+   "name": "IBRD_Loans_Classification",
+   "k_meta": 11,
+   "n_meta": 9217,
+   "why": "ValueError: smallest class has 2 rows (< 5)"
+  },
+  {
+   "source": "uci",
+   "uci_id": 380,
+   "name": "YouTube Spam Collection",
+   "k_meta": null,
+   "n_meta": 1956,
+   "why": "ValueError: < 2 numeric features"
+  },
+  {
+   "source": "uci",
+   "uci_id": 270,
+   "name": "Gas Sensor Array Drift at Different Concentrations",
+   "k_meta": null,
+   "n_meta": 13910,
+   "why": "ValueError: < 2 numeric features"
+  },
+  {
+   "source": "openml",
+   "did": 186,
+   "target": "Trips",
+   "name": "braziltourism",
+   "k_meta": 7,
+   "n_meta": 412,
+   "why": "ValueError: smallest class has 1 rows (< 5)"
+  },
+  {
+   "source": "uci",
+   "uci_id": 890,
+   "name": "AIDS Clinical Trials Group Study 175",
+   "k_meta": null,
+   "n_meta": 2139,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "uci",
+   "uci_id": 19,
+   "name": "Car Evaluation",
+   "k_meta": null,
+   "n_meta": 1728,
+   "why": "ValueError: < 2 numeric features"
+  },
+  {
+   "source": "openml",
+   "did": 40672,
+   "target": "class",
+   "name": "fars",
+   "k_meta": 8,
+   "n_meta": 100968,
+   "why": "ValueError: The least populated classes in y have only 1 member, which is too few. The minimum number of groups for any class cannot"
+  },
+  {
+   "source": "openml",
+   "did": 46761,
+   "target": "Depression_State",
+   "name": "mental_health_detection",
+   "k_meta": 10,
+   "n_meta": 540,
+   "why": "ValueError: smallest class has 1 rows (< 5)"
+  },
+  {
+   "source": "openml",
+   "did": 285,
+   "target": "religion",
+   "name": "flags",
+   "k_meta": 8,
+   "n_meta": 194,
+   "why": "ValueError: smallest class has 4 rows (< 5)"
+  },
+  {
+   "source": "uci",
+   "uci_id": 755,
+   "name": "Accelerometer Gyro Mobile Phone",
+   "k_meta": null,
+   "n_meta": 31991,
+   "why": "ValueError: 0 target columns"
+  },
+  {
+   "source": "uci",
+   "uci_id": 936,
+   "name": "National Poll on Healthy Aging (NPHA)",
+   "k_meta": null,
+   "n_meta": 714,
+   "why": "ValueError: < 2 numeric features"
+  },
+  {
+   "source": "uci",
+   "uci_id": 582,
+   "name": "Student Performance on an Entrance Examination",
+   "k_meta": null,
+   "n_meta": 666,
+   "why": "ValueError: < 2 numeric features"
+  },
+  {
+   "source": "uci",
+   "uci_id": 519,
+   "name": "Heart Failure Clinical Records",
+   "k_meta": null,
+   "n_meta": 299,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "pmlb",
+   "name": "allhyper",
+   "k_meta": 4,
+   "n_meta": 3771,
+   "why": "ValueError: fingerprint (3771, 29, 4) matches a seen dataset"
+  },
+  {
+   "source": "uci",
+   "uci_id": 467,
+   "name": "Student Academics Performance",
+   "k_meta": null,
+   "n_meta": 300,
+   "why": "ValueError: 0 target columns"
+  },
+  {
+   "source": "uci",
+   "uci_id": 555,
+   "name": "Apartment for Rent Classified",
+   "k_meta": null,
+   "n_meta": 10000,
+   "why": "ValueError: 0 target columns"
+  },
+  {
+   "source": "uci",
+   "uci_id": 30,
+   "name": "Contraceptive Method Choice",
+   "k_meta": null,
+   "n_meta": 1473,
+   "why": "ValueError: fingerprint (1473, 9, 3) matches a seen dataset"
+  },
+  {
+   "source": "openml",
+   "did": 1047,
+   "target": "AppType",
+   "name": "usp05",
+   "k_meta": 11,
+   "n_meta": 203,
+   "why": "ValueError: smallest class has 1 rows (< 5)"
+  },
+  {
+   "source": "uci",
+   "uci_id": 597,
+   "name": "Productivity Prediction of Garment Employees",
+   "k_meta": null,
+   "n_meta": 1197,
+   "why": "ValueError: 879 classes"
+  },
+  {
+   "source": "uci",
+   "uci_id": 760,
+   "name": "Multivariate Gait Data",
+   "k_meta": null,
+   "n_meta": 181800,
+   "why": "ValueError: 0 target columns"
+  },
+  {
+   "source": "uci",
+   "uci_id": 95,
+   "name": "SPECT Heart",
+   "k_meta": null,
+   "n_meta": 267,
+   "why": "ValueError: < 2 numeric features"
+  },
+  {
+   "source": "uci",
+   "uci_id": 145,
+   "name": "Statlog (Heart)",
+   "k_meta": null,
+   "n_meta": 270,
+   "why": "ValueError: 2 classes"
+  },
+  {
+   "source": "pmlb",
+   "name": "contraceptive",
+   "k_meta": 3,
+   "n_meta": 1473,
+   "why": "ValueError: Dataset not found in PMLB."
+  },
+  {
+   "source": "openml",
+   "did": 43859,
+   "target": "Species",
+   "name": "iriiiiiis",
+   "k_meta": 3,
+   "n_meta": 150,
+   "why": "ValueError: fingerprint (150, 4, 3) duplicates chosen MyIris"
+  },
+  {
+   "source": "openml",
+   "did": 4340,
+   "target": "Pump_Status",
+   "name": "Engine1",
+   "k_meta": 3,
+   "n_meta": 383,
+   "why": "ValueError: smallest class has 1 rows (< 5)"
+  },
+  {
+   "source": "openml",
+   "did": 42186,
+   "target": "class",
+   "name": "JuanFeldmanIris",
+   "k_meta": 3,
+   "n_meta": 150,
+   "why": "ValueError: fingerprint (150, 4, 3) duplicates chosen MyIris"
+  },
+  {
+   "source": "openml",
+   "did": 1115,
+   "target": "class",
+   "name": "teachingAssistant",
+   "k_meta": 3,
+   "n_meta": 151,
+   "why": "ValueError: fingerprint (151, 6, 3) duplicates chosen MyIris"
+  }
+ ],
+ "quotas": {
+  "K 4-5": "6/8",
+  "K 6-9": "2/8",
+  "K 10+": "3/6",
+  "rows very_small": "5/6",
+  "rows small": "0/6",
+  "rows mid": "1/6",
+  "rows large": "5/6",
+  "K=3 reference": "6/6"
+ }
+}
