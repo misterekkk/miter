@@ -427,13 +427,12 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         H[l] += static_cast<double>(h[k * n + i]);
                         ++C[l];
                     }
-                    Tree tree = (k + 1U < K) ? shape : std::move(shape);
+                    Tree tree = shape; // the shared structure; leaf values per class below
                     std::vector<double> val(L);
                     for (std::size_t l = 0U; l < L; ++l) {
                         const double denom = H[l] + params.lambda_l2;
-                        val[l] = (C[l] > 0 && denom > 0.0)
-                                     ? params.learning_rate * (-G[l] / denom)
-                                     : 0.0;
+                        val[l] = (C[l] > 0 && denom > 0.0) ? params.learning_rate * (-G[l] / denom)
+                                                           : 0.0;
                         tree.nodes[first_leaf + l].leaf_value = val[l];
                     }
                     double* sk = scores.data() + k * n;
