@@ -32,6 +32,10 @@ struct TreeWorkspace {
     std::vector<std::uint32_t> chunk_right_offs;
     std::vector<float> g_ordered;
     std::vector<float> h_ordered;
+    // E26: boosting round of the tree (noise decay) and, under U, the true hessians for the leaf
+    // values (the hessians passed to grow_tree are then unit weights).
+    int e26_round = 0;
+    const float* e26_true_h = nullptr;
 
     // Leaf-contiguous working buffers for large datasets (bagging_fraction == 1.0): eliminates
     // scattered row_indices gathers across tree depth while preserving exact row ordering.

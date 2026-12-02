@@ -287,6 +287,28 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     const int n_threads =
         std::min(resolve_num_threads(params.n_jobs), static_cast<int>(sym.max_threads));
 
+    // E26 (R, R1): CatBoost's random_strength = 1, sd = RMS(g) / sqrt(mean h) * decay, with
+    // decay = 1 / (1 + exp(round * learning_rate - ln n)), computed once per tree.
+    sym.noise = ScoreNoise{};
+    if (e26_flags().noise_cand && n_root > 0U) {
+        double g2 = 0.0;
+        double hs = 0.0;
+        for (std::size_t t = 0; t < n_root; ++t) {
+            g2 += static_cast<double>(g_seq[t]) * static_cast<double>(g_seq[t]);
+            hs += static_cast<double>(h_seq[t]);
+        }
+        const double nr = static_cast<double>(n_root);
+        const double left = std::exp(std::log(nr) - static_cast<double>(ws.e26_round) *
+                                                        params.learning_rate);
+        if (hs > 0.0) {
+            sym.noise.sd = std::sqrt(g2 / nr) / std::sqrt(hs / nr) * (left / (1.0 + left));
+        }
+        sym.noise.bins = e26_flags().noise_bins;
+        sym.noise.seed = static_cast<std::uint64_t>(params.random_state);
+        sym.noise.tree = static_cast<std::uint64_t>(tree_index);
+    }
+    const ScoreNoise* noise = sym.noise.on() ? &sym.noise : nullptr;
+
     for (std::size_t d = 0U; d < depth_limit; ++d) {
         if (n_root < 2U) {
             break;
@@ -298,6 +320,13 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             total_h += leaf_h[l];
             if (leaf_c[l] > 0 && (leaf_h[l] + lam) > 0.0) {
                 parent_score[l] = (leaf_g[l] * leaf_g[l]) / (leaf_h[l] + lam);
+            }
+        }
+        if (noise != nullptr) {
+            sym.noise.level = static_cast<std::uint64_t>(d);
+            sym.noise.parent_total = 0.0;
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                sym.noise.parent_total += parent_score[l];
             }
         }
 
@@ -358,7 +387,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 const AxisSplitCandidate c = scan_sym_axis_feature(
                     ds, f, nb, has_nan, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, parent_score,
                     total_h, lam, min_h, min_c, min_gain, params, tree_index, static_cast<int>(d),
-                    choice.axis.gain);
+                    choice.axis.gain, noise);
                 if (c.valid && c.gain > choice.axis.gain) {
                     choice.axis = c;
                 }
@@ -426,7 +455,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     const AxisSplitCandidate c = scan_sym_axis_feature(
                         ds, f, ws.layout.num_regular_bins[f], ws.layout.has_nan[f] != 0U, n_leaves,
                         hist_fs[gi], leaf_g, leaf_h, leaf_c, parent_score, total_h, lam, min_h,
-                        min_c, min_gain, params, tree_index, static_cast<int>(d), floor_gain);
+                        min_c, min_gain, params, tree_index, static_cast<int>(d), floor_gain,
+                        noise);
                     cand_res[i0 + gi] = c;
                     if (!par && c.valid && c.gain > floor_gain) {
                         floor_gain = c.gain;
@@ -498,6 +528,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     cand_res[idx] =
                         scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c,
                                              total_h, lam, min_h, min_c, min_gain, params);
+                    if (noise != nullptr && cand_res[idx].valid) {
+                        cand_res[idx].gain = noise->apply(
+                            cand_res[idx].gain, ScoreNoise::id(kE26Cat, f), kE26SecondDraw);
+                    }
                 }
                 for (const CatSplitCandidate& c : cand_res) {
                     if (c.valid && c.gain > choice.cat.gain) {
@@ -517,9 +551,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     build_sym_feature_hist(col, rows, n_root, is_contiguous, leaf_ids, g_seq, h_seq,
                                            d, depth_limit, n_leaves, nb, allow_wave, n_threads,
                                            n_small, small_bit, sym, hist_f, prev_f, leaf_c);
-                    const CatSplitCandidate c =
+                    CatSplitCandidate c =
                         scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c,
                                              total_h, lam, min_h, min_c, min_gain, params);
+                    if (noise != nullptr && c.valid) {
+                        c.gain = noise->apply(c.gain, ScoreNoise::id(kE26Cat, f), kE26SecondDraw);
+                    }
                     if (c.valid && c.gain > choice.cat.gain) {
                         choice.cat = c;
                     }
@@ -564,6 +601,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 h_seq, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h, min_c, min_gain, params,
                 tree_index, d, depth_limit, n_small,
                 (d >= 1U && sym.use_axis_sub) ? small_bit : nullptr, n_threads, sym, *ctr_ctx);
+            if (noise != nullptr && choice.ctr.valid) {
+                choice.ctr.gain =
+                    noise->apply(choice.ctr.gain, ScoreNoise::id(kE26Ctr, 0U), kE26SecondDraw);
+            }
             if (choice.ctr.valid && (!choice.valid || choice.ctr.gain > choice.gain)) {
                 choice.kind = NodeKind::Ctr;
                 choice.gain = choice.ctr.gain;
@@ -750,6 +791,16 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
     }
 
+    if (ws.e26_true_h != nullptr) {
+        // E26 (U): the structure was chosen with unit hessians; leaf values use the true ones.
+        for (std::size_t l = 0; l < n_final_leaves; ++l) {
+            leaf_h[l] = 0.0;
+        }
+        for (std::size_t t = 0; t < n_root; ++t) {
+            leaf_h[leaf_ids[t]] +=
+                static_cast<double>(ws.e26_true_h[is_contiguous ? t : rows[t]]);
+        }
+    }
     double leaf_vals[kSymMaxLeaves] = {};
     const double lr = params.learning_rate;
     for (std::size_t l = 0; l < n_final_leaves; ++l) {

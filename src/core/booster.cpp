@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/exp_e26.hpp"
 #include "core/objective.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_tree.hpp"
@@ -45,6 +46,20 @@ bool use_shared_multiclass(const Params& params, std::size_t K) {
         return eligible && K >= kSharedAutoMinClasses;
     }
     return false;
+}
+
+// E26 (U): unit hessians (the sample weight) for split scoring of symmetric classification trees;
+// empty when U is off or does not apply.
+std::vector<float> e26_unit_hessians(const Params& params, std::span<const double> sample_weight,
+                                     std::size_t n) {
+    if (!e26_flags().unit_h || params.grow_policy != GrowPolicy::Symmetric) {
+        return {};
+    }
+    std::vector<float> hu(n, 1.0F);
+    for (std::size_t i = 0; i < sample_weight.size() && i < n; ++i) {
+        hu[i] = static_cast<float>(sample_weight[i]);
+    }
+    return hu;
 }
 
 /// Rounds without improvement after which training stops. best_iter counts rounds (1 for the
@@ -265,6 +280,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         model.n_classes = k_classes;
         model.init_scores =
             compute_multiclass_init_scores(y, sample_weight, k_classes, params.n_jobs);
+        if (e26_flags().zero_start) {
+            std::fill(model.init_scores.begin(), model.init_scores.end(), 0.0); // E26 (Z)
+        }
         model.learning_rate = params.learning_rate;
         model.n_features = p;
         model.params = params;
@@ -304,6 +322,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
         std::vector<float> g(K * n);
         std::vector<float> h(K * n);
+        const std::vector<float> h_unit = e26_unit_hessians(params, sample_weight, n);
 
         TreeWorkspace ws;
         ws.prepare(ds, params);
@@ -402,6 +421,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     shared_ctx.target_id = static_cast<std::uint32_t>(ctr_k);
                     shared_ctx.is_unit_target = true;
                 }
+                ws.e26_round = t;
+                ws.e26_true_h = nullptr; // E26: the projection has unit hessians; U changes nothing
                 Tree shape = grow_tree(ds, sketch_g.data(), sketch_h.data(), params,
                                        static_cast<std::size_t>(t) * K, ws, nullptr,
                                        ctr_active ? &shared_ctx : nullptr);
@@ -455,7 +476,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         ctr_ctx.target_id = static_cast<std::uint32_t>(k);
                         ctr_ctx.is_unit_target = true;
                     }
-                    Tree tree = grow_tree(ds, g.data() + k * n, h.data() + k * n, params,
+                    ws.e26_round = t;
+                    ws.e26_true_h = h_unit.empty() ? nullptr : h.data() + k * n;
+                    Tree tree = grow_tree(ds, g.data() + k * n,
+                                          h_unit.empty() ? h.data() + k * n : h_unit.data(), params,
                                           static_cast<std::size_t>(t) * K + k, ws,
                                           scores.data() + k * n, ctr_active ? &ctr_ctx : nullptr);
                     if (ctr_active) {
@@ -547,6 +571,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     model.miter_version = std::string(version());
     model.objective = objective;
     model.init_score = compute_init_score(objective, y, sample_weight, params.n_jobs);
+    if (e26_flags().zero_start && objective == Objective::Binary) {
+        model.init_score = 0.0; // E26 (Z)
+    }
     model.learning_rate = params.learning_rate;
     model.n_features = p;
     model.params = params;
@@ -575,6 +602,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     std::vector<double> valid_scores(has_valid ? valid_ds->n_rows : 0U, model.init_score);
     std::vector<float> g(n);
     std::vector<float> h(n);
+    const std::vector<float> h_unit = (objective == Objective::Binary)
+                                          ? e26_unit_hessians(params, sample_weight, n)
+                                          : std::vector<float>{};
 
     TreeWorkspace ws;
     ws.prepare(ds, params);
@@ -622,7 +652,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
 
         compute_gradients(objective, scores, y, sample_weight, g.data(), h.data(), params.n_jobs);
-        Tree tree = grow_tree(ds, g.data(), h.data(), params, static_cast<std::size_t>(t), ws,
+        ws.e26_round = t;
+        ws.e26_true_h = h_unit.empty() ? nullptr : h.data();
+        Tree tree = grow_tree(ds, g.data(), h_unit.empty() ? h.data() : h_unit.data(), params,
+                              static_cast<std::size_t>(t), ws,
                               scores.data(), ctr_active ? &ctr_ctx : nullptr);
         if (ctr_active) {
             finalize_pending_ctr_tables(ds, ctr_state, ctr_ctx.target_y, ctr_ctx.prior,
