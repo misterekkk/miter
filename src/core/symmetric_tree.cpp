@@ -1,4 +1,5 @@
 #include "core/symmetric_tree.hpp"
+#include "core/exp_e27.hpp"
 
 #include <algorithm>
 #include <array>
@@ -207,6 +208,27 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         g_seq = ws.g_ordered.data();
         h_seq = ws.h_ordered.data();
     }
+    // E27: search on A only (B rows' g and h zeroed); g_full / h_full keep every row.
+    const float* g_full = g_seq;
+    const float* h_full = h_seq;
+    const bool e27 = e27_flags().honest;
+    const std::uint8_t* in_b = nullptr;
+    if (e27) {
+        sym.e27_g.resize(n_root);
+        sym.e27_h.resize(n_root);
+        sym.e27_b.resize(n_root);
+        const auto seed = static_cast<std::uint64_t>(params.random_state);
+        for (std::size_t t = 0; t < n_root; ++t) {
+            const std::uint64_t r = bagging ? rows[t] : t;
+            const bool b = e27_in_b(seed, tree_index, r);
+            sym.e27_b[t] = b ? 1U : 0U;
+            sym.e27_g[t] = b ? 0.0f : g_seq[t];
+            sym.e27_h[t] = b ? 0.0f : h_seq[t];
+        }
+        g_seq = sym.e27_g.data();
+        h_seq = sym.e27_h.data();
+        in_b = sym.e27_b.data();
+    }
 
     std::uint8_t* leaf_ids = sym.leaf_ids.data();
     std::memset(static_cast<void*>(leaf_ids), 0, n_root * sizeof(std::uint8_t));
@@ -268,6 +290,32 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
         }
         sym.unit_h = all_one;
+    }
+    // E27: per leaf, G on B and H on all rows (the honest gain's terms).
+    double e27_gb[kSymMaxLeaves] = {};
+    double e27_hf[kSymMaxLeaves] = {};
+    auto e27_leaf_stats = [&](std::size_t n_lv) {
+        std::fill(e27_gb, e27_gb + n_lv, 0.0);
+        std::fill(e27_hf, e27_hf + n_lv, 0.0);
+        for (std::size_t t = 0; t < n_root; ++t) {
+            const std::uint8_t l = leaf_ids[t];
+            if (in_b[t] != 0U) {
+                e27_gb[l] += static_cast<double>(g_full[t]);
+            }
+            e27_hf[l] += static_cast<double>(h_full[t]);
+        }
+    };
+    auto e27_honest = [&](std::size_t n_lv, const double* ga, const std::int32_t* c) {
+        double s = 0.0;
+        for (std::size_t l = 0; l < n_lv; ++l) {
+            if (c[l] > 0 && e27_hf[l] + params.lambda_l2 > 0.0) {
+                s += ga[l] * e27_gb[l] / (e27_hf[l] + params.lambda_l2);
+            }
+        }
+        return s;
+    };
+    if (e27) {
+        e27_leaf_stats(1U);
     }
 
     const std::uint8_t* bins_base = ds.bins_col_major().data();
@@ -599,6 +647,16 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
         level_splits[d] = choice;
         actual_depth = d + 1U;
+        double e27_parent = 0.0;
+        double e27_pg[kSymMaxLeaves / 2U] = {};
+        double e27_ph[kSymMaxLeaves / 2U] = {};
+        std::int32_t e27_pc[kSymMaxLeaves / 2U] = {};
+        if (e27 && e27_flags().stop) {
+            e27_parent = e27_honest(n_leaves, leaf_g, leaf_c);
+            std::copy(leaf_g, leaf_g + n_leaves, e27_pg);
+            std::copy(leaf_h, leaf_h + n_leaves, e27_ph);
+            std::copy(leaf_c, leaf_c + n_leaves, e27_pc);
+        }
 
         const std::size_t next_leaves = n_leaves * 2U;
         if (choice.kind == NodeKind::Axis) {
@@ -689,6 +747,34 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         return acc < thr;
                     });
             }
+        }
+        if (e27 && e27_flags().stop) {
+            e27_leaf_stats(next_leaves);
+            if (e27_honest(next_leaves, leaf_g, leaf_c) - e27_parent <= 0.0) {
+                // Not kept: undo the level (leaf id = parent << 1 | side).
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    leaf_ids[t] = static_cast<std::uint8_t>(leaf_ids[t] >> 1U);
+                }
+                std::copy(e27_pg, e27_pg + n_leaves, leaf_g);
+                std::copy(e27_ph, e27_ph + n_leaves, leaf_h);
+                std::copy(e27_pc, e27_pc + n_leaves, leaf_c);
+                actual_depth = d;
+                break;
+            }
+        }
+    }
+
+    // E27: leaf values on all rows.
+    if (e27) {
+        const std::size_t n_lv = std::size_t{1} << actual_depth;
+        std::fill(leaf_g, leaf_g + n_lv, 0.0);
+        std::fill(leaf_h, leaf_h + n_lv, 0.0);
+        std::fill(leaf_c, leaf_c + n_lv, 0);
+        for (std::size_t t = 0; t < n_root; ++t) {
+            const std::uint8_t l = leaf_ids[t];
+            leaf_g[l] += static_cast<double>(g_full[t]);
+            leaf_h[l] += static_cast<double>(h_full[t]);
+            leaf_c[l] += 1;
         }
     }
 
