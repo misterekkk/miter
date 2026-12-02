@@ -92,12 +92,22 @@ struct ScoreNoise {
         return (kind << 40U) | index;
     }
 
-    // Noisy gain: sqrt(level score) + sd * N(0, 1), squared back with its sign, minus the parent
-    // total, so a noisy gain compares with other noisy gains of the same level.
+    // Noisy gain: sqrt(level score) + sd * z, squared back with its sign, minus the parent total,
+    // so a noisy gain compares with other noisy gains of the same level.
+    double with(double gain, double z) const noexcept {
+        const double s = std::sqrt(std::max(gain + parent_total, 0.0)) + sd * z;
+        return s * std::abs(s) - parent_total;
+    }
+
+    // One draw keyed by (candidate, sub): the per-candidate draw.
     double apply(double gain, std::uint64_t cand_id, std::uint64_t sub) const noexcept {
         CounterRng rng(seed, tree, level, cand_id * 1024U + sub, kPurposeE26Noise);
-        const double s = std::sqrt(std::max(gain + parent_total, 0.0)) + sd * rng.next_normal();
-        return s * std::abs(s) - parent_total;
+        return with(gain, rng.next_normal());
+    }
+
+    // The per-threshold draws of one candidate: one stream, drawn in scan order.
+    CounterRng bin_stream(std::uint64_t cand_id) const noexcept {
+        return CounterRng(seed, tree, level, cand_id * 1024U, kPurposeE26Noise ^ 0xB1B1ULL);
     }
 };
 

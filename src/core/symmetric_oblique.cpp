@@ -505,11 +505,9 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
         int bb = -1;
         bool nl = false;
         bool fin = false;
-        const auto consider = [&](double r, int b, std::uint64_t side, bool l, bool f) {
-            const double key =
-                noise->on_bins()
-                    ? noise->apply(r, noise_id, 2U * static_cast<std::uint64_t>(b) + side)
-                    : r;
+        CounterRng zs = noise->bin_stream(noise_id);
+        const auto consider = [&](double r, int b, bool l, bool f) {
+            const double key = noise->on_bins() ? noise->with(r, zs.next_normal()) : r;
             if (key > key_best) {
                 key_best = key;
                 raw = r;
@@ -520,14 +518,14 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
         };
         for (int b = 0; b < kObliqueBins - 1; ++b) {
             if (check_nan && !acc.badA[b] && acc.anyA[b] && acc.totA[b] > min_gain) {
-                consider(acc.totA[b], b, 1U, true, false);
+                consider(acc.totA[b], b, true, false);
             }
             if (!acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain) {
-                consider(acc.totB[b], b, 0U, false, false);
+                consider(acc.totB[b], b, false, false);
             }
         }
         if (check_nan && !acc.badB[kT] && acc.anyB[kT] && acc.totB[kT] > min_gain) {
-            consider(acc.totB[kT], static_cast<int>(kT), 0U, false, true);
+            consider(acc.totB[kT], static_cast<int>(kT), false, true);
         }
         if (bb < 0) {
             return;

@@ -353,10 +353,9 @@ AxisSplitCandidate scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std
         int best_b = -1;
         bool best_nl = false;
         bool best_final = false;
-        const auto consider = [&](double raw, int b, std::uint64_t side, bool nl, bool fin) {
-            const double key =
-                noise->on_bins() ? noise->apply(raw, cid, 2U * static_cast<std::uint64_t>(b) + side)
-                                 : raw;
+        CounterRng zs = noise->bin_stream(cid);
+        const auto consider = [&](double raw, int b, bool nl, bool fin) {
+            const double key = noise->on_bins() ? noise->with(raw, zs.next_normal()) : raw;
             if (key > best_key) {
                 best_key = key;
                 best_raw = raw;
@@ -367,14 +366,14 @@ AxisSplitCandidate scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std
         };
         for (std::uint16_t b = 0; b + 1U < nb; ++b) {
             if (active_nan && !acc.badA[b] && acc.anyA[b] && acc.totA[b] > min_gain) {
-                consider(acc.totA[b], b, 1U, true, false);
+                consider(acc.totA[b], b, true, false);
             }
             if (!acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain) {
-                consider(acc.totB[b], b, 0U, false, false);
+                consider(acc.totB[b], b, false, false);
             }
         }
         if (active_nan && nb >= 1U && !acc.badB[T] && acc.anyB[T] && acc.totB[T] > min_gain) {
-            consider(acc.totB[T], static_cast<int>(T), 0U, false, true);
+            consider(acc.totB[T], static_cast<int>(T), false, true);
         }
         if (best_b < 0) {
             return cand;
