@@ -1,0 +1,2448 @@
+{
+ "chosen": [
+  {
+   "name": "irish",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 451,
+    "name": "irish",
+    "kind": "clf",
+    "n": 500,
+    "src": "e16_set.json",
+    "stratum": "tiny",
+    "n_loaded": 500,
+    "p": 5
+   },
+   "idx": 0
+  },
+  {
+   "name": "sa-heart",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1498,
+    "name": "sa-heart",
+    "kind": "clf",
+    "n": 462,
+    "src": "e17_set.json",
+    "stratum": "tiny",
+    "n_loaded": 462,
+    "p": 9
+   },
+   "idx": 1
+  },
+  {
+   "name": "breast-w",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 15,
+    "name": "breast-w",
+    "kind": "clf",
+    "n": 699,
+    "src": "e13",
+    "stratum": "tiny",
+    "n_loaded": 699,
+    "p": 9
+   },
+   "idx": 2
+  },
+  {
+   "name": "mw1",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1071,
+    "name": "mw1",
+    "kind": "clf",
+    "n": 403,
+    "src": "e17_set.json",
+    "stratum": "tiny",
+    "n_loaded": 403,
+    "p": 37
+   },
+   "idx": 3
+  },
+  {
+   "name": "wdbc",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1510,
+    "name": "wdbc",
+    "kind": "clf",
+    "n": 569,
+    "src": "e13",
+    "stratum": "tiny",
+    "n_loaded": 569,
+    "p": 30
+   },
+   "idx": 4
+  },
+  {
+   "name": "profb",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 470,
+    "name": "profb",
+    "kind": "clf",
+    "n": 672,
+    "src": "e13",
+    "stratum": "tiny",
+    "n_loaded": 672,
+    "p": 9
+   },
+   "idx": 5
+  },
+  {
+   "name": "climate-model-simulation-crashes",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 40994,
+    "name": "climate-model-simulation-crashes",
+    "kind": "clf",
+    "n": 540,
+    "src": "e13",
+    "stratum": "tiny",
+    "n_loaded": 540,
+    "p": 18
+   },
+   "idx": 6
+  },
+  {
+   "name": "clean1",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 40665,
+    "name": "clean1",
+    "kind": "clf",
+    "n": 476,
+    "src": "e17_set.json",
+    "stratum": "tiny",
+    "n_loaded": 476,
+    "p": 168
+   },
+   "idx": 7
+  },
+  {
+   "name": "bwin_amlb",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 45717,
+    "name": "bwin_amlb",
+    "kind": "clf",
+    "n": 530,
+    "src": "e16_set.json",
+    "stratum": "tiny",
+    "n_loaded": 530,
+    "p": 13
+   },
+   "idx": 8
+  },
+  {
+   "name": "doa_bwin",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 45711,
+    "name": "doa_bwin",
+    "kind": "clf",
+    "n": 530,
+    "src": "e15_set.json",
+    "stratum": "tiny",
+    "n_loaded": 530,
+    "p": 13
+   },
+   "idx": 9
+  },
+  {
+   "name": "cylinder-bands",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 6332,
+    "name": "cylinder-bands",
+    "kind": "clf",
+    "n": 540,
+    "src": "e13",
+    "stratum": "tiny",
+    "n_loaded": 540,
+    "p": 37
+   },
+   "idx": 10
+  },
+  {
+   "name": "Australian",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 40981,
+    "name": "Australian",
+    "kind": "clf",
+    "n": 690,
+    "src": "e13",
+    "stratum": "tiny",
+    "n_loaded": 690,
+    "p": 14
+   },
+   "idx": 11
+  },
+  {
+   "name": "PizzaCutter1",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1443,
+    "name": "PizzaCutter1",
+    "kind": "clf",
+    "n": 661,
+    "src": "e16_set.json",
+    "stratum": "tiny",
+    "n_loaded": 661,
+    "p": 37
+   },
+   "idx": 12
+  },
+  {
+   "name": "kc2",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1063,
+    "name": "kc2",
+    "kind": "clf",
+    "n": 522,
+    "src": "e13",
+    "stratum": "tiny",
+    "n_loaded": 522,
+    "p": 21
+   },
+   "idx": 13
+  },
+  {
+   "name": "PieChart1",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1451,
+    "name": "PieChart1",
+    "kind": "clf",
+    "n": 705,
+    "src": "e16_set.json",
+    "stratum": "tiny",
+    "n_loaded": 705,
+    "p": 37
+   },
+   "idx": 14
+  },
+  {
+   "name": "collins",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 987,
+    "name": "collins",
+    "kind": "clf",
+    "n": 500,
+    "src": "e13c_set.json",
+    "stratum": "tiny",
+    "n_loaded": 500,
+    "p": 22
+   },
+   "idx": 15
+  },
+  {
+   "name": "ilpd",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1480,
+    "name": "ilpd",
+    "kind": "clf",
+    "n": 583,
+    "src": "e13",
+    "stratum": "tiny",
+    "n_loaded": 583,
+    "p": 10
+   },
+   "idx": 16
+  },
+  {
+   "name": "oil_spill",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 311,
+    "name": "oil_spill",
+    "kind": "clf",
+    "n": 937,
+    "src": "e15_set.json",
+    "stratum": "tiny",
+    "n_loaded": 937,
+    "p": 49
+   },
+   "idx": 17
+  },
+  {
+   "name": "autoUniv-au1-1000",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1547,
+    "name": "autoUniv-au1-1000",
+    "kind": "clf",
+    "n": 1000,
+    "src": "e16_set.json",
+    "stratum": "tiny",
+    "n_loaded": 1000,
+    "p": 20
+   },
+   "idx": 18
+  },
+  {
+   "name": "German-Credit-Risk-with-Target",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 46116,
+    "name": "German-Credit-Risk-with-Target",
+    "kind": "clf",
+    "n": 1000,
+    "src": "e13c_set.json",
+    "stratum": "tiny",
+    "n_loaded": 1000,
+    "p": 9
+   },
+   "idx": 19
+  },
+  {
+   "name": "german.numer",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1436,
+    "name": "german.numer",
+    "kind": "reg",
+    "n": 1000,
+    "src": "e17_set.json",
+    "stratum": "tiny",
+    "n_loaded": 1000,
+    "p": 24
+   },
+   "idx": 20
+  },
+  {
+   "name": "arsenic-male-bladder",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 482,
+    "name": "arsenic-male-bladder",
+    "kind": "reg",
+    "n": 559,
+    "src": "e13",
+    "stratum": "tiny",
+    "n_loaded": 559,
+    "p": 4
+   },
+   "idx": 21
+  },
+  {
+   "name": "rmftsa_ladata",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 666,
+    "name": "rmftsa_ladata",
+    "kind": "reg",
+    "n": 508,
+    "src": "e15_set.json",
+    "stratum": "tiny",
+    "n_loaded": 508,
+    "p": 10
+   },
+   "idx": 22
+  },
+  {
+   "name": "energy_efficiency",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 44960,
+    "name": "energy_efficiency",
+    "kind": "reg",
+    "n": 768,
+    "src": "e13",
+    "stratum": "tiny",
+    "n_loaded": 768,
+    "p": 8
+   },
+   "idx": 23
+  },
+  {
+   "name": "kdd_el_nino-small",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 563,
+    "name": "kdd_el_nino-small",
+    "kind": "reg",
+    "n": 782,
+    "src": "e13",
+    "stratum": "tiny",
+    "n_loaded": 782,
+    "p": 8
+   },
+   "idx": 24
+  },
+  {
+   "name": "boston",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 531,
+    "name": "boston",
+    "kind": "reg",
+    "n": 506,
+    "src": "e13",
+    "stratum": "tiny",
+    "n_loaded": 506,
+    "p": 13
+   },
+   "idx": 25
+  },
+  {
+   "name": "cars",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 44994,
+    "name": "cars",
+    "kind": "reg",
+    "n": 804,
+    "src": "e13",
+    "stratum": "tiny",
+    "n_loaded": 804,
+    "p": 17
+   },
+   "idx": 26
+  },
+  {
+   "name": "forest_fires",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 44962,
+    "name": "forest_fires",
+    "kind": "reg",
+    "n": 517,
+    "src": "e13",
+    "stratum": "tiny",
+    "n_loaded": 517,
+    "p": 12
+   },
+   "idx": 27
+  },
+  {
+   "name": "tumor",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 46171,
+    "name": "tumor",
+    "kind": "reg",
+    "n": 776,
+    "src": "e17_set.json",
+    "stratum": "tiny",
+    "n_loaded": 776,
+    "p": 8
+   },
+   "idx": 28
+  },
+  {
+   "name": "kidtran",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 46155,
+    "name": "kidtran",
+    "kind": "reg",
+    "n": 863,
+    "src": "e20_set.json",
+    "stratum": "tiny",
+    "n_loaded": 863,
+    "p": 4
+   },
+   "idx": 29
+  },
+  {
+   "name": "Forest-Fire-Area",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 43440,
+    "name": "Forest-Fire-Area",
+    "kind": "reg",
+    "n": 517,
+    "src": "e16_set.json",
+    "stratum": "tiny",
+    "n_loaded": 517,
+    "p": 12
+   },
+   "idx": 30
+  },
+  {
+   "name": "synchronous_machine",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 44968,
+    "name": "synchronous_machine",
+    "kind": "reg",
+    "n": 557,
+    "src": "e20_set.json",
+    "stratum": "tiny",
+    "n_loaded": 557,
+    "p": 4
+   },
+   "idx": 31
+  },
+  {
+   "name": "disclosure_x_tampered",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 676,
+    "name": "disclosure_x_tampered",
+    "kind": "reg",
+    "n": 662,
+    "src": "e17_set.json",
+    "stratum": "tiny",
+    "n_loaded": 662,
+    "p": 3
+   },
+   "idx": 32
+  },
+  {
+   "name": "fri_c3_500_25",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 581,
+    "name": "fri_c3_500_25",
+    "kind": "reg",
+    "n": 500,
+    "src": "e17_set.json",
+    "stratum": "tiny",
+    "n_loaded": 500,
+    "p": 25
+   },
+   "idx": 33
+  },
+  {
+   "name": "chscase_foot",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 703,
+    "name": "chscase_foot",
+    "kind": "reg",
+    "n": 526,
+    "src": "e15_set.json",
+    "stratum": "tiny",
+    "n_loaded": 526,
+    "p": 5
+   },
+   "idx": 34
+  },
+  {
+   "name": "water-treatment",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 565,
+    "name": "water-treatment",
+    "kind": "reg",
+    "n": 527,
+    "src": "e13",
+    "stratum": "tiny",
+    "n_loaded": 527,
+    "p": 36
+   },
+   "idx": 35
+  },
+  {
+   "name": "SWD",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1028,
+    "name": "SWD",
+    "kind": "reg",
+    "n": 1000,
+    "src": "e17_set.json",
+    "stratum": "tiny",
+    "n_loaded": 1000,
+    "p": 10
+   },
+   "idx": 36
+  },
+  {
+   "name": "cps_85_wages",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 534,
+    "name": "cps_85_wages",
+    "kind": "reg",
+    "n": 534,
+    "src": "e13c_set.json",
+    "stratum": "tiny",
+    "n_loaded": 534,
+    "p": 10
+   },
+   "idx": 37
+  },
+  {
+   "name": "UCI-student-performance-mat",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 42352,
+    "name": "UCI-student-performance-mat",
+    "kind": "reg",
+    "n": 395,
+    "src": "e17_set.json",
+    "stratum": "tiny",
+    "n_loaded": 395,
+    "p": 32
+   },
+   "idx": 38
+  },
+  {
+   "name": "glioma_grading_clinical_and_mutation_features",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 46604,
+    "name": "glioma_grading_clinical_and_mutation_features",
+    "kind": "reg",
+    "n": 839,
+    "src": "e23_set.json",
+    "stratum": "tiny",
+    "n_loaded": 839,
+    "p": 23
+   },
+   "idx": 39
+  },
+  {
+   "name": "pc1",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1068,
+    "name": "pc1",
+    "kind": "clf",
+    "n": 1109,
+    "src": "e13",
+    "stratum": "small",
+    "n_loaded": 1109,
+    "p": 21
+   },
+   "idx": 40
+  },
+  {
+   "name": "ada_prior",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1037,
+    "name": "ada_prior",
+    "kind": "clf",
+    "n": 4562,
+    "src": "e13",
+    "stratum": "small",
+    "n_loaded": 4562,
+    "p": 14
+   },
+   "idx": 41
+  },
+  {
+   "name": "PizzaCutter3",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1444,
+    "name": "PizzaCutter3",
+    "kind": "clf",
+    "n": 1043,
+    "src": "e15_set.json",
+    "stratum": "small",
+    "n_loaded": 1043,
+    "p": 37
+   },
+   "idx": 42
+  },
+  {
+   "name": "wilt_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 44488,
+    "name": "wilt_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True",
+    "kind": "clf",
+    "n": 2000,
+    "src": "e16_set.json",
+    "stratum": "small",
+    "n_loaded": 2000,
+    "p": 5
+   },
+   "idx": 43
+  },
+  {
+   "name": "Internet-Advertisements",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 40978,
+    "name": "Internet-Advertisements",
+    "kind": "clf",
+    "n": 3279,
+    "src": "e17_set.json",
+    "stratum": "small",
+    "n_loaded": 3279,
+    "p": 1558
+   },
+   "idx": 44
+  },
+  {
+   "name": "gina_agnostic",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1038,
+    "name": "gina_agnostic",
+    "kind": "clf",
+    "n": 3468,
+    "src": "e20_set.json",
+    "stratum": "small",
+    "n_loaded": 3468,
+    "p": 970
+   },
+   "idx": 45
+  },
+  {
+   "name": "Skin_Cancer_PAD-UFES-20",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 46630,
+    "name": "Skin_Cancer_PAD-UFES-20",
+    "kind": "clf",
+    "n": 2298,
+    "src": "e16_set.json",
+    "stratum": "small",
+    "n_loaded": 2298,
+    "p": 25
+   },
+   "idx": 46
+  },
+  {
+   "name": "jasmine",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 41143,
+    "name": "jasmine",
+    "kind": "clf",
+    "n": 2984,
+    "src": "e13",
+    "stratum": "small",
+    "n_loaded": 2984,
+    "p": 144
+   },
+   "idx": 47
+  },
+  {
+   "name": "madeline",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 41144,
+    "name": "madeline",
+    "kind": "clf",
+    "n": 3140,
+    "src": "e13",
+    "stratum": "small",
+    "n_loaded": 3140,
+    "p": 259
+   },
+   "idx": 48
+  },
+  {
+   "name": "christine_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 44683,
+    "name": "christine_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True",
+    "kind": "clf",
+    "n": 2000,
+    "src": "e16_set.json",
+    "stratum": "small",
+    "n_loaded": 2000,
+    "p": 100
+   },
+   "idx": 49
+  },
+  {
+   "name": "MIP-2016-regression",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 43071,
+    "name": "MIP-2016-regression",
+    "kind": "reg",
+    "n": 1090,
+    "src": "e13",
+    "stratum": "small",
+    "n_loaded": 1090,
+    "p": 144
+   },
+   "idx": 50
+  },
+  {
+   "name": "debutanizer",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 23516,
+    "name": "debutanizer",
+    "kind": "reg",
+    "n": 2394,
+    "src": "e17_set.json",
+    "stratum": "small",
+    "n_loaded": 2394,
+    "p": 7
+   },
+   "idx": 51
+  },
+  {
+   "name": "SAT11-HAND-runtime-regression",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 41980,
+    "name": "SAT11-HAND-runtime-regression",
+    "kind": "reg",
+    "n": 4440,
+    "src": "e13",
+    "stratum": "small",
+    "n_loaded": 4440,
+    "p": 116
+   },
+   "idx": 52
+  },
+  {
+   "name": "svmguide3",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1589,
+    "name": "svmguide3",
+    "kind": "reg",
+    "n": 1243,
+    "src": "e16_set.json",
+    "stratum": "small",
+    "n_loaded": 1243,
+    "p": 22
+   },
+   "idx": 53
+  },
+  {
+   "name": "ELE-2",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 42362,
+    "name": "ELE-2",
+    "kind": "reg",
+    "n": 1056,
+    "src": "e23_set.json",
+    "stratum": "small",
+    "n_loaded": 1056,
+    "p": 4
+   },
+   "idx": 54
+  },
+  {
+   "name": "Contaminant-detection-in-packaged-cocoa-hazelnut-spread-jars-using-Microwaves-Sensing-and-Machine-Learning-9.0GHz(Urbinati)",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 45536,
+    "name": "Contaminant-detection-in-packaged-cocoa-hazelnut-spread-jars-using-Microwaves-Sensing-and-Machine-Learning-9.0GHz(Urbinati)",
+    "kind": "reg",
+    "n": 2400,
+    "src": "e20_set.json",
+    "stratum": "small",
+    "n_loaded": 2400,
+    "p": 30
+   },
+   "idx": 55
+  },
+  {
+   "name": "Minneapolis-Air-Quality-Survey",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 43747,
+    "name": "Minneapolis-Air-Quality-Survey",
+    "kind": "reg",
+    "n": 4790,
+    "src": "hpob_set.json",
+    "stratum": "small",
+    "n_loaded": 4790,
+    "p": 17
+   },
+   "idx": 56
+  },
+  {
+   "name": "Fraud_Detection_Dataset",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 46357,
+    "name": "Fraud_Detection_Dataset",
+    "kind": "reg",
+    "n": 4156,
+    "src": "e23_set.json",
+    "stratum": "small",
+    "n_loaded": 4156,
+    "p": 28
+   },
+   "idx": 57
+  },
+  {
+   "name": "metabric",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 46142,
+    "name": "metabric",
+    "kind": "reg",
+    "n": 1903,
+    "src": "e16_set.json",
+    "stratum": "small",
+    "n_loaded": 1903,
+    "p": 10
+   },
+   "idx": 58
+  },
+  {
+   "name": "space_ga",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 45402,
+    "name": "space_ga",
+    "kind": "reg",
+    "n": 3107,
+    "src": "e13",
+    "stratum": "small",
+    "n_loaded": 3107,
+    "p": 6
+   },
+   "idx": 59
+  },
+  {
+   "name": "pc2",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1069,
+    "name": "pc2",
+    "kind": "clf",
+    "n": 5589,
+    "src": "e13",
+    "stratum": "large",
+    "n_loaded": 5589,
+    "p": 36
+   },
+   "idx": 60
+  },
+  {
+   "name": "kdd_ipums_la_97-small",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 993,
+    "name": "kdd_ipums_la_97-small",
+    "kind": "clf",
+    "n": 7019,
+    "src": "e13",
+    "stratum": "large",
+    "n_loaded": 7019,
+    "p": 60
+   },
+   "idx": 61
+  },
+  {
+   "name": "KDDCup09_upselling",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1114,
+    "name": "KDDCup09_upselling",
+    "kind": "clf",
+    "n": 25000,
+    "src": "e13",
+    "stratum": "large",
+    "n_loaded": 25000,
+    "p": 230
+   },
+   "idx": 62
+  },
+  {
+   "name": "ringnorm",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1496,
+    "name": "ringnorm",
+    "kind": "clf",
+    "n": 7400,
+    "src": "e15_set.json",
+    "stratum": "large",
+    "n_loaded": 7400,
+    "p": 20
+   },
+   "idx": 63
+  },
+  {
+   "name": "twonorm",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1507,
+    "name": "twonorm",
+    "kind": "clf",
+    "n": 7400,
+    "src": "e15_set.json",
+    "stratum": "large",
+    "n_loaded": 7400,
+    "p": 20
+   },
+   "idx": 64
+  },
+  {
+   "name": "road-safety",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 45038,
+    "name": "road-safety",
+    "kind": "clf",
+    "n": 25000,
+    "src": "e13",
+    "stratum": "large",
+    "n_loaded": 25000,
+    "p": 32
+   },
+   "idx": 65
+  },
+  {
+   "name": "Cardiovascular-Disease-dataset",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 45547,
+    "name": "Cardiovascular-Disease-dataset",
+    "kind": "clf",
+    "n": 25000,
+    "src": "e16_set.json",
+    "stratum": "large",
+    "n_loaded": 25000,
+    "p": 11
+   },
+   "idx": 66
+  },
+  {
+   "name": "RelevantImagesDatasetTEST",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 42680,
+    "name": "RelevantImagesDatasetTEST",
+    "kind": "clf",
+    "n": 25000,
+    "src": "e13",
+    "stratum": "large",
+    "n_loaded": 25000,
+    "p": 30
+   },
+   "idx": 67
+  },
+  {
+   "name": "ATLAS-Higgs-Boson-Machine-Learning-Challenge-2014",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 45549,
+    "name": "ATLAS-Higgs-Boson-Machine-Learning-Challenge-2014",
+    "kind": "clf",
+    "n": 25000,
+    "src": "e16_set.json",
+    "stratum": "large",
+    "n_loaded": 25000,
+    "p": 30
+   },
+   "idx": 68
+  },
+  {
+   "name": "Agrawal1",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1235,
+    "name": "Agrawal1",
+    "kind": "clf",
+    "n": 25000,
+    "src": "e13",
+    "stratum": "large",
+    "n_loaded": 25000,
+    "p": 9
+   },
+   "idx": 69
+  },
+  {
+   "name": "w4a",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 1584,
+    "name": "w4a",
+    "kind": "reg",
+    "n": 25000,
+    "src": "e16_set.json",
+    "stratum": "large",
+    "n_loaded": 25000,
+    "p": 300
+   },
+   "idx": 70
+  },
+  {
+   "name": "reddit_opinion_climate_change",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 46730,
+    "name": "reddit_opinion_climate_change",
+    "kind": "reg",
+    "n": 25000,
+    "src": "e13c_set.json",
+    "stratum": "large",
+    "n_loaded": 25000,
+    "p": 23
+   },
+   "idx": 71
+  },
+  {
+   "name": "medicaid-dental-paid-by-state-2018-2024",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 47287,
+    "name": "medicaid-dental-paid-by-state-2018-2024",
+    "kind": "reg",
+    "n": 20487,
+    "src": "e13c_set.json",
+    "stratum": "large",
+    "n_loaded": 20487,
+    "p": 13
+   },
+   "idx": 72
+  },
+  {
+   "name": "bank32nh",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 558,
+    "name": "bank32nh",
+    "kind": "reg",
+    "n": 8192,
+    "src": "e16_set.json",
+    "stratum": "large",
+    "n_loaded": 8192,
+    "p": 32
+   },
+   "idx": 73
+  },
+  {
+   "name": "fried",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 564,
+    "name": "fried",
+    "kind": "reg",
+    "n": 25000,
+    "src": "e23_set.json",
+    "stratum": "large",
+    "n_loaded": 25000,
+    "p": 10
+   },
+   "idx": 74
+  },
+  {
+   "name": "appliances_energy_prediction",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 46283,
+    "name": "appliances_energy_prediction",
+    "kind": "reg",
+    "n": 19735,
+    "src": "e16_set.json",
+    "stratum": "large",
+    "n_loaded": 19735,
+    "p": 27
+   },
+   "idx": 75
+  },
+  {
+   "name": "topo_2_1",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 45041,
+    "name": "topo_2_1",
+    "kind": "reg",
+    "n": 8885,
+    "src": "e13",
+    "stratum": "large",
+    "n_loaded": 8885,
+    "p": 255
+   },
+   "idx": 76
+  },
+  {
+   "name": "convai2_inferred",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 46695,
+    "name": "convai2_inferred",
+    "kind": "reg",
+    "n": 25000,
+    "src": "e16_set.json",
+    "stratum": "large",
+    "n_loaded": 25000,
+    "p": 4
+   },
+   "idx": 77
+  },
+  {
+   "name": "puma32H",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 308,
+    "name": "puma32H",
+    "kind": "reg",
+    "n": 8192,
+    "src": "e15_set.json",
+    "stratum": "large",
+    "n_loaded": 8192,
+    "p": 32
+   },
+   "idx": 78
+  },
+  {
+   "name": "Candy-crush",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_dev_set.json",
+   "row": {
+    "did": 43471,
+    "name": "Candy-crush",
+    "kind": "reg",
+    "n": 16865,
+    "src": "e17_set.json",
+    "stratum": "large",
+    "n_loaded": 16865,
+    "p": 4
+   },
+   "idx": 79
+  },
+  {
+   "name": "thoracic-surgery",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 1506,
+    "tid": 9969,
+    "name": "thoracic-surgery",
+    "family": "thoracic",
+    "target": "Class",
+    "n_openml": 470,
+    "task_kind": "clf_or_mc",
+    "loader": "e22",
+    "kind": "clf",
+    "n": 470,
+    "n_train": 300,
+    "p": 16,
+    "p_num": 3,
+    "p_cat": 13,
+    "minority": 0.14893617021276595,
+    "stratum": "tiny"
+   },
+   "idx": 80
+  },
+  {
+   "name": "backache",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 463,
+    "tid": 3554,
+    "name": "backache",
+    "family": "backache",
+    "target": "col_33",
+    "n_openml": 180,
+    "task_kind": "clf_or_mc",
+    "loader": "e22",
+    "kind": "clf",
+    "n": 180,
+    "n_train": 115,
+    "p": 31,
+    "p_num": 5,
+    "p_cat": 26,
+    "minority": 0.1388888888888889,
+    "stratum": "tiny"
+   },
+   "idx": 81
+  },
+  {
+   "name": "KnuggetChase3",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 1448,
+    "tid": 167066,
+    "name": "KnuggetChase3",
+    "family": "knuggetchase",
+    "target": "def",
+    "n_openml": 194,
+    "task_kind": "clf_or_mc",
+    "loader": "e22",
+    "kind": "clf",
+    "n": 194,
+    "n_train": 124,
+    "p": 39,
+    "p_num": 39,
+    "p_cat": 0,
+    "minority": 0.18556701030927836,
+    "stratum": "tiny"
+   },
+   "idx": 82
+  },
+  {
+   "name": "CostaMadre1",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 1446,
+    "tid": 7553,
+    "name": "CostaMadre1",
+    "family": "costamadre",
+    "target": "def",
+    "n_openml": 296,
+    "task_kind": "clf_or_mc",
+    "loader": "e22",
+    "kind": "clf",
+    "n": 296,
+    "n_train": 188,
+    "p": 37,
+    "p_num": 37,
+    "p_cat": 0,
+    "minority": 0.12837837837837837,
+    "stratum": "tiny"
+   },
+   "idx": 83
+  },
+  {
+   "name": "MegaWatt1",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 1442,
+    "tid": 7547,
+    "name": "MegaWatt1",
+    "family": "megawatt",
+    "target": "def",
+    "n_openml": 253,
+    "task_kind": "clf_or_mc",
+    "loader": "e22",
+    "kind": "clf",
+    "n": 253,
+    "n_train": 161,
+    "p": 37,
+    "p_num": 37,
+    "p_cat": 0,
+    "minority": 0.1067193675889328,
+    "stratum": "tiny"
+   },
+   "idx": 84
+  },
+  {
+   "name": "CastMetal1",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 1447,
+    "tid": 10096,
+    "name": "CastMetal1",
+    "family": "castmetal",
+    "target": "def",
+    "n_openml": 327,
+    "task_kind": "clf_or_mc",
+    "loader": "e22",
+    "kind": "clf",
+    "n": 327,
+    "n_train": 208,
+    "p": 37,
+    "p_num": 37,
+    "p_cat": 0,
+    "minority": 0.12844036697247707,
+    "stratum": "tiny"
+   },
+   "idx": 85
+  },
+  {
+   "name": "Reading_Hydro",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 44212,
+    "tid": 361131,
+    "name": "Reading_Hydro",
+    "family": "reading",
+    "target": "upstream",
+    "n_openml": 1000,
+    "task_kind": "reg",
+    "loader": "e22",
+    "kind": "reg",
+    "n": 1000,
+    "n_train": 640,
+    "p": 26,
+    "p_num": 26,
+    "p_cat": 0,
+    "minority": NaN,
+    "stratum": "tiny"
+   },
+   "idx": 86
+  },
+  {
+   "name": "weather_ankara",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 42368,
+    "tid": 211858,
+    "name": "weather_ankara",
+    "family": "weather",
+    "target": "Mean_temperature",
+    "n_openml": 321,
+    "task_kind": "reg",
+    "loader": "e22",
+    "kind": "reg",
+    "n": 321,
+    "n_train": 204,
+    "p": 9,
+    "p_num": 9,
+    "p_cat": 0,
+    "minority": NaN,
+    "stratum": "tiny"
+   },
+   "idx": 87
+  },
+  {
+   "name": "benzo32",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 434,
+    "tid": 4808,
+    "name": "benzo32",
+    "family": "benzo",
+    "target": "oz33",
+    "n_openml": 195,
+    "task_kind": "reg",
+    "loader": "e22",
+    "kind": "reg",
+    "n": 195,
+    "n_train": 124,
+    "p": 32,
+    "p_num": 32,
+    "p_cat": 0,
+    "minority": NaN,
+    "stratum": "tiny"
+   },
+   "idx": 88
+  },
+  {
+   "name": "EgyptianSkulls",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 1099,
+    "tid": 5040,
+    "name": "EgyptianSkulls",
+    "family": "egyptianskulls",
+    "target": "Year",
+    "n_openml": 150,
+    "task_kind": "reg",
+    "loader": "e22",
+    "kind": "reg",
+    "n": 150,
+    "n_train": 96,
+    "p": 4,
+    "p_num": 4,
+    "p_cat": 0,
+    "minority": NaN,
+    "stratum": "tiny"
+   },
+   "idx": 89
+  },
+  {
+   "name": "bodyfat",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 560,
+    "tid": 4727,
+    "name": "bodyfat",
+    "family": "bodyfat",
+    "target": "class",
+    "n_openml": 252,
+    "task_kind": "reg",
+    "loader": "e22",
+    "kind": "reg",
+    "n": 252,
+    "n_train": 160,
+    "p": 14,
+    "p_num": 14,
+    "p_cat": 0,
+    "minority": NaN,
+    "stratum": "tiny"
+   },
+   "idx": 90
+  },
+  {
+   "name": "places",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 509,
+    "tid": 4837,
+    "name": "places",
+    "family": "places",
+    "target": "Economics",
+    "n_openml": 329,
+    "task_kind": "reg",
+    "loader": "e22",
+    "kind": "reg",
+    "n": 329,
+    "n_train": 210,
+    "p": 8,
+    "p_num": 8,
+    "p_cat": 0,
+    "minority": NaN,
+    "stratum": "tiny"
+   },
+   "idx": 91
+  },
+  {
+   "name": "dummy",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 45604,
+    "tid": 363108,
+    "name": "dummy",
+    "family": "dummy",
+    "target": "y",
+    "n_openml": 1000,
+    "task_kind": "clf_or_mc",
+    "loader": "e22",
+    "kind": "clf",
+    "n": 1000,
+    "n_train": 640,
+    "p": 6,
+    "p_num": 6,
+    "p_cat": 0,
+    "minority": 0.273,
+    "stratum": "tiny"
+   },
+   "idx": 92
+  },
+  {
+   "name": "optical_interconnection_network",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 42365,
+    "tid": 211855,
+    "name": "optical_interconnection_network",
+    "family": "optical",
+    "target": "Channel_Utilization",
+    "n_openml": 640,
+    "task_kind": "reg",
+    "loader": "e22",
+    "kind": "reg",
+    "n": 640,
+    "n_train": 409,
+    "p": 9,
+    "p_num": 7,
+    "p_cat": 2,
+    "minority": NaN,
+    "stratum": "tiny"
+   },
+   "idx": 93
+  },
+  {
+   "name": "TuningSVMs",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 41976,
+    "tid": 360861,
+    "name": "TuningSVMs",
+    "family": "tuningsvms",
+    "target": "Class",
+    "n_openml": 156,
+    "task_kind": "clf_or_mc",
+    "loader": "e22",
+    "kind": "clf",
+    "n": 156,
+    "n_train": 99,
+    "p": 80,
+    "p_num": 80,
+    "p_cat": 0,
+    "minority": 0.34615384615384615,
+    "stratum": "tiny"
+   },
+   "idx": 94
+  },
+  {
+   "name": "Fish-market",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 43308,
+    "tid": 362348,
+    "name": "Fish-market",
+    "family": "fish",
+    "target": "Weight",
+    "n_openml": 159,
+    "task_kind": "reg",
+    "loader": "e22",
+    "kind": "reg",
+    "n": 159,
+    "n_train": 101,
+    "p": 6,
+    "p_num": 5,
+    "p_cat": 1,
+    "minority": NaN,
+    "stratum": "tiny"
+   },
+   "idx": 95
+  },
+  {
+   "name": "Goodreads-Computer-Books",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 43785,
+    "tid": 362390,
+    "name": "Goodreads-Computer-Books",
+    "family": "goodreads",
+    "target": "Avg_Rating",
+    "n_openml": 1234,
+    "task_kind": "reg",
+    "loader": "e22",
+    "kind": "reg",
+    "n": 1234,
+    "n_train": 789,
+    "p": 8,
+    "p_num": 5,
+    "p_cat": 3,
+    "minority": NaN,
+    "stratum": "small"
+   },
+   "idx": 96
+  },
+  {
+   "name": "Performance-Prediction",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 43812,
+    "tid": 362393,
+    "name": "Performance-Prediction",
+    "family": "performance",
+    "target": "Target",
+    "n_openml": 1340,
+    "task_kind": "reg",
+    "loader": "e22",
+    "kind": "reg",
+    "n": 1340,
+    "n_train": 857,
+    "p": 20,
+    "p_num": 19,
+    "p_cat": 1,
+    "minority": NaN,
+    "stratum": "small"
+   },
+   "idx": 97
+  },
+  {
+   "name": "18ProductivityPrediction",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 43250,
+    "tid": 360993,
+    "name": "18ProductivityPrediction",
+    "family": "productivityprediction",
+    "target": "actual_productivity",
+    "n_openml": 1197,
+    "task_kind": "reg",
+    "loader": "e22",
+    "kind": "reg",
+    "n": 1197,
+    "n_train": 765,
+    "p": 14,
+    "p_num": 10,
+    "p_cat": 4,
+    "minority": NaN,
+    "stratum": "small"
+   },
+   "idx": 98
+  },
+  {
+   "name": "infrared_thermography_temperature",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 46613,
+    "tid": 363418,
+    "name": "infrared_thermography_temperature",
+    "family": "infrared",
+    "target": "aveOralF",
+    "n_openml": 1020,
+    "task_kind": "reg",
+    "loader": "e22",
+    "kind": "reg",
+    "n": 1020,
+    "n_train": 652,
+    "p": 33,
+    "p_num": 30,
+    "p_cat": 3,
+    "minority": NaN,
+    "stratum": "small"
+   },
+   "idx": 99
+  },
+  {
+   "name": "google_qa_answer_type_reason_explanation",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 46657,
+    "tid": 363370,
+    "name": "google_qa_answer_type_reason_explanation",
+    "family": "google",
+    "target": "answer_type_reason_explanation",
+    "n_openml": 4863,
+    "task_kind": "reg",
+    "loader": "e22",
+    "kind": "reg",
+    "n": 4863,
+    "n_train": 3112,
+    "p": 40,
+    "p_num": 30,
+    "p_cat": 10,
+    "minority": NaN,
+    "stratum": "small"
+   },
+   "idx": 100
+  },
+  {
+   "name": "ibm-employee-attrition",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 43893,
+    "tid": 362405,
+    "name": "ibm-employee-attrition",
+    "family": "ibm",
+    "target": "Attrition",
+    "n_openml": 1470,
+    "task_kind": "clf_or_mc",
+    "loader": "e22",
+    "kind": "clf",
+    "n": 1470,
+    "n_train": 940,
+    "p": 34,
+    "p_num": 26,
+    "p_cat": 8,
+    "minority": 0.16122448979591836,
+    "stratum": "small"
+   },
+   "idx": 101
+  },
+  {
+   "name": "Violent_Crime_by_County_1975_to_2016",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 46723,
+    "tid": 363431,
+    "name": "Violent_Crime_by_County_1975_to_2016",
+    "family": "violent",
+    "target": "PROPERTY_CRIME_TOTALS",
+    "n_openml": 1008,
+    "task_kind": "reg",
+    "loader": "e22",
+    "kind": "reg",
+    "n": 1008,
+    "n_train": 644,
+    "p": 37,
+    "p_num": 35,
+    "p_cat": 2,
+    "minority": NaN,
+    "stratum": "small"
+   },
+   "idx": 102
+  },
+  {
+   "name": "GeographicalOriginalofMusic",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 4544,
+    "tid": 10112,
+    "name": "GeographicalOriginalofMusic",
+    "family": "geographicaloriginalofmusic",
+    "target": "V100",
+    "n_openml": 1059,
+    "task_kind": "reg",
+    "loader": "e22",
+    "kind": "reg",
+    "n": 1059,
+    "n_train": 677,
+    "p": 117,
+    "p_num": 117,
+    "p_cat": 0,
+    "minority": NaN,
+    "stratum": "small"
+   },
+   "idx": 103
+  },
+  {
+   "name": "BNP_Paribas_Cardif_Claims_Management",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 46633,
+    "tid": 363419,
+    "name": "BNP_Paribas_Cardif_Claims_Management",
+    "family": "bnp",
+    "target": "target",
+    "n_openml": 114321,
+    "task_kind": "clf_or_mc",
+    "loader": "e22",
+    "kind": "clf",
+    "n": 25000,
+    "n_train": 16000,
+    "p": 132,
+    "p_num": 113,
+    "p_cat": 19,
+    "minority": 0.2388,
+    "stratum": "large"
+   },
+   "idx": 104
+  },
+  {
+   "name": "all-natural-disasters-19002021-eosdis",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 46727,
+    "tid": 363435,
+    "name": "all-natural-disasters-19002021-eosdis",
+    "family": "all",
+    "target": "Total_Affected",
+    "n_openml": 11617,
+    "task_kind": "reg",
+    "loader": "e22",
+    "kind": "reg",
+    "n": 11617,
+    "n_train": 7434,
+    "p": 44,
+    "p_num": 17,
+    "p_cat": 27,
+    "minority": NaN,
+    "stratum": "large"
+   },
+   "idx": 105
+  },
+  {
+   "name": "TurkiyeStudentEvaluation",
+   "kind": "reg",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 4553,
+    "tid": 14950,
+    "name": "TurkiyeStudentEvaluation",
+    "family": "turkiyestudentevaluation",
+    "target": "class",
+    "n_openml": 5820,
+    "task_kind": "reg",
+    "loader": "e22",
+    "kind": "reg",
+    "n": 5820,
+    "n_train": 3724,
+    "p": 32,
+    "p_num": 32,
+    "p_cat": 0,
+    "minority": NaN,
+    "stratum": "large"
+   },
+   "idx": 106
+  },
+  {
+   "name": "HMEQ_Data",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 46431,
+    "tid": 362215,
+    "name": "HMEQ_Data",
+    "family": "hmeq",
+    "target": "bad",
+    "n_openml": 5960,
+    "task_kind": "clf_or_mc",
+    "loader": "e22",
+    "kind": "clf",
+    "n": 5960,
+    "n_train": 3814,
+    "p": 20,
+    "p_num": 10,
+    "p_cat": 10,
+    "minority": 0.199496644295302,
+    "stratum": "large"
+   },
+   "idx": 107
+  },
+  {
+   "name": "MembershipWoes",
+   "kind": "clf",
+   "loader": "e25",
+   "src": "e25_set.json",
+   "row": {
+    "did": 44224,
+    "tid": 362565,
+    "name": "MembershipWoes",
+    "family": "membershipwoes",
+    "target": "MEMBERSHIP_STATUS",
+    "n_openml": 10362,
+    "task_kind": "clf_or_mc",
+    "loader": "e22",
+    "kind": "clf",
+    "n": 10362,
+    "n_train": 6631,
+    "p": 14,
+    "p_num": 8,
+    "p_cat": 6,
+    "minority": 0.3033198224281027,
+    "stratum": "large"
+   },
+   "idx": 108
+  },
+  {
+   "name": "movement_libras",
+   "kind": "mc",
+   "loader": "e24a",
+   "src": "e24a_set.json",
+   "row": {
+    "source": "pmlb",
+    "name": "movement_libras",
+    "k_meta": 15,
+    "n_meta": 360,
+    "n": 360,
+    "p": 90,
+    "p_cat": 0,
+    "k": 15,
+    "min_class": 24,
+    "stratum": "very_small",
+    "k_band": "10+"
+   },
+   "idx": 109
+  },
+  {
+   "name": "robot-failures-lp5",
+   "kind": "mc",
+   "loader": "e24a",
+   "src": "e24a_set.json",
+   "row": {
+    "source": "openml",
+    "did": 1520,
+    "target": "Class",
+    "name": "robot-failures-lp5",
+    "k_meta": 5,
+    "n_meta": 164,
+    "n": 164,
+    "p": 90,
+    "p_cat": 0,
+    "k": 5,
+    "min_class": 21,
+    "stratum": "very_small",
+    "k_band": "4-5"
+   },
+   "idx": 110
+  },
+  {
+   "name": "RT-IoT2022",
+   "kind": "mc",
+   "loader": "e24a",
+   "src": "e24a_set.json",
+   "row": {
+    "source": "uci",
+    "uci_id": 942,
+    "name": "RT-IoT2022 ",
+    "k_meta": null,
+    "n_meta": 123117,
+    "n": 25000,
+    "p": 83,
+    "p_cat": 2,
+    "k": 12,
+    "min_class": 6,
+    "stratum": "large",
+    "k_band": "10+"
+   },
+   "idx": 111
+  },
+  {
+   "name": "Hepatitis C Virus (HCV) for Egyptian patients",
+   "kind": "mc",
+   "loader": "e24a",
+   "src": "e24a_set.json",
+   "row": {
+    "source": "uci",
+    "uci_id": 503,
+    "name": "Hepatitis C Virus (HCV) for Egyptian patients",
+    "k_meta": null,
+    "n_meta": 1385,
+    "n": 1385,
+    "p": 28,
+    "p_cat": 9,
+    "k": 4,
+    "min_class": 332,
+    "stratum": "mid",
+    "k_band": "4-5"
+   },
+   "idx": 112
+  },
+  {
+   "name": "Smartphone-Based_Recognition_of_Human_Activities",
+   "kind": "mc",
+   "loader": "e24a",
+   "src": "e24a_set.json",
+   "row": {
+    "source": "openml",
+    "did": 4153,
+    "target": "Activity",
+    "name": "Smartphone-Based_Recognition_of_Human_Activities",
+    "k_meta": 6,
+    "n_meta": 180,
+    "n": 180,
+    "p": 66,
+    "p_cat": 0,
+    "k": 6,
+    "min_class": 30,
+    "stratum": "very_small",
+    "k_band": "6-9"
+   },
+   "idx": 113
+  },
+  {
+   "name": "grub-damage",
+   "kind": "mc",
+   "loader": "e24a",
+   "src": "e24a_set.json",
+   "row": {
+    "source": "openml",
+    "did": 338,
+    "target": "GG_new",
+    "name": "grub-damage",
+    "k_meta": 4,
+    "n_meta": 155,
+    "n": 155,
+    "p": 8,
+    "p_cat": 6,
+    "k": 4,
+    "min_class": 19,
+    "stratum": "very_small",
+    "k_band": "4-5"
+   },
+   "idx": 114
+  },
+  {
+   "name": "Land Mines",
+   "kind": "mc",
+   "loader": "e24a",
+   "src": "e24a_set.json",
+   "row": {
+    "source": "uci",
+    "uci_id": 763,
+    "name": "Land Mines",
+    "k_meta": null,
+    "n_meta": 338,
+    "n": 338,
+    "p": 3,
+    "p_cat": 0,
+    "k": 5,
+    "min_class": 65,
+    "stratum": "very_small",
+    "k_band": "4-5"
+   },
+   "idx": 115
+  },
+  {
+   "name": "nursery",
+   "kind": "mc",
+   "loader": "e24a",
+   "src": "e24a_set.json",
+   "row": {
+    "source": "pmlb",
+    "name": "nursery",
+    "k_meta": 4,
+    "n_meta": 12958,
+    "n": 12958,
+    "p": 8,
+    "p_cat": 0,
+    "k": 4,
+    "min_class": 328,
+    "stratum": "large",
+    "k_band": "4-5"
+   },
+   "idx": 116
+  },
+  {
+   "name": "Room Occupancy Estimation",
+   "kind": "mc",
+   "loader": "e24a",
+   "src": "e24a_set.json",
+   "row": {
+    "source": "uci",
+    "uci_id": 864,
+    "name": "Room Occupancy Estimation",
+    "k_meta": null,
+    "n_meta": 10129,
+    "n": 10129,
+    "p": 18,
+    "p_cat": 3,
+    "k": 4,
+    "min_class": 459,
+    "stratum": "large",
+    "k_band": "4-5"
+   },
+   "idx": 117
+  },
+  {
+   "name": "Wikipedia_Talk_Labels",
+   "kind": "mc",
+   "loader": "e24a",
+   "src": "e24a_set.json",
+   "row": {
+    "source": "openml",
+    "did": 46708,
+    "target": "class",
+    "name": "Wikipedia_Talk_Labels",
+    "k_meta": 16,
+    "n_meta": 855514,
+    "n": 25000,
+    "p": 12,
+    "p_cat": 8,
+    "k": 15,
+    "min_class": 7,
+    "stratum": "large",
+    "k_band": "10+"
+   },
+   "idx": 118
+  },
+  {
+   "name": "Dry Bean",
+   "kind": "mc",
+   "loader": "e24a",
+   "src": "e24a_set.json",
+   "row": {
+    "source": "uci",
+    "uci_id": 602,
+    "name": "Dry Bean",
+    "k_meta": null,
+    "n_meta": 13611,
+    "n": 13611,
+    "p": 16,
+    "p_cat": 0,
+    "k": 7,
+    "min_class": 522,
+    "stratum": "large",
+    "k_band": "6-9"
+   },
+   "idx": 119
+  },
+  {
+   "name": "MyIris",
+   "kind": "mc",
+   "loader": "e24a",
+   "src": "e24a_set.json",
+   "row": {
+    "source": "openml",
+    "did": 1413,
+    "target": "class",
+    "name": "MyIris",
+    "k_meta": 3,
+    "n_meta": 150,
+    "n": 150,
+    "p": 4,
+    "p_cat": 0,
+    "k": 3,
+    "min_class": 50,
+    "stratum": "very_small",
+    "k_band": "3"
+   },
+   "idx": 120
+  },
+  {
+   "name": "Waveform Database Generator (Version 1)",
+   "kind": "mc",
+   "loader": "e24a",
+   "src": "e24a_set.json",
+   "row": {
+    "source": "uci",
+    "uci_id": 107,
+    "name": "Waveform Database Generator (Version 1)",
+    "k_meta": null,
+    "n_meta": 5000,
+    "n": 5000,
+    "p": 21,
+    "p_cat": 0,
+    "k": 3,
+    "min_class": 1647,
+    "stratum": "mid",
+    "k_band": "3"
+   },
+   "idx": 121
+  },
+  {
+   "name": "Wholesale customers",
+   "kind": "mc",
+   "loader": "e24a",
+   "src": "e24a_set.json",
+   "row": {
+    "source": "uci",
+    "uci_id": 292,
+    "name": "Wholesale customers",
+    "k_meta": null,
+    "n_meta": 440,
+    "n": 440,
+    "p": 7,
+    "p_cat": 1,
+    "k": 3,
+    "min_class": 47,
+    "stratum": "very_small",
+    "k_band": "3"
+   },
+   "idx": 122
+  },
+  {
+   "name": "ann_thyroid",
+   "kind": "mc",
+   "loader": "e24a",
+   "src": "e24a_set.json",
+   "row": {
+    "source": "pmlb",
+    "name": "ann_thyroid",
+    "k_meta": 3,
+    "n_meta": 7200,
+    "n": 7200,
+    "p": 21,
+    "p_cat": 0,
+    "k": 3,
+    "min_class": 166,
+    "stratum": "mid",
+    "k_band": "3"
+   },
+   "idx": 123
+  },
+  {
+   "name": "new_thyroid",
+   "kind": "mc",
+   "loader": "e24a",
+   "src": "e24a_set.json",
+   "row": {
+    "source": "pmlb",
+    "name": "new_thyroid",
+    "k_meta": 3,
+    "n_meta": 215,
+    "n": 215,
+    "p": 5,
+    "p_cat": 0,
+    "k": 3,
+    "min_class": 30,
+    "stratum": "very_small",
+    "k_band": "3"
+   },
+   "idx": 124
+  },
+  {
+   "name": "hayes-roth",
+   "kind": "mc",
+   "loader": "e24a",
+   "src": "e24a_set.json",
+   "row": {
+    "source": "openml",
+    "did": 329,
+    "target": "class",
+    "name": "hayes-roth",
+    "k_meta": 3,
+    "n_meta": 160,
+    "n": 160,
+    "p": 4,
+    "p_cat": 0,
+    "k": 3,
+    "min_class": 31,
+    "stratum": "very_small",
+    "k_band": "3"
+   },
+   "idx": 125
+  }
+ ]
+}
