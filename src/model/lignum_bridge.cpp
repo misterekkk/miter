@@ -28,8 +28,9 @@ LignumModelMeta LignumModelMeta::from_model(const Model& model) {
     return meta;
 }
 
-lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binned) {
-    const RawForest raw = export_raw_forest(model, num_iteration);
+lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binned,
+                        std::size_t first_round) {
+    const RawForest raw = export_raw_forest(model, num_iteration, first_round);
     const std::size_t p = model.n_features;
     const bool has_ctr = !model.ctr_tables.empty();
     std::size_t n_cat = 0;

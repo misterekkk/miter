@@ -58,7 +58,7 @@ double axis_raw_threshold(const QuantizerInfo& q, std::uint16_t t) {
     return key_double(static_cast<std::int64_t>(hi));
 }
 
-RawForest export_raw_forest(const Model& model, std::size_t num_iteration) {
+RawForest export_raw_forest(const Model& model, std::size_t num_iteration, std::size_t first_round) {
     const std::uint32_t K =
         (model.objective == Objective::Multiclass && model.n_classes > 1U) ? model.n_classes : 1U;
     if (K > 1U && model.init_scores.size() != K) {
@@ -74,16 +74,24 @@ RawForest export_raw_forest(const Model& model, std::size_t num_iteration) {
     const std::size_t n_rounds = (num_iteration == 0U)
                                      ? std::min(model.best_iteration, max_rounds_avail)
                                      : std::min(num_iteration, max_rounds_avail);
-    const std::size_t n_trees = n_rounds * K;
+    if (first_round > n_rounds) {
+        throw std::invalid_argument("export_raw_forest: first_round beyond the model's rounds");
+    }
+    if (first_round > 0U) {
+        out.init_score = 0.0;
+        std::fill(out.init_scores.begin(), out.init_scores.end(), 0.0);
+    }
+    const std::size_t t0 = first_round * K;
+    const std::size_t n_trees = n_rounds * K - t0;
     out.trees.resize(n_trees);
     if (K > 1U) {
         out.tree_outputs.resize(n_trees);
         for (std::size_t t = 0; t < n_trees; ++t) {
-            out.tree_outputs[t] = static_cast<std::uint16_t>(t % K);
+            out.tree_outputs[t] = static_cast<std::uint16_t>((t0 + t) % K);
         }
     }
     for (std::size_t t = 0; t < n_trees; ++t) {
-        const Tree& tree = model.trees[t];
+        const Tree& tree = model.trees[t0 + t];
         RawTree& rt = out.trees[t];
         rt.nodes.resize(tree.nodes.size());
         for (std::size_t i = 0; i < tree.nodes.size(); ++i) {

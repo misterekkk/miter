@@ -34,7 +34,8 @@ struct LignumModelMeta {
  * at `n_features + sub_idx` when native CTR tables are present.
  * Raw scores equal Evaluator::predict_raw bit for bit.
  */
-lignum::Model to_lignum(const Model& model, std::size_t num_iteration = 0, bool binned = true);
+lignum::Model to_lignum(const Model& model, std::size_t num_iteration = 0, bool binned = true,
+                        std::size_t first_round = 0);
 
 /**
  * @brief Raw scores of `lm` (built by to_lignum from `meta`) for miter's column views.

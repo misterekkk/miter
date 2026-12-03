@@ -92,6 +92,8 @@ class Model:
     learning_rate: float
     n_features: int
     best_iteration: int
+    @property
+    def n_trees(self) -> int: ...
     params: Params
     feature_names: list[str]
     @property
@@ -224,7 +226,7 @@ def predict_proba_mixed(
 class LignumPredictor:
     """A miter model built into lignum once; raw scores equal miter's evaluator bit for bit."""
 
-    def __init__(self, model: Model, num_iteration: int = 0) -> None: ...
+    def __init__(self, model: Model, num_iteration: int = 0, first_round: int = 0) -> None: ...
     @property
     def binned(self) -> bool: ...
     @property

@@ -611,6 +611,7 @@ NB_MODULE(_core, m) {
         .def_ro("learning_rate", &miter::Model::learning_rate)
         .def_ro("n_features", &miter::Model::n_features)
         .def_ro("best_iteration", &miter::Model::best_iteration)
+        .def_prop_ro("n_trees", [](const miter::Model& m) { return m.trees.size(); })
         .def_ro("params", &miter::Model::params)
         .def_ro("feature_names", &miter::Model::feature_names)
         .def_prop_ro("is_categorical",
@@ -766,16 +767,17 @@ NB_MODULE(_core, m) {
     nb::class_<LignumPredictor>(m, "LignumPredictor")
         .def(
             "__init__",
-            [](LignumPredictor* self, const miter::Model& model, std::size_t num_iteration) {
+            [](LignumPredictor* self, const miter::Model& model, std::size_t num_iteration,
+               std::size_t first_round) {
                 miter::LignumModelMeta meta = miter::LignumModelMeta::from_model(model);
                 lignum::Model lm;
                 {
                     nb::gil_scoped_release release;
-                    lm = miter::to_lignum(model, num_iteration, true);
+                    lm = miter::to_lignum(model, num_iteration, true, first_round);
                 }
                 new (self) LignumPredictor{std::move(meta), std::move(lm), model.params.n_jobs};
             },
-            nb::arg("model"), nb::arg("num_iteration") = 0)
+            nb::arg("model"), nb::arg("num_iteration") = 0, nb::arg("first_round") = 0)
         .def_prop_ro("binned", [](const LignumPredictor& lp) { return lp.lm.binned != nullptr; })
         .def_prop_ro("n_oblique", [](const LignumPredictor& lp) { return lp.lm.n_oblique; })
         .def_prop_ro("n_ctr_tables", [](const LignumPredictor& lp) { return lp.lm.n_ctr_tables; })

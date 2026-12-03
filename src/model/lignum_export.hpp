@@ -63,6 +63,9 @@ double axis_raw_threshold(const QuantizerInfo& q, std::uint16_t t);
  * @brief Converts the first `num_iteration` trees (0 = best_iteration, or all) of a miter model.
  * @throws std::invalid_argument for oblique splits with k > 3 (not exported).
  */
-RawForest export_raw_forest(const Model& model, std::size_t num_iteration = 0);
+/// Rounds [first_round, num_iteration) only when first_round > 0; such a part carries zero base
+/// scores, so the raw scores of consecutive parts add up to the whole model's.
+RawForest export_raw_forest(const Model& model, std::size_t num_iteration = 0,
+                            std::size_t first_round = 0);
 
 } // namespace miter

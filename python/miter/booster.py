@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import warnings
 from collections.abc import Sequence
@@ -224,6 +225,26 @@ def _to_numeric_matrix_view(
     if arr.dtype == np.float32 and (n_rows <= 1 or arr.strides[0] > 0) and (n_features <= 1 or arr.strides[1] > 0):
         return arr
     return np.ascontiguousarray(arr, dtype=np.float64)
+
+
+
+# lignum holds about 45 KB per tree once built (2026-12-03: symmetric depth-6 trees); a model
+# above this budget is built and predicted in ranges of rounds instead of all at once (shared
+# multiclass stores K trees per round: letter, 26 classes, 5,300 rounds needed > 6 GB).
+_LIGNUM_KB_PER_TREE = 45
+
+
+def _lignum_parts(model: Any, n_iter: int) -> list[tuple[int, int]] | None:
+    """Ranges of rounds [first, last) to build one at a time, or None when the model fits the
+    budget (env MITER_LIGNUM_MAX_MB, default 512; 0 = never split)."""
+    budget_mb = int(os.environ.get("MITER_LIGNUM_MAX_MB", "512"))
+    k = model.n_classes if (model.objective == _core.Objective.Multiclass and model.n_classes > 1) else 1
+    avail = model.n_trees // k
+    rounds = min(model.best_iteration if n_iter == 0 else n_iter, avail)
+    if budget_mb <= 0 or rounds * k * _LIGNUM_KB_PER_TREE <= budget_mb * 1000:
+        return None
+    step = max(1, (budget_mb * 1000) // (k * _LIGNUM_KB_PER_TREE))
+    return [(r, min(r + step, rounds)) for r in range(0, rounds, step)]
 
 
 class _BaseMiterEstimator(_SklearnBase):
@@ -577,8 +598,11 @@ class _BaseMiterEstimator(_SklearnBase):
         if num_iteration is not None and (isinstance(num_iteration, bool) or int(num_iteration) < 0):
             raise ValueError(f"num_iteration must be a non-negative integer or None, got {num_iteration!r}")
         n_iter = 0 if num_iteration is None else int(num_iteration)
-        predictor = self._lignum(n_iter)
+        parts = _lignum_parts(model, n_iter)
+        predictor = self._lignum(n_iter) if parts is None else None
         fitted_on_df = getattr(self, "_fitted_on_dataframe", False)
+        if parts is not None:
+            return self._predict_raw_parts(model, X, parts, fitted_on_df)
         if any(model.is_categorical):
             n_rows, num_cols, cat_vocabs, cat_indices = _extract_mixed_predict_inputs(
                 X,
@@ -614,6 +638,35 @@ class _BaseMiterEstimator(_SklearnBase):
         if arr.dtype == np.float32:
             return predictor.predict_raw_f32(cast(NDArray[np.float32], arr))
         return predictor.predict_raw_f64(cast(NDArray[np.float64], arr))
+
+    def _predict_raw_parts(
+        self, model: Any, X: Any, parts: list[tuple[int, int]], fitted_on_df: bool
+    ) -> NDArray[np.float64]:
+        """Raw scores of a model too large to hold built in lignum at once (see _lignum_parts):
+        each range of rounds is built, predicted and freed in turn; the parts' raw scores are
+        summed (the first part carries the base scores). Nothing is cached."""
+        if any(model.is_categorical):
+            inputs = _extract_mixed_predict_inputs(X, model, fitted_on_dataframe=fitted_on_df)
+        else:
+            arr = _to_numeric_matrix_view(
+                X,
+                expected_features=model.n_features,
+                fitted_on_dataframe=fitted_on_df,
+                expected_feature_names=model.feature_names,
+            )
+        total: NDArray[np.float64] | None = None
+        for first, last in parts:
+            lp = _core.LignumPredictor(model, last, first)
+            if any(model.is_categorical):
+                part = lp.predict_raw_mixed(*inputs)
+            elif arr.dtype == np.float32:
+                part = lp.predict_raw_f32(cast(NDArray[np.float32], arr))
+            else:
+                part = lp.predict_raw_f64(cast(NDArray[np.float64], arr))
+            del lp
+            total = part if total is None else total + part
+        assert total is not None
+        return total
 
     def __getstate__(self) -> dict[str, Any]:
         base = getattr(super(), "__getstate__", None)
