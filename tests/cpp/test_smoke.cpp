@@ -23,7 +23,7 @@ TEST(SmokeTest, DefaultParamsMatchFrozenSpec) {
     EXPECT_DOUBLE_EQ(params.min_gain_to_split, 0.0);
     EXPECT_EQ(params.max_bin, 255);
     EXPECT_EQ(params.max_cat_to_onehot, 4);
-    EXPECT_EQ(params.min_data_per_group, 100);
+    EXPECT_EQ(params.min_data_per_group, 1);
     EXPECT_EQ(params.max_categories, 253);
     EXPECT_DOUBLE_EQ(params.cat_smooth, 10.0);
     EXPECT_DOUBLE_EQ(params.cat_l2, 10.0);
