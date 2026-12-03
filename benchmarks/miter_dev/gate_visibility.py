@@ -61,8 +61,47 @@ def _make(kind: str, n: int, rng: np.random.Generator, effects: dict) -> tuple[p
     return X, y, prob
 
 
+MODEL = sys.argv[sys.argv.index("--model") + 1] if "--model" in sys.argv else "miter"
+ES = (sys.argv[sys.argv.index("--es") + 1] if "--es" in sys.argv else "on") == "on"
+
+
+def _fit_predict(Xtr, ytr, Xte, seed, n):
+    """ES on: lr 0.05, up to 10,000 trees, early stopping on 20% of the rows (miter 'adaptive', others
+    300). ES off: the library's defaults, fitted on all rows (what a user gets from fit(X, y))."""
+    from sklearn.model_selection import train_test_split
+    cats = [c for c in Xtr.columns if str(Xtr[c].dtype) == "category"]
+    if MODEL == "cb":
+        conv = lambda D: D.assign(**{c: D[c].astype(str) for c in cats})
+        Xtr, Xte = conv(Xtr), conv(Xte)
+    if ES:
+        a, b = train_test_split(np.arange(n), test_size=0.2, random_state=seed, stratify=ytr)
+        Xa, ya, ev = Xtr.iloc[a], ytr[a], (Xtr.iloc[b], ytr[b])
+    else:
+        Xa, ya = Xtr, ytr
+    es_kw = dict(n_estimators=10000, learning_rate=0.05) if ES else {}
+    if MODEL == "miter":
+        import miter
+        m = miter.MiterClassifier(random_state=seed, n_jobs=1, **es_kw, **({"early_stopping_rounds": "adaptive"} if ES else {}))
+        m.fit(Xa, ya, **({"eval_set": [ev]} if ES else {}))
+    elif MODEL == "lgb":
+        import lightgbm as lgb
+        m = lgb.LGBMClassifier(random_state=seed, n_jobs=1, verbose=-1, **es_kw)
+        m.fit(Xa, ya, **({"eval_set": [ev], "callbacks": [lgb.early_stopping(300, verbose=False)]} if ES else {}))
+    elif MODEL == "xgb":
+        import xgboost as xgb
+        m = xgb.XGBClassifier(random_state=seed, n_jobs=1, enable_categorical=True, tree_method="hist", **es_kw,
+                              **({"early_stopping_rounds": 300} if ES else {}))
+        m.fit(Xa, ya, **({"eval_set": [ev], "verbose": False} if ES else {}))
+    elif MODEL == "cb":
+        import catboost as cb
+        kw = dict(iterations=10000, learning_rate=0.05, early_stopping_rounds=300, use_best_model=True) if ES else {}
+        m = cb.CatBoostClassifier(random_seed=seed, thread_count=1, verbose=0, allow_writing_files=False,
+                                  cat_features=cats, **kw)
+        m.fit(Xa, ya, **({"eval_set": ev} if ES else {}))
+    return m.predict_proba(Xte)[:, 1]
+
+
 def main() -> None:
-    import miter
     kinds = ["numeric", "cat3", "cat8", "cat20", "cat_rare", "missing"]
     rows = []
     for kind in kinds:
@@ -74,12 +113,7 @@ def main() -> None:
                 eff["cat_rare"] = rng.normal(scale=1.5, size=30)
                 Xtr, ytr, _ = _make(kind, n, np.random.default_rng(10 * seed + 1), eff)
                 Xte, yte, pte = _make(kind, N_TEST, np.random.default_rng(10 * seed + 2), eff)
-                from sklearn.model_selection import train_test_split
-                a, b = train_test_split(np.arange(n), test_size=0.2, random_state=seed, stratify=ytr)
-                m = miter.MiterClassifier(random_state=seed, n_jobs=1, n_estimators=10000, learning_rate=0.05,
-                                          early_stopping_rounds="adaptive")
-                m.fit(Xtr.iloc[a], ytr[a], eval_set=[(Xtr.iloc[b], ytr[b])])
-                auc = roc_auc_score(yte, m.predict_proba(Xte)[:, 1])
+                auc = roc_auc_score(yte, _fit_predict(Xtr, ytr, Xte, seed, n))
                 orc = roc_auc_score(yte, pte)
                 aucs.append(auc)
                 oracles.append(orc)
@@ -92,7 +126,7 @@ def main() -> None:
                   f"share {share:.2f} (need {SHARE[n]}) {'pass' if ok else 'FAIL'}", flush=True)
     df = pd.DataFrame(rows)
     n_fail = int((df.result == "FAIL").sum())
-    print(f"\nGATE: {'PASS' if n_fail == 0 else f'FAIL ({n_fail} cells)'}; miter {miter.__version__}")
+    print(f"\nGATE: {'PASS' if n_fail == 0 else f'FAIL ({n_fail} cells)'}; model {MODEL}, early stopping {'on' if ES else 'off'}")
     if "--out" in sys.argv:
         df.round(4).to_csv(sys.argv[sys.argv.index("--out") + 1], index=False)
 

@@ -1,7 +1,86 @@
 {
- "BASE": {"lib": "miter", "env": {}, "params": {}},
- "BASE_AA": {"lib": "miter", "env": {}, "params": {}, "note": "A/A: the same model; differs only if seeds differ (see seed_offset)", "seed_offset": 7},
- "CB": {"lib": "cb", "env": {}, "params": {}},
- "LGB": {"lib": "lgb", "env": {}, "params": {}},
- "XGB": {"lib": "xgb", "env": {}, "params": {}}
+ "BASE": {
+  "lib": "miter",
+  "env": {},
+  "params": {}
+ },
+ "BASE_AA": {
+  "lib": "miter",
+  "env": {},
+  "params": {},
+  "note": "A/A: the same model with other seeds",
+  "seed_offset": 7
+ },
+ "CB": {
+  "lib": "cb",
+  "env": {},
+  "params": {}
+ },
+ "LGB": {
+  "lib": "lgb",
+  "env": {},
+  "params": {}
+ },
+ "XGB": {
+  "lib": "xgb",
+  "env": {},
+  "params": {}
+ },
+ "PLAIN_TODAY": {
+  "lib": "miter",
+  "protocol": "plain",
+  "variant": "today"
+ },
+ "PLAIN_HOLD": {
+  "lib": "miter",
+  "protocol": "plain",
+  "variant": "hold"
+ },
+ "PLAIN_REFIT": {
+  "lib": "miter",
+  "protocol": "plain",
+  "variant": "refit"
+ },
+ "PLAIN_CB": {
+  "lib": "cb",
+  "protocol": "plain"
+ },
+ "NW_BASE": {
+  "lib": "miter",
+  "env": {},
+  "params": {},
+  "note": "exp/newton-stab, venv_newton"
+ },
+ "NW_LS": {
+  "lib": "miter",
+  "env": {
+   "MITER_EXP_NEWTON": "ls=0.05"
+  },
+  "params": {},
+  "note": "exp/newton-stab, venv_newton"
+ },
+ "NW_HF": {
+  "lib": "miter",
+  "env": {
+   "MITER_EXP_NEWTON": "hf=0.1"
+  },
+  "params": {},
+  "note": "exp/newton-stab, venv_newton"
+ },
+ "NW_CLIP": {
+  "lib": "miter",
+  "env": {
+   "MITER_EXP_NEWTON": "clip=1"
+  },
+  "params": {},
+  "note": "exp/newton-stab, venv_newton"
+ },
+ "NW_ALL": {
+  "lib": "miter",
+  "env": {
+   "MITER_EXP_NEWTON": "ls=0.05,hf=0.1,clip=1"
+  },
+  "params": {},
+  "note": "exp/newton-stab, venv_newton"
+ }
 }

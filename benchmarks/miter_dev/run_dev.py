@@ -145,18 +145,99 @@ def _fit(arm, kind, X, y, tr, va, te, seed, k):
     return p, trees
 
 
+def _fit_plain(arm, kind, X, y, pool, te, seed, k):
+    """fit(X, y) without eval_set. arm["variant"]:
+    today  the library's defaults (miter: 5,000 trees at lr 0.05, no stopping);
+    hold   miter takes a 10% holdout (stratified for classification), early-stops ('adaptive') on it,
+           keeps the model trained on 90%;
+    refit  as hold to find the tree count, then refits on all rows with best_iter / 0.9 trees.
+    lib cb: CatBoost's defaults, fit(X, y)."""
+    from sklearn.model_selection import train_test_split
+    Xp, yp, Xte = X.iloc[pool], y[pool], X.iloc[te]
+
+    def proba(m, Xt):
+        if kind == "reg":
+            return m.predict(Xt)
+        q = m.predict_proba(Xt)
+        if kind == "clf":
+            return q[:, 1]
+        if q.shape[1] < k:
+            full = np.full((len(Xt), k), 1e-15)
+            full[:, np.asarray(m.classes_, dtype=int)] = q
+            q = full / full.sum(1, keepdims=True)
+        return q
+
+    if arm["lib"] == "cb":
+        import catboost as cb
+        cats = _cats(X)
+        conv = lambda D: D.assign(**{c: D[c].astype(object).map(lambda v: "__nan__" if pd.isna(v) else str(v)) for c in cats})
+        cls = cb.CatBoostRegressor if kind == "reg" else cb.CatBoostClassifier
+        m = cls(random_seed=seed, thread_count=1, verbose=0, allow_writing_files=False, cat_features=cats)
+        m.fit(conv(Xp), yp)
+        return proba(m, conv(Xte)), int(m.tree_count_)
+    import miter
+    cls = miter.MiterRegressor if kind == "reg" else miter.MiterClassifier
+    v = arm["variant"]
+    if v == "today":
+        m = cls(n_jobs=1, random_state=seed).fit(Xp, yp)
+        return proba(m, Xte), int(m.n_estimators)
+    strat = None if kind == "reg" else yp
+    try:
+        a, b = train_test_split(np.arange(len(yp)), test_size=0.1, random_state=seed, stratify=strat)
+    except ValueError:  # a class too rare to stratify
+        a, b = train_test_split(np.arange(len(yp)), test_size=0.1, random_state=seed)
+    m = cls(n_jobs=1, random_state=seed, early_stopping_rounds="adaptive")
+    m.fit(Xp.iloc[a], yp[a], eval_set=[(Xp.iloc[b], yp[b])])
+    if v == "hold":
+        return proba(m, Xte), int(m.best_iteration_)
+    n = max(1, int(round(m.best_iteration_ / 0.9)))
+    m2 = cls(n_jobs=1, random_state=seed, n_estimators=n).fit(Xp, yp)
+    return proba(m2, Xte), n
+
+
+MEM_LIMIT_KB = int(os.environ.get("MITER_DEV_MEM_LIMIT_MB", 3500)) * 1000
+
+
 def cmd_run(arm_name, role, shard, nshards):
+    """Each problem runs in its own process; above the memory limit it is killed and marked
+    `<pid>.failmem` (2026-12-03: letter, 26 classes, grew past 6 GB at predict time)."""
+    import subprocess
+    probs = [p for p in SUITE["problems"] if p["role"] == role]
+    out_dir = RAW / role / arm_name
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for i, prob in enumerate(probs):
+        if i % nshards != shard:
+            continue
+        n_s = prob.get("outer_folds", prob.get("draws", 3))
+        mark = out_dir / f"{prob['pid']}.failmem"
+        if mark.exists() or all((out_dir / f"{prob['pid']}_s{s}.csv").exists() for s in range(n_s)):
+            continue
+        t0, peak = time.time(), 0
+        c = subprocess.Popen([sys.executable, "-W", "ignore", __file__, "one", arm_name, "--role", role,
+                              "--pid", str(prob["pid"])])
+        while c.poll() is None:
+            r = subprocess.run(["ps", "-o", "rss=", "-p", str(c.pid)], capture_output=True, text=True).stdout.strip()
+            peak = max(peak, int(r or 0))
+            if peak > MEM_LIMIT_KB:
+                c.kill()
+                c.wait()
+                mark.write_text(f"killed at {peak / 1e3:.0f} MB\n")
+                print(f"FAIL_MEM {arm_name} {prob['pid']} {prob['name']} rss {peak / 1e3:.0f} MB "
+                      f"after {time.time() - t0:.0f}s", flush=True)
+                break
+            time.sleep(1)
+
+
+def cmd_one(arm_name, role, pid):
     arm = ARMS[arm_name]
     for kk, v in arm.get("env", {}).items():
         os.environ[kk] = v
-    probs = [p for p in SUITE["problems"] if p["role"] == role]
+    probs = [p for p in SUITE["problems"] if p["role"] == role and p["pid"] == pid]
     jobs = [(p, s) for p in probs for s in range(p.get("outer_folds", p.get("draws", 3)))]
     out_dir = RAW / role / arm_name
     out_dir.mkdir(parents=True, exist_ok=True)
     cache = {}
     for i, (prob, s) in enumerate(jobs):
-        if i % nshards != shard:
-            continue
         out = out_dir / f"{prob['pid']}_s{s}.csv"
         if out.exists():
             continue
@@ -169,12 +250,17 @@ def cmd_run(arm_name, role, shard, nshards):
             X, y, kind, splits = cache[prob["pid"]]
             pool, te = splits[s]
             k = int(y.max()) + 1 if kind != "reg" else 0
-            kids = _children(np.asarray(pool), y, kind, seed=1000 * prob["pid"] + s)
-            preds, trees = [], []
-            for j, (tr, va) in enumerate(kids):
-                p, t = _fit(arm, kind, X, y, tr, va, te, 1000 * s + j + int(arm.get("seed_offset", 0)), k)
-                preds.append(p)
-                trees.append(t)
+            if arm.get("protocol") == "plain":  # a user's fit(X, y): no eval_set, no bagging
+                kids = [None]
+                p, t = _fit_plain(arm, kind, X, y, np.asarray(pool), te, 1000 * s, k)
+                preds, trees = [p], [t]
+            else:
+                kids = _children(np.asarray(pool), y, kind, seed=1000 * prob["pid"] + s)
+                preds, trees = [], []
+                for j, (tr, va) in enumerate(kids):
+                    p, t = _fit(arm, kind, X, y, tr, va, te, 1000 * s + j + int(arm.get("seed_offset", 0)), k)
+                    preds.append(p)
+                    trees.append(t)
             p = np.mean(preds, axis=0)
             row = dict(pid=prob["pid"], name=prob["name"], kind=kind, form=prob["form"], n_src=prob["n_src"],
                        n_train=len(pool), n_test=len(te), split=s, arm=arm_name, err=_err(kind, y[te], p),
@@ -209,5 +295,7 @@ if __name__ == "__main__":
     role = a[a.index("--role") + 1] if "--role" in a else "suite"
     if a[1] == "run":
         cmd_run(a[2], role, int(a[a.index("--shard") + 1]), int(a[a.index("--nshards") + 1]))
+    elif a[1] == "one":
+        cmd_one(a[2], role, int(a[a.index("--pid") + 1]))
     else:
         cmd_summarize(role)
