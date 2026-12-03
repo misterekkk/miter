@@ -15,9 +15,10 @@ clf.fit(df, y)
 clf.fit(X, y, categorical_feature=[0, 3])         # or by index / column name
 ```
 
-Values can be strings or integers. NaN is its own category (`MISSING`). Categories seen fewer than
-`min_data_per_group` times in training, and categories never seen in training, share one `OTHER`
-code. At prediction time both are handled exactly as in training.
+Values can be strings or integers. NaN is its own category (`MISSING`). The `max_categories` most
+frequent categories of each feature get their own code; the rest, and categories never seen in
+training, share one `OTHER` code. At prediction time both are handled exactly as in training.
+`min_data_per_group` does not merge categories here: it applies in the split search below.
 
 ## K1 splits (both tree shapes)
 
@@ -26,7 +27,8 @@ LightGBM-style splits on a set of categories:
 - **Few categories in a node** (at most `max_cat_to_onehot`): miter tries each category against the
   rest.
 - **Otherwise:** categories are sorted by `G / (H + cat_smooth)` and miter scans prefixes of at most
-  `max_cat_threshold` categories. The gain uses `lambda_l2 + cat_l2` for the node and both sides,
+  `max_cat_threshold` categories. Categories with fewer than `min_data_per_group` rows in the node
+  are scanned as one group. The gain uses `lambda_l2 + cat_l2` for the node and both sides,
   which damps overfitting on rare categories.
 - **Categories not in the node:** they go to the side with more data.
 

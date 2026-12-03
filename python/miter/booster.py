@@ -494,7 +494,10 @@ class _BaseMiterEstimator(_SklearnBase):
             X,
             categorical_feature=categorical_feature,
             max_bin=self.max_bin,
-            min_data_per_group=self.min_data_per_group,
+            # The encoder keeps every category (up to max_categories): min_data_per_group applies to
+            # the categorical split search, not here. Passing it to the encoder mapped categories with
+            # fewer rows to OTHER, which on small data erased whole categorical columns.
+            min_data_per_group=1,
             max_categories=self.max_categories,
             n_jobs=int(self.n_jobs),
             quantizer_mode=self.quantizer,

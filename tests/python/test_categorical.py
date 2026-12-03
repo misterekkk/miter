@@ -140,3 +140,18 @@ def test_native_nan_informative_and_validation() -> None:
     rmse = float(np.sqrt(np.mean((reg.predict(X[300:]) - y[300:]) ** 2)))
     assert rmse < 0.6
 
+
+
+def test_small_data_keeps_categories_below_min_data_per_group() -> None:
+    # 150 rows, the target is set by a 3-level category (50 rows each, below the default
+    # min_data_per_group of 100). The encoder must keep the levels; before the fix all three were
+    # mapped to OTHER and the model could only predict the base rate.
+    rng = np.random.default_rng(3)
+    c = np.repeat(np.array(["a", "b", "c"]), 50)
+    p = np.select([c == "a", c == "b"], [0.1, 0.5], 0.9)
+    y = (rng.random(150) < p).astype(int)
+    df = pd.DataFrame({"c": pd.Categorical(c), "x": rng.normal(size=150)})
+    clf = MiterClassifier(n_estimators=50, early_stopping_rounds=None, n_jobs=1, random_state=0).fit(df, y)
+    proba = clf.predict_proba(pd.DataFrame({"c": pd.Categorical(["a", "c"], categories=["a", "b", "c"]),
+                                            "x": [0.0, 0.0]}))[:, 1]
+    assert proba[1] - proba[0] > 0.3
