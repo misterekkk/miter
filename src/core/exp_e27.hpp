@@ -11,8 +11,12 @@
 //       gain 0, so the depth of each tree adapts to the data. Leaf values use all rows.
 //   HN  the same choice on A, but every level is kept (no honest stop): separates the cost of
 //       choosing on half the rows from the effect of the stop.
+//   H1..H5  (E27b) as H, but the first k levels are always kept: the honest stop is tested only
+//       from level k + 1 on. H0 would equal H. Guards interactions whose first split has a small
+//       gain of its own.
 // Leaf-wise trees are unchanged.
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <stdexcept>
@@ -23,6 +27,7 @@ namespace miter {
 struct E27Flags {
     bool honest = false; // H or HN: choose on A
     bool stop = false;   // H: honest stop on B
+    std::size_t min_depth = 0U; // E27b: levels kept without the stop test
 };
 
 inline E27Flags parse_e27_flags(const char* raw) {
@@ -34,6 +39,10 @@ inline E27Flags parse_e27_flags(const char* raw) {
     if (s == "H") {
         f.honest = true;
         f.stop = true;
+    } else if (s.size() == 2U && s[0] == 'H' && s[1] >= '1' && s[1] <= '5') {
+        f.honest = true;
+        f.stop = true;
+        f.min_depth = static_cast<std::size_t>(s[1] - '0');
     } else if (s == "HN") {
         f.honest = true;
     } else if (!s.empty()) {

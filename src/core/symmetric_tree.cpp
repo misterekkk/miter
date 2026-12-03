@@ -750,7 +750,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
         if (e27 && e27_flags().stop) {
             e27_leaf_stats(next_leaves);
-            if (e27_honest(next_leaves, leaf_g, leaf_c) - e27_parent <= 0.0) {
+            if (d >= e27_flags().min_depth && e27_honest(next_leaves, leaf_g, leaf_c) - e27_parent <= 0.0) {
                 // Not kept: undo the level (leaf id = parent << 1 | side).
                 for (std::size_t t = 0; t < n_root; ++t) {
                     leaf_ids[t] = static_cast<std::uint8_t>(leaf_ids[t] >> 1U);
