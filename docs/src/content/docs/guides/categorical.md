@@ -27,8 +27,8 @@ LightGBM-style splits on a set of categories:
 - **Few categories in a node** (at most `max_cat_to_onehot`): miter tries each category against the
   rest.
 - **Otherwise:** categories are sorted by `G / (H + cat_smooth)` and miter scans prefixes of at most
-  `max_cat_threshold` categories. Categories with fewer than `min_data_per_group` rows in the node
-  are scanned as one group. The gain uses `lambda_l2 + cat_l2` for the node and both sides,
+  `max_cat_threshold` categories. Categories with fewer than `min_data_per_group` rows (default 1:
+  none) are scanned as one group; symmetric trees count a category's rows over the whole level. The gain uses `lambda_l2 + cat_l2` for the node and both sides,
   which damps overfitting on rare categories.
 - **Categories not in the node:** they go to the side with more data.
 

@@ -8,6 +8,24 @@ All notable changes to miter. The format follows
 
 ### Fixed
 
+- **Categories with fewer than 100 training rows were invisible on small data. Models with such
+  categories change.**
+  - **The encoder:** the estimators passed `min_data_per_group` (then 100) to the categorical
+    encoder, which mapped every rarer category to `OTHER`. On small data this erased whole
+    columns. The encoder now keeps the `max_categories` most frequent categories.
+  - **The split search:** in columns with more than `max_cat_to_onehot` categories, categories
+    with fewer than `min_data_per_group` rows were pooled into one group. Symmetric trees count
+    rows over the whole level, so on small data every category was pooled and the column could not
+    split. CTRs, off below 1,500 rows unless a column has more than 16 categories, did not cover
+    this. **The default `min_data_per_group` is now 1:** no pooling. `cat_smooth` and `cat_l2`
+    still regularise rare categories.
+  - **Effect:**
+    - BeyondArena heart_disease_cleveland / hungary, 1 − AUC: −30% / −25% (the encoder).
+    - Synthetic, 300 to 1,000 rows, one column of 8 to 16 categories: −25% to −35% (the split
+      search).
+  - **Unchanged:** models without categorical features, and models whose categories all have at
+    least 100 training rows.
+
 - **Rows with `sample_weight` 0 are dropped before training,** so a weight of 0 is now the same as
   removing the row, as these notes already said.
   - **What was wrong:** such rows still shaped the bins, the categories kept, the CTR statistics,

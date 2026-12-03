@@ -58,7 +58,7 @@ struct Params {
     double min_gain_to_split = 0.0;
     int max_bin = 255;
     int max_cat_to_onehot = 4;
-    int min_data_per_group = 100;
+    int min_data_per_group = 1;
     int max_categories = 253;
     double cat_smooth = 10.0;
     double cat_l2 = 10.0;

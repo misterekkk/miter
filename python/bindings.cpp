@@ -749,7 +749,7 @@ NB_MODULE(_core, m) {
           nb::arg("quantizer_mode") = miter::QuantizerMode::Linear);
     m.def("fit_mixed", &fit_mixed_py, nb::arg("n_rows"), nb::arg("is_cat"),
           nb::arg("feature_names"), nb::arg("num_cols"), nb::arg("cat_vocabs"),
-          nb::arg("cat_indices"), nb::arg("max_bin") = 255, nb::arg("min_data_per_group") = 100,
+          nb::arg("cat_indices"), nb::arg("max_bin") = 255, nb::arg("min_data_per_group") = 1,
           nb::arg("max_categories") = 253, nb::arg("n_jobs") = 1,
           nb::arg("quantizer_mode") = miter::QuantizerMode::Linear);
 

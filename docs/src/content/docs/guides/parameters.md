@@ -57,7 +57,7 @@ See [Oblique splits](../../concepts/oblique-splits/) for how candidates are draw
 | parameter | default | meaning |
 |---|---|---|
 | `max_categories` | 253 | categories kept per feature; the rest share `OTHER` |
-| `min_data_per_group` | 100 | in a categorical split, categories with fewer rows in the node share one group |
+| `min_data_per_group` | 1 | in a categorical split, categories with fewer rows share one group (symmetric trees count the rows of the whole level) |
 | `max_cat_to_onehot` | 4 | up to this many categories: one-vs-rest splits |
 | `max_cat_threshold` | 32 | most categories on the left side of a split |
 | `cat_smooth` | 10.0 | smoothing of the category order `G / (H + cat_smooth)` |

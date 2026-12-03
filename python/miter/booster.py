@@ -245,7 +245,7 @@ class _BaseMiterEstimator(_SklearnBase):
         min_gain_to_split: float = 0.0,
         max_bin: int = 255,
         max_cat_to_onehot: int = 4,
-        min_data_per_group: int = 100,
+        min_data_per_group: int = 1,
         max_categories: int = 253,
         cat_smooth: float = 10.0,
         cat_l2: float = 10.0,

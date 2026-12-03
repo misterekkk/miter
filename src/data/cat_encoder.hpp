@@ -11,7 +11,7 @@
 
 namespace miter {
 
-inline constexpr int kDefaultMinDataPerGroup = 100;
+inline constexpr int kDefaultMinDataPerGroup = 1;
 inline constexpr int kDefaultMaxCategories = 253;
 
 struct TransparentStringHash {

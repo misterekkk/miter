@@ -226,7 +226,7 @@ class Dataset:
         *,
         categorical_feature: str | Sequence[int | str] | None = "auto",
         max_bin: int = 255,
-        min_data_per_group: int = 100,
+        min_data_per_group: int = 1,
         max_categories: int = 253,
         feature_names: Sequence[str] | None = None,
         n_jobs: int = 1,

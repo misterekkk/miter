@@ -23,7 +23,10 @@ def models() -> dict[str, dict]:
     y = (X["a"] + np.sin(X["c"].cat.codes.to_numpy()) > 0).astype(int)
     out = {}
     for grow in ("leafwise", "symmetric"):
-        est = miter.MiterClassifier(n_estimators=4, grow_policy=grow, early_stopping_rounds=None, random_state=1)
+        # min_data_per_group 100 pools the 40 small categories, so the symmetric model uses CTR
+        # splits and its file has CTR tables to corrupt below
+        est = miter.MiterClassifier(n_estimators=4, grow_policy=grow, early_stopping_rounds=None, random_state=1,
+                                    min_data_per_group=100)
         est.fit(X, y)
         out[grow] = json.loads(_core.model_to_json(est._model))
     return out
