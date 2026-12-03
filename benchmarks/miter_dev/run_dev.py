@@ -1,0 +1,213 @@
+"""miter-dev v1 runner (notes/METHODOLOGY_v2.md §3.3): BeyondArena-like protocol on the frozen suite.
+
+    BENCH=... python run_dev.py run ARM --role suite|pilot --shard i --nshards k
+    python run_dev.py summarize [--role suite|pilot]
+
+Outer splits:
+  natural problems: 3-fold (stratified for classification), seed = pid;
+  subsampled problems: 3 draws; n_train rows (stratified), the test set is the rest, capped at 20k.
+Inner (each outer split): 5x5 repeated (stratified) k-fold when the training rows are <= 500, else
+8-fold; each child early-stops on its held-out fold; the prediction is the mean of the children.
+Metric: 1 - AUC (binary), log loss (multiclass), RMSE / std(y) (regression).
+
+An ARM is a row of arms.json: {"lib": miter|cb|lgb|xgb, "env": {...}, "params": {...}}. The Python
+that runs it must have the library (the queue picks the venv). One CSV per (arm, pid, split).
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+RAW = Path(os.environ.get("MITER_DEV_RAW", HERE / "raw"))
+SUITE = json.loads((HERE / "miter_dev_v1.json").read_text())
+ARMS = json.loads((HERE / "arms.json").read_text())
+LR, MAX_ROUNDS, PATIENCE_OTHERS = 0.05, 10000, 300
+
+
+def _load(entry):
+    sys.path.insert(0, os.environ["BENCH"])
+    import bench_exp_e26 as b
+    X, y, kind = b._load(entry)
+    X = pd.DataFrame(X).reset_index(drop=True)
+    y = np.asarray(y)
+    if kind != "reg":
+        y = np.unique(y, return_inverse=True)[1]
+    else:
+        y = y.astype(float)
+    return X, y, kind
+
+
+def _err(kind, y, p):
+    from sklearn.metrics import roc_auc_score
+    if kind == "clf":
+        return 1.0 - float(roc_auc_score(y, p))
+    if kind == "mc":
+        q = np.clip(p[np.arange(len(y)), y], 1e-15, 1.0)
+        return float(-np.mean(np.log(q)))
+    return float(np.sqrt(np.mean((p - y) ** 2)) / np.std(y))
+
+
+def _outer(prob, X, y, kind):
+    from sklearn.model_selection import KFold, StratifiedKFold, train_test_split
+    n, pid = len(y), prob["pid"]
+    if prob["form"] == "natural":
+        sk = KFold(3, shuffle=True, random_state=pid) if kind == "reg" else StratifiedKFold(3, shuffle=True, random_state=pid)
+        return [(a, b) for a, b in sk.split(np.zeros(n), None if kind == "reg" else y)][: prob["outer_folds"]]
+    out = []
+    for d in range(prob["draws"]):
+        tr, rest = train_test_split(np.arange(n), train_size=prob["n_train"], random_state=1000 * pid + d,
+                                    stratify=None if kind == "reg" else y)
+        rng = np.random.default_rng(1000 * pid + d)
+        te = rng.permutation(rest)[: prob["n_test_cap"]]
+        out.append((np.sort(tr), np.sort(te)))
+    return out
+
+
+def _children(pool, y, kind, seed):
+    from sklearn.model_selection import KFold, RepeatedKFold, RepeatedStratifiedKFold, StratifiedKFold
+    if len(pool) <= 500:
+        sk = RepeatedKFold(n_splits=5, n_repeats=5, random_state=seed) if kind == "reg" else \
+            RepeatedStratifiedKFold(n_splits=5, n_repeats=5, random_state=seed)
+    else:
+        sk = KFold(8, shuffle=True, random_state=seed) if kind == "reg" else StratifiedKFold(8, shuffle=True, random_state=seed)
+    yy = None if kind == "reg" else y[pool]
+    if yy is not None and np.bincount(yy).min() < sk.get_n_splits() // (5 if len(pool) <= 500 else 1):
+        sk = KFold(8 if len(pool) > 500 else 5, shuffle=True, random_state=seed)  # a class too rare to stratify
+        yy = None
+    return [(pool[a], pool[b]) for a, b in sk.split(np.zeros(len(pool)), yy)]
+
+
+def _cats(X):
+    return [c for c in X.columns if str(X[c].dtype) in ("category", "object")]
+
+
+def _fit(arm, kind, X, y, tr, va, te, seed, k):
+    lib, params = arm["lib"], dict(arm.get("params", {}))
+    Xtr, Xva, Xte = X.iloc[tr], X.iloc[va], X.iloc[te]
+    if lib == "miter":
+        import miter
+        cls = miter.MiterRegressor if kind == "reg" else miter.MiterClassifier
+        m = cls(n_jobs=1, random_state=seed, n_estimators=MAX_ROUNDS, learning_rate=LR,
+                early_stopping_rounds="adaptive", **params)
+        m.fit(Xtr, y[tr], eval_set=[(Xva, y[va])])
+        trees = int(m.best_iteration_)
+    elif lib == "cb":
+        import catboost as cb
+        cats = _cats(X)
+        conv = lambda D: D.assign(**{c: D[c].astype(object).map(lambda v: "__nan__" if pd.isna(v) else str(v)) for c in cats})
+        Xtr, Xva, Xte = conv(Xtr), conv(Xva), conv(Xte)
+        cls = cb.CatBoostRegressor if kind == "reg" else cb.CatBoostClassifier
+        m = cls(iterations=MAX_ROUNDS, learning_rate=LR, random_seed=seed, thread_count=1, verbose=0,
+                allow_writing_files=False, use_best_model=True, early_stopping_rounds=PATIENCE_OTHERS,
+                cat_features=cats, **params)
+        m.fit(Xtr, y[tr], eval_set=(Xva, y[va]))
+        trees = int(m.get_best_iteration() or 0)
+    elif lib == "lgb":
+        import lightgbm as lgb
+        cats = _cats(X)
+        conv = lambda D: D.assign(**{c: D[c].astype("category") for c in cats})
+        Xtr, Xva, Xte = conv(Xtr), conv(Xva), conv(Xte)
+        cls = lgb.LGBMRegressor if kind == "reg" else lgb.LGBMClassifier
+        m = cls(n_estimators=MAX_ROUNDS, learning_rate=LR, random_state=seed, n_jobs=1, verbose=-1, **params)
+        m.fit(Xtr, y[tr], eval_set=[(Xva, y[va])], callbacks=[lgb.early_stopping(PATIENCE_OTHERS, verbose=False)])
+        trees = int(m.best_iteration_ or 0)
+    elif lib == "xgb":
+        import xgboost as xgb
+        cats = _cats(X)
+        conv = lambda D: D.assign(**{c: D[c].astype("category") for c in cats})
+        Xtr, Xva, Xte = conv(Xtr), conv(Xva), conv(Xte)
+        cls = xgb.XGBRegressor if kind == "reg" else xgb.XGBClassifier
+        m = cls(n_estimators=MAX_ROUNDS, learning_rate=LR, random_state=seed, n_jobs=1, tree_method="hist",
+                enable_categorical=True, early_stopping_rounds=PATIENCE_OTHERS, **params)
+        m.fit(Xtr, y[tr], eval_set=[(Xva, y[va])], verbose=False)
+        trees = int(m.best_iteration or 0)
+    else:
+        raise ValueError(lib)
+    if kind == "reg":
+        p = m.predict(Xte)
+    else:
+        p = m.predict_proba(Xte)
+        if kind == "clf":
+            p = p[:, 1]
+        elif p.shape[1] < k:  # a child never saw a class: pad by the classes it knows
+            full = np.full((len(te), k), 1e-15)
+            full[:, np.asarray(m.classes_, dtype=int)] = p
+            p = full / full.sum(1, keepdims=True)
+    return p, trees
+
+
+def cmd_run(arm_name, role, shard, nshards):
+    arm = ARMS[arm_name]
+    for kk, v in arm.get("env", {}).items():
+        os.environ[kk] = v
+    probs = [p for p in SUITE["problems"] if p["role"] == role]
+    jobs = [(p, s) for p in probs for s in range(p.get("outer_folds", p.get("draws", 3)))]
+    out_dir = RAW / role / arm_name
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cache = {}
+    for i, (prob, s) in enumerate(jobs):
+        if i % nshards != shard:
+            continue
+        out = out_dir / f"{prob['pid']}_s{s}.csv"
+        if out.exists():
+            continue
+        t0 = time.perf_counter()
+        try:
+            if prob["pid"] not in cache:
+                cache.clear()
+                X, y, kind = _load(prob["entry"])
+                cache[prob["pid"]] = (X, y, kind, _outer(prob, X, y, kind))
+            X, y, kind, splits = cache[prob["pid"]]
+            pool, te = splits[s]
+            k = int(y.max()) + 1 if kind != "reg" else 0
+            kids = _children(np.asarray(pool), y, kind, seed=1000 * prob["pid"] + s)
+            preds, trees = [], []
+            for j, (tr, va) in enumerate(kids):
+                p, t = _fit(arm, kind, X, y, tr, va, te, 1000 * s + j + int(arm.get("seed_offset", 0)), k)
+                preds.append(p)
+                trees.append(t)
+            p = np.mean(preds, axis=0)
+            row = dict(pid=prob["pid"], name=prob["name"], kind=kind, form=prob["form"], n_src=prob["n_src"],
+                       n_train=len(pool), n_test=len(te), split=s, arm=arm_name, err=_err(kind, y[te], p),
+                       trees=float(np.median(trees)), children=len(kids), trees_le5=int(sum(t <= 5 for t in trees)),
+                       secs=time.perf_counter() - t0)
+            with out.open("w", newline="") as fh:
+                w = csv.DictWriter(fh, fieldnames=list(row))
+                w.writeheader()
+                w.writerow(row)
+            print(f"DONE {arm_name} {prob['pid']} {prob['name']} s{s} err={row['err']:.5f} {row['secs']:.0f}s", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"FAIL {arm_name} {prob['pid']} {prob['name']} s{s}: {type(e).__name__}: {e}", flush=True)
+
+
+def cmd_summarize(role):
+    df = pd.concat([pd.read_csv(p) for p in (RAW / role).glob("*/*.csv")], ignore_index=True)
+    e = df.groupby(["pid", "arm"]).err.mean().unstack()
+    t = df.groupby(["pid", "arm"]).secs.sum().unstack()
+    meta = df.groupby("pid")[["name", "kind", "form", "n_train"]].first()
+    print(f"{role}: {len(e)} problems, arms {list(e.columns)}")
+    print(pd.concat([meta, e.round(5)], axis=1).to_string())
+    print("\ntotal seconds per arm:\n", t.sum().round(0).to_string())
+    if "BASE" in e:
+        for a in e.columns:
+            if a != "BASE":
+                rel = 100 * (e[a] / e["BASE"] - 1)
+                print(f"{a} vs BASE: median {rel.median():+.2f}%, better {int((rel < 0).sum())}/{rel.notna().sum()}")
+
+
+if __name__ == "__main__":
+    a = sys.argv
+    role = a[a.index("--role") + 1] if "--role" in a else "suite"
+    if a[1] == "run":
+        cmd_run(a[2], role, int(a[a.index("--shard") + 1]), int(a[a.index("--nshards") + 1]))
+    else:
+        cmd_summarize(role)

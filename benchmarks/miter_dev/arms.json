@@ -1,0 +1,7 @@
+{
+ "BASE": {"lib": "miter", "env": {}, "params": {}},
+ "BASE_AA": {"lib": "miter", "env": {}, "params": {}, "note": "A/A: the same model; differs only if seeds differ (see seed_offset)", "seed_offset": 7},
+ "CB": {"lib": "cb", "env": {}, "params": {}},
+ "LGB": {"lib": "lgb", "env": {}, "params": {}},
+ "XGB": {"lib": "xgb", "env": {}, "params": {}}
+}
