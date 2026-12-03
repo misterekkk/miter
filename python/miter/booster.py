@@ -240,9 +240,8 @@ def _lignum_parts(model: Any, n_iter: int) -> list[tuple[int, int]] | None:
     budget (env MITER_LIGNUM_MAX_MB, default 512; 0 = never split)."""
     budget_mb = int(os.environ.get("MITER_LIGNUM_MAX_MB", "512"))
     k = model.n_classes if (model.objective == _core.Objective.Multiclass and model.n_classes > 1) else 1
-    avail = model.n_trees // k
-    rounds = min(model.best_iteration if n_iter == 0 else n_iter, avail)
-    built_per_round = 1 if (k > 1 and model.shared_rounds) else k
+    rounds = min(model.best_iteration if n_iter == 0 else n_iter, model.n_rounds)
+    built_per_round = 1 if model.shared_rounds else k
     if budget_mb <= 0 or rounds * built_per_round * _LIGNUM_KB_PER_TREE <= budget_mb * 1000:
         return None
     step = max(1, (budget_mb * 1000) // (built_per_round * _LIGNUM_KB_PER_TREE))

@@ -417,6 +417,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 std::vector<double> G(L);
                 std::vector<double> H(L);
                 std::vector<std::int64_t> C(L);
+                // One vector tree per round: the shared structure, K leaf values per leaf.
+                Tree tree = std::move(shape);
+                tree.leaf_values.assign(L * K, 0.0);
                 for (std::size_t k = 0U; k < K; ++k) {
                     std::fill(G.begin(), G.end(), 0.0);
                     std::fill(H.begin(), H.end(), 0.0);
@@ -427,20 +430,22 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         H[l] += static_cast<double>(h[k * n + i]);
                         ++C[l];
                     }
-                    Tree tree = shape; // the shared structure; leaf values per class below
                     std::vector<double> val(L);
                     for (std::size_t l = 0U; l < L; ++l) {
                         const double denom = H[l] + params.lambda_l2;
                         val[l] = (C[l] > 0 && denom > 0.0) ? params.learning_rate * (-G[l] / denom)
                                                            : 0.0;
-                        tree.nodes[first_leaf + l].leaf_value = val[l];
+                        tree.leaf_values[l * K + k] = val[l];
                     }
                     double* sk = scores.data() + k * n;
                     for (std::size_t i = 0U; i < n; ++i) {
                         sk[i] += val[leaf_of[i]];
                     }
-                    model.trees.push_back(std::move(tree));
                 }
+                for (std::size_t l = 0U; l < L; ++l) {
+                    tree.nodes[first_leaf + l].leaf_value = 0.0;
+                }
+                model.trees.push_back(std::move(tree));
             } else {
                 for (std::size_t k = 0; k < K; ++k) {
                     CtrGrowContext ctr_ctx;
@@ -474,8 +479,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     (valid_ds->n_num_features > 0U) ? valid_ds->codes_col_major.data() : nullptr;
                 const std::uint32_t* valid_cat_hashes =
                     ctr_active ? valid_ds->cat_hashes_col_major.data() : nullptr;
-                const std::size_t tree_base = model.trees.size() - K;
-                for (std::size_t k = 0; k < K; ++k) {
+                // A vector tree adds all K classes in one call (scores are class-major).
+                const std::size_t per_round = shared ? 1U : K;
+                const std::size_t tree_base = model.trees.size() - per_round;
+                for (std::size_t k = 0; k < per_round; ++k) {
                     Evaluator::add_tree_predictions_from_codes(
                         model.trees[tree_base + k], valid_codes, valid_ds->n_rows,
                         valid_ds->n_num_features, feature_to_num_idx,
@@ -490,7 +497,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
 
                 if (vloss < best_val - 1e-12) {
                     best_val = vloss;
-                    best_iter = model.trees.size() / K;
+                    best_iter = model.n_rounds();
                     since_best = 0;
                 } else {
                     ++since_best;
@@ -504,10 +511,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
 
         if (has_valid && params.early_stopping_rounds > 0 && best_iter > 0U) {
             model.best_iteration = best_iter;
-            model.trees.resize(best_iter * K);
+            model.trees.resize(best_iter * model.trees_per_round());
             prune_unused_ctr_tables(model);
         } else {
-            model.best_iteration = model.trees.size() / K;
+            model.best_iteration = model.n_rounds();
         }
 
         // Convert class-major scores [k * n + i] -> row-major [i * K + k] to match Evaluator.

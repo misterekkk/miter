@@ -92,6 +92,17 @@ struct Tree {
     std::vector<ObliqueOverflow> oblique_overflow;
     std::vector<CatBitset> cat_bitsets;
     std::uint32_t n_leaves = 1;
+    /// Vector tree (a shared multiclass round): one structure, K leaf values per leaf. Empty for a
+    /// single-output tree. The leaves are the last `n_leaves` nodes (the symmetric layout); leaf
+    /// `l` (node `nodes.size() - n_leaves + l`) holds values `[l * K, (l + 1) * K)` in class order,
+    /// and its `Node::leaf_value` is unused (0).
+    std::vector<double> leaf_values;
+
+    [[nodiscard]] bool is_vector() const noexcept { return !leaf_values.empty(); }
+    /// Index of a leaf node among the leaves (vector trees only).
+    [[nodiscard]] std::size_t leaf_slot(std::uint32_t node_id) const noexcept {
+        return static_cast<std::size_t>(node_id) - (nodes.size() - n_leaves);
+    }
 };
 
 struct QuantizerInfo {
@@ -121,7 +132,27 @@ struct Model {
     std::vector<CatFeatureInfo> cat_features;
     std::vector<CtrProjection> ctr_projections;
     std::vector<CtrTable> ctr_tables;
+    /// Boosting rounds in order. A multiclass round is either K single-output trees (class k at
+    /// position round * K + k) or, for shared rounds (`multiclass_trees` shared / auto), one vector
+    /// tree. A model uses one layout for all its rounds.
     std::vector<Tree> trees;
+
+    /// Number of classes (outputs) for multiclass, otherwise 1.
+    [[nodiscard]] std::size_t n_outputs() const noexcept {
+        return (objective == Objective::Multiclass && n_classes > 1U)
+                   ? static_cast<std::size_t>(n_classes)
+                   : std::size_t{1};
+    }
+    /// Whether the rounds are stored as vector trees (one tree per shared multiclass round).
+    [[nodiscard]] bool shared_rounds() const noexcept {
+        return !trees.empty() && trees.front().is_vector();
+    }
+    /// Trees stored per boosting round: 1 for vector trees and single-output models, else K.
+    [[nodiscard]] std::size_t trees_per_round() const noexcept {
+        return shared_rounds() ? std::size_t{1} : n_outputs();
+    }
+    /// Complete boosting rounds stored.
+    [[nodiscard]] std::size_t n_rounds() const noexcept { return trees.size() / trees_per_round(); }
 
     std::vector<std::uint64_t> feature_importances_split() const;
     std::vector<double> feature_importances_gain() const;

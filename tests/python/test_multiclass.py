@@ -98,13 +98,17 @@ def _fit(df: pd.DataFrame, y: np.ndarray, **kw) -> miter.MiterClassifier:
     return miter.MiterClassifier(n_estimators=40, learning_rate=0.1, random_state=0, n_jobs=1, **kw).fit(df, y)
 
 
-def _structure(m: miter.MiterClassifier, n_classes: int, tmp_path: Path) -> list[bool]:
-    """Per round: whether the round's K trees share one split structure."""
+def _trees(m: miter.MiterClassifier, tmp_path: Path) -> list[dict]:
     import json
 
     path = tmp_path / "s.json"
     m.save_model(str(path))
-    trees = json.loads(path.read_text())["trees"]
+    return json.loads(path.read_text())["trees"]
+
+
+def _structure(m: miter.MiterClassifier, n_classes: int, tmp_path: Path) -> list[bool]:
+    """Per round of a per-class model: whether the round's K trees share one split structure."""
+    trees = _trees(m, tmp_path)
     rounds = [trees[i : i + n_classes] for i in range(0, len(trees), n_classes)]
 
     def splits(t: dict) -> list:
@@ -115,8 +119,14 @@ def _structure(m: miter.MiterClassifier, n_classes: int, tmp_path: Path) -> list
 
 def test_auto_is_shared_from_four_classes_and_per_class_below(tmp_path: Path) -> None:
     df4, y4 = _multiclass_data(n=400, n_classes=4, seed=3)
-    assert all(_structure(_fit(df4, y4), 4, tmp_path))
-    assert not all(_structure(_fit(df4, y4, multiclass_trees="per_class"), 4, tmp_path))
+    shared = _fit(df4, y4)
+    trees = _trees(shared, tmp_path)  # one vector tree per round: 4 leaf values per leaf
+    assert shared._model.shared_rounds and len(trees) == shared.best_iteration_
+    assert all(len(t["leaf_values"]) == 4 * t["n_leaves"] for t in trees)
+    per_class = _fit(df4, y4, multiclass_trees="per_class")
+    assert not per_class._model.shared_rounds
+    assert not any("leaf_values" in t for t in _trees(per_class, tmp_path))
+    assert not all(_structure(per_class, 4, tmp_path))
     df3, y3 = _multiclass_data(n=400, n_classes=3, seed=3)
     np.testing.assert_array_equal(
         _fit(df3, y3).predict_proba(df3), _fit(df3, y3, multiclass_trees="per_class").predict_proba(df3)

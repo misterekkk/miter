@@ -39,13 +39,19 @@ struct RawNode {
 
 struct RawTree {
     std::vector<RawNode> nodes; // node 0 is the root
+    /// Vector tree (shared multiclass round): K values per leaf, leaf l (the l-th leaf node in
+    /// node order; the leaves are last) at [l * K, (l + 1) * K). Empty for a single-output tree.
+    std::vector<double> leaf_values;
 };
+
+/// `RawForest::tree_outputs` entry of a vector tree: it adds to every class.
+inline constexpr std::uint16_t kRawTreeOutputAll = 0xFFFF;
 
 struct RawForest {
     double init_score = 0.0;
     std::uint32_t n_classes = 1;
     std::vector<double> init_scores;         // K entries when Multiclass
-    std::vector<std::uint16_t> tree_outputs; // output class index per tree when Multiclass
+    std::vector<std::uint16_t> tree_outputs; // output class per tree when Multiclass (or All)
     Objective objective = Objective::Regression;
     std::vector<QuantizerInfo> quantizers; // per input column (used by oblique splits)
     std::vector<RawTree> trees;            // model order, truncated to the iteration count
@@ -61,9 +67,13 @@ struct RawForest {
  */
 double axis_raw_threshold(const QuantizerInfo& q, std::uint16_t t);
 
-/// The same on a miter model (all its trees): such a model is built into lignum with one tree
-/// per round, so its built size counts rounds, not rounds * K.
+/// Whether a multiclass model in the per-class layout has K trees of one structure in every
+/// round (the leaves last): a model saved before vector trees (format 1) by a shared fit.
 bool model_rounds_share_structure(const Model& model);
+
+/// Stores such rounds once, as vector trees (K values per leaf); a no-op otherwise. Predictions,
+/// importances and lignum exports are unchanged bit for bit.
+void compact_shared_rounds(Model& model);
 
 /**
  * @brief Converts the first `num_iteration` trees (0 = best_iteration, or all) of a miter model.

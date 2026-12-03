@@ -34,6 +34,8 @@ public:
     static void predict_proba_softmax(const double* raw, std::size_t n_rows,
                                       std::uint32_t n_classes, double* proba_out);
 
+    /// Adds the tree's value to `scores[i]` for each row. A vector tree (K values per leaf) adds
+    /// class k's value to `scores[k * n_rows + i]` (class-major), all K classes in one walk.
     static void add_tree_predictions_from_codes(
         const Tree& tree, const std::int16_t* codes_col_major, std::size_t n_rows,
         std::size_t n_num_features, const std::vector<std::size_t>& feature_to_num_idx,

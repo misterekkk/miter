@@ -18,11 +18,16 @@
 #include <variant>
 #include <vector>
 
+#include "model/lignum_export.hpp"
+
 namespace miter {
 
 namespace {
 
-constexpr int kJsonFormatVersion = 1;
+/// Format 2 adds vector trees (`leaf_values`, shared multiclass rounds stored once). A model
+/// without them is still written as format 1, byte for byte as before.
+constexpr int kJsonFormatVersion = 2;
+constexpr int kJsonFormatVersionScalar = 1;
 constexpr std::size_t kMaxJsonDepth = 128U;
 constexpr std::int64_t kMaxClasses = 4096;
 constexpr std::size_t kMaxCategories = 253U;
@@ -576,7 +581,8 @@ std::string model_to_json(const Model& model) {
     os << std::setprecision(17);
 
     os << "{\n";
-    os << "  \"format_version\": " << kJsonFormatVersion << ",\n";
+    os << "  \"format_version\": "
+       << (model.shared_rounds() ? kJsonFormatVersion : kJsonFormatVersionScalar) << ",\n";
     os << "  \"miter_version\": ";
     write_escaped_string(os, model.miter_version);
     os << ",\n";
@@ -863,7 +869,18 @@ std::string model_to_json(const Model& model) {
             }
             os << "}" << (n_idx + 1U < tree.nodes.size() ? "," : "") << "\n";
         }
-        os << "    ]}" << (t + 1U < model.trees.size() ? "," : "") << "\n";
+        os << "    ]";
+        if (tree.is_vector()) {
+            os << ", \"leaf_values\": [";
+            for (std::size_t j = 0; j < tree.leaf_values.size(); ++j) {
+                if (j > 0U) {
+                    os << ", ";
+                }
+                write_finite_double(os, tree.leaf_values[j], "leaf_values");
+            }
+            os << "]";
+        }
+        os << "}" << (t + 1U < model.trees.size() ? "," : "") << "\n";
     }
     os << "  ]\n";
     os << "}\n";
@@ -937,6 +954,27 @@ void validate_tree_structure(const Tree& tree) {
     }
 }
 
+/// A vector tree: a multiclass model (K >= 2), K finite values per leaf, the leaves being the
+/// last `n_leaves` nodes (leaf slot = node id - first leaf).
+void validate_vector_tree(const Tree& tree, std::size_t K) {
+    if (K < 2U || tree.leaf_values.size() != static_cast<std::size_t>(tree.n_leaves) * K) {
+        throw std::runtime_error(
+            "Tree leaf_values must hold n_classes values per leaf in model JSON");
+    }
+    const std::size_t first_leaf = tree.nodes.size() - tree.n_leaves;
+    for (std::size_t i = 0; i < tree.nodes.size(); ++i) {
+        if ((tree.nodes[i].kind == NodeKind::Leaf) != (i >= first_leaf)) {
+            throw std::runtime_error(
+                "A tree with leaf_values must have its leaves last in model JSON");
+        }
+    }
+    for (const double v : tree.leaf_values) {
+        if (!std::isfinite(v)) {
+            throw std::runtime_error("leaf_values must be finite in model JSON");
+        }
+    }
+}
+
 } // namespace
 
 Model model_from_json(std::string_view json_text) {
@@ -945,7 +983,7 @@ Model model_from_json(std::string_view json_text) {
     const auto& root = root_val.as_object();
 
     const std::int64_t fmt = require_field(root, "format_version").as_i64();
-    if (fmt != kJsonFormatVersion) {
+    if (fmt != kJsonFormatVersionScalar && fmt != kJsonFormatVersion) {
         throw std::runtime_error("Unsupported miter model JSON format_version");
     }
 
@@ -1399,7 +1437,23 @@ Model model_from_json(std::string_view json_text) {
             tree.nodes.push_back(nd);
         }
         validate_tree_structure(tree);
+        if (const auto lv = to.find("leaf_values"); lv != to.end()) {
+            if (fmt < kJsonFormatVersion) {
+                throw std::runtime_error("leaf_values need model JSON format_version 2");
+            }
+            for (const auto& v : lv->second.as_array()) {
+                tree.leaf_values.push_back(v.as_double());
+            }
+            validate_vector_tree(tree, model.n_outputs());
+        }
+        if (!model.trees.empty() && tree.is_vector() != model.trees.front().is_vector()) {
+            throw std::runtime_error("Model JSON mixes vector and single-output trees");
+        }
         model.trees.push_back(std::move(tree));
+    }
+    // A shared fit saved as format 1 (K copies of each round's structure) is stored once.
+    if (model.params.multiclass_trees != MulticlassTrees::PerClass) {
+        compact_shared_rounds(model);
     }
     return model;
 }

@@ -91,19 +91,19 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
         }
     }
     bool any_oblique = false;
-    // Shared multiclass rounds (one structure, K leaf values per round) become one lignum tree
-    // with vector leaves: K times fewer trees to build and walk; each class still adds its
-    // rounds in model order, so raw scores stay equal to miter's evaluator bit for bit.
+    // A vector tree (shared multiclass round: one structure, K leaf values) becomes one lignum
+    // tree with vector leaves: each class still adds its rounds in model order, so raw scores
+    // stay equal to miter's evaluator bit for bit.
     const std::size_t K = raw.n_classes;
-    const bool merge = K > 1U && model_rounds_share_structure(model);
-    const std::size_t n_out = merge ? raw.n_trees / K : raw.n_trees;
+    const std::size_t n_out = raw.n_trees;
     f.trees.resize(n_out);
-    if (merge) {
+    if (model.shared_rounds()) {
         f.tree_outputs.assign(n_out, lignum::tree_output::All);
     }
     for (std::size_t t = 0; t < n_out; ++t) {
-        const std::size_t src = raw.first_tree + (merge ? t * K : t);
-        const RawTree rt = export_raw_tree(model, src);
+        const RawTree rt = export_raw_tree(model, raw.first_tree + t);
+        const std::size_t first_leaf =
+            rt.nodes.size() - (rt.leaf_values.size() / (K > 0U ? K : 1U));
         auto& nodes = f.trees[t].nodes;
         nodes.resize(rt.nodes.size());
         for (std::size_t i = 0; i < nodes.size(); ++i) {
@@ -117,11 +117,9 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
             case RawNode::Kind::Leaf:
                 n.kind = lignum::ir::Node::Kind::Leaf;
                 n.value = r.value;
-                if (merge) {
-                    n.values.resize(K);
-                    for (std::size_t k = 0; k < K; ++k) {
-                        n.values[k] = model.trees[src + k].nodes[i].leaf_value; // = raw value
-                    }
+                if (!rt.leaf_values.empty()) {
+                    const double* v = rt.leaf_values.data() + (i - first_leaf) * K;
+                    n.values.assign(v, v + K);
                 }
                 break;
             case RawNode::Kind::Numeric:

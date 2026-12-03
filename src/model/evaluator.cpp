@@ -65,14 +65,15 @@ float eval_ctr_value(const Model& model, std::uint32_t ctr_id, const std::uint32
     return lookup_ctr_table(tbl, h);
 }
 
-double eval_tree_u16(const Tree& tree, const std::uint16_t* row_codes, const Model* model = nullptr,
-                     const std::uint32_t* row_cat_hashes = nullptr,
-                     const std::size_t* feature_to_cat_idx = nullptr) noexcept {
+/// Walks the tree for one row and returns the id of the leaf node it reaches.
+std::uint32_t leaf_of_u16(const Tree& tree, const std::uint16_t* row_codes, const Model* model,
+                          const std::uint32_t* row_cat_hashes,
+                          const std::size_t* feature_to_cat_idx) noexcept {
     std::uint32_t nid = 0U;
     for (;;) {
         const Node& node = tree.nodes[nid];
         if (node.kind == NodeKind::Leaf) {
-            return node.leaf_value;
+            return nid;
         }
         bool go_left = false;
         if (node.kind == NodeKind::Axis) {
@@ -125,6 +126,34 @@ double eval_tree_u16(const Tree& tree, const std::uint16_t* row_codes, const Mod
     }
 }
 
+double eval_tree_u16(const Tree& tree, const std::uint16_t* row_codes, const Model* model = nullptr,
+                     const std::uint32_t* row_cat_hashes = nullptr,
+                     const std::size_t* feature_to_cat_idx = nullptr) noexcept {
+    return tree.nodes[leaf_of_u16(tree, row_codes, model, row_cat_hashes, feature_to_cat_idx)]
+        .leaf_value;
+}
+
+/// Adds round `t` of a multiclass model to the row's K scores `dst` (one walk for a vector tree,
+/// one per class otherwise); each class still sums its rounds in model order.
+void add_round_u16(const Model& model, std::size_t t, std::size_t K, const std::uint16_t* row_codes,
+                   double* dst, const std::uint32_t* row_cat_hashes = nullptr,
+                   const std::size_t* feature_to_cat_idx = nullptr) noexcept {
+    if (model.shared_rounds()) {
+        const Tree& tree = model.trees[t];
+        const std::uint32_t leaf =
+            leaf_of_u16(tree, row_codes, &model, row_cat_hashes, feature_to_cat_idx);
+        const double* v = tree.leaf_values.data() + tree.leaf_slot(leaf) * K;
+        for (std::size_t k = 0; k < K; ++k) {
+            dst[k] += v[k];
+        }
+    } else {
+        for (std::size_t k = 0; k < K; ++k) {
+            dst[k] += eval_tree_u16(model.trees[t * K + k], row_codes, &model, row_cat_hashes,
+                                    feature_to_cat_idx);
+        }
+    }
+}
+
 /// The layout `SymmetricTreeLearner` writes: level d is nodes 2^d - 1 .. 2^(d+1) - 2, all with
 /// the same split (only the first holds its gain).
 bool is_symmetric_tree_layout(const Tree& tree) noexcept {
@@ -169,9 +198,10 @@ bool is_symmetric_tree_layout(const Tree& tree) noexcept {
 
 std::vector<std::uint64_t> Model::feature_importances_split() const {
     std::vector<std::uint64_t> counts(n_features, 0U);
-    const std::size_t stride_k =
-        (objective == Objective::Multiclass && n_classes > 1U) ? n_classes : 1U;
-    const std::size_t n_trees = std::min(best_iteration * stride_k, trees.size());
+    const std::size_t n_trees = std::min(best_iteration * trees_per_round(), trees.size());
+    // A vector tree stands for K class trees of one structure: it counts K times (as the K
+    // copies of a per-class layout of the same round would).
+    const std::size_t copies = shared_rounds() ? n_outputs() : 1U;
     // A symmetric tree's level is one split, written into each of its 2^d nodes: count it once.
     auto count_node = [&](const Tree& tree, const Node& node) {
         if (node.kind == NodeKind::Axis || node.kind == NodeKind::Categorical) {
@@ -207,8 +237,8 @@ std::vector<std::uint64_t> Model::feature_importances_split() const {
             }
         }
     };
-    for (std::size_t t = 0; t < n_trees; ++t) {
-        const auto& tree = trees[t];
+    for (std::size_t tc = 0; tc < n_trees * copies; ++tc) {
+        const auto& tree = trees[tc / copies];
         if (params.grow_policy == GrowPolicy::Symmetric && is_symmetric_tree_layout(tree)) {
             for (std::size_t level_start = 0U; level_start < tree.n_leaves - 1U;
                  level_start = 2U * level_start + 1U) {
@@ -225,11 +255,12 @@ std::vector<std::uint64_t> Model::feature_importances_split() const {
 
 std::vector<double> Model::feature_importances_gain() const {
     std::vector<double> gains(n_features, 0.0);
-    const std::size_t stride_k =
-        (objective == Objective::Multiclass && n_classes > 1U) ? n_classes : 1U;
-    const std::size_t n_trees = std::min(best_iteration * stride_k, trees.size());
-    for (std::size_t t = 0; t < n_trees; ++t) {
-        const auto& tree = trees[t];
+    const std::size_t n_trees = std::min(best_iteration * trees_per_round(), trees.size());
+    // A vector tree stands for K class trees of one structure: it counts K times (as the K
+    // copies of a per-class layout of the same round would).
+    const std::size_t copies = shared_rounds() ? n_outputs() : 1U;
+    for (std::size_t tc = 0; tc < n_trees * copies; ++tc) {
+        const auto& tree = trees[tc / copies];
         for (const Node& node : tree.nodes) {
             if (node.kind == NodeKind::Axis || node.kind == NodeKind::Categorical) {
                 if (node.feature < n_features) {
@@ -320,7 +351,7 @@ void Evaluator::predict_raw_views(const Model& model, std::size_t n_rows,
     if (K > 1U && model.init_scores.size() != K) {
         throw std::invalid_argument("Multiclass model init_scores size mismatch");
     }
-    const std::size_t max_rounds_avail = model.trees.size() / K;
+    const std::size_t max_rounds_avail = model.n_rounds();
     const std::size_t n_rounds = (num_iteration == 0U)
                                      ? std::min(model.best_iteration, max_rounds_avail)
                                      : std::min(num_iteration, max_rounds_avail);
@@ -368,11 +399,10 @@ void Evaluator::predict_raw_views(const Model& model, std::size_t n_rows,
                 const std::uint16_t* row_codes = block_codes + r * p;
                 double* dst = out + (base + r) * K;
                 for (std::size_t k = 0; k < K; ++k) {
-                    double score = model.init_scores[k];
-                    for (std::size_t t = 0; t < n_rounds; ++t) {
-                        score += eval_tree_u16(model.trees[t * K + k], row_codes);
-                    }
-                    dst[k] = score;
+                    dst[k] = model.init_scores[k];
+                }
+                for (std::size_t t = 0; t < n_rounds; ++t) {
+                    add_round_u16(model, t, K, row_codes, dst);
                 }
             }
         }
@@ -492,7 +522,7 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
     if (K > 1U && model.init_scores.size() != K) {
         throw std::invalid_argument("Multiclass model init_scores size mismatch");
     }
-    const std::size_t max_rounds_avail = model.trees.size() / K;
+    const std::size_t max_rounds_avail = model.n_rounds();
     const std::size_t n_rounds = (num_iteration == 0U)
                                      ? std::min(model.best_iteration, max_rounds_avail)
                                      : std::min(num_iteration, max_rounds_avail);
@@ -565,12 +595,10 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
                     has_ctrs ? (block_cat_hashes + r * expected_cat) : nullptr;
                 double* dst = out + (base + r) * K;
                 for (std::size_t k = 0; k < K; ++k) {
-                    double score = model.init_scores[k];
-                    for (std::size_t t = 0; t < n_rounds; ++t) {
-                        score += eval_tree_u16(model.trees[t * K + k], row_codes, &model, row_cats,
-                                               feature_to_cat_idx.data());
-                    }
-                    dst[k] = score;
+                    dst[k] = model.init_scores[k];
+                }
+                for (std::size_t t = 0; t < n_rounds; ++t) {
+                    add_round_u16(model, t, K, row_codes, dst, row_cats, feature_to_cat_idx.data());
                 }
             }
         }
@@ -658,13 +686,21 @@ void Evaluator::add_tree_predictions_from_codes(
     const bool has_codes = (n_num_features > 0U && codes_col_major != nullptr);
     const bool has_ctrs =
         (model != nullptr && cat_hashes_col_major != nullptr && feature_to_cat_idx != nullptr);
+    const std::size_t vec_k = tree.is_vector() ? tree.leaf_values.size() / tree.n_leaves : 0U;
 
     auto score_row = [&](std::size_t i) noexcept {
         std::uint32_t nid = 0U;
         for (;;) {
             const Node& node = tree.nodes[nid];
             if (node.kind == NodeKind::Leaf) {
-                scores[i] += node.leaf_value;
+                if (vec_k == 0U) {
+                    scores[i] += node.leaf_value;
+                } else {
+                    const double* v = tree.leaf_values.data() + tree.leaf_slot(nid) * vec_k;
+                    for (std::size_t k = 0; k < vec_k; ++k) {
+                        scores[k * n_rows + i] += v[k];
+                    }
+                }
                 break;
             }
             bool go_left = false;

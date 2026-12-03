@@ -63,7 +63,7 @@ double axis_raw_threshold(const QuantizerInfo& q, std::uint16_t t) {
 bool model_rounds_share_structure(const Model& model) {
     const std::size_t K =
         (model.objective == Objective::Multiclass && model.n_classes > 1U) ? model.n_classes : 1U;
-    if (K < 2U || model.trees.empty() || model.trees.size() % K != 0U) {
+    if (K < 2U || model.trees.empty() || model.trees.size() % K != 0U || model.shared_rounds()) {
         return false;
     }
     auto same = [](const Tree& a, const Tree& b) {
@@ -102,7 +102,19 @@ bool model_rounds_share_structure(const Model& model) {
         }
         return a.oblique_overflow.empty(); // overflow splits are not exported (k > 3)
     };
+    auto leaves_last = [](const Tree& t) {
+        const std::size_t first_leaf = t.nodes.size() - t.n_leaves;
+        for (std::size_t i = 0; i < t.nodes.size(); ++i) {
+            if ((t.nodes[i].kind == NodeKind::Leaf) != (i >= first_leaf)) {
+                return false;
+            }
+        }
+        return true;
+    };
     for (std::size_t r = 0; r < model.trees.size(); r += K) {
+        if (!leaves_last(model.trees[r])) {
+            return false;
+        }
         for (std::size_t k = 1; k < K; ++k) {
             if (!same(model.trees[r], model.trees[r + k])) {
                 return false;
@@ -110,6 +122,32 @@ bool model_rounds_share_structure(const Model& model) {
         }
     }
     return true;
+}
+
+void compact_shared_rounds(Model& model) {
+    if (!model_rounds_share_structure(model)) {
+        return;
+    }
+    const std::size_t K = model.n_outputs();
+    std::vector<Tree> rounds;
+    rounds.reserve(model.trees.size() / K);
+    for (std::size_t r = 0; r < model.trees.size(); r += K) {
+        Tree t = std::move(model.trees[r]);
+        const std::size_t L = t.n_leaves;
+        const std::size_t first_leaf = t.nodes.size() - L;
+        t.leaf_values.resize(L * K);
+        for (std::size_t l = 0; l < L; ++l) {
+            for (std::size_t k = 0; k < K; ++k) {
+                const Tree& src = (k == 0U) ? t : model.trees[r + k];
+                t.leaf_values[l * K + k] = src.nodes[first_leaf + l].leaf_value;
+            }
+        }
+        for (std::size_t l = 0; l < L; ++l) {
+            t.nodes[first_leaf + l].leaf_value = 0.0;
+        }
+        rounds.push_back(std::move(t));
+    }
+    model.trees = std::move(rounds);
 }
 
 RawForest export_raw_forest(const Model& model, std::size_t num_iteration, std::size_t first_round,
@@ -125,7 +163,8 @@ RawForest export_raw_forest(const Model& model, std::size_t num_iteration, std::
     out.init_scores = model.init_scores;
     out.objective = model.objective;
     out.quantizers = model.quantizers;
-    const std::size_t max_rounds_avail = model.trees.size() / K;
+    const std::size_t per_round = model.trees_per_round();
+    const std::size_t max_rounds_avail = model.n_rounds();
     const std::size_t n_rounds = (num_iteration == 0U)
                                      ? std::min(model.best_iteration, max_rounds_avail)
                                      : std::min(num_iteration, max_rounds_avail);
@@ -136,14 +175,15 @@ RawForest export_raw_forest(const Model& model, std::size_t num_iteration, std::
         out.init_score = 0.0;
         std::fill(out.init_scores.begin(), out.init_scores.end(), 0.0);
     }
-    const std::size_t t0 = first_round * K;
-    const std::size_t n_trees = n_rounds * K - t0;
+    const std::size_t t0 = first_round * per_round;
+    const std::size_t n_trees = n_rounds * per_round - t0;
     out.first_tree = t0;
     out.n_trees = n_trees;
     if (K > 1U) {
         out.tree_outputs.resize(n_trees);
         for (std::size_t t = 0; t < n_trees; ++t) {
-            out.tree_outputs[t] = static_cast<std::uint16_t>((t0 + t) % K);
+            out.tree_outputs[t] = model.shared_rounds() ? kRawTreeOutputAll
+                                                        : static_cast<std::uint16_t>((t0 + t) % K);
         }
     }
     if (with_trees) {
@@ -158,6 +198,7 @@ RawForest export_raw_forest(const Model& model, std::size_t num_iteration, std::
 RawTree export_raw_tree(const Model& model, std::size_t tree_index) {
     const Tree& tree = model.trees.at(tree_index);
     RawTree rt;
+    rt.leaf_values = tree.leaf_values;
     rt.nodes.resize(tree.nodes.size());
     for (std::size_t i = 0; i < tree.nodes.size(); ++i) {
         const Node& n = tree.nodes[i];

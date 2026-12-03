@@ -116,6 +116,20 @@ All notable changes to miter. The format follows
 
 ### Changed
 
+- **Shared multiclass rounds are stored once.** A shared round (`multiclass_trees="shared"`, and
+  `"auto"` from 4 classes on) has one tree structure with K leaf values per leaf. It used to be
+  stored as K copies of the tree, one per class; it is now one tree with vector leaves.
+  - **Size:** models, saved files and pickles of shared fits are about K times smaller (26
+    classes, 400 rounds: pickle 141 MB → 19 MB, peak memory 531 MB → 229 MB). A bagged ensemble
+    of such models (AutoGluon / TabArena) shrinks the same way.
+  - **Prediction is unchanged bit for bit:** the evaluator walks a round once and adds each
+    class's value; each class still sums its rounds in order. Feature importances count a round
+    as its K class trees, as before.
+  - **Model JSON:** such models are written as `format_version` 2 (a `leaf_values` array per
+    tree). Other models are still written as format 1, byte for byte as before. Format 1 files
+    of shared fits load into the compact form. An older miter cannot read format 2.
+  - `Model.n_rounds` gives the number of rounds; `Model.n_trees` counts stored trees.
+
 - **Multiclass with 4 or more classes grows one shared symmetric structure per round** (new
   parameter `multiclass_trees`, default `"auto"`).
   - **What changes:** each round grows one symmetric tree on a random projection of the K class
