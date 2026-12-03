@@ -23,6 +23,7 @@
 #include "model/evaluator.hpp"
 #include "model/json_io.hpp"
 #include "model/lignum_bridge.hpp"
+#include "model/lignum_export.hpp"
 
 namespace nb = nanobind;
 
@@ -612,6 +613,8 @@ NB_MODULE(_core, m) {
         .def_ro("n_features", &miter::Model::n_features)
         .def_ro("best_iteration", &miter::Model::best_iteration)
         .def_prop_ro("n_trees", [](const miter::Model& m) { return m.trees.size(); })
+        .def_prop_ro("shared_rounds",
+                     [](const miter::Model& m) { return miter::model_rounds_share_structure(m); })
         .def_ro("params", &miter::Model::params)
         .def_ro("feature_names", &miter::Model::feature_names)
         .def_prop_ro("is_categorical",

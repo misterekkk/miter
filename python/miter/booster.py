@@ -229,8 +229,9 @@ def _to_numeric_matrix_view(
 
 
 # lignum holds about 45 KB per tree once built (2026-12-03: symmetric depth-6 trees); a model
-# above this budget is built and predicted in ranges of rounds instead of all at once (shared
-# multiclass stores K trees per round: letter, 26 classes, 5,300 rounds needed > 6 GB).
+# above this budget is built and predicted in ranges of rounds instead of all at once. Shared
+# multiclass rounds are built as one tree with vector leaves (one tree per round); per-class
+# models have K trees per round.
 _LIGNUM_KB_PER_TREE = 45
 
 
@@ -241,9 +242,10 @@ def _lignum_parts(model: Any, n_iter: int) -> list[tuple[int, int]] | None:
     k = model.n_classes if (model.objective == _core.Objective.Multiclass and model.n_classes > 1) else 1
     avail = model.n_trees // k
     rounds = min(model.best_iteration if n_iter == 0 else n_iter, avail)
-    if budget_mb <= 0 or rounds * k * _LIGNUM_KB_PER_TREE <= budget_mb * 1000:
+    built_per_round = 1 if (k > 1 and model.shared_rounds) else k
+    if budget_mb <= 0 or rounds * built_per_round * _LIGNUM_KB_PER_TREE <= budget_mb * 1000:
         return None
-    step = max(1, (budget_mb * 1000) // (k * _LIGNUM_KB_PER_TREE))
+    step = max(1, (budget_mb * 1000) // (built_per_round * _LIGNUM_KB_PER_TREE))
     return [(r, min(r + step, rounds)) for r in range(0, rounds, step)]
 
 

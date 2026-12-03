@@ -94,6 +94,8 @@ class Model:
     best_iteration: int
     @property
     def n_trees(self) -> int: ...
+    @property
+    def shared_rounds(self) -> bool: ...
     params: Params
     feature_names: list[str]
     @property

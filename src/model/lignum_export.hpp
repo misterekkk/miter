@@ -49,6 +49,8 @@ struct RawForest {
     Objective objective = Objective::Regression;
     std::vector<QuantizerInfo> quantizers; // per input column (used by oblique splits)
     std::vector<RawTree> trees;            // model order, truncated to the iteration count
+    std::size_t first_tree = 0;            // model index of the first exported tree
+    std::size_t n_trees = 0;               // trees in the exported range
 };
 
 /**
@@ -59,13 +61,22 @@ struct RawForest {
  */
 double axis_raw_threshold(const QuantizerInfo& q, std::uint16_t t);
 
+/// The same on a miter model (all its trees): such a model is built into lignum with one tree
+/// per round, so its built size counts rounds, not rounds * K.
+bool model_rounds_share_structure(const Model& model);
+
 /**
  * @brief Converts the first `num_iteration` trees (0 = best_iteration, or all) of a miter model.
  * @throws std::invalid_argument for oblique splits with k > 3 (not exported).
  */
 /// Rounds [first_round, num_iteration) only when first_round > 0; such a part carries zero base
 /// scores, so the raw scores of consecutive parts add up to the whole model's.
+/// with_trees = false leaves `trees` empty (the range is in first_tree / n_trees): to_lignum
+/// exports one tree at a time with export_raw_tree, never holding a copy of the whole forest.
 RawForest export_raw_forest(const Model& model, std::size_t num_iteration = 0,
-                            std::size_t first_round = 0);
+                            std::size_t first_round = 0, bool with_trees = true);
+
+/// Tree `tree_index` of the model in lignum's split semantics (as in export_raw_forest).
+RawTree export_raw_tree(const Model& model, std::size_t tree_index);
 
 } // namespace miter
