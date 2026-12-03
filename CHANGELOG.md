@@ -129,6 +129,11 @@ All notable changes to miter. The format follows
     tree). Other models are still written as format 1, byte for byte as before. Format 1 files
     of shared fits load into the compact form. An older miter cannot read format 2.
   - `Model.n_rounds` gives the number of rounds; `Model.n_trees` counts stored trees.
+- **Large models predict in ranges of rounds, still bit for bit.** A model whose lignum build would
+  exceed `MITER_LIGNUM_MAX_MB` (default 512) is built, predicted and freed one range of rounds at a
+  time. Each range adds its trees to the raw scores of the ranges before it (lignum
+  `predict_raw_from`), so the result equals the whole model's exactly. Smaller models are built at
+  once, as before.
 
 - **Multiclass with 4 or more classes grows one shared symmetric structure per round** (new
   parameter `multiclass_trees`, default `"auto"`).

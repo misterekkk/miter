@@ -448,20 +448,37 @@ std::uint32_t meta_output_width(const miter::LignumModelMeta& meta) noexcept {
                                                                                    : 1U;
 }
 
+/// Optional starting raw scores for a range of rounds (`from`): the output starts as a copy and
+/// the range's trees are added to it in order (ranges chained this way equal the whole model).
+using RawInit =
+    std::optional<nb::ndarray<const double, nb::ndim<1>, nb::c_contig, nb::device::cpu>>;
+
+std::vector<double> raw_start(const RawInit& from, std::size_t n_values) {
+    if (!from.has_value()) {
+        return std::vector<double>(n_values);
+    }
+    if (from->shape(0) != n_values) {
+        throw std::invalid_argument("from: expected n_rows * n_outputs raw scores");
+    }
+    return {from->data(), from->data() + n_values};
+}
+
 template <typename FloatT>
 nb::ndarray<nb::numpy, double>
 lignum_predict_raw_py(const LignumPredictor& lp,
-                      const nb::ndarray<const FloatT, nb::ndim<2>, nb::device::cpu>& arr) {
+                      const nb::ndarray<const FloatT, nb::ndim<2>, nb::device::cpu>& arr,
+                      const RawInit& from) {
     const std::size_t n_rows = arr.shape(0);
     if (arr.shape(1) != lp.meta.n_features) {
         throw std::invalid_argument("Feature count mismatch in predict");
     }
     const std::uint32_t k_out = meta_output_width(lp.meta);
     auto views = views_from_2d(arr);
-    std::vector<double> out(n_rows * static_cast<std::size_t>(k_out));
+    std::vector<double> out = raw_start(from, n_rows * static_cast<std::size_t>(k_out));
     {
         nb::gil_scoped_release release;
-        miter::lignum_predict_raw(lp.lm, lp.meta, n_rows, views, {}, out.data(), lp.n_jobs);
+        miter::lignum_predict_raw(lp.lm, lp.meta, n_rows, views, {}, out.data(), lp.n_jobs,
+                                  from.has_value());
     }
     return vec_to_ndarray_outputs(std::move(out), n_rows, k_out);
 }
@@ -470,15 +487,16 @@ nb::ndarray<nb::numpy, double> lignum_predict_raw_mixed_py(
     const LignumPredictor& lp, std::size_t n_rows, const nb::list& num_cols,
     std::vector<std::vector<std::string>> cat_vocabs,
     const std::vector<nb::ndarray<const std::int32_t, nb::ndim<1>, nb::c_contig, nb::device::cpu>>&
-        cat_indices) {
+        cat_indices,
+    const RawInit& from) {
     auto num_views = extract_num_col_views(num_cols, n_rows);
     auto cat_views = extract_cat_col_views(std::move(cat_vocabs), cat_indices, n_rows);
     const std::uint32_t k_out = meta_output_width(lp.meta);
-    std::vector<double> out(n_rows * static_cast<std::size_t>(k_out));
+    std::vector<double> out = raw_start(from, n_rows * static_cast<std::size_t>(k_out));
     {
         nb::gil_scoped_release release;
         miter::lignum_predict_raw(lp.lm, lp.meta, n_rows, num_views, cat_views, out.data(),
-                                  lp.n_jobs);
+                                  lp.n_jobs, from.has_value());
     }
     return vec_to_ndarray_outputs(std::move(out), n_rows, k_out);
 }
@@ -787,10 +805,13 @@ NB_MODULE(_core, m) {
         .def(
             "save", [](const LignumPredictor& lp, const std::string& path) { lp.lm.save(path); },
             nb::arg("path"))
-        .def("predict_raw_f64", &lignum_predict_raw_py<double>, nb::arg("arr").noconvert())
-        .def("predict_raw_f32", &lignum_predict_raw_py<float>, nb::arg("arr").noconvert())
+        .def("predict_raw_f64", &lignum_predict_raw_py<double>, nb::arg("arr").noconvert(),
+             nb::arg("from_raw") = nb::none())
+        .def("predict_raw_f32", &lignum_predict_raw_py<float>, nb::arg("arr").noconvert(),
+             nb::arg("from_raw") = nb::none())
         .def("predict_raw_mixed", &lignum_predict_raw_mixed_py, nb::arg("n_rows"),
-             nb::arg("num_cols"), nb::arg("cat_vocabs"), nb::arg("cat_indices"));
+             nb::arg("num_cols"), nb::arg("cat_vocabs"), nb::arg("cat_indices"),
+             nb::arg("from_raw") = nb::none());
     m.def("proba_from_raw", &proba_from_raw_py, nb::arg("raw"),
           "Class probabilities [1 - p, p] from raw scores (miter's sigmoid).");
     m.def("proba_softmax_from_raw", &proba_softmax_from_raw_py, nb::arg("raw").noconvert(),

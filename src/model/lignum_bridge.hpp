@@ -44,15 +44,19 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration = 0, bool 
  * DataFrames, float32, strided arrays, and mixed inputs), or passes C-contiguous float64 arrays
  * directly to lm.predict_raw. Equal to Evaluator::predict_raw_mixed / predict_raw_views bit for
  * bit.
+ *
+ * from_out: `out` already holds the raw scores of the model's earlier rounds; this range's trees
+ * are added to them in order (lignum predict_raw_from; the base scores are not added). Ranges of
+ * rounds chained this way equal the whole model bit for bit.
  */
 void lignum_predict_raw(const lignum::Model& lm, const LignumModelMeta& meta, std::size_t n_rows,
                         const std::vector<NumericColumnView>& num_cols,
-                        const std::vector<CategoricalColumnView>& cat_cols, double* out,
-                        int n_jobs);
+                        const std::vector<CategoricalColumnView>& cat_cols, double* out, int n_jobs,
+                        bool from_out = false);
 
 void lignum_predict_raw(const lignum::Model& lm, const Model& model, std::size_t n_rows,
                         const std::vector<NumericColumnView>& num_cols,
-                        const std::vector<CategoricalColumnView>& cat_cols, double* out,
-                        int n_jobs);
+                        const std::vector<CategoricalColumnView>& cat_cols, double* out, int n_jobs,
+                        bool from_out = false);
 
 } // namespace miter

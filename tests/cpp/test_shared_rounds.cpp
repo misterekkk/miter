@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -122,6 +123,18 @@ std::vector<double> via_lignum(const miter::Model& m, const Data& d, std::size_t
     return raw;
 }
 
+/// The model built and predicted in ranges of rounds, each range added to the previous output.
+std::vector<double> via_lignum_ranges(const miter::Model& m, const Data& d, bool binned) {
+    std::vector<double> raw(kN * kK);
+    const std::size_t R = m.n_rounds();
+    const std::size_t cuts[] = {0U, 1U, R / 2U, R};
+    for (std::size_t p = 0; p + 1U < std::size(cuts); ++p) {
+        const lignum::Model lm = miter::to_lignum(m, cuts[p + 1U], binned, cuts[p]);
+        miter::lignum_predict_raw(lm, m, kN, d.num_views, d.cat_views, raw.data(), 1, p > 0U);
+    }
+    return raw;
+}
+
 void expect_bits(const std::vector<double>& a, const std::vector<double>& b, const char* what) {
     ASSERT_EQ(a.size(), b.size());
     for (std::size_t i = 0; i < a.size(); ++i) {
@@ -171,6 +184,12 @@ TEST(SharedRoundsTest, OneVectorTreePerRoundEqualsExpandedRounds) {
         expect_bits(via_lignum(m, d), raw, "lignum");
         expect_bits(via_lignum(m, d, 3), evaluate(m, d, 3), "lignum prefix");
         expect_bits(via_lignum(m, d, 0, 2), via_lignum(ex, d, 0, 2), "lignum range");
+        // Ranges chained through predict_raw_from: the whole model, bit for bit (vector trees
+        // and per-class trees; binned and direct kernels).
+        for (const bool binned : {true, false}) {
+            expect_bits(via_lignum_ranges(m, d, binned), raw, "lignum ranges");
+            expect_bits(via_lignum_ranges(ex, d, binned), raw, "lignum ranges, per-class layout");
+        }
         const auto rf = miter::export_raw_forest(m);
         EXPECT_EQ(rf.trees.size(), m.n_rounds());
         EXPECT_EQ(rf.tree_outputs.front(), miter::kRawTreeOutputAll);

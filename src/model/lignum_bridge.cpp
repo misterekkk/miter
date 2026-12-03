@@ -195,8 +195,15 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
 
 void lignum_predict_raw(const lignum::Model& lm, const LignumModelMeta& meta, std::size_t n_rows,
                         const std::vector<NumericColumnView>& num_cols,
-                        const std::vector<CategoricalColumnView>& cat_cols, double* out,
-                        int n_jobs) {
+                        const std::vector<CategoricalColumnView>& cat_cols, double* out, int n_jobs,
+                        bool from_out) {
+    const auto predict_matrix = [&](const double* X, std::size_t n, std::size_t cols, double* dst) {
+        if (from_out) {
+            lm.predict_raw_from(X, n, cols, dst, n_jobs);
+        } else {
+            lm.predict_raw(X, n, cols, dst, n_jobs);
+        }
+    };
     const std::size_t p = meta.n_features;
     if (n_rows == 0U) {
         return;
@@ -279,7 +286,7 @@ void lignum_predict_raw(const lignum::Model& lm, const LignumModelMeta& meta, st
                          (n_rows == 1U || num_cols[j].row_stride == p);
         }
         if (contiguous) {
-            lm.predict_raw(num_cols[0].f64, n_rows, p, out, n_jobs);
+            predict_matrix(num_cols[0].f64, n_rows, p, out);
             return;
         }
     }
@@ -367,8 +374,12 @@ void lignum_predict_raw(const lignum::Model& lm, const LignumModelMeta& meta, st
         };
 
         const MiterColumnSource source(p, cols, cat_sub_to_feat, num_cols, cat_cols);
-        lignum::predict_columns(lm, source, n_rows, stride, out, true, n_jobs,
-                                lignum::Strategy::Auto);
+        if (from_out) {
+            lignum::predict_columns_raw_from(lm, source, n_rows, stride, out, n_jobs);
+        } else {
+            lignum::predict_columns(lm, source, n_rows, stride, out, true, n_jobs,
+                                    lignum::Strategy::Auto);
+        }
         return;
     }
 
@@ -416,16 +427,16 @@ void lignum_predict_raw(const lignum::Model& lm, const LignumModelMeta& meta, st
                 }
             }
         }
-        lm.predict_raw(buf.data(), blk, stride, out + base * k_out, n_jobs);
+        predict_matrix(buf.data(), blk, stride, out + base * k_out);
     }
 }
 
 void lignum_predict_raw(const lignum::Model& lm, const Model& model, std::size_t n_rows,
                         const std::vector<NumericColumnView>& num_cols,
-                        const std::vector<CategoricalColumnView>& cat_cols, double* out,
-                        int n_jobs) {
+                        const std::vector<CategoricalColumnView>& cat_cols, double* out, int n_jobs,
+                        bool from_out) {
     lignum_predict_raw(lm, LignumModelMeta::from_model(model), n_rows, num_cols, cat_cols, out,
-                       n_jobs);
+                       n_jobs, from_out);
 }
 
 } // namespace miter

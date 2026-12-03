@@ -644,8 +644,9 @@ class _BaseMiterEstimator(_SklearnBase):
         self, model: Any, X: Any, parts: list[tuple[int, int]], fitted_on_df: bool
     ) -> NDArray[np.float64]:
         """Raw scores of a model too large to hold built in lignum at once (see _lignum_parts):
-        each range of rounds is built, predicted and freed in turn; the parts' raw scores are
-        summed (the first part carries the base scores). Nothing is cached."""
+        each range of rounds is built, predicted and freed in turn. Each range adds its trees to
+        the raw scores of the ranges before it (from_raw), in model order, so the result equals
+        the whole model's bit for bit. Nothing is cached."""
         if any(model.is_categorical):
             inputs = _extract_mixed_predict_inputs(X, model, fitted_on_dataframe=fitted_on_df)
         else:
@@ -658,14 +659,14 @@ class _BaseMiterEstimator(_SklearnBase):
         total: NDArray[np.float64] | None = None
         for first, last in parts:
             lp = _core.LignumPredictor(model, last, first)
+            start = None if total is None else np.ascontiguousarray(total).reshape(-1)
             if any(model.is_categorical):
-                part = lp.predict_raw_mixed(*inputs)
+                total = lp.predict_raw_mixed(*inputs, from_raw=start)
             elif arr.dtype == np.float32:
-                part = lp.predict_raw_f32(cast(NDArray[np.float32], arr))
+                total = lp.predict_raw_f32(cast(NDArray[np.float32], arr), from_raw=start)
             else:
-                part = lp.predict_raw_f64(cast(NDArray[np.float64], arr))
+                total = lp.predict_raw_f64(cast(NDArray[np.float64], arr), from_raw=start)
             del lp
-            total = part if total is None else total + part
         assert total is not None
         return total
 

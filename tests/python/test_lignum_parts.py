@@ -23,9 +23,13 @@ def _data(kind: str) -> tuple[pd.DataFrame, np.ndarray]:
     return X, pd.qcut(s, 6, labels=False).to_numpy()
 
 
+@pytest.mark.parametrize("inputs", ["mixed", "f64", "f32"])
 @pytest.mark.parametrize("kind", ["reg", "bin", "shared", "per_class"])
-def test_parts_match_whole(kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_parts_match_whole(kind: str, inputs: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each range adds its trees to the previous ranges' raw scores: bit for bit the whole model."""
     X, y = _data(kind)
+    if inputs != "mixed":  # numeric matrices: lignum's direct and column paths
+        X = X.drop(columns="c").to_numpy(dtype=np.float64 if inputs == "f64" else np.float32)
     if kind == "reg":
         m = miter.MiterRegressor(n_estimators=120, early_stopping_rounds=None, random_state=0)
     else:
@@ -43,11 +47,17 @@ def test_parts_match_whole(kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
     assert all(a[1] == b[0] for a, b in zip(parts, parts[1:], strict=False))
     m._lignum_cache = {}
     split = pred(X)
-    np.testing.assert_allclose(split, whole, rtol=0, atol=1e-12)
+    np.testing.assert_array_equal(split.view(np.uint64), whole.view(np.uint64))
     # a prefix of the rounds (num_iteration) is split too, and matches the unsplit prefix
     split50 = m._predict_raw(X, num_iteration=50)
     monkeypatch.setenv("MITER_LIGNUM_MAX_MB", "0")
-    np.testing.assert_allclose(split50, m._predict_raw(X, num_iteration=50), rtol=0, atol=1e-12)
+    unsplit50 = m._predict_raw(X, num_iteration=50)
+    np.testing.assert_array_equal(split50.view(np.uint64), unsplit50.view(np.uint64))
+    # and both equal miter's own evaluator
+    m._lignum = lambda n: None  # type: ignore[method-assign]
+    evaluator = m._predict_raw(X)
+    monkeypatch.setenv("MITER_LIGNUM_MAX_MB", "1")
+    np.testing.assert_array_equal(m.__class__._predict_raw(m, X).view(np.uint64), evaluator.view(np.uint64))
 
 
 def test_small_model_not_split(monkeypatch: pytest.MonkeyPatch) -> None:
