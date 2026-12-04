@@ -21,6 +21,13 @@ struct HistBin {
 // Histograms are cleared with memset (all-zero bits == {0.0, 0.0, 0}).
 static_assert(std::is_trivially_copyable_v<HistBin>, "HistBin is zeroed with memset");
 
+/// Packed integer histogram bin of quantized gradients (MITER_EXP_QHIST): one 64-bit word, the
+/// row count in the low bits, the sum of hessian levels above it and the (signed) sum of gradient
+/// levels in the high bits (field widths fixed per tree so that no field carries into the next).
+/// One add per row and bin; a bin scaled by the tree's power-of-two steps equals the HistBin the
+/// double kernels build from the dequantized gradients, bit for bit.
+using QBin = std::uint64_t;
+
 struct FeatureHistLayout {
     std::vector<std::size_t> offsets;
     std::vector<std::uint16_t> num_regular_bins;

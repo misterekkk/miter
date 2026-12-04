@@ -140,6 +140,38 @@ inline bool eval_multi_leaf_gain(const double* gl_arr, const double* hl_arr,
     return true;
 }
 
+// Packed QBin -> HistBin for the leaves with rows (all when leaf_c is null): c = count field,
+// g = gradient field * q_gs, h = hessian field * q_hs (the count with unit hessians). Exact:
+// integer sums below 2^53 times powers of two, equal to the double kernels' sums of the dequantized
+// gradients.
+inline void qbins_to_hist(const QBin* __restrict q, HistBin* __restrict out, std::size_t n_leaves,
+                          std::size_t stride, const std::int32_t* leaf_c,
+                          const SymmetricWorkspace& sym) noexcept {
+    const unsigned hs_bits = sym.q_hshift;
+    const unsigned gs_bits = sym.q_gshift;
+    const std::uint64_t cmask = (std::uint64_t{1} << hs_bits) - 1U;
+    const std::uint64_t hmask = (std::uint64_t{1} << (gs_bits - hs_bits)) - 1U;
+    const double gs = sym.q_gs;
+    const double hs = sym.q_hs;
+    const bool unit_h = sym.unit_h;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        if (leaf_c != nullptr && leaf_c[l] <= 0) {
+            continue;
+        }
+        const QBin* src = q + l * stride;
+        HistBin* dst = out + l * stride;
+        for (std::size_t b = 0; b < stride; ++b) {
+            const std::uint64_t w = src[b];
+            const auto c = static_cast<std::int32_t>(w & cmask);
+            const auto hq = static_cast<std::int64_t>((w >> hs_bits) & hmask);
+            const std::int64_t gq = static_cast<std::int64_t>(w) >> gs_bits;
+            dst[b].g = static_cast<double>(gq) * gs;
+            dst[b].h = unit_h ? static_cast<double>(c) : static_cast<double>(hq) * hs;
+            dst[b].c = c;
+        }
+    }
+}
+
 inline bool hist_cell_nz(const HistBin& hb) noexcept {
     return (hb.c != 0) | (hb.g != 0.0) | (hb.h != 0.0);
 }

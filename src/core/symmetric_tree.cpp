@@ -5,8 +5,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #ifdef _OPENMP
@@ -109,6 +112,143 @@ void advance_sym_leaves(const SymSplitChoice& /*unused*/, std::uint8_t* leaf_ids
     }
 }
 
+// MITER_EXP_QHIST: "bits=B[,renew=0|1][,int=0|1]" or just "B" (2 <= B <= 15). Unset / "0" = off.
+SymmetricWorkspace::QHistConfig qhist_config_from_env() {
+    SymmetricWorkspace::QHistConfig cfg;
+    const char* v = std::getenv("MITER_EXP_QHIST"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0') {
+        return cfg;
+    }
+    const std::string s(v);
+    std::size_t pos = 0U;
+    while (pos <= s.size()) {
+        const std::size_t end = std::min(s.find(',', pos), s.size());
+        const std::string tok = s.substr(pos, end - pos);
+        const std::size_t eq = tok.find('=');
+        const std::string key = (eq == std::string::npos) ? "bits" : tok.substr(0U, eq);
+        const std::string val = (eq == std::string::npos) ? tok : tok.substr(eq + 1U);
+        if (!tok.empty()) {
+            const int iv = std::atoi(val.c_str());
+            if (key == "bits") {
+                cfg.bits = iv;
+            } else if (key == "renew") {
+                cfg.renew = iv != 0;
+            } else if (key == "int") {
+                cfg.int_kernels = iv != 0;
+            } else {
+                throw std::invalid_argument("MITER_EXP_QHIST: unknown key " + key);
+            }
+        }
+        pos = end + 1U;
+    }
+    if (cfg.bits != 0 && (cfg.bits < 2 || cfg.bits > 15)) {
+        throw std::invalid_argument("MITER_EXP_QHIST: bits must be in [2, 15]");
+    }
+    return cfg;
+}
+
+// Uniform in [0, 1) from (seed, tree, row): the stochastic rounding of row `row` in tree `tree`.
+inline double qhist_uniform(std::uint64_t key, std::uint64_t row) noexcept {
+    std::uint64_t z = key ^ (row * 0x9e3779b97f4a7c15ULL);
+    z = (z ^ (z >> 30U)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27U)) * 0x94d049bb133111ebULL;
+    z ^= z >> 31U;
+    return static_cast<double>(z >> 11U) * 0x1.0p-53;
+}
+
+// Smallest power of two s with m / s <= q (m >= 0, q >= 1); 1 when m == 0.
+inline double qhist_step(double m, double q) noexcept {
+    if (!(m > 0.0)) {
+        return 1.0;
+    }
+    int e = 0;
+    const double fr = std::frexp(m / q, &e); // m / q = fr * 2^e, fr in [0.5, 1)
+    double s = std::ldexp(1.0, e);
+    if (fr == 0.5) {
+        s = std::ldexp(1.0, e - 1); // m / q is itself a power of two
+    }
+    return std::max(s, std::ldexp(1.0, -120));
+}
+
+// Quantizes this tree's gradients (MITER_EXP_QHIST): integer levels with unbiased stochastic
+// rounding keyed by (random_state, tree, row), so the result is independent of the thread count,
+// and their dequantized float values (exact: small integer times a power of two).
+void qhist_quantize(SymmetricWorkspace& sym, const float* g_seq, const float* h_seq,
+                    const std::uint32_t* rows, bool is_contiguous, std::size_t n_root,
+                    const Params& params, std::size_t tree_index, int n_threads) {
+    const int bits = sym.qcfg.bits;
+    const double qg_max = std::ldexp(1.0, bits - 1) - 1.0;
+    const double qh_max = std::ldexp(1.0, bits) - 1.0;
+    double gmax = 0.0;
+    double hmax = 0.0;
+    bool unit = true;
+    for (std::size_t t = 0U; t < n_root; ++t) {
+        gmax = std::max(gmax, std::fabs(static_cast<double>(g_seq[t])));
+        hmax = std::max(hmax, static_cast<double>(h_seq[t]));
+        unit = unit && (h_seq[t] == 1.0F);
+    }
+    const double gs = qhist_step(gmax, qg_max);
+    const double hs = qhist_step(hmax, qh_max);
+    sym.q_gs = gs;
+    sym.q_hs = hs;
+    // Packed word: count in [0, cb) bits, hessian levels in [cb, cb + hb), gradient levels (signed)
+    // in [cb + hb, 64). Each field holds the sum over all n_root rows, so no field ever carries
+    // into the next; with unit hessians the hessian field is left out (it equals the count).
+    const auto width = [](double v) {
+        unsigned b = 0U;
+        while (b < 64U && std::ldexp(1.0, static_cast<int>(b)) <= v) {
+            ++b;
+        }
+        return b; // smallest b with v < 2^b
+    };
+    const double nr = static_cast<double>(n_root);
+    const unsigned cb = width(nr);
+    const unsigned hb = unit ? 0U : width(nr * qh_max);
+    const unsigned gb = width(nr * qg_max) + 1U;
+    sym.q_hshift = cb;
+    sym.q_gshift = cb + hb;
+    sym.q_int = sym.qcfg.int_kernels && (cb + hb + gb <= 64U);
+    if (sym.q_g.size() < n_root) {
+        sym.q_g.resize(n_root);
+        sym.q_h.resize(n_root);
+        sym.q_w.resize(n_root);
+    }
+    CounterRng key_rng(params.random_state, static_cast<std::uint64_t>(tree_index), 0U, 0U,
+                       0x51A57U);
+    const std::uint64_t key = key_rng.next_u64();
+    float* qg = sym.q_g.data();
+    float* qh = sym.q_h.data();
+    std::uint64_t* qw = sym.q_w.data();
+    const bool q_int = sym.q_int;
+    const unsigned hsh = sym.q_hshift;
+    const unsigned gsh = sym.q_gshift;
+    const double inv_gs = 1.0 / gs;
+    const double inv_hs = 1.0 / hs;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static)                                                          \
+    num_threads(n_threads) if (n_threads > 1 && n_root >= 32768U)
+#endif
+    for (std::ptrdiff_t ts = 0; ts < static_cast<std::ptrdiff_t>(n_root); ++ts) {
+        const auto t = static_cast<std::size_t>(ts);
+        const std::uint64_t r = is_contiguous ? t : rows[t];
+        const double u = qhist_uniform(key, 2U * r);
+        const double v = qhist_uniform(key, 2U * r + 1U);
+        // inv_gs is a power of two, so g * inv_gs is exact; floor(x + u) rounds x up with
+        // probability frac(x): E[q] = x.
+        const double xg = static_cast<double>(g_seq[t]) * inv_gs;
+        const double xh = static_cast<double>(h_seq[t]) * inv_hs;
+        const double fg = std::min(std::max(std::floor(xg + u), -qg_max), qg_max);
+        const double fh = std::min(std::max(std::floor(xh + v), 0.0), qh_max);
+        const auto ig = static_cast<std::int64_t>(fg);
+        const auto ih = static_cast<std::uint64_t>(fh);
+        if (q_int) {
+            qw[t] = (static_cast<std::uint64_t>(ig) << gsh) + (unit ? 0U : (ih << hsh)) + 1U;
+        }
+        qg[t] = static_cast<float>(fg * gs);
+        qh[t] = static_cast<float>(fh * hs);
+    }
+}
+
 } // namespace
 
 void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
@@ -183,6 +323,16 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
         chunk_small_offs.clear();
     }
 
+    qcfg = qhist_config_from_env();
+    q_int = false;
+    if (qcfg.bits > 0) {
+        q_axis.resize(axis_multi_hists.size());
+        q_prev.resize(prev_axis_hists.size());
+        q_obl.resize(multi_hists.size());
+        q_obl1.resize(oblique_thread_hists.size());
+        small_qw.resize(small_g.size());
+    }
+
     const std::size_t final_leaves = std::size_t{1} << max_depth;
     chunk_leaf_g.resize(max_chunks * final_leaves);
     chunk_leaf_h.resize(max_chunks * final_leaves);
@@ -208,6 +358,16 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
         g_seq = ws.g_ordered.data();
         h_seq = ws.h_ordered.data();
+    }
+    const float* g_exact = g_seq;
+    const float* h_exact = h_seq;
+    sym.q_int = false;
+    if (sym.qcfg.bits > 0 && n_root > 0U) {
+        qhist_quantize(
+            sym, g_seq, h_seq, rows, is_contiguous, n_root, params, tree_index,
+            std::min(resolve_num_threads(params.n_jobs), static_cast<int>(sym.max_threads)));
+        g_seq = sym.q_g.data();
+        h_seq = sym.q_h.data();
     }
 
     std::uint8_t* leaf_ids = sym.leaf_ids.data();
@@ -753,6 +913,38 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 } else {
                     nd.overflow_offset = shared_offset;
                 }
+            }
+        }
+    }
+
+    if (sym.qcfg.bits > 0 && sym.qcfg.renew && n_root > 0U) {
+        // Leaf values from the exact gradients (the split search saw the quantized ones): per
+        // chunk sums reduced in chunk order, as advance_sym_leaves does.
+        const std::size_t n_chunks = (n_root + kDetChunkRows - 1U) / kDetChunkRows;
+        const std::size_t L = n_final_leaves;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 1)                                                      \
+    num_threads(n_threads) if (n_threads > 1 && n_chunks > 1U && n_root >= 32768U)
+#endif
+        for (std::ptrdiff_t c = 0; c < static_cast<std::ptrdiff_t>(n_chunks); ++c) {
+            const auto cu = static_cast<std::size_t>(c);
+            const std::size_t r0 = cu * kDetChunkRows;
+            const std::size_t r1 = std::min(r0 + kDetChunkRows, n_root);
+            double* cg = sym.chunk_leaf_g.data() + cu * L;
+            double* ch = sym.chunk_leaf_h.data() + cu * L;
+            std::fill(cg, cg + L, 0.0);
+            std::fill(ch, ch + L, 0.0);
+            for (std::size_t t = r0; t < r1; ++t) {
+                cg[leaf_ids[t]] += static_cast<double>(g_exact[t]);
+                ch[leaf_ids[t]] += static_cast<double>(h_exact[t]);
+            }
+        }
+        std::fill(leaf_g, leaf_g + L, 0.0);
+        std::fill(leaf_h, leaf_h + L, 0.0);
+        for (std::size_t c = 0; c < n_chunks; ++c) {
+            for (std::size_t l = 0; l < L; ++l) {
+                leaf_g[l] += sym.chunk_leaf_g[c * L + l];
+                leaf_h[l] += sym.chunk_leaf_h[c * L + l];
             }
         }
     }

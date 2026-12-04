@@ -218,6 +218,106 @@ void build_axis_hist_small_pairs_multi(const std::uint8_t* const* cols,
     }
 }
 
+// Integer twins of build_axis_hist_multi / build_axis_hist_small_pairs_multi (MITER_EXP_QHIST):
+// the same rows in the same order, each adding its packed word (gradient level, hessian level, 1)
+// to one 64-bit bin.
+template <std::size_t G>
+void qbuild_axis_hist_multi(const std::uint8_t* const* cols, const std::uint32_t* leaf_rows,
+                            std::size_t n_root, bool is_contiguous, const std::uint8_t* leaf_ids,
+                            const std::size_t* strides, const std::uint64_t* qw,
+                            QBin* const* hists) noexcept {
+    for (std::size_t t = 0; t < n_root; ++t) {
+        const std::size_t r = is_contiguous ? t : leaf_rows[t];
+        const std::size_t l = leaf_ids[t];
+        const std::uint64_t w = qw[t];
+        for (std::size_t gi = 0; gi < G; ++gi) {
+            hists[gi][l * strides[gi] + cols[gi][r]] += w;
+        }
+    }
+}
+
+template <std::size_t G>
+void qbuild_axis_hist_small_pairs_multi(const std::uint8_t* const* cols,
+                                        const std::uint32_t* small_rows,
+                                        const std::uint8_t* small_pairs, const std::uint64_t* qw,
+                                        std::size_t n_small, const std::size_t* strides,
+                                        QBin* const* hists) noexcept {
+    for (std::size_t s = 0; s < n_small; ++s) {
+        const std::size_t r = small_rows[s];
+        const std::size_t pr = small_pairs[s];
+        const std::uint64_t w = qw[s];
+        for (std::size_t gi = 0; gi < G; ++gi) {
+            hists[gi][pr * strides[gi] + cols[gi][r]] += w;
+        }
+    }
+}
+
+void qbuild_group_dispatch(std::size_t n_feat, bool small, const std::uint8_t* const* cols,
+                           const std::uint32_t* rows, std::size_t n, bool is_contiguous,
+                           const std::uint8_t* ids, const std::size_t* strides,
+                           const std::uint64_t* qw, QBin* const* hists) noexcept {
+    if (small) {
+        switch (n_feat) {
+        case 4U:
+            qbuild_axis_hist_small_pairs_multi<4U>(cols, rows, ids, qw, n, strides, hists);
+            break;
+        case 3U:
+            qbuild_axis_hist_small_pairs_multi<3U>(cols, rows, ids, qw, n, strides, hists);
+            break;
+        case 2U:
+            qbuild_axis_hist_small_pairs_multi<2U>(cols, rows, ids, qw, n, strides, hists);
+            break;
+        default:
+            qbuild_axis_hist_small_pairs_multi<1U>(cols, rows, ids, qw, n, strides, hists);
+            break;
+        }
+        return;
+    }
+    switch (n_feat) {
+    case 4U:
+        qbuild_axis_hist_multi<4U>(cols, rows, n, is_contiguous, ids, strides, qw, hists);
+        break;
+    case 3U:
+        qbuild_axis_hist_multi<3U>(cols, rows, n, is_contiguous, ids, strides, qw, hists);
+        break;
+    case 2U:
+        qbuild_axis_hist_multi<2U>(cols, rows, n, is_contiguous, ids, strides, qw, hists);
+        break;
+    default:
+        qbuild_axis_hist_multi<1U>(cols, rows, n, is_contiguous, ids, strides, qw, hists);
+        break;
+    }
+}
+
+// reconstruct_sym_hist_from_small on QBin.
+void qreconstruct_from_small(QBin* hist_f, const QBin* prev_f, const std::uint8_t* small_bit,
+                             std::size_t n_pairs, std::size_t stride,
+                             const std::int32_t* leaf_c) noexcept {
+    for (std::size_t p = n_pairs; p > 0U; --p) {
+        const std::size_t pp = p - 1U;
+        const std::size_t sb = small_bit[pp];
+        const std::size_t small_l = 2U * pp + sb;
+        const std::size_t large_l = 2U * pp + (1U - sb);
+        if (leaf_c != nullptr && leaf_c[small_l] == 0) {
+            if (leaf_c[large_l] > 0) {
+                std::memcpy(static_cast<void*>(hist_f + large_l * stride),
+                            static_cast<const void*>(prev_f + pp * stride), stride * sizeof(QBin));
+            }
+            continue;
+        }
+        const QBin* src_small = hist_f + pp * stride;
+        const QBin* __restrict src_prev = prev_f + pp * stride;
+        QBin* dst_small = hist_f + small_l * stride;
+        QBin* __restrict dst_large = hist_f + large_l * stride;
+        for (std::size_t b = 0U; b < stride; ++b) {
+            const QBin sh = src_small[b];
+            const QBin ph = src_prev[b];
+            dst_small[b] = sh;
+            dst_large[b] = ph - sh; // every field of the large child is >= 0: no borrow
+        }
+    }
+}
+
 } // namespace
 
 void reconstruct_sym_hist_from_small(HistBin* hist_f, const HistBin* prev_f,
@@ -672,6 +772,9 @@ std::size_t collect_small_pair_rows(const std::uint8_t* leaf_ids, const std::uin
                     sym.small_pairs[pos] = static_cast<std::uint8_t>(l >> 1U);
                     sym.small_g[pos] = g_seq[t];
                     sym.small_h[pos] = h_seq[t];
+                    if (sym.q_int) {
+                        sym.small_qw[pos] = sym.q_w[t];
+                    }
                     ++pos;
                 }
             }
@@ -688,6 +791,9 @@ std::size_t collect_small_pair_rows(const std::uint8_t* leaf_ids, const std::uin
                     sym.small_pairs[pos] = static_cast<std::uint8_t>(l >> 1U);
                     sym.small_g[pos] = g_seq[t];
                     sym.small_h[pos] = h_seq[t];
+                    if (sym.q_int) {
+                        sym.small_qw[pos] = sym.q_w[t];
+                    }
                     ++pos;
                 }
             }
@@ -884,6 +990,54 @@ void build_sym_feature_hist_group(
     const bool use_sub = sym.use_axis_sub && (d >= 1U);
     const std::size_t n_pairs = n_leaves / 2U;
     const bool empty_leaves = any_empty_leaf(leaf_c, n_leaves);
+    if (sym.q_int) {
+        // Integer kernels on quantized gradients (MITER_EXP_QHIST): the QBin twins of hist_fs /
+        // prev_fs sit at the same offsets in q_axis / q_prev.
+        QBin* qh[4] = {};
+        QBin* qp[4] = {};
+        for (std::size_t gi = 0; gi < n_feat; ++gi) {
+            qh[gi] = sym.q_axis.data() + (hist_fs[gi] - sym.axis_multi_hists.data());
+            qp[gi] = (prev_fs[gi] != nullptr)
+                         ? sym.q_prev.data() + (prev_fs[gi] - sym.prev_axis_hists.data())
+                         : nullptr;
+            const std::size_t st = strides[gi];
+            if (!use_sub) {
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    if (leaf_c == nullptr || leaf_c[l] > 0) {
+                        std::memset(static_cast<void*>(qh[gi] + l * st), 0, st * sizeof(QBin));
+                    }
+                }
+            } else {
+                for (std::size_t p = 0; p < n_pairs; ++p) {
+                    if (!empty_leaves || leaf_c[2U * p + small_bit[p]] > 0) {
+                        std::memset(static_cast<void*>(qh[gi] + p * st), 0, st * sizeof(QBin));
+                    }
+                }
+            }
+        }
+        const bool small = use_sub;
+        const std::uint32_t* r = small ? sym.small_rows.data() : rows;
+        const std::uint8_t* ids = small ? sym.small_pairs.data() : leaf_ids;
+        const std::size_t cnt = small ? n_small : n_root;
+        const std::uint64_t* qw = small ? sym.small_qw.data() : sym.q_w.data();
+        qbuild_group_dispatch(n_feat, small, cols, r, cnt, is_contiguous, ids, strides, qw, qh);
+        for (std::size_t gi = 0; gi < n_feat; ++gi) {
+            const std::size_t st = strides[gi];
+            if (use_sub) {
+                qreconstruct_from_small(qh[gi], qp[gi], small_bit, n_pairs, st, leaf_c);
+            }
+            if (sym.use_axis_sub && (d + 1U < depth_limit)) {
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    if (!empty_leaves || leaf_c[l] > 0) {
+                        std::memcpy(static_cast<void*>(qp[gi] + l * st),
+                                    static_cast<const void*>(qh[gi] + l * st), st * sizeof(QBin));
+                    }
+                }
+            }
+            qbins_to_hist(qh[gi], hist_fs[gi], n_leaves, st, leaf_c, sym);
+        }
+        return;
+    }
     if (!use_sub || !empty_leaves) {
         const std::size_t l_cnt = use_sub ? n_pairs : n_leaves;
         for (std::size_t gi = 0; gi < n_feat; ++gi) {

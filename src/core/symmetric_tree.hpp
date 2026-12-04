@@ -95,6 +95,26 @@ struct SymmetricWorkspace {
     AlignedBuffer<std::uint8_t> efb_cols;       // n_bundles x n rows
     AlignedBuffer<HistBin> efb_hists;           // n_bundles x max_level_leaves x 256
 
+    // MITER_EXP_QHIST (research switch, off by default): quantized gradients per tree.
+    struct QHistConfig {
+        int bits = 0;      // 0 = off; else gradient levels |q_g| <= 2^(bits-1)-1, q_h <= 2^bits-1
+        bool renew = true; // leaf values from the exact gradients
+        bool int_kernels = true; // integer histogram kernels (else double kernels, same result)
+    } qcfg;
+    bool q_int = false;       // this tree: integer kernels active
+    double q_gs = 1.0;        // this tree's gradient step (a power of two)
+    double q_hs = 1.0;        // this tree's hessian step (a power of two)
+    AlignedBuffer<float> q_g; // dequantized gradients q_g * q_gs (in the order of g_seq)
+    AlignedBuffer<float> q_h;
+    AlignedBuffer<std::uint64_t> q_w;      // packed per-row words (q_g level, q_h level, 1)
+    AlignedBuffer<std::uint64_t> small_qw; // collect_small_pair_rows' rows, packed words
+    unsigned q_hshift = 0U;                // bit offset of the hessian field (= count width)
+    unsigned q_gshift = 0U;                // bit offset of the gradient field
+    AlignedBuffer<QBin> q_axis;            // mirrors axis_multi_hists
+    AlignedBuffer<QBin> q_prev;            // mirrors prev_axis_hists
+    AlignedBuffer<QBin> q_obl;             // mirrors multi_hists
+    AlignedBuffer<QBin> q_obl1;            // mirrors oblique_thread_hists
+
     void prepare(const Dataset& ds, const Params& params);
 };
 
