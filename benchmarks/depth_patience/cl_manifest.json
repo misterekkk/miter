@@ -1,0 +1,207 @@
+{
+ "datasets": {
+  "albert": {
+   "categorical": [
+    "V14",
+    "V15",
+    "V16",
+    "V17",
+    "V18",
+    "V19",
+    "V20",
+    "V21",
+    "V22",
+    "V23",
+    "V24",
+    "V25",
+    "V26",
+    "V27",
+    "V28",
+    "V29",
+    "V30",
+    "V31",
+    "V32",
+    "V33",
+    "V34",
+    "V35",
+    "V36",
+    "V37",
+    "V38",
+    "V39",
+    "V41",
+    "V44",
+    "V45",
+    "V46",
+    "V47",
+    "V48",
+    "V49",
+    "V54",
+    "V55",
+    "V56",
+    "V57",
+    "V58",
+    "V60",
+    "V61",
+    "V62",
+    "V63",
+    "V65",
+    "V66",
+    "V68",
+    "V70",
+    "V71",
+    "V73",
+    "V74",
+    "V76",
+    "V77",
+    "V78"
+   ],
+   "classes": [
+    "0",
+    "1"
+   ],
+   "dropped": [],
+   "files": {
+    "pool": {
+     "path": "albert/pool.parquet",
+     "row_ids_sha256": "a77ac1d0bf46ad305dc7139b5f2d54eafb9e3b4b151cf30a2007fe5b99530ab8",
+     "rows": 375240,
+     "sha256": "d54fec13361dd2b95b76b0677395d79bb0aed4e312b4139da6346e3138b15fc0"
+    },
+    "test": {
+     "path": "albert/test.parquet",
+     "row_ids_sha256": "aafed260fd78295e529296b1f211b766bc15226a7ce6bd49d87729c85250896b",
+     "rows": 50000,
+     "sha256": "99bf6c1f2ffb1e03f21e08132de7093cebe819e93f492ce2c82b59a0f66020f8"
+    }
+   },
+   "id_like_columns": [],
+   "kind": "bin",
+   "n_features": 78,
+   "n_pool": 375240,
+   "n_test": 50000,
+   "n_unique_max_numeric": 47036,
+   "seed": 20261204,
+   "sizes": [
+    50000,
+    200000
+   ],
+   "source": "openml:41147",
+   "source_format": "arff",
+   "source_rows": 425240,
+   "target": "class",
+   "val_rule": "pos % 10 == 9 within the first n pool rows"
+  },
+  "buzzinsocialmedia_twitter": {
+   "categorical": [],
+   "classes": null,
+   "dropped": [],
+   "files": {
+    "pool": {
+     "path": "buzzinsocialmedia_twitter/pool.parquet",
+     "row_ids_sha256": "a9237cc4dbe1899d6c2dd89ba2ca3c3625a12a9e2bbb9020afbb22b73780d032",
+     "rows": 533250,
+     "sha256": "8f9d4571cbb96c753db9c30e561cb9a2ff23dd2e637fb878b477bf05cdd25241"
+    },
+    "test": {
+     "path": "buzzinsocialmedia_twitter/test.parquet",
+     "row_ids_sha256": "b6079a67cf89097e3a91d3cdd949afb534ef7ce13342d94d690fd4b1eae155ef",
+     "rows": 50000,
+     "sha256": "ac2ba88dde258643b36ffefc0cb9d615b90ac2fbbb9f88901d948a87f5d785ea"
+    }
+   },
+   "id_like_columns": [],
+   "kind": "reg",
+   "n_features": 77,
+   "n_pool": 533250,
+   "n_test": 50000,
+   "n_unique_max_numeric": 54881,
+   "seed": 20261204,
+   "sizes": [
+    50000,
+    200000
+   ],
+   "source": "openml:4549",
+   "source_format": "parquet",
+   "source_rows": 583250,
+   "target": "Annotation",
+   "val_rule": "pos % 10 == 9 within the first n pool rows"
+  },
+  "hls4ml_lhc_jets_hlf": {
+   "categorical": [],
+   "classes": [
+    "g",
+    "q",
+    "t",
+    "w",
+    "z"
+   ],
+   "dropped": [],
+   "files": {
+    "pool": {
+     "path": "hls4ml_lhc_jets_hlf/pool.parquet",
+     "row_ids_sha256": "564ecd773ff33cf8087ec8814aaae65a58195e55b8ea85a2ffd3be3bea6e5578",
+     "rows": 780000,
+     "sha256": "e95e5fdfadb1e8b7fa39169b8924575d98b0697b25f186a460cdee33f566e6fb"
+    },
+    "test": {
+     "path": "hls4ml_lhc_jets_hlf/test.parquet",
+     "row_ids_sha256": "d593941fccd8402c3ca9e50dd1644f3301d1e7dcf37e4e182c8c841f01116f50",
+     "rows": 50000,
+     "sha256": "999b0ab163f9891ac0cf30c62e43cdf903acdfe106900336557adcc4554e10bf"
+    }
+   },
+   "id_like_columns": [],
+   "kind": "mc",
+   "n_features": 16,
+   "n_pool": 780000,
+   "n_test": 50000,
+   "n_unique_max_numeric": 825794,
+   "seed": 20261204,
+   "sizes": [
+    50000,
+    200000
+   ],
+   "source": "openml:42468",
+   "source_format": "parquet",
+   "source_rows": 830000,
+   "target": "class",
+   "val_rule": "pos % 10 == 9 within the first n pool rows"
+  },
+  "yolanda": {
+   "categorical": [],
+   "classes": null,
+   "dropped": [],
+   "files": {
+    "pool": {
+     "path": "yolanda/pool.parquet",
+     "row_ids_sha256": "66ced46751a5656992098a68fcc0fd604bd463aeff49e06362163800cd3966db",
+     "rows": 350000,
+     "sha256": "8971bc06a37b3c114fe25ec78cf3f9f29ff6d31a990c21951cb69d578623a299"
+    },
+    "test": {
+     "path": "yolanda/test.parquet",
+     "row_ids_sha256": "24aacb6a262711a0104dcdfc0fdff70db9b1cabca958cf05ce219a6b134aaf09",
+     "rows": 50000,
+     "sha256": "a030db6e3a50e5f58fb7eb407bcf82998f74e90131bef9d4d65a36549bcda3f4"
+    }
+   },
+   "id_like_columns": [],
+   "kind": "reg",
+   "n_features": 100,
+   "n_pool": 350000,
+   "n_test": 50000,
+   "n_unique_max_numeric": 366964,
+   "seed": 20261204,
+   "sizes": [
+    50000,
+    200000
+   ],
+   "source": "openml:42705",
+   "source_format": "parquet",
+   "source_rows": 400000,
+   "target": "101",
+   "val_rule": "pos % 10 == 9 within the first n pool rows"
+  }
+ },
+ "version": "DP-CL1"
+}

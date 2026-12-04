@@ -1,0 +1,83 @@
+{
+ "D4": {
+  "params": {
+   "max_depth": 4
+  },
+  "rules": {
+   "": "adaptive",
+   "_P300": "p300",
+   "_P200": "p200",
+   "_P100": "p100",
+   "_PMAX": "max100_0.1"
+  }
+ },
+ "D5": {
+  "params": {
+   "max_depth": 5
+  },
+  "rules": {
+   "": "adaptive",
+   "_P300": "p300",
+   "_P200": "p200",
+   "_P100": "p100",
+   "_PMAX": "max100_0.1"
+  }
+ },
+ "D7": {
+  "params": {
+   "max_depth": 7
+  },
+  "rules": {
+   "": "adaptive",
+   "_P300": "p300",
+   "_P200": "p200",
+   "_P100": "p100",
+   "_PMAX": "max100_0.1"
+  }
+ },
+ "D8": {
+  "params": {
+   "max_depth": 8
+  },
+  "rules": {
+   "": "adaptive",
+   "_P300": "p300",
+   "_P200": "p200",
+   "_P100": "p100",
+   "_PMAX": "max100_0.1"
+  }
+ },
+ "BASE": {
+  "params": {},
+  "rules": {
+   "": "adaptive",
+   "_P300": "p300",
+   "_P200": "p200",
+   "_P100": "p100",
+   "_PMAX": "max100_0.1"
+  },
+  "note": "= D6; BASE_P300 = D6_P300"
+ },
+ "BASE_AA": {
+  "params": {},
+  "rules": {
+   "": "adaptive",
+   "_P300": "p300",
+   "_P200": "p200",
+   "_P100": "p100",
+   "_PMAX": "max100_0.1"
+  },
+  "seed_offset": 7,
+  "note": "A/A: seeds + 7"
+ },
+ "NO_OBL": {
+  "params": {
+   "m_mult": 0
+  },
+  "rules": {
+   "": "adaptive",
+   "_P300": "p300"
+  },
+  "note": "B0: axis only (existing parameter)"
+ }
+}

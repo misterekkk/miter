@@ -1,15 +1,23 @@
 # Task DP prereg: depth by data size, fixed patience, and when oblique splits pay
 
-STATUS: DRAFT FOR OWNER REVIEW (written 2026-12-04 by agent DP before any run of these arms; no benchmark,
-no fit and no code change has been run for this task). It becomes FROZEN when the owner approves it and the
-approved text is committed on `exp/depth-patience` as `benchmarks/depth_patience/PREREG.md`. Runner and
-summary scripts do not exist yet: they are written after the freeze and their sha256 are added in a
-dated amendment (§11) **before the first run**; an amendment may add hashes and fix typos, never change
+STATUS: **FROZEN 2026-12-05** (owner-approved 2026-12-04 with the answers below; written by agent DP before any
+run of these arms; the only fits so far are the replay gate A0 on 1 child of each pilot problem, §11).
+Freeze = the commit of this file as `benchmarks/depth_patience/PREREG.md` on `exp/depth-patience` with the
+files whose sha256 are listed in §11. Scripts of later stages (summary, descriptors, Block-B switches) are
+added by dated amendments **before their first run**; an amendment may add hashes and fix typos, never change
 an arm, a set or a rule. Template: K's `notes/mc_one_system/PREREG.md`; rules: METHODOLOGY_v2 §4.
 
 Owner additions included: B4 OBL_CONT and the continuous-feature descriptors (2026-12-04);
 "combination signal" descriptor and arm B5 OBL_RIDGEGATE (2026-12-04, correction: feature-feature
-correlation is the wrong predictor; it stays only as a comparison descriptor).
+correlation is the wrong predictor; it stays only as a comparison descriptor); shallower arms D4 and D5
+(2026-12-05: E2 saw depth 4 at -1.2% median on 9 small binary sets, L saw depth 8 better at 200k; the
+optimum may grow with n).
+
+**Owner answers at approval (2026-12-04):** (1) staged compute: stage 1 = Block A + B0 + B4 + B5; B1 / B2 /
+B3 only after the pilot (kill rule §5.7); Block C last; 3 seeds on S kept. (2) Above 20k rows: a new large
+confirmation set C_L (§2.2, chosen by a frozen rule, at 50k and 200k). (3) The thresholds fixed by DP are
+accepted. (4) B1 debiases oblique candidates only. (5) B5 emulated on D, real run only on C. (6) Block C
+per-class with a 4 h limit.
 
 ## 0. Facts checked in the code (main 2c7e6b9)
 
@@ -38,7 +46,8 @@ correlation is the wrong predictor; it stays only as a comparison descriptor).
 ## 1. Builds, environment
 
 - Block A: branch `exp/depth-patience` = main 2c7e6b9, **no library change** (parameters and a runner
-  only). Worktree `$S/wt_dp`, venv `$S/venv_dp` (copy of `venv_vec` + this worktree).
+  only). Worktree `$S/wt_dp`, venv `$S/venv_dp` (copy of `venv_smallbin_q`, the pandas-3 stack that wrote
+  miter-dev's data cache, as K's venv_mc1, + this worktree).
 - Block B/C: the same branch plus switches (`MITER_EXP_OBL_GUARD`, `MITER_EXP_OBL_GATE`,
   `MITER_EXP_OBL_GUIDED`, `MITER_EXP_OBL_CONT`, `MITER_EXP_OBL_RIDGEGATE`, `MITER_EXP_MAX_DEPTH`).
   Gates before any Block-B run: switches unset -> `benchmarks/ci/model_hashes.py` 62/62 identical to a
@@ -92,6 +101,32 @@ speaks (4 problems per bucket).** Stated as a limit, not hidden.
   oblique decision.
 - **C_S** = taxi, the speed-set dataset not among L's four (reg, 17 features, 9 cat; `total_amount`
   dropped), at 10k / 50k / 200k, seeds 0-2 (BASE_AA not run on C).
+- **C_L** (owner, 2026-12-04) = 4 new large datasets for the >= 20k buckets, at n = 50k (n_fit 45k, bucket
+  20k-100k) and 200k (n_fit 180k, bucket >= 100k), 3 seeds each, the speed-set protocol (one fit per seed,
+  frozen validation and 50k test). **Rule (frozen; `prep_large.py`, applied 2026-12-05, log in
+  `selection.json`):** binary / regression = members of the OpenML AutoML-benchmark suites 271 / 269 with
+  >= 250,000 rows (room for the 200k pool + 50k test), <= 200 features, <= 20 classes, not excluded; by
+  OpenML id ascending the first binary, the first regression, then the next eligible of either type.
+  Multiclass: suite 271 has none eligible (dionis 355 classes, KDDCup99 23, covertype excluded), so the
+  first OpenML active dataset by id with 3-20 classes, >= 250k rows, <= 200 features that is real (not
+  generated, not a combination of other datasets), has IID rows, a target that is not a deterministic
+  function of the features, >= 3 labelled classes and is not excluded (skipped ids with reasons in
+  `prep_large.py`: 149 CovPokElec, 150 / 1596 covertype, 154 LED, 155 / 1567 / 1569 poker hand, 156-160
+  RandomRBF, 1226 Click_prediction_small, 1503 spoken-arabic-digit, 42132 Traffic_violations). Excluded
+  everywhere: TabArena (curated + v0.1 metadata), BeyondArena metadata, the miter-dev inventory, the speed
+  set and its source families (airlines, Higgs, covertype, nyc-taxi, pm10). Result:
+
+  | dataset | OpenML id | kind | rows | features (cat) | pool / test |
+  |---|---:|---|---:|---|---|
+  | albert | 41147 | binary | 425,240 | 78 (52) | 375,240 / 50,000 |
+  | Buzzinsocialmedia_Twitter | 4549 | regression | 583,250 | 77 (0) | 533,250 / 50,000 |
+  | Yolanda | 42705 | regression | 400,000 | 100 (0) | 350,000 / 50,000 |
+  | hls4ml_lhc_jets_hlf | 42468 | multiclass K = 5 | 830,000 | 16 (0) | 780,000 / 50,000 |
+
+  Frozen like the speed set (seed 20261204; first 50k of one shuffle = test, the next <= 1M = pool, sizes
+  nested, validation pos % 10 == 9; `notes/depth_patience/large_data/`, manifest sha256 in §11). albert's
+  OpenML parquet is served truncated (17 MiB), so its ARFF file was used (recorded in the manifest).
+  C_L contributes 8 problems: 4 in 20k-100k, 4 in >= 100k.
 - A confirmation run is restricted to the **scope of the rule being confirmed** (the buckets where the
   derived rule differs from BASE). No BeyondArena / TabArena data (level T is never used to choose).
 
@@ -125,53 +160,69 @@ pids 0 (BAF_base sub 1k, bin), 13 (tamilnadu-electricity sub 1k, mc), 23 (CERN s
 
 | arm | params (on top of the runner defaults n_jobs, random_state, n_estimators 10,000, lr 0.05) | env |
 |---|---|---|
+| D4 | `max_depth=4`, adaptive | none |
+| D5 | `max_depth=5`, adaptive | none |
 | BASE = D6 | `early_stopping_rounds="adaptive"` (max_depth -1 = 6) | none |
 | BASE_AA | as BASE, seed offset + 7 | none |
 | D7 | `max_depth=7`, adaptive | none |
 | D8 | `max_depth=8`, adaptive | none |
-| D6_P300 | `early_stopping_rounds=300` (rate 0) | none |
-| D7_P300 | `max_depth=7`, `early_stopping_rounds=300` | none |
-| D8_P300 | `max_depth=8`, `early_stopping_rounds=300` | none |
+| Dd_P300 (d = 4..8; D6_P300 is stored as BASE_P300) | `max_depth=d`, `early_stopping_rounds=300` (rate 0) | none |
 
-**One fit serves both patience rules (exact replay).** Each depth is fitted once with the union patience
+**One fit serves every patience rule (exact replay).** Each depth is fitted once with the union patience
 `early_stopping_rounds=300, early_stopping_rate=0.3, early_stopping_offset=20` (= max(300, 0.3 (best-1)
-+ 20) >= both rules' patience at every round). Training is deterministic and stopping only truncates, so
-the trees of a shorter-patience fit are the first trees of the union fit. From the recorded `val_loss_`
-the runner replays each rule with the library's exact logic (§0) to get its best iteration and stop
-round, then predicts the test rows with `num_iteration = best`. For n_fit <= 10,000 the union rule is the
-adaptive rule itself. Runs: BASE_U, BASE_AA_U, D7_U, D8_U (4 runs instead of 7; P300 arms cost nothing).
-- **Gate A0 (before any run):** on the pilot P, for D6 and D8, direct fits with each rule vs the replay:
-  identical best_iteration_ for every child and bitwise-identical test predictions. If it fails, the 7
-  arms are run separately (cost x ~1.75).
-- Also replayed, **descriptive only** (no decision): fixed 100, 200, and max(100, 0.1 best) (L's alternative).
++ 20) >= every replayed rule's patience at every round). Training is deterministic and stopping only
+truncates, so the trees of a shorter-patience fit are the first trees of the union fit. From the recorded
+`val_loss_` the runner replays each rule with the library's exact logic (§0, std::round semantics) to get
+its best iteration and stop round, then predicts the test rows with `num_iteration = best`. For n_fit <=
+10,000 the union rule is the adaptive rule itself. Runs: D4_U, D5_U, BASE_U, BASE_AA_U, D7_U, D8_U (arms
+file `dp_arms.json`: D4, D5, BASE, BASE_AA, D7, D8; derived arms carry the suffixes _P300 / _P200 /
+_P100 / _PMAX). The runner checks per child that the replayed union rule reproduces the fit's own
+best_iteration_ and stop round (else the split fails loudly).
+- **Gate A0 (before any run):** on the pilot P (split 0, first child of each problem), for D6 and D8,
+  direct fits with each rule (adaptive, P300) vs the replay: identical best_iteration_ and stop round and
+  bitwise-identical test predictions. If it fails, the arms are run separately (cost x ~2).
+- Also replayed, **descriptive only** (no decision): fixed 100, 200, and max(100, round(0.1 (best-1)))
+  (L's alternative).
 
-### 4.2 Depth rule: derived on D by this frozen procedure
+### 4.2 Depth rule: derived on D by this frozen procedure (step rule over {4, 5, 6, 7, 8})
 
-Buckets b in order: [0,1k), [1k,5k), [5k,20k), [20k,100k), [100k, inf). Lower edges t in
-T = {0, 1k, 5k, 20k, 100k}.
-For depth d in {7, 8} and bucket b, **d qualifies in b** when:
+Buckets b in order: [0,1k), [1k,5k), [5k,20k), [20k,100k), [100k, inf); edges E = {0, 1k, 5k, 20k, 100k, inf}.
+For depth d in {4, 5, 7, 8} and bucket b, **d qualifies in b** when:
 1. median rel(Dd vs BASE) over b's problems <= 0, and
 2. harm_b <= AAharm_b + 1 if b has >= 10 problems; harm_b = 0 (no problem above its band) if b has
    < 10 problems (the S-only buckets), and
 3. no FAIL_MEM of Dd in b where BASE finished.
-**t_d** = the smallest t in T such that d qualifies in every bucket with lower edge >= t, **and** over the
-pooled scope n_fit >= t: median rel < 0 and harm <= AAharm + 2. If none: t_d = inf.
-**Derived rule:** depth(n_fit) = 8 if n_fit >= t_8; else 7 if n_fit >= t_7 (only when t_7 < t_8); else 6.
-Allowed outcomes include "depth 8 everywhere" (t_8 = 0), "7 / 8 by size", and **"no change"**
-(t_7 = t_8 = inf). Patience is held at the adaptive rule for this derivation. The rule's arm RULE is
-composed per problem from the D6 / D7 / D8 runs (no extra fit on D).
+**Deep side (d = 7, 8):** t_d = the smallest lower edge t in {0, 1k, 5k, 20k, 100k} such that d qualifies in
+every bucket with lower edge >= t, **and** over the pooled scope n_fit >= t: median rel < 0 and harm <=
+AAharm + 2. If none: t_d = inf.
+**Shallow side (d = 4, 5):** u_d = the largest upper edge u in {1k, 5k, 20k, 100k, inf} such that d qualifies in
+every bucket with upper edge <= u, **and** over the pooled scope n_fit < u: median rel < 0 and harm <=
+AAharm + 2. If none: u_d = 0.
+**Derived rule (non-decreasing in n_fit):**
+- depth = 4 if n_fit < u_4; 5 if u_4 <= n_fit < u_5 (only when u_5 > u_4); 8 if n_fit >= t_8; 7 if
+  t_7 <= n_fit < t_8 (only when t_7 < t_8); else 6.
+- Overlaps: if a bucket is claimed by the shallow side (n_fit < max(u_4, u_5)) and by the deep side
+  (n_fit >= min(t_7, t_8)), it goes to the candidate depth with the lower median rel in that bucket, and
+  the other side's edge moves to exclude it (so the rule stays non-decreasing in n_fit); a remaining
+  inconsistency (shallow above deep) resolves to 6 in the contested buckets.
+Allowed outcomes include "depth 8 everywhere", "4 / 6 / 8 by size", and **"no change"** (u_4 = u_5 = 0,
+t_7 = t_8 = inf). Patience is held at the adaptive rule for this derivation. The rule's arm RULE is
+composed per problem from the D4..D8 runs (no extra fit on D). The S buckets >= 20k have 4 problems each.
 
 ### 4.3 Depth rule: confirmation on C (only when the rule changes something)
 
-Scope = C problems (C_dev + C_S) with n_fit >= min(t_7, t_8). Arms on C: BASE_U and RULE_U (the rule's
-depth, union patience). The rule is **confirmed** when, in the scope:
+Scope = C problems (C_dev + C_S + C_L) in the buckets where the rule's depth differs from 6. Arms on C:
+BASE_U and RULE_U (the rule's depth per problem, union patience); C_L and C_S with 3 seeds. The rule is
+**confirmed** when, in the scope:
 1. median rel < 0, and the upper end of the 90% bootstrap interval < 0 if the scope has >= 20 problems,
    else <= +0.5% (non-inferiority; few problems);
-2. harm <= ceil(0.05 N) + 2 (dev bands; C_S uses band_S);
+2. harm <= ceil(0.05 N) + 2 (dev bands; C_S and C_L use band_S);
 3. CPU: sum of cpu_secs RULE / BASE <= 1.35 (and rounds-trained x per-tree proxy reported);
 4. no FAIL_MEM where BASE finished.
-If the scope has < 5 C problems (e.g. t = 100k: only taxi 200k) the outcome is "not confirmable on
-C" and reported as such, with the S evidence only; no default change is proposed from it.
+If the scope has < 5 C problems the outcome is "not confirmable on C" and reported as such, with the D
+evidence only; no default change is proposed from it. (With C_L, the >= 20k buckets have 4 + 1 problems
+each in C: a rule above 20k alone has 10 C problems = C_L 8 + taxi 2.) A shallow and a deep part of the
+rule are confirmed separately (each in its own scope); a part that fails reverts to 6.
 Not confirmed -> no change. Confirmed -> recommendation for a default-change prereg (not done here).
 
 ### 4.4 Patience: non-inferiority (as K's SH_ALL)
@@ -328,7 +379,8 @@ non-inferior over the whole D scope; "oblique pays" in a bucket / descriptor ter
 there > 0 with the interval's lower end > 0 (descriptive). Whether the 2026-11-28 result ("NO_OBLIQUE
 worse in every size and n/p bucket") survives the categorical fix = sign of B0's median per bucket.
 **Pilot kill (before D):** each B arm runs on P first; an arm is dropped (not run on D) if its median rel
-on P > +2% and it is worse on >= 3 of 4 pilot problems.
+on P > +2% and it is worse on >= 3 of 4 pilot problems. B0 (an existing parameter, the reference for the "when"
+table) is exempt and runs in stage 1a directly.
 
 ### 5.8 "When" table (descriptive, every arm, even if none passes)
 
@@ -363,55 +415,82 @@ Goal: does the gap to LightGBM (0.1481) close (depth 8 at 10k cap: 0.1495)? Repo
   and harm) and is listed; a depth cannot qualify in a bucket with such a failure (4.2 rule 3). Reruns
   with a higher cap only alone and on the coordinator's decision; their results are reported separately.
 
-## 8. Staged order
+## 8. Staged order (owner, 2026-12-04: staged compute)
 
-- **A0** (light): runner `benchmarks/depth_patience/run_dp.py` (copy of run_dev + suite/arms from env,
-  params merged over defaults, union patience + replay, new columns), S runner, C suite builder,
-  descriptor script; replay gate on P; main-2c7e6b9 hash reference; sha256 amendment (§11).
-- **A1** (queue): D: BASE_U, BASE_AA_U, D7_U, D8_U; S: the same 4 x 3 seeds.
-- **A2**: derive the depth rule (script, no fits); patience verdict.
-- **A3** (queue, only if the rule changes something): C restricted to the scope: BASE_U, RULE_U.
-- **B0-prep**: switches + gates + CI; B3 unit tests; CS descriptor run (light, < 1 h); B0 can start as
-  soon as A1 is done (no code: `m_mult=0`).
-- **B1** (queue): P kill check, then D + S for B0, B1, B2, B3b, B3c, B4; tau* from B0 + CS; B5 on C.
-- **B2**: interaction (5.9; B3b+B1 if B1 passes).
-- **C**: covtype runs.
+- **A0** (done before the freeze, light): runners `run_dp.py` (miter-dev protocol) and `run_sdp.py` (S /
+  C_L protocol), arms `dp_arms.json`, suite `dp_suite.json` (`build_c_suite.py`: v1 + C_dev), C_L data
+  (`prep_large.py`), launcher `launch_stage1.sh`; replay gate A0 (§11).
+- **Stage 1a** (queue, no library change): D: D4, D5, BASE, BASE_AA, D7, D8 (Block A) and NO_OBL (B0,
+  `m_mult=0`) on the 100 suite problems; S: the same 7 arms x 3 seeds; C_L: BASE x 3 seeds (shared by the
+  depth confirmation and B5).
+- **Stage 1b** (DP, light): derive the depth rule (§4.2) and the patience verdict (§4.4); summary script
+  hashed by amendment before it reads any result; CS descriptors (§5.6, light) and tau*.
+- **Stage 1c** (code + gates + CI, then queue): B4 (`MITER_EXP_OBL_CONT`) on D + S; B5 (`MITER_EXP_OBL_RIDGEGATE`)
+  on C; the rule's confirmation on C (C_dev / C_S / C_L in the rule's scope: BASE + RULE; C_L BASE reused).
+- **Stage 2** (only after the pilot): B1, B2, B3 (B3 unit tests first) on P with the kill rule (§5.7), the
+  survivors on D + S; interaction (§5.9; B3b+B1 if B1 passes).
+- **Stage 3**: Block C covtype.
 
 ## 9. Compute estimate (process-hours; one heavy process at a time per agent)
 
 Basis: miter-dev BASE on 100 problems took 5.0 process-hours (1 thread per fit, under 2-3 concurrent
 processes) and BASE_AA 8.6 h (under ~9 concurrent processes); S from L's runs (4 threads, CPU s per fit at
 200k: higgs 243, airlines 129, pm10 221, covtype 841; 50k ~0.3x, 10k ~0.08x) -> ~0.6 CPU-h per S arm
-per seed. Depth cost per tree +15-30% (d7) / +30-60% (d8), partly offset by fewer trees (L: same or lower
-total CPU at 200k; unknown at small n).
+per seed. Depth cost per tree vs d6: d4 ~0.6-0.7x, d5 ~0.8x, d7 ~1.15-1.3x, d8 ~1.3-1.6x, partly offset by
+fewer trees at larger depth and more at smaller (L: d8 same or lower total CPU at 200k; unknown at small n);
+so D4 / D5 ~0.8-1.1x BASE each. B0 ~0.75x. C_L per seed ~0.7-0.9 CPU-h (200k + 50k, 4 datasets).
 
 | stage | runs | process-hours (wall of one process) |
 |---|---|---:|
-| A0 gate + profiles | P, 2 depths x 2 rules direct + replay | ~0.5 |
-| A1 dev | BASE_U, AA_U, D7_U, D8_U | 22-35 |
-| A1 S | 4 runs x 3 seeds (4 threads) | 7-10 CPU-h, ~3 wall-h |
-| A3 C (if needed) | BASE_U + RULE_U on the scope | 2 (scope >= 5k) to 12 (all of C) |
-| B prep | CS descriptors, B3 unit tests, P smoke (6 arms) | ~1.5 |
-| B dev | B0, B1, B2, B3b, B3c, B4 (~0.8-1.3x BASE each) | 28-40 |
-| B S | 6 arms x 3 seeds | 10-13 CPU-h, ~4 wall-h |
-| B5 on C | B5 (+ BASE if A3 did not run) | 6-12 |
-| interaction | 1-2 arms on the rule's scope | 3-8 |
-| C covtype | C1, C2 (time-limited), C3 if feasible | 6-10 CPU-h, ~3-5 wall-h |
-| **total** | | **~90-130 process-hours** (Block A alone ~30-50) |
+| A0 gate | P, 1 child per problem, d6 / d8, direct + replay | ~0.3 (done) |
+| 1a dev | D4, D5, BASE, BASE_AA, D7, D8, NO_OBL | 33-50 |
+| 1a S | 7 arms x 3 seeds (4 threads) | 11-15 CPU-h, ~4-5 wall-h |
+| 1a C_L | BASE x 3 seeds (4 threads) | 2-3 CPU-h, ~1 wall-h |
+| 1c B4 | D + S | 5-7 + ~2 wall-h |
+| 1c B5 + confirmation | B5 on C_dev (+ BASE on C_dev), RULE on the scope, C_S, C_L | 8-20 |
+| 2 (if not killed) | B1, B2, B3b, B3c on P, then D + S; interaction | 25-40 |
+| 3 covtype | C1, C2 (4 h limit), C3 if feasible | 6-10 CPU-h, ~3-5 wall-h |
+| **total** | | **~85-130 process-hours**; stage 1 alone ~50-75 |
 
-With one process at a time Block A alone is ~1.5-2 days of wall; through the coordinator's queue with 4
-single-thread workers (load <= 12) A1 dev is ~6-9 h and the S part ~3 h (one 4-thread process).
+With one process at a time stage 1a dev alone is ~1.5-2 days of wall; through the coordinator's queue with
+4 single-thread workers (`launch_stage1.sh dev 4`, load <= 12) it is ~9-13 h, plus S ~4-5 h and C_L ~1 h as
+one 4-thread process each (run after the dev workers or in place of one worker).
 
 ## 10. Known limits
 
-- Above 20k fitting rows only S (4 problems per bucket, 3 seeds each) and taxi in C: the large-n
-  threshold rests on few datasets; stated in every table.
+- Above 20k fitting rows D has only S (4 problems per bucket, 3 seeds each); C has C_L (4 per bucket) and
+  taxi (1 per bucket): the large-n threshold rests on few datasets; stated in every table.
 - C_dev has only 8 problems at 5k-20k and none above: a rule with t >= 5k is weakly confirmable.
 - The CS descriptor is computed on the outer pool, B5 on each child's rows (emulation approximate).
 - CPU numbers under load are noisy; exact timing belongs to the exclusive block (task T).
 - Patience at small n is mostly identical by construction (best <= 933): the verdict is about where the
   rules differ.
 
-## 11. Amendments (hashes of the scripts, added before the first run)
+## 11. Files of the freeze and gate A0 (2026-12-05)
 
-(empty)
+Files (`benchmarks/depth_patience/` on exp/depth-patience; data under `notes/`, not committed), sha256:
+- run_dp.py 01e433ce624b17cc1cc66b878fadcf001d8942ad4492812a9af8443191f0e55d
+- run_sdp.py 056a85b765c855972be9505eba8378cf8bd0c0d9c36ac2b24cae672e86c1393f
+- dp_arms.json 1147417c580422cc17fed9b4b3cb4319d9259019e5b228db17df83927676bd12
+- dp_suite.json da857c688606fce8850c0ac701a033eaecadc7b744f48e877e5b29544e036595 (v1 + 155 C_dev problems)
+- miter_dev_v1.json d66a8478ca6f50a690153774923657fd1ba34daa818251ac04d397b09b3bc2a4 (unchanged v1)
+- build_c_suite.py bc0ea7b95860a25f1df45558b9e9ed8c20c1bfd1bcf2248c6b067f2a77b7b064
+- prep_large.py 162ada92bb95c735a753e9e7111903053130158bfa0964b6b43d972526d55781
+- launch_stage1.sh 865e785b248bcb6346f8b91d7bf05c18a7f5e217ce986e80a5213b7a342dd186
+- C_L manifest (cl_manifest.json = notes/depth_patience/large_data/manifest.json; per-file sha256 inside)
+  ffc6ffeda9e7d710d21505cb98b1717542e919c33b98be5ab33bc56f93fa543c
+- C_L selection log (cl_selection.json) d419d87e20d4235df3673a49435f4c7f0d8dc5533587bc5a034480512d12ad93
+- speed set S manifest (notes/speed_set/manifest.json, frozen by task I)
+  30be703f3673c995bd54958b4d8f7fd417ef81846bd20dd63a2922cf46ba62b0
+
+**Gate A0: PASS** (`notes/depth_patience/gate_A0.log`, `gate_A0_large.log`). venv_dp = main 2c7e6b9.
+- Pilot P, split 0, first child, depth 6 and 8, rules adaptive and P300: 16 / 16 identical best iteration
+  and stop round, bitwise-identical test predictions (incl. pid 13 d6, where P300 stops at best 3,403 vs
+  adaptive 4,076, and pid 23 / 13 d8 with stops below the union stop).
+- All pilot children have n_fit <= 10k, so the n_fit > 10k path (adaptive rounds < 300) was checked
+  separately on S pm10 50k (n_fit 45,000, adaptive (67, 0.3, 20)), depth 6, 4 threads: adaptive and P300
+  identical best (1,253) / stop (1,649 / 1,553), predictions bitwise equal. (This one 47 s check started at
+  load 18; quality-only, no timing taken from it.)
+- Results seen: only these gate fits (pilot child 0 and pm10 50k seed 0, no test-error comparison made).
+
+Amendments (dated, hashes only) follow here.

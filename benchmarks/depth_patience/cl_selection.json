@@ -1,0 +1,135 @@
+{
+ "suite_log": [
+  {
+   "did": 1169,
+   "name": "airlines",
+   "kind": "bin",
+   "rows": 539383,
+   "verdict": "excluded"
+  },
+  {
+   "did": 1596,
+   "name": "covertype",
+   "kind": "mc",
+   "rows": 581012,
+   "verdict": "excluded"
+  },
+  {
+   "did": 4549,
+   "name": "Buzzinsocialmedia_Twitter",
+   "kind": "reg",
+   "rows": 583250,
+   "verdict": "eligible"
+  },
+  {
+   "did": 41147,
+   "name": "albert",
+   "kind": "bin",
+   "rows": 425240,
+   "verdict": "eligible"
+  },
+  {
+   "did": 41167,
+   "name": "dionis",
+   "kind": "mc",
+   "rows": 416188,
+   "verdict": "too many classes"
+  },
+  {
+   "did": 42705,
+   "name": "Yolanda",
+   "kind": "reg",
+   "rows": 400000,
+   "verdict": "eligible"
+  },
+  {
+   "did": 42728,
+   "name": "Airlines_DepDelay_10M",
+   "kind": "reg",
+   "rows": 10000000,
+   "verdict": "excluded"
+  },
+  {
+   "did": 42729,
+   "name": "nyc-taxi-green-dec-2016",
+   "kind": "reg",
+   "rows": 581835,
+   "verdict": "excluded"
+  },
+  {
+   "did": 42732,
+   "name": "sf-police-incidents",
+   "kind": "bin",
+   "rows": 2215023,
+   "verdict": "eligible"
+  },
+  {
+   "did": 42742,
+   "name": "porto-seguro",
+   "kind": "bin",
+   "rows": 595212,
+   "verdict": "excluded"
+  },
+  {
+   "did": 42746,
+   "name": "KDDCup99",
+   "kind": "mc",
+   "rows": 4898431,
+   "verdict": "too many classes"
+  },
+  {
+   "did": 42769,
+   "name": "Higgs",
+   "kind": "bin",
+   "rows": 1000000,
+   "verdict": "excluded"
+  }
+ ],
+ "mc_skipped": {
+  "149": "CovPokElec: a combination of covertype, poker-hand and electricity (derived; contains covertype)",
+  "150": "covertype: speed set",
+  "154": "LED(50000): generated",
+  "155": "pokerhand: the class is a deterministic function of the five cards",
+  "156": "RandomRBF: generated",
+  "157": "RandomRBF: generated",
+  "158": "RandomRBF: generated",
+  "159": "RandomRBF: generated",
+  "160": "RandomRBF: generated",
+  "1226": "Click_prediction_small v7: binary click target plus unlabeled rows (not >= 3 classes)",
+  "1503": "spoken-arabic-digit: rows are frames of the same utterances (not IID)",
+  "1567": "poker-hand: deterministic target",
+  "1569": "poker-hand: deterministic target",
+  "1596": "covertype: speed set",
+  "42132": "Traffic_violations: in the miter-dev inventory"
+ },
+ "chosen": {
+  "albert": {
+   "did": 41147,
+   "name": "albert",
+   "kind": "bin",
+   "rows": 425240,
+   "verdict": "eligible"
+  },
+  "Buzzinsocialmedia_Twitter": {
+   "did": 4549,
+   "name": "Buzzinsocialmedia_Twitter",
+   "kind": "reg",
+   "rows": 583250,
+   "verdict": "eligible"
+  },
+  "Yolanda": {
+   "did": 42705,
+   "name": "Yolanda",
+   "kind": "reg",
+   "rows": 400000,
+   "verdict": "eligible"
+  },
+  "hls4ml_lhc_jets_hlf": {
+   "did": 42468,
+   "name": "hls4ml_lhc_jets_hlf",
+   "kind": "mc",
+   "rows": 830000,
+   "verdict": "eligible (multiclass fallback rule)"
+  }
+ }
+}
