@@ -200,3 +200,23 @@ def test_leafwise_models_are_unchanged() -> None:
         out.append(_core.model_to_json(m._model))
     assert out[0] == out[1]
     assert json.loads(out[0])["format_version"] == 1
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_numeric_only_input_through_both_predictors(dtype: Any) -> None:
+    rng = np.random.default_rng(9)
+    X = rng.normal(size=(3000, 6)).astype(dtype)
+    X[rng.random(X.shape) < 0.03] = np.nan
+    y = (np.nan_to_num(X[:, 0]) + X[:, 1] * X[:, 2] > 0).astype(int)
+    out = []
+    for flag in (0, 1):
+        _core._set_compact_trees(flag)
+        m = miter.MiterClassifier(
+            n_estimators=30, random_state=2, early_stopping_rounds=None
+        ).fit(X, y)
+        mixed, dense = miter.booster._prepare_predict_inputs(m._model, X, False)
+        out.append(
+            (m.predict_proba(X), miter.booster._eval_raw(m._model, mixed, dense, 0))
+        )
+    assert _same_bits(out[0][0], out[1][0])
+    assert _same_bits(out[0][1], out[1][1])
