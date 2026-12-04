@@ -6,6 +6,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <vector>
@@ -117,6 +120,108 @@ void prune_unused_ctr_tables(Model& model) {
     }
     model.ctr_tables = std::move(kept_tables);
     model.ctr_projections = std::move(kept_projs);
+}
+
+// MITER_EXP_LINESEARCH (experiment, off by default): Friedman's whole-tree line search. After a
+// tree is grown (its shrunk step d_i = lr * t_i), rho* = argmin_rho L(F_prev + rho * t) and the
+// step becomes lr * rho* * t (scores and leaf values scaled by rho*). Values: unset or "0" = off;
+// "newton" = 1-D Newton on the training loss; "armijo" = backtracking from rho = 1 (halving until
+// L(F + rho t) <= L(F) + 1e-4 rho g.t) on the training loss; "newton_val" = 1-D Newton on the
+// validation rows (the early-stopping rows: biased, an upper bound). MITER_EXP_LINESEARCH_LOG=1
+// prints rho* per round to stderr.
+int linesearch_mode() {
+    const char* v = std::getenv("MITER_EXP_LINESEARCH"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || std::strcmp(v, "0") == 0) {
+        return 0;
+    }
+    if (std::strcmp(v, "armijo") == 0) {
+        return 2;
+    }
+    if (std::strcmp(v, "newton_val") == 0) {
+        return 3;
+    }
+    return 1;
+}
+
+double ls_loss(Objective objective, std::span<const double> prev, std::span<const double> delta,
+               std::span<const double> y, std::span<const double> w, double scale) {
+    double s = 0.0;
+    for (std::size_t i = 0; i < prev.size(); ++i) {
+        const double f = prev[i] + scale * delta[i];
+        const double wi = w.empty() ? 1.0 : w[i];
+        if (objective == Objective::Binary) {
+            s += wi *
+                 ((f > 0.0 ? f + std::log1p(std::exp(-f)) : std::log1p(std::exp(f))) - y[i] * f);
+        } else {
+            s += wi * 0.5 * (f - y[i]) * (f - y[i]);
+        }
+    }
+    return s;
+}
+
+double armijo_rho(Objective objective, std::span<const double> prev, std::span<const double> delta,
+                  std::span<const double> y, std::span<const double> w, double lr) {
+    double gt = 0.0; // directional derivative along t = delta / lr at rho = 0
+    for (std::size_t i = 0; i < prev.size(); ++i) {
+        const double wi = w.empty() ? 1.0 : w[i];
+        const double gi = (objective == Objective::Binary)
+                              ? (1.0 / (1.0 + std::exp(-prev[i])) - y[i])
+                              : (prev[i] - y[i]);
+        gt += wi * gi * delta[i] / lr;
+    }
+    const double l0 = ls_loss(objective, prev, delta, y, w, 0.0);
+    double rho = 1.0;
+    for (int it = 0; it < 30; ++it) {
+        if (ls_loss(objective, prev, delta, y, w, rho / lr) <= l0 + 1e-4 * rho * gt) {
+            return rho;
+        }
+        rho *= 0.5;
+    }
+    return rho;
+}
+
+double whole_tree_rho(Objective objective, std::span<const double> prev,
+                      std::span<const double> delta, std::span<const double> y,
+                      std::span<const double> w, double lr) {
+    const std::size_t n = prev.size();
+    double rho = 1.0;
+    for (int it = 0; it < 8; ++it) {
+        double d1 = 0.0;
+        double d2 = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double t = delta[i] / lr;
+            const double f = prev[i] + rho * t;
+            const double wi = w.empty() ? 1.0 : w[i];
+            if (objective == Objective::Binary) {
+                const double p = 1.0 / (1.0 + std::exp(-f));
+                d1 += wi * (p - y[i]) * t;
+                d2 += wi * std::max(p * (1.0 - p), 1e-16) * t * t;
+            } else {
+                d1 += wi * (f - y[i]) * t;
+                d2 += wi * t * t;
+            }
+        }
+        if (!(d2 > 0.0)) {
+            break;
+        }
+        const double step = d1 / d2;
+        rho = std::clamp(rho - step, 0.05, 20.0);
+        if (std::abs(step) < 1e-7) {
+            break;
+        }
+    }
+    return rho;
+}
+
+void scale_tree(Tree& tree, double factor) {
+    for (double& v : tree.leaf_values) {
+        v *= factor;
+    }
+    for (Node& nd : tree.nodes) {
+        if (nd.kind == NodeKind::Leaf) {
+            nd.leaf_value *= factor;
+        }
+    }
 }
 
 void validate_params(const Params& params) {
@@ -580,8 +685,39 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         model.cat_features[f].categories = ds.cat_encoder(f).categories;
     }
 
+    // MITER_EXP_INIT_TRAIN / MITER_EXP_INIT_VALID (experiment, off by default): start from given
+    // raw scores (files of little-endian float64, one per training / validation row) instead of the
+    // constant init score, which is then 0 in the model (its predictions are the trees' sum only).
+    const char* init_train_env =
+        std::getenv("MITER_EXP_INIT_TRAIN"); // NOLINT(concurrency-mt-unsafe)
+    const char* init_valid_env =
+        std::getenv("MITER_EXP_INIT_VALID"); // NOLINT(concurrency-mt-unsafe)
+    if (init_train_env != nullptr && init_train_env[0] != '\0') {
+        model.init_score = 0.0;
+    }
     std::vector<double> scores(n, model.init_score);
     std::vector<double> valid_scores(has_valid ? valid_ds->n_rows : 0U, model.init_score);
+    const auto read_init = [](const char* path, std::vector<double>& out) {
+        std::FILE* f = std::fopen(path, "rb"); // NOLINT(cppcoreguidelines-owning-memory)
+        if (f == nullptr) {
+            throw std::invalid_argument("MITER_EXP_INIT_*: cannot open file");
+        }
+        const std::size_t got = std::fread(out.data(), sizeof(double), out.size(), f);
+        const int extra = std::fgetc(f);
+        std::fclose(f); // NOLINT(cppcoreguidelines-owning-memory)
+        if (got != out.size() || extra != EOF) {
+            throw std::invalid_argument("MITER_EXP_INIT_*: file length does not match the rows");
+        }
+    };
+    if (init_train_env != nullptr && init_train_env[0] != '\0') {
+        read_init(init_train_env, scores);
+        if (has_valid) {
+            if (init_valid_env == nullptr || init_valid_env[0] == '\0') {
+                throw std::invalid_argument("MITER_EXP_INIT_TRAIN needs MITER_EXP_INIT_VALID");
+            }
+            read_init(init_valid_env, valid_scores);
+        }
+    }
     std::vector<float> g(n);
     std::vector<float> h(n);
 
@@ -620,6 +756,13 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     int since_best = 0;
     const auto start_clock = std::chrono::steady_clock::now();
 
+    const int ls_mode = linesearch_mode();
+    const char* ls_log_env =
+        std::getenv("MITER_EXP_LINESEARCH_LOG"); // NOLINT(concurrency-mt-unsafe)
+    const bool ls_log = ls_log_env != nullptr && std::strcmp(ls_log_env, "1") == 0;
+    std::vector<double> ls_prev;
+    std::vector<double> ls_vprev;
+    std::vector<double> ls_delta(ls_mode != 0 ? n : 0U);
     for (int t = 0; t < params.n_estimators; ++t) {
         if (params.time_limit > 0.0 && t > 0) {
             const double elapsed =
@@ -631,8 +774,34 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
 
         compute_gradients(objective, scores, y, sample_weight, g.data(), h.data(), params.n_jobs);
+        if (ls_mode != 0) {
+            ls_prev = scores;
+            if (ls_mode == 3) {
+                ls_vprev = valid_scores;
+            }
+        }
         Tree tree = grow_tree(ds, g.data(), h.data(), params, static_cast<std::size_t>(t), ws,
                               scores.data(), ctr_active ? &ctr_ctx : nullptr);
+        if (ls_mode != 0) {
+            for (std::size_t i = 0; i < n; ++i) {
+                ls_delta[i] = scores[i] - ls_prev[i];
+            }
+            if (ls_mode != 3) {
+                const double rho = (ls_mode == 2)
+                                       ? armijo_rho(objective, ls_prev, ls_delta, y, sample_weight,
+                                                    params.learning_rate)
+                                       : whole_tree_rho(objective, ls_prev, ls_delta, y,
+                                                        sample_weight, params.learning_rate);
+                for (std::size_t i = 0; i < n; ++i) {
+                    scores[i] = ls_prev[i] + rho * ls_delta[i];
+                }
+                scale_tree(tree, rho);
+                if (ls_log) {
+                    std::fprintf(stderr, "LS %d %.6f\n", t,
+                                 rho); // NOLINT(cppcoreguidelines-pro-type-vararg)
+                }
+            }
+        }
         if (ctr_active) {
             finalize_pending_ctr_tables(ds, ctr_state, ctr_ctx.target_y, ctr_ctx.prior,
                                         ctr_ctx.sample_weight, params.ctr_prior_weight,
@@ -653,6 +822,28 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 feature_to_num_idx, valid_scores.data(), valid_ds->bins_col_major.data(),
                 params.n_jobs, nullptr, 0U, ctr_active ? &model : nullptr, valid_cat_hashes,
                 ctr_active ? &ws.feature_to_cat_idx : nullptr);
+            if (ls_mode == 3) {
+                const std::size_t nv = valid_scores.size();
+                std::vector<double> vdelta(nv);
+                for (std::size_t i = 0; i < nv; ++i) {
+                    vdelta[i] = valid_scores[i] - ls_vprev[i];
+                }
+                const double rho = whole_tree_rho(objective, ls_vprev, vdelta, y_valid,
+                                                  valid_sample_weight, params.learning_rate);
+                for (std::size_t i = 0; i < nv; ++i) {
+                    valid_scores[i] = ls_vprev[i] + rho * vdelta[i];
+                }
+                for (std::size_t i = 0; i < n; ++i) {
+                    scores[i] = ls_prev[i] + rho * ls_delta[i];
+                }
+                scale_tree(model.trees.back(), rho);
+                result.train_loss.back() =
+                    compute_loss(objective, scores, y, sample_weight, params.n_jobs);
+                if (ls_log) {
+                    std::fprintf(stderr, "LS %d %.6f\n", t,
+                                 rho); // NOLINT(cppcoreguidelines-pro-type-vararg)
+                }
+            }
             const double vloss =
                 compute_loss(objective, valid_scores, y_valid, valid_sample_weight, params.n_jobs);
             result.valid_loss.push_back(vloss);
