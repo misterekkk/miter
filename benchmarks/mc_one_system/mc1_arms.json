@@ -1,0 +1,31 @@
+{
+ "BASE": {
+  "lib": "miter",
+  "env": {},
+  "params": {},
+  "note": "today's default: per-class at K=3, shared at K>=4"
+ },
+ "BASE_AA": {
+  "lib": "miter",
+  "env": {},
+  "params": {},
+  "seed_offset": 7,
+  "note": "A/A: BASE with other seeds"
+ },
+ "SH_ALL": {
+  "lib": "miter",
+  "env": {},
+  "params": {
+   "multiclass_trees": "shared"
+  },
+  "note": "shared for every K>=3; identical to BASE at K>=4"
+ },
+ "SH_CAP30K": {
+  "lib": "miter",
+  "env": {},
+  "params": {
+   "n_estimators": 30000
+  },
+  "note": "letter fix candidate: round cap 30,000 (runner/adapter default 10,000); only fits that reach 10,000 rounds change"
+ }
+}
