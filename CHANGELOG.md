@@ -291,6 +291,22 @@ Models saved with them by 0.1.0 still load (the options only affected training).
 
 ### Added
 
+- **Symmetric trees in the oblivious form (experimental, `MITER_EXP_COMPACT_TREES=1`).** A symmetric
+  tree is stored as one split per level and a table of 2^depth leaf values (or K values per leaf for a
+  shared multiclass round), instead of the full binary tree that repeats each level's split in all
+  of its 2^d nodes. Off by default: models are unchanged unless the variable is set.
+  - **When it applies:** set when a fit starts, every tree is stored in this form as soon as it is
+    grown; set when a model is loaded, the symmetric trees of older files (formats 1 and 2) are
+    converted.
+  - **Exact:** training, predictions (miter's evaluator and lignum, which receives the full trees),
+    `best_iteration`, the CTR tables and both feature importances are equal bit for bit, and the
+    model expanded back to full trees saves to the same file as a fit without the variable (all 62
+    reference configurations).
+  - **Size:** 6 classes, 293 rows, depth 8, learning rate 0.01 (4898 rounds): model in memory
+    322 MB → 64 MB, pickle 324 MB → 84 MB.
+  - **Model JSON:** a model with oblivious trees is written as `format_version` 3 (`depth`,
+    `levels`, `leaf_values` per tree); other models stay format 1 or 2, byte for byte. An older
+    miter cannot read format 3.
 - **Adaptive early-stopping patience:** `early_stopping_rate` and `early_stopping_offset`. Training
   stops after max(`early_stopping_rounds`, round(rate × best round + offset)) rounds without
   improvement, the rule AutoGluon applies to its GBDTs (rate 0.3, offset 20). The defaults (0, 0)
