@@ -1,0 +1,103 @@
+{
+  "state_dir": "${S}/sched/2026-12-04",
+  "workers": 5,
+  "mem_budget_mb": 13000,
+  "min_free_pct": 30,
+  "class_limits": {
+    "autogluon": 2
+  },
+  "vars": {
+    "S": "/private/tmp/claude-501/-Users-kacperpiotrowski-Studia-Projekt-miter/1f6c6a51-2d6a-4aff-a079-ed693b1ffe42/scratchpad"
+  },
+  "runs": [
+    {
+      "adapter": "miter_dev",
+      "name": "dev",
+      "python": "${S}/hv_badiag_fix/bin/python",
+      "repo": "${S}/wt_dev",
+      "cwd": "${S}/rerun/e26",
+      "env": {
+        "BENCH": "${S}/rerun/e26"
+      },
+      "wrap": [
+        "nice",
+        "-n",
+        "5"
+      ],
+      "cap_mb": 3500,
+      "arms": [
+        "CB",
+        "BASE_AA",
+        "LGB",
+        "XGB",
+        "PLAIN_TODAY",
+        "PLAIN_REFIT",
+        "PLAIN_HOLD",
+        "PLAIN_CB",
+        [
+          "BASE",
+          "pilot"
+        ],
+        [
+          "BASE_AA",
+          "pilot"
+        ],
+        [
+          "CB",
+          "pilot"
+        ],
+        [
+          "LGB",
+          "pilot"
+        ],
+        [
+          "XGB",
+          "pilot"
+        ]
+      ]
+    },
+    {
+      "adapter": "calib",
+      "name": "calib",
+      "python": "${S}/venv_catfix/bin/python",
+      "script": "${S}/calib/calib.py",
+      "out": "${S}/calib/out",
+      "cwd": "${S}/calib",
+      "arms": [
+        "CAT",
+        "GBM"
+      ],
+      "cap_mb": 4500,
+      "env": {
+        "TA_BENCH": "${S}/wt_catfix/benchmarks/tabarena",
+        "AGROOT": "${S}/ag"
+      },
+      "wrap": [
+        "${SCHED_DIR}/agrun.sh",
+        "nice",
+        "-n",
+        "5"
+      ],
+      "tasks_dir": "${S}/rerun/ta/results/raw/tabarena/v13_lite"
+    },
+    {
+      "adapter": "tabarena_v13",
+      "name": "ta_v13",
+      "python": "${S}/venv_ta_vec/bin/python",
+      "script": "${S}/rerun/ta/tabarena/run_tabarena_v13_51.py",
+      "exp_root": "${S}/rerun/ta/results/raw/tabarena/v13_lite",
+      "cwd": "${S}/rerun/ta/tabarena",
+      "cap_mb": 4500,
+      "wrap": [
+        "${SCHED_DIR}/agrun.sh",
+        "nice",
+        "-n",
+        "5"
+      ],
+      "env": {
+        "AGROOT": "${S}/ag"
+      },
+      "tasks_dir": "${S}/rerun/ta/results/raw/tabarena/v13_lite"
+    }
+  ]
+}
