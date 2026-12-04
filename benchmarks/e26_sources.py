@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-
 from e22_loader import _cap_rows, _prepare_features
 from e24a_sources import _raw
 

@@ -263,8 +263,8 @@ AxisSplitCandidate scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std
                                          const std::int32_t* leaf_c, const double* parent_score,
                                          double total_h, double lam, double min_h,
                                          std::int32_t min_c, double min_gain, const Params& params,
-                                         std::size_t tree_index, int level,
-                                         double gain_floor, const ScoreNoise* noise) noexcept {
+                                         std::size_t tree_index, int level, double gain_floor,
+                                         const ScoreNoise* noise) noexcept {
     AxisSplitCandidate cand;
     if (nb < 2U && !has_nan) {
         return cand;

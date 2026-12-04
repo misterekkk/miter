@@ -151,9 +151,13 @@ def cmd_run(bench: str, arm: str, kind: str | None, shard: int, nshards: int, on
         raise SystemExit(f"MITER_EXP_E27 must be {want!r} for {arm} {kind or ''}")
     Ctx = _ctx(bench)
     if bench == "ba":
-        from tabarena.benchmark.experiment.bundle import BeyondArenaExperimentBundle as Bundle
+        from tabarena.benchmark.experiment.bundle import (
+            BeyondArenaExperimentBundle as Bundle,
+        )
     else:
-        from tabarena.benchmark.experiment import TabArenaV0pt1ExperimentBundle as Bundle
+        from tabarena.benchmark.experiment import (
+            TabArenaV0pt1ExperimentBundle as Bundle,
+        )
     mine = [d for i, d in enumerate(_tasks(bench, arm, kind)) if i % nshards == shard]
     if only:
         mine = [d for d in mine if d in only]

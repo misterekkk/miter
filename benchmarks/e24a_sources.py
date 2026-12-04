@@ -21,7 +21,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-
 from e22_loader import _cap_rows, _e22_openml_cache, _prepare_features
 
 HERE = Path(__file__).resolve().parent

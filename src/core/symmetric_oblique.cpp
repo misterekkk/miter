@@ -834,10 +834,10 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                         std::int64_t thr = 0;
                         bool nl = true;
                         bool found = false;
-                        scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score,
-                                              lam, min_h, min_c, min_gain, pmin, range,
-                                              c_nan_tot > 0, cg, thr, nl, found,
-                                              sym.noise.on() ? &sym.noise : nullptr, ScoreNoise::id(kE26Oblique, j));
+                        scan_sym_oblique_hist(
+                            hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h, min_c,
+                            min_gain, pmin, range, c_nan_tot > 0, cg, thr, nl, found,
+                            sym.noise.on() ? &sym.noise : nullptr, ScoreNoise::id(kE26Oblique, j));
                         if (found) {
                             cand.gain = cg;
                             cand.k = k;
@@ -928,7 +928,8 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             bool found = false;
             scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h,
                                   min_c, min_gain, pmin, range, c_nan_tot > 0, cg, thr, nl, found,
-                                  sym.noise.on() ? &sym.noise : nullptr, ScoreNoise::id(kE26Oblique, j));
+                                  sym.noise.on() ? &sym.noise : nullptr,
+                                  ScoreNoise::id(kE26Oblique, j));
             if (found) {
                 best.gain = cg;
                 best.k = k;
@@ -1085,11 +1086,11 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 std::int64_t thr = 0;
                 bool nl = true;
                 bool found = false;
-                scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam,
-                                      min_h, min_c, min_gain,
-                                      static_cast<std::int64_t>(scratch.cand_pmin[j]),
-                                      scratch.active_ranges[a], check_nan, cg, thr, nl, found,
-                                      sym.noise.on() ? &sym.noise : nullptr, ScoreNoise::id(kE26Oblique, j));
+                scan_sym_oblique_hist(
+                    hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h, min_c,
+                    min_gain, static_cast<std::int64_t>(scratch.cand_pmin[j]),
+                    scratch.active_ranges[a], check_nan, cg, thr, nl, found,
+                    sym.noise.on() ? &sym.noise : nullptr, ScoreNoise::id(kE26Oblique, j));
                 if (found) {
                     cand.gain = cg;
                     cand.k = cm.k;
@@ -1213,7 +1214,8 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
         scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h,
                               min_c, min_gain, static_cast<std::int64_t>(scratch.cand_pmin[j]),
                               scratch.active_ranges[a], check_nan, cg, thr, nl, found,
-                              sym.noise.on() ? &sym.noise : nullptr, ScoreNoise::id(kE26Oblique, j));
+                              sym.noise.on() ? &sym.noise : nullptr,
+                              ScoreNoise::id(kE26Oblique, j));
         if (found) {
             best.gain = cg;
             best.k = cm.k;

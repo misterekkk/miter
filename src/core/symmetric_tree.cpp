@@ -1,5 +1,4 @@
 #include "core/symmetric_tree.hpp"
-#include "core/exp_e27.hpp"
 
 #include <algorithm>
 #include <array>
@@ -9,6 +8,8 @@
 #include <cstring>
 #include <limits>
 #include <vector>
+
+#include "core/exp_e27.hpp"
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -346,8 +347,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             hs += static_cast<double>(h_seq[t]);
         }
         const double nr = static_cast<double>(n_root);
-        const double left = std::exp(std::log(nr) - static_cast<double>(ws.e26_round) *
-                                                        params.learning_rate);
+        const double left =
+            std::exp(std::log(nr) - static_cast<double>(ws.e26_round) * params.learning_rate);
         if (hs > 0.0) {
             sym.noise.sd = std::sqrt(g2 / nr) / std::sqrt(hs / nr) * (left / (1.0 + left));
         }
@@ -791,7 +792,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
         if (e27 && e27_flags().stop) {
             e27_leaf_stats(next_leaves);
-            if (d >= e27_flags().min_depth && e27_honest(next_leaves, leaf_g, leaf_c) - e27_parent <= 0.0) {
+            if (d >= e27_flags().min_depth &&
+                e27_honest(next_leaves, leaf_g, leaf_c) - e27_parent <= 0.0) {
                 // Not kept: undo the level (leaf id = parent << 1 | side).
                 for (std::size_t t = 0; t < n_root; ++t) {
                     leaf_ids[t] = static_cast<std::uint8_t>(leaf_ids[t] >> 1U);
@@ -883,8 +885,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             leaf_h[l] = 0.0;
         }
         for (std::size_t t = 0; t < n_root; ++t) {
-            leaf_h[leaf_ids[t]] +=
-                static_cast<double>(ws.e26_true_h[is_contiguous ? t : rows[t]]);
+            leaf_h[leaf_ids[t]] += static_cast<double>(ws.e26_true_h[is_contiguous ? t : rows[t]]);
         }
     }
     double leaf_vals[kSymMaxLeaves] = {};

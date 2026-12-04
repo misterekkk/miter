@@ -54,7 +54,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-
 from bench_exp_external_holdout import EXCLUDED_NAMES, _norm_name, _split_cv
 from e22_loader import _e22_openml_cache
 from e24a_sources import uci_list, uci_meta
@@ -66,9 +65,9 @@ HERE = Path(__file__).resolve().parent
 SEED = 26
 STRATA = ("150-500", "501-1000", "1001-10k", ">10k")
 QUOTA = {
-    "clf": dict(zip(STRATA, (6, 6, 4, 3))),
-    "reg": dict(zip(STRATA, (6, 6, 4, 3))),
-    "mc": dict(zip(STRATA, (3, 3, 2, 2))),
+    "clf": dict(zip(STRATA, (6, 6, 4, 3), strict=False)),
+    "reg": dict(zip(STRATA, (6, 6, 4, 3), strict=False)),
+    "mc": dict(zip(STRATA, (3, 3, 2, 2), strict=False)),
 }
 PMLB_TOYS = ("gametes", "hillvalley", "led7", "led24", "parity5", "mux6", "xd6", "threeof9", "tokyo1",
              "fri", "bng")

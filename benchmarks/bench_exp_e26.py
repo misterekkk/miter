@@ -254,7 +254,7 @@ def cmd_summarize_dev() -> None:
         for fac in DEV_FACTORS[kind]:
             on = [a for a in arms if a not in ("BASE", "R1") and fac in a]
             off = [a.replace(fac, "") or "BASE" for a in on]
-            eff = sum(le[a] - le[b] for a, b in zip(on, off)) / len(on)
+            eff = sum(le[a] - le[b] for a, b in zip(on, off, strict=False)) / len(on)
             r = _pct(eff)
             ok_small = bool(len(small) and r[small].median() < KEEP_SMALL_MEDIAN
                             and (r[small] < 0).mean() >= KEEP_SMALL_BETTER)
