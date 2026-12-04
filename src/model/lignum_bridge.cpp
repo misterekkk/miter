@@ -49,6 +49,7 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
 
     lignum::ir::Forest f;
     if (raw.n_classes > 1U) {
+        static_assert(kRawTreeOutputAll == lignum::tree_output::All);
         f.base_scores = raw.init_scores;
         f.tree_outputs = raw.tree_outputs;
         f.transform = lignum::transform::Softmax;
@@ -97,9 +98,6 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
     const std::size_t K = raw.n_classes;
     const std::size_t n_out = raw.n_trees;
     f.trees.resize(n_out);
-    if (model.shared_rounds()) {
-        f.tree_outputs.assign(n_out, lignum::tree_output::All);
-    }
     for (std::size_t t = 0; t < n_out; ++t) {
         const RawTree rt = export_raw_tree(model, raw.first_tree + t);
         const std::size_t first_leaf =

@@ -1461,6 +1461,9 @@ Model model_from_json(std::string_view json_text) {
          (model.params.multiclass_trees == MulticlassTrees::Auto && model.n_classes >= 4U))) {
         compact_shared_rounds(model);
     }
+    if (model.best_iteration > model.n_rounds()) {
+        throw std::runtime_error("best_iteration exceeds number of rounds in model JSON");
+    }
     return model;
 }
 

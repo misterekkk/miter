@@ -198,7 +198,7 @@ bool is_symmetric_tree_layout(const Tree& tree) noexcept {
 
 std::vector<std::uint64_t> Model::feature_importances_split() const {
     std::vector<std::uint64_t> counts(n_features, 0U);
-    const std::size_t n_trees = std::min(best_iteration * trees_per_round(), trees.size());
+    const std::size_t n_trees = std::min(best_iteration, n_rounds()) * trees_per_round();
     // A vector tree stands for K class trees of one structure: it counts K times (as the K
     // copies of a per-class layout of the same round would).
     const std::size_t copies = shared_rounds() ? n_outputs() : 1U;
@@ -255,7 +255,7 @@ std::vector<std::uint64_t> Model::feature_importances_split() const {
 
 std::vector<double> Model::feature_importances_gain() const {
     std::vector<double> gains(n_features, 0.0);
-    const std::size_t n_trees = std::min(best_iteration * trees_per_round(), trees.size());
+    const std::size_t n_trees = std::min(best_iteration, n_rounds()) * trees_per_round();
     // A vector tree stands for K class trees of one structure: it counts K times (as the K
     // copies of a per-class layout of the same round would).
     const std::size_t copies = shared_rounds() ? n_outputs() : 1U;
