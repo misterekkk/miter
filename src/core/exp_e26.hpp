@@ -25,6 +25,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "core/exp_gate.hpp"
 #include "core/rng.hpp"
 
 namespace miter {
@@ -63,9 +64,11 @@ inline E26Flags parse_e26_flags(const char* raw) {
     return f;
 }
 
+// The switch as the current fit sees it: off when MITER_EXP_GATE does not admit the fit.
 inline const E26Flags& e26_flags() {
     static const E26Flags flags = parse_e26_flags(std::getenv("MITER_EXP_E26"));
-    return flags;
+    static const E26Flags off{};
+    return exp_gate_is_open() ? flags : off;
 }
 
 constexpr std::uint64_t kPurposeE26Noise = 0xE26E26ULL;
@@ -80,8 +83,9 @@ constexpr std::uint64_t kE26ObliqueRefit = 5U;
 
 struct ScoreNoise {
     double sd = 0.0;
-    double parent_total = 0.0; // sum of the level's parent scores: gain + parent_total = level score
-    bool bins = false;         // per-threshold draws (token R)
+    double parent_total =
+        0.0;           // sum of the level's parent scores: gain + parent_total = level score
+    bool bins = false; // per-threshold draws (token R)
     std::uint64_t seed = 0;
     std::uint64_t tree = 0;
     std::uint64_t level = 0;

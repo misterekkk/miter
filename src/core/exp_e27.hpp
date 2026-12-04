@@ -22,11 +22,13 @@
 #include <stdexcept>
 #include <string>
 
+#include "core/exp_gate.hpp"
+
 namespace miter {
 
 struct E27Flags {
-    bool honest = false; // H or HN: choose on A
-    bool stop = false;   // H: honest stop on B
+    bool honest = false;        // H or HN: choose on A
+    bool stop = false;          // H: honest stop on B
     std::size_t min_depth = 0U; // E27b: levels kept without the stop test
 };
 
@@ -51,14 +53,17 @@ inline E27Flags parse_e27_flags(const char* raw) {
     return f;
 }
 
+// The switch as the current fit sees it: off when MITER_EXP_GATE does not admit the fit.
 inline const E27Flags& e27_flags() {
     static const E27Flags flags = parse_e27_flags(std::getenv("MITER_EXP_E27"));
-    return flags;
+    static const E27Flags off{};
+    return exp_gate_is_open() ? flags : off;
 }
 
 // Row r of tree t is in B: a hash of (seed, tree, original row index), half the rows.
 inline bool e27_in_b(std::uint64_t seed, std::uint64_t tree, std::uint64_t row) noexcept {
-    std::uint64_t z = (seed * 0x9E3779B97F4A7C15ULL) ^ ((tree + 0xE27E27ULL) * 0xBF58476D1CE4E5B9ULL) ^
+    std::uint64_t z = (seed * 0x9E3779B97F4A7C15ULL) ^
+                      ((tree + 0xE27E27ULL) * 0xBF58476D1CE4E5B9ULL) ^
                       (row * 0x94D049BB133111EBULL);
     z ^= z >> 30U;
     z *= 0xBF58476D1CE4E5B9ULL;

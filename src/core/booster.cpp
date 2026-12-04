@@ -12,6 +12,7 @@
 
 #include "core/ctr.hpp"
 #include "core/exp_e26.hpp"
+#include "core/exp_gate.hpp"
 #include "core/objective.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_tree.hpp"
@@ -249,6 +250,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         std::span<const double> y_valid,
                         std::span<const double> valid_sample_weight, const Params& params) {
     validate_params(params);
+    // Experiment switches (MITER_EXP_E26 / E27) act only on fits MITER_EXP_GATE admits.
+    const ExpGateScope exp_gate_scope(objective, ds.n_rows());
     if (y.size() != ds.n_rows()) {
         throw std::invalid_argument("Target array y length must match dataset n_rows");
     }
@@ -661,8 +664,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         ws.e26_round = t;
         ws.e26_true_h = h_unit.empty() ? nullptr : h.data();
         Tree tree = grow_tree(ds, g.data(), h_unit.empty() ? h.data() : h_unit.data(), params,
-                              static_cast<std::size_t>(t), ws,
-                              scores.data(), ctr_active ? &ctr_ctx : nullptr);
+                              static_cast<std::size_t>(t), ws, scores.data(),
+                              ctr_active ? &ctr_ctx : nullptr);
         if (ctr_active) {
             finalize_pending_ctr_tables(ds, ctr_state, ctr_ctx.target_y, ctr_ctx.prior,
                                         ctr_ctx.sample_weight, params.ctr_prior_weight,
