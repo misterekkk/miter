@@ -87,7 +87,7 @@ def test_parts_k_gt_3_fallback_to_evaluator(monkeypatch: pytest.MonkeyPatch, tmp
     y = (X[:, 0] + X[:, 1] > 0.0).astype(int)
     m = miter.MiterClassifier(n_estimators=80, early_stopping_rounds=None, m_mult=0, random_state=0).fit(X, y)
     p = Path(str(tmp_path)) / "k4.json"
-    m.save_model(str(p))
+    m.save_model(str(p), format_version=1)  # full trees: a "nodes" list per tree
     data = json.loads(p.read_text())
     # Patch node 0 of tree 0 to an oblique k=4 split (which lignum export rejects with ValueError).
     node0 = data["trees"][0]["nodes"][0]

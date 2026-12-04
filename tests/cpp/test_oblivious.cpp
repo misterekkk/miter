@@ -267,17 +267,20 @@ void check_config(const Data& d, const Config& c, std::set<int>* kinds_seen) {
             }
         }
     }
-    // JSON: format 3 round trip; the full-form file loads compact with the switch on and as it is
-    // with the switch off.
+    // JSON: format 3 round trip; the full-form file loads compact with the switch on, and with the
+    // opt-out every file loads in the full form. Formats 1 / 2 on request: the full fit's file.
     const std::string json_b = miter::model_to_json(b);
     EXPECT_NE(json_b.find("\"format_version\": 3"), std::string::npos);
     EXPECT_EQ(json_a.find("\"format_version\": 3"), std::string::npos);
     EXPECT_LT(json_b.size(), json_a.size());
+    const int legacy = a.shared_rounds() ? 2 : 1;
+    EXPECT_EQ(miter::model_to_json(b, legacy), json_a);
+    EXPECT_EQ(miter::model_to_json(b, 3), json_b);
     {
         const CompactSwitch off(false);
         const miter::Model lb = miter::model_from_json(json_b);
-        EXPECT_EQ(miter::model_to_json(lb), json_b);
-        expect_bits(evaluate(lb, d, 0), raw, "format 3 loaded");
+        EXPECT_EQ(miter::model_to_json(lb), json_a);
+        expect_bits(evaluate(lb, d, 0), raw, "format 3 loaded full");
         EXPECT_EQ(miter::model_to_json(miter::model_from_json(json_a)), json_a);
     }
     {
@@ -285,6 +288,9 @@ void check_config(const Data& d, const Config& c, std::set<int>* kinds_seen) {
         const miter::Model la = miter::model_from_json(json_a);
         EXPECT_EQ(miter::model_to_json(la), json_b);
         expect_bits(evaluate(la, d, 0), raw, "full form loaded compact");
+        const miter::Model lb = miter::model_from_json(json_b);
+        EXPECT_EQ(miter::model_to_json(lb), json_b);
+        expect_bits(evaluate(lb, d, 0), raw, "format 3 loaded");
     }
 }
 
@@ -394,7 +400,11 @@ TEST(ObliviousTest, ExpandAndCompactAreInverse) {
         EXPECT_EQ(miter::model_to_json(one), miter::model_to_json(ref));
     }
     // A loaded full tree holds one category set / weight list per node: still compacted.
-    miter::Model loaded = miter::model_from_json(miter::model_to_json(full));
+    miter::Model loaded;
+    {
+        const CompactSwitch off(false);
+        loaded = miter::model_from_json(miter::model_to_json(full));
+    }
     EXPECT_EQ(miter::compact_model_trees(loaded), full.trees.size());
     {
         const CompactSwitch on(true);
@@ -449,10 +459,17 @@ TEST(ObliviousTest, TreesThatAreNotObliviousStayFull) {
     miter::Model mixed = full;
     ASSERT_TRUE(miter::to_oblivious(full.trees[1], mixed.trees[1]));
     expect_bits(evaluate(mixed, d, 0), evaluate(full, d, 0), "mixed forms");
-    const miter::Model mixed_loaded = miter::model_from_json(miter::model_to_json(mixed));
-    EXPECT_TRUE(mixed_loaded.trees[1].oblivious);
-    EXPECT_FALSE(mixed_loaded.trees[0].oblivious);
-    expect_bits(evaluate(mixed_loaded, d, 0), evaluate(full, d, 0), "mixed forms loaded");
+    // A file with both forms (format 3) loads in one form: oblivious, or full with the opt-out.
+    const std::string mixed_json = miter::model_to_json(mixed);
+    EXPECT_NE(mixed_json.find("\"format_version\": 3"), std::string::npos);
+    for (const bool on : {true, false}) {
+        const CompactSwitch sw(on);
+        const miter::Model mixed_loaded = miter::model_from_json(mixed_json);
+        for (const miter::Tree& lt : mixed_loaded.trees) {
+            EXPECT_EQ(lt.oblivious, on);
+        }
+        expect_bits(evaluate(mixed_loaded, d, 0), evaluate(full, d, 0), "mixed forms loaded");
+    }
 }
 
 TEST(ObliviousTest, DepthZeroTrees) {
@@ -492,9 +509,12 @@ TEST(ObliviousTest, DepthZeroTrees) {
         miter::Evaluator::predict_raw_views(m, 3U, views, r1.data());
         miter::Evaluator::predict_raw_views(ex, 3U, views, r2.data());
         expect_bits(r1, r2, "depth 0");
-        const miter::Model loaded = miter::model_from_json(miter::model_to_json(m));
-        EXPECT_EQ(miter::model_to_json(loaded), miter::model_to_json(m));
-        EXPECT_EQ(loaded.shared_rounds(), vec);
+        for (const bool on : {true, false}) {
+            const CompactSwitch sw(on);
+            const miter::Model loaded = miter::model_from_json(miter::model_to_json(m));
+            EXPECT_EQ(miter::model_to_json(loaded), miter::model_to_json(on ? m : ex));
+            EXPECT_EQ(loaded.shared_rounds(), vec);
+        }
         for (const bool keep : {false, true}) {
             const lignum::Model lm = miter::to_lignum(m, 0, true, 0, keep);
             EXPECT_FALSE(lm.symmetric_only); // no tree 2 deep: lignum builds complete trees
@@ -602,10 +622,45 @@ TEST(ObliviousTest, JsonRejectsMalformedObliviousTrees) {
         }
         EXPECT_THROW(miter::model_from_json(s), std::runtime_error);
     }
+    // a tree with both forms (audit finding 3), child links in a level
+    bad("\"depth\": 3,", "\"depth\": 3, \"n_leaves\": 8,");
+    bad("\"depth\": 3,", "\"depth\": 3, \"nodes\": [],");
+    bad("\"levels\": [\n      {", "\"levels\": [\n      {\"left_child\": 1, \"right_child\": 2, ");
+    bad("\"levels\": [\n      {", "\"levels\": [\n      {\"left_child\": 999999, ");
+    bad("\"levels\": [\n      {", "\"levels\": [\n      {\"right_child\": 0, ");
     // a vector-sized table in a model that is not multiclass
     {
         miter::Model v = m;
         v.trees[0].leaf_values.resize(v.trees[0].leaf_values.size() * 3U, 0.0);
         EXPECT_THROW(miter::model_from_json(miter::model_to_json(v)), std::runtime_error);
     }
+}
+
+TEST(ObliviousTest, LegacyFormatsOnRequest) {
+    const Data d = make_data(9);
+    Config c;
+    c.depth = 4;
+    c.rounds = 4;
+    const miter::Model m = fit(d, c, true).model;
+    const std::string full = miter::model_to_json(fit(d, c, false).model);
+    ASSERT_NE(full.find("\"format_version\": 1"), std::string::npos);
+    EXPECT_EQ(miter::model_to_json(m, 1), full);
+    std::string as2 = full;
+    as2.replace(as2.find("\"format_version\": 1"), 19U, "\"format_version\": 2");
+    EXPECT_EQ(miter::model_to_json(m, 2), as2);
+    EXPECT_EQ(miter::model_to_json(m, 0), miter::model_to_json(m));
+    for (const int bad : {-1, 4, 99}) {
+        EXPECT_THROW((void)miter::model_to_json(m, bad), std::invalid_argument) << bad;
+    }
+    // Shared multiclass rounds need format 2.
+    Config mc;
+    mc.obj = miter::Objective::Multiclass;
+    mc.K = 5U;
+    mc.mc = miter::MulticlassTrees::Shared;
+    mc.depth = 3;
+    mc.rounds = 3;
+    const miter::Model shared = fit(d, mc, true).model;
+    ASSERT_TRUE(shared.shared_rounds());
+    EXPECT_THROW((void)miter::model_to_json(shared, 1), std::invalid_argument);
+    EXPECT_EQ(miter::model_to_json(shared, 2), miter::model_to_json(fit(d, mc, false).model));
 }

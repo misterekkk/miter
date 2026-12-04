@@ -79,8 +79,9 @@ bool compact_trees_enabled() noexcept {
         return forced != 0;
     }
     // Read before any training thread starts; nothing in miter writes the environment.
+    // On unless the variable is exactly "0" (the opt-out).
     const char* v = std::getenv("MITER_EXP_COMPACT_TREES"); // NOLINT(concurrency-mt-unsafe)
-    return v != nullptr && std::strcmp(v, "1") == 0;
+    return v == nullptr || std::strcmp(v, "0") != 0;
 }
 
 Tree expand_oblivious(const Tree& tree) {

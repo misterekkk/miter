@@ -122,7 +122,8 @@ def test_malformed_ctr_tables_are_rejected(models):
         _load(doc)
 
     doc = copy.deepcopy(base)
-    node = next(n for tree in doc["trees"] for n in tree["nodes"] if n["kind"] == "ctr")
+    # A split of a full tree ("nodes") or a level of an oblivious tree ("levels", the default).
+    node = next(n for tree in doc["trees"] for n in tree.get("nodes", tree.get("levels", [])) if n["kind"] == "ctr")
     node["ctr_threshold"] = 1e39  # inf as a float: written as "inf", not JSON
     with pytest.raises(RuntimeError, match="ctr_threshold"):
         _load(doc)

@@ -660,15 +660,42 @@ int json_format_version(const Model& model) {
     return model.shared_rounds() ? kJsonFormatVersion : kJsonFormatVersionScalar;
 }
 
+std::string write_model_json(const Model& model, int format_version);
+
 } // namespace
 
-std::string model_to_json(const Model& model) {
+std::string model_to_json(const Model& model, int format_version) {
+    if (format_version == 0) {
+        return write_model_json(model, json_format_version(model));
+    }
+    if (format_version != kJsonFormatVersionScalar && format_version != kJsonFormatVersion &&
+        format_version != kJsonFormatVersionOblivious) {
+        throw std::invalid_argument(
+            "format_version must be 1, 2 or 3 (or 0 for the newest needed)");
+    }
+    if (format_version == kJsonFormatVersionScalar && model.shared_rounds()) {
+        throw std::invalid_argument(
+            "format_version 1 cannot hold shared multiclass rounds (vector leaves): use 2 or 3");
+    }
+    if (format_version < kJsonFormatVersionOblivious) {
+        for (const Tree& tree : model.trees) {
+            if (tree.oblivious) { // formats 1 and 2 hold full trees only
+                return write_model_json(expand_model_trees(model), format_version);
+            }
+        }
+    }
+    return write_model_json(model, format_version);
+}
+
+namespace {
+
+std::string write_model_json(const Model& model, int format_version) {
     std::ostringstream os;
     os.imbue(std::locale::classic());
     os << std::setprecision(17);
 
     os << "{\n";
-    os << "  \"format_version\": " << json_format_version(model) << ",\n";
+    os << "  \"format_version\": " << format_version << ",\n";
     os << "  \"miter_version\": ";
     write_escaped_string(os, model.miter_version);
     os << ",\n";
@@ -921,8 +948,6 @@ std::string model_to_json(const Model& model) {
     return os.str();
 }
 
-namespace {
-
 // A CTR hash table as training writes it (lookup_ctr_table probes until an empty slot): empty, or a
 // power-of-two size with mask = size - 1, at least one empty slot and slot entries that index
 // `values`; finite values. The same rules as lignum's build_model.
@@ -1151,6 +1176,9 @@ Node parse_node(const JsonObject& no, Tree& tree, const Model& model, std::size_
 /// An oblivious tree in model JSON: `depth` in [0, kMaxObliviousDepth], one split per level and
 /// 2^depth leaves of 1 value (or n_classes values: a vector tree of a multiclass model), finite.
 Tree parse_oblivious_tree(const JsonObject& to, const Model& model) {
+    if (to.find("nodes") != to.end() || to.find("n_leaves") != to.end()) {
+        throw std::runtime_error("A tree in model JSON has both levels and nodes / n_leaves");
+    }
     const std::int64_t depth = require_field(to, "depth").as_i64();
     if (depth < 0 || depth > static_cast<std::int64_t>(kMaxObliviousDepth)) {
         throw std::runtime_error("Oblivious tree depth must be in [0, 8] in model JSON");
@@ -1164,7 +1192,11 @@ Tree parse_oblivious_tree(const JsonObject& to, const Model& model) {
     tree.n_leaves = std::uint32_t{1} << static_cast<unsigned int>(depth);
     tree.nodes.reserve(levels.size());
     for (const auto& lv : levels) {
-        tree.nodes.push_back(parse_node(lv.as_object(), tree, model, 1U, false));
+        const auto& lo = lv.as_object();
+        if (lo.find("left_child") != lo.end() || lo.find("right_child") != lo.end()) {
+            throw std::runtime_error("An oblivious tree level has no child links in model JSON");
+        }
+        tree.nodes.push_back(parse_node(lo, tree, model, 1U, false));
     }
     const auto& vals = require_field(to, "leaf_values").as_array();
     const std::size_t n_leaves = tree.n_leaves;
@@ -1548,9 +1580,17 @@ Model model_from_json(std::string_view json_text) {
          (model.params.multiclass_trees == MulticlassTrees::Auto && model.n_classes >= 4U))) {
         compact_shared_rounds(model);
     }
-    // With MITER_EXP_COMPACT_TREES=1 the symmetric trees of older files load in the oblivious form.
+    // Symmetric trees load in the oblivious form (older files are converted); with the opt-out
+    // MITER_EXP_COMPACT_TREES=0 every tree loads in the full form, so the model saves as format 1
+    // or 2 again.
     if (compact_trees_enabled()) {
         compact_model_trees(model);
+    } else {
+        for (Tree& tree : model.trees) {
+            if (tree.oblivious) {
+                tree = expand_oblivious(tree);
+            }
+        }
     }
     if (model.best_iteration > model.n_rounds()) {
         throw std::runtime_error("best_iteration exceeds number of rounds in model JSON");
@@ -1558,8 +1598,8 @@ Model model_from_json(std::string_view json_text) {
     return model;
 }
 
-void save_model_json(const Model& model, const std::string& path) {
-    const std::string content = model_to_json(model);
+void save_model_json(const Model& model, const std::string& path, int format_version) {
+    const std::string content = model_to_json(model, format_version);
     const std::filesystem::path target(path);
     const std::filesystem::path tmp =
         target.parent_path() / (target.filename().string() + ".tmp." +

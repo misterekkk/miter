@@ -1,5 +1,6 @@
-"""Symmetric trees stored in the oblivious form (MITER_EXP_COMPACT_TREES=1): fits, predictions
-(lignum and miter's evaluator), importances, pickle and JSON equal a fit that stores full trees."""
+"""Symmetric trees stored in the oblivious form (the default; opt-out MITER_EXP_COMPACT_TREES=0):
+fits, predictions (lignum and miter's evaluator), importances, pickle and JSON equal a fit that
+stores full trees; formats 1 / 2 on request; the reader refuses mixed tree objects."""
 
 from __future__ import annotations
 
@@ -220,3 +221,121 @@ def test_numeric_only_input_through_both_predictors(dtype: Any) -> None:
         )
     assert _same_bits(out[0][0], out[1][0])
     assert _same_bits(out[0][1], out[1][1])
+
+
+def test_compact_is_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No override, no environment: symmetric trees are stored oblivious (format 3); the opt-out
+    MITER_EXP_COMPACT_TREES=0 stores and loads full trees (format 1 / 2)."""
+    monkeypatch.delenv("MITER_EXP_COMPACT_TREES", raising=False)
+    _core._set_compact_trees(-1)
+    X, z = _data()
+    y = _labels(z, 2)
+    default = miter.MiterClassifier(n_estimators=10, random_state=0, early_stopping_rounds=None).fit(X, y)
+    jd = _core.model_to_json(default._model)
+    assert json.loads(jd)["format_version"] == 3
+    monkeypatch.setenv("MITER_EXP_COMPACT_TREES", "0")
+    off = miter.MiterClassifier(n_estimators=10, random_state=0, early_stopping_rounds=None).fit(X, y)
+    jo = _core.model_to_json(off._model)
+    assert json.loads(jo)["format_version"] == 1
+    assert _core.model_to_json(_core._model_expand_trees(default._model)) == jo
+    # A format 3 model loads in the full form with the opt-out, and saves as format 1 again.
+    assert _core.model_to_json(_core.model_from_json(jd)) == jo
+    assert _core.model_to_json(pickle.loads(pickle.dumps(default))._model) == jo
+    monkeypatch.setenv("MITER_EXP_COMPACT_TREES", "1")
+    assert _core.model_to_json(_core.model_from_json(jo)) == jd
+
+
+@pytest.mark.parametrize(("task", "k", "kw"), CASES)
+def test_save_legacy_formats(task: str, k: int, kw: dict[str, Any], tmp_path: Path) -> None:
+    """save_model(format_version=1 / 2) writes exactly the file a fit with full trees writes."""
+    X, _ = _data()
+    full = _fit(task, k, kw, False)
+    comp = _fit(task, k, kw, True)  # leaves the switch on: files load in the oblivious form
+    full_path = tmp_path / "full.json"
+    full.save_model(str(full_path))
+    full_text = full_path.read_text()
+    needed = json.loads(full_text)["format_version"]
+    for fmt in (1, 2, 3, None):
+        path = tmp_path / f"f{fmt}.json"
+        if fmt == 1 and needed == 2:
+            with pytest.raises(ValueError, match="format_version 1"):
+                comp.save_model(str(path), format_version=fmt)
+            continue
+        comp.save_model(str(path), format_version=fmt)
+        text = path.read_text()
+        assert json.loads(text)["format_version"] == (3 if fmt is None else fmt)
+        if fmt == needed:
+            assert text == full_text
+        elif fmt in (1, 2):  # the same trees under the other header
+            assert text == full_text.replace(
+                f'"format_version": {needed}', f'"format_version": {fmt}', 1
+            )
+        else:
+            assert text == _core.model_to_json(comp._model)
+        loaded = type(comp).load_model(str(path))
+        assert _core.model_to_json(loaded._model) == _core.model_to_json(comp._model)
+        assert _same_bits(_out(loaded, X), _out(full, X))
+    # Writing the legacy form leaves the model itself oblivious.
+    assert json.loads(_core.model_to_json(comp._model))["format_version"] == 3
+
+
+def test_save_format_version_checks(tmp_path: Path) -> None:
+    m = _fit("bin", 2, {}, True)
+    for bad in (0, 4, -1, True, 2.0, "2"):
+        with pytest.raises(ValueError, match="format_version"):
+            m.save_model(str(tmp_path / "x.json"), format_version=bad)
+    for bad_core in (4, -1, 99):
+        with pytest.raises(ValueError, match="format_version"):
+            _core.model_to_json(m._model, bad_core)
+    # Leaf-wise models hold no oblivious trees: every format writes the same trees.
+    lw = miter.MiterRegressor(grow_policy="leafwise", n_estimators=5, early_stopping_rounds=None)
+    X, z = _data()
+    lw.fit(X, z)
+    j1 = _core.model_to_json(lw._model)
+    assert _core.model_to_json(lw._model, 1) == j1
+    assert _core.model_to_json(lw._model, 3) == j1.replace('"format_version": 1', '"format_version": 3', 1)
+
+
+def _tree_objects(text: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    doc = json.loads(text)
+    return doc, doc["trees"]
+
+
+def test_reader_refuses_mixed_tree_forms() -> None:
+    """Audit finding 3: a tree object with both `levels` and `nodes` / `n_leaves`, or a level with
+    child links, is refused instead of silently ignoring the extra keys."""
+    m = _fit("bin", 2, {"max_depth": 3}, True)
+    full = _fit("bin", 2, {"max_depth": 3}, False)
+    _core._set_compact_trees(1)
+    doc, trees = _tree_objects(_core.model_to_json(m._model))
+    _, full_trees = _tree_objects(_core.model_to_json(full._model))
+    assert "levels" in trees[0] and trees[0]["levels"]
+    cases = []
+    for key, value in (("nodes", full_trees[0]["nodes"]), ("n_leaves", full_trees[0]["n_leaves"])):
+        bad = json.loads(json.dumps(doc))
+        bad["trees"][0][key] = value
+        cases.append(bad)
+    for key, value in (("left_child", 1), ("right_child", 2), ("left_child", 999999)):
+        bad = json.loads(json.dumps(doc))
+        bad["trees"][0]["levels"][0][key] = value
+        cases.append(bad)
+    for bad in cases:
+        with pytest.raises(RuntimeError):
+            _core.model_from_json(json.dumps(bad))
+    assert _core.model_to_json(_core.model_from_json(json.dumps(doc))) == _core.model_to_json(m._model)
+
+
+def test_predictor_cache_flag() -> None:
+    """`_cache_predictor = False` (the AutoGluon adapter) keeps no lignum predictor, same output."""
+    m = _fit("multi", 5, {"multiclass_trees": "shared"}, True)
+    X, _ = _data()
+    ref = _out(m, X)
+    assert m._lignum_cache
+    m._lignum_cache = {}
+    m._cache_predictor = False
+    assert _same_bits(_out(m, X), ref)
+    assert not m._lignum_cache
+    back = pickle.loads(pickle.dumps(m))
+    assert back._cache_predictor is False
+    assert _same_bits(_out(back, X), ref)
+    assert not back._lignum_cache

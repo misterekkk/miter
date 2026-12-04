@@ -98,11 +98,12 @@ def _fit(df: pd.DataFrame, y: np.ndarray, **kw) -> miter.MiterClassifier:
     return miter.MiterClassifier(n_estimators=40, learning_rate=0.1, random_state=0, n_jobs=1, **kw).fit(df, y)
 
 
-def _trees(m: miter.MiterClassifier, tmp_path: Path) -> list[dict]:
+def _trees(m: miter.MiterClassifier, tmp_path: Path, format_version: int | None = 2) -> list[dict]:
+    """The trees as saved; format 2 (the default here) writes them in the full form ("nodes")."""
     import json
 
     path = tmp_path / "s.json"
-    m.save_model(str(path))
+    m.save_model(str(path), format_version=format_version)
     return json.loads(path.read_text())["trees"]
 
 
@@ -123,6 +124,8 @@ def test_auto_is_shared_from_four_classes_and_per_class_below(tmp_path: Path) ->
     trees = _trees(shared, tmp_path)  # one vector tree per round: 4 leaf values per leaf
     assert shared._model.shared_rounds and len(trees) == shared.best_iteration_
     assert all(len(t["leaf_values"]) == 4 * t["n_leaves"] for t in trees)
+    stored = _trees(shared, tmp_path, None)  # as stored: oblivious trees, 2^depth leaves
+    assert all(len(t["leaf_values"]) == 4 * 2 ** t.get("depth", 0) for t in stored if "levels" in t)
     per_class = _fit(df4, y4, multiclass_trees="per_class")
     assert not per_class._model.shared_rounds
     assert not any("leaf_values" in t for t in _trees(per_class, tmp_path))

@@ -235,8 +235,8 @@ def _lignum_kb_per_tree(model: Any) -> float:
     symmetric trees of L leaves with W values each (W = K for shared multiclass rounds): built
     from full trees lignum holds about L * (8W + 64) bytes (nodes in three forms plus the leaf
     table) and peaks at about 4.5 times that while building; built straight from oblivious trees
-    (MITER_EXP_COMPACT_TREES) it holds the leaf table, L * 8W bytes, and peaks at about 1.5 times
-    that. Depth 8, K = 6: about 130 KB per tree from full trees, 19 KB from oblivious ones. L is
+    (how symmetric trees are stored by default) it holds the leaf table, L * 8W bytes, and peaks
+    at about 1.5 times that. Depth 8, K = 6: about 130 KB per tree from full trees, 19 KB from oblivious ones. L is
     the most leaves of any tree of the model.
     """
     k = model.n_classes if (model.objective == _core.Objective.Multiclass and model.n_classes > 1) else 1
@@ -624,11 +624,13 @@ class _BaseMiterEstimator(_SklearnBase):
         None when lignum cannot hold the model: miter's own
         evaluator predicts it then, with the same results.
 
-        Experimental: with MITER_EXP_LIGNUM_CACHE=0 the predictor is built for this call only and
-        freed after it (nothing stays cached), which trades a rebuild per predict for memory.
+        Not cached when the estimator's `_cache_predictor` is False (set by the AutoGluon adapter,
+        whose bagged children each hold a model) or with MITER_EXP_LIGNUM_CACHE=0: the predictor
+        is then built for this call only and freed after it, which trades a rebuild per predict
+        for memory.
         """
         model = self._check_fitted()
-        if os.environ.get("MITER_EXP_LIGNUM_CACHE") == "0":
+        if not getattr(self, "_cache_predictor", True) or os.environ.get("MITER_EXP_LIGNUM_CACHE") == "0":
             try:
                 return _core.LignumPredictor(model, n_iter)
             except ValueError:
@@ -739,9 +741,23 @@ class _BaseMiterEstimator(_SklearnBase):
     def _more_tags(self) -> dict[str, Any]:  # scikit-learn < 1.6
         return {"allow_nan": True}
 
-    def save_model(self, path: str) -> None:
+    def save_model(self, path: str, format_version: int | None = None) -> None:
+        """Save the fitted model as JSON.
+
+        format_version: None (default) writes the newest format the model needs: 3 for symmetric
+        trees (stored in the oblivious form), else 2 for shared multiclass rounds, else 1. Pass 1
+        (or 2) for a file that an older miter can read: oblivious trees are written in the full
+        form, the same file a full-form fit writes. Format 1 is what miter 0.1.0 reads; it is
+        refused for shared multiclass rounds (vector leaves), which need format 2.
+        """
         model = self._check_fitted()
-        _core.save_model_json(model, str(path))
+        if format_version is not None and (
+            isinstance(format_version, bool)
+            or not isinstance(format_version, (int, np.integer))
+            or format_version not in (1, 2, 3)
+        ):
+            raise ValueError(f"format_version must be 1, 2, 3 or None, got {format_version!r}")
+        _core.save_model_json(model, str(path), 0 if format_version is None else int(format_version))
 
     @classmethod
     def _from_core_model(cls, model: _core.Model) -> Any:

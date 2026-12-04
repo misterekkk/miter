@@ -799,7 +799,8 @@ NB_MODULE(_core, m) {
                std::size_t first_round) {
                 miter::LignumModelMeta meta = miter::LignumModelMeta::from_model(model);
                 lignum::Model lm;
-                // MITER_EXP_COMPACT_TREES: oblivious trees go to lignum as they are stored.
+                // Oblivious trees go to lignum as they are stored (expanded with the opt-out
+                // MITER_EXP_COMPACT_TREES=0).
                 const bool keep_oblivious = miter::compact_trees_enabled();
                 {
                     nb::gil_scoped_release release;
@@ -860,13 +861,14 @@ NB_MODULE(_core, m) {
           nb::arg("num_cols"), nb::arg("cat_vocabs"), nb::arg("cat_indices"),
           nb::arg("num_iteration") = 0);
 
-    m.def("model_to_json", &miter::model_to_json, nb::arg("model"));
+    m.def("model_to_json", &miter::model_to_json, nb::arg("model"), nb::arg("format_version") = 0);
     m.def("model_from_json", &miter::model_from_json, nb::arg("json_text"));
     // Internal (tests and format checks): trees in the full form, the oblivious-form switch.
     m.def("_model_expand_trees", &miter::expand_model_trees, nb::arg("model"));
     m.def("_set_compact_trees", &miter::set_compact_trees_override, nb::arg("value"));
     // For lignum's memory estimate: the most leaves of a tree, and whether LignumPredictor builds
-    // the model from oblivious trees (the switch is on and every tree is stored in that form).
+    // the model from oblivious trees (every tree is stored in that form and the opt-out
+    // MITER_EXP_COMPACT_TREES=0 is not set).
     m.def(
         "_lignum_shape",
         [](const miter::Model& model) {
@@ -879,6 +881,7 @@ NB_MODULE(_core, m) {
             return std::make_pair(max_leaves, all_oblivious && miter::compact_trees_enabled());
         },
         nb::arg("model"));
-    m.def("save_model_json", &miter::save_model_json, nb::arg("model"), nb::arg("path"));
+    m.def("save_model_json", &miter::save_model_json, nb::arg("model"), nb::arg("path"),
+          nb::arg("format_version") = 0);
     m.def("load_model_json", &miter::load_model_json, nb::arg("path"));
 }

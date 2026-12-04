@@ -18,6 +18,7 @@
 #include "model/evaluator.hpp"
 #include "model/json_io.hpp"
 #include "model/lignum_bridge.hpp"
+#include "model/oblivious.hpp"
 #include "util/fast_div.hpp"
 
 namespace {
@@ -54,7 +55,12 @@ TEST(SymmetricTreeTest, StructureAndExactHandComputedTinyRegression) {
     const auto res =
         miter::fit_booster(ds, miter::Objective::Regression, y, {}, nullptr, {}, {}, prm);
     ASSERT_EQ(res.model.trees.size(), 1U);
-    const miter::Tree& tree = res.model.trees[0];
+    // Stored in the oblivious form (one split per level) unless MITER_EXP_COMPACT_TREES=0;
+    // checked here in the full form.
+    const miter::Tree& stored = res.model.trees[0];
+    ASSERT_EQ(stored.n_leaves, 4U);
+    ASSERT_EQ(stored.oblivious, miter::compact_trees_enabled());
+    const miter::Tree tree = miter::expand_oblivious(stored);
     ASSERT_EQ(tree.n_leaves, 4U);
     ASSERT_EQ(tree.nodes.size(), 7U);
 

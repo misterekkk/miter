@@ -9,8 +9,9 @@ namespace miter {
 /// Deepest oblivious tree miter writes or reads (symmetric trees grow to max_depth 1..8).
 inline constexpr std::size_t kMaxObliviousDepth = 8U;
 
-/// Whether symmetric trees are stored in the oblivious form (`Tree::oblivious`): environment
-/// variable MITER_EXP_COMPACT_TREES=1. Read when training starts and when a model is loaded.
+/// Whether symmetric trees are stored in the oblivious form (`Tree::oblivious`): the default.
+/// The environment variable MITER_EXP_COMPACT_TREES=0 opts out (full trees, as miter 0.1, and
+/// models load in the full form). Read when training starts and when a model is loaded.
 [[nodiscard]] bool compact_trees_enabled() noexcept;
 
 /// Tests: 1 / 0 force compact_trees_enabled() on / off, -1 (the default) reads the environment.

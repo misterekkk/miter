@@ -18,8 +18,17 @@
 #include "model/json_io.hpp"
 #include "model/lignum_bridge.hpp"
 #include "model/lignum_export.hpp"
+#include "model/oblivious.hpp"
 
 namespace {
+
+/// Sets the oblivious-form switch for a scope (tests run in both forms).
+struct CompactSwitch {
+    explicit CompactSwitch(bool on) { miter::set_compact_trees_override(on ? 1 : 0); }
+    CompactSwitch(const CompactSwitch&) = delete;
+    CompactSwitch& operator=(const CompactSwitch&) = delete;
+    ~CompactSwitch() { miter::set_compact_trees_override(-1); }
+};
 
 constexpr std::size_t kN = 600U;
 constexpr std::size_t kK = 5U;
@@ -90,11 +99,12 @@ miter::TrainResult fit_shared(const Data& d, bool early_stop) {
     return miter::fit_booster(ds, miter::Objective::Multiclass, d.y, {}, &vds, yv, {}, prm);
 }
 
-/// The same rounds as K single-output trees each (the format 1 layout).
+/// The same rounds as K single-output full trees each (the format 1 layout), from either form.
 miter::Model expand(const miter::Model& m) {
     miter::Model out = m;
     out.trees.clear();
-    for (const miter::Tree& t : m.trees) {
+    for (const miter::Tree& stored : m.trees) {
+        const miter::Tree t = miter::expand_oblivious(stored);
         const std::size_t first_leaf = t.nodes.size() - t.n_leaves;
         for (std::size_t k = 0; k < kK; ++k) {
             miter::Tree c = t;
@@ -148,84 +158,99 @@ void expect_bits(const std::vector<double>& a, const std::vector<double>& b, con
 TEST(SharedRoundsTest, OneVectorTreePerRoundEqualsExpandedRounds) {
     const Data d = make_data();
     for (const bool early_stop : {false, true}) {
-        const auto res = fit_shared(d, early_stop);
-        const miter::Model& m = res.model;
-        ASSERT_TRUE(m.shared_rounds());
-        ASSERT_EQ(m.trees.size(), m.best_iteration);
-        ASSERT_EQ(m.n_rounds(), m.best_iteration);
-        if (early_stop) {
-            EXPECT_LT(m.best_iteration, 300U);
-        }
-        ASSERT_GE(m.best_iteration, 4U);
-        for (const miter::Tree& t : m.trees) {
-            ASSERT_EQ(t.leaf_values.size(), static_cast<std::size_t>(t.n_leaves) * kK);
-        }
-        const miter::Model ex = expand(m);
-        ASSERT_FALSE(ex.shared_rounds());
-        ASSERT_EQ(ex.n_rounds(), m.n_rounds());
+        for (const bool compact : {true, false}) {
+            SCOPED_TRACE(compact ? "oblivious trees" : "full trees");
+            const CompactSwitch sw(compact);
+            const auto res = fit_shared(d, early_stop);
+            const miter::Model& m = res.model;
+            ASSERT_TRUE(m.shared_rounds());
+            ASSERT_EQ(m.trees.size(), m.best_iteration);
+            ASSERT_EQ(m.n_rounds(), m.best_iteration);
+            if (early_stop) {
+                EXPECT_LT(m.best_iteration, 300U);
+            }
+            ASSERT_GE(m.best_iteration, 4U);
+            for (const miter::Tree& t : m.trees) {
+                ASSERT_EQ(t.leaf_values.size(), static_cast<std::size_t>(t.n_leaves) * kK);
+            }
+            const miter::Model ex = expand(m);
+            ASSERT_FALSE(ex.shared_rounds());
+            ASSERT_EQ(ex.n_rounds(), m.n_rounds());
 
-        // Evaluator: the training scores, the expanded model, iteration prefixes.
-        const auto raw = evaluate(m, d);
-        if (!early_stop) {
-            expect_bits(raw, res.final_train_scores, "train scores");
-        }
-        expect_bits(raw, evaluate(ex, d), "expanded");
-        for (const std::size_t it : {std::size_t{1}, std::size_t{3}}) {
-            expect_bits(evaluate(m, d, it), evaluate(ex, d, it), "prefix");
-        }
+            // Evaluator: the training scores, the expanded model, iteration prefixes.
+            const auto raw = evaluate(m, d);
+            if (!early_stop) {
+                expect_bits(raw, res.final_train_scores, "train scores");
+            }
+            expect_bits(raw, evaluate(ex, d), "expanded");
+            for (const std::size_t it : {std::size_t{1}, std::size_t{3}}) {
+                expect_bits(evaluate(m, d, it), evaluate(ex, d, it), "prefix");
+            }
 
-        // Importances: a vector tree counts as its K class trees.
-        EXPECT_EQ(m.feature_importances_split(), ex.feature_importances_split());
-        const auto g1 = m.feature_importances_gain();
-        const auto g2 = ex.feature_importances_gain();
-        expect_bits(g1, g2, "gain");
+            // Importances: a vector tree counts as its K class trees.
+            EXPECT_EQ(m.feature_importances_split(), ex.feature_importances_split());
+            const auto g1 = m.feature_importances_gain();
+            const auto g2 = ex.feature_importances_gain();
+            expect_bits(g1, g2, "gain");
 
-        // lignum: whole model, a prefix, and a range of rounds; the export counts rounds.
-        expect_bits(via_lignum(m, d), raw, "lignum");
-        expect_bits(via_lignum(m, d, 3), evaluate(m, d, 3), "lignum prefix");
-        expect_bits(via_lignum(m, d, 0, 2), via_lignum(ex, d, 0, 2), "lignum range");
-        // Ranges chained through predict_raw_from: the whole model, bit for bit (vector trees
-        // and per-class trees; binned and direct kernels).
-        for (const bool binned : {true, false}) {
-            expect_bits(via_lignum_ranges(m, d, binned), raw, "lignum ranges");
-            expect_bits(via_lignum_ranges(ex, d, binned), raw, "lignum ranges, per-class layout");
+            // lignum: whole model, a prefix, and a range of rounds; the export counts rounds.
+            expect_bits(via_lignum(m, d), raw, "lignum");
+            expect_bits(via_lignum(m, d, 3), evaluate(m, d, 3), "lignum prefix");
+            expect_bits(via_lignum(m, d, 0, 2), via_lignum(ex, d, 0, 2), "lignum range");
+            // Ranges chained through predict_raw_from: the whole model, bit for bit (vector trees
+            // and per-class trees; binned and direct kernels).
+            for (const bool binned : {true, false}) {
+                expect_bits(via_lignum_ranges(m, d, binned), raw, "lignum ranges");
+                expect_bits(via_lignum_ranges(ex, d, binned), raw,
+                            "lignum ranges, per-class layout");
+            }
+            const auto rf = miter::export_raw_forest(m);
+            EXPECT_EQ(rf.trees.size(), m.n_rounds());
+            EXPECT_EQ(rf.tree_outputs.front(), miter::kRawTreeOutputAll);
+            EXPECT_EQ(miter::export_raw_forest(ex).trees.size(), m.n_rounds() * kK);
+            for (const miter::Tree& t : m.trees) {
+                EXPECT_EQ(t.oblivious, compact);
+            }
         }
-        const auto rf = miter::export_raw_forest(m);
-        EXPECT_EQ(rf.trees.size(), m.n_rounds());
-        EXPECT_EQ(rf.tree_outputs.front(), miter::kRawTreeOutputAll);
-        EXPECT_EQ(miter::export_raw_forest(ex).trees.size(), m.n_rounds() * kK);
     }
 }
 
 TEST(SharedRoundsTest, JsonFormat2RoundtripAndFormat1Compacts) {
     const Data d = make_data();
-    const miter::Model m = fit_shared(d, false).model;
-    const std::string json = miter::model_to_json(m);
-    EXPECT_NE(json.find("\"format_version\": 2"), std::string::npos);
-    const miter::Model loaded = miter::model_from_json(json);
-    EXPECT_EQ(miter::model_to_json(loaded), json);
-    expect_bits(evaluate(loaded, d), evaluate(m, d), "loaded");
+    for (const bool compact : {true, false}) {
+        SCOPED_TRACE(compact ? "oblivious trees" : "full trees");
+        const CompactSwitch sw(compact);
+        const miter::Model m = fit_shared(d, false).model;
+        const std::string json = miter::model_to_json(m);
+        EXPECT_NE(json.find(compact ? "\"format_version\": 3" : "\"format_version\": 2"),
+                  std::string::npos);
+        EXPECT_EQ(miter::model_to_json(m, 2), miter::model_to_json(miter::expand_model_trees(m)));
+        const miter::Model loaded = miter::model_from_json(json);
+        EXPECT_EQ(miter::model_to_json(loaded), json);
+        expect_bits(evaluate(loaded, d), evaluate(m, d), "loaded");
 
-    // A shared fit saved by an older miter: K copies per round, format 1.
-    const miter::Model ex = expand(m);
-    const std::string json1 = miter::model_to_json(ex);
-    EXPECT_NE(json1.find("\"format_version\": 1"), std::string::npos);
-    EXPECT_GT(json1.size(), 3U * json.size());
-    const miter::Model compacted = miter::model_from_json(json1);
-    EXPECT_TRUE(compacted.shared_rounds());
-    EXPECT_EQ(miter::model_to_json(compacted), json);
+        // A shared fit saved by an older miter: K copies per round, format 1.
+        const miter::Model ex = expand(m);
+        const std::string json1 = miter::model_to_json(ex);
+        EXPECT_NE(json1.find("\"format_version\": 1"), std::string::npos);
+        EXPECT_GT(json1.size(), 3U * json.size());
+        const miter::Model compacted = miter::model_from_json(json1);
+        EXPECT_TRUE(compacted.shared_rounds());
+        EXPECT_EQ(miter::model_to_json(compacted), json);
 
-    // per_class fits keep their layout even when the structures happen to match.
-    miter::Model pc = ex;
-    pc.params.multiclass_trees = miter::MulticlassTrees::PerClass;
-    const miter::Model pc_loaded = miter::model_from_json(miter::model_to_json(pc));
-    EXPECT_FALSE(pc_loaded.shared_rounds());
-    EXPECT_EQ(pc_loaded.trees.size(), ex.trees.size());
+        // per_class fits keep their layout even when the structures happen to match.
+        miter::Model pc = ex;
+        pc.params.multiclass_trees = miter::MulticlassTrees::PerClass;
+        const miter::Model pc_loaded = miter::model_from_json(miter::model_to_json(pc));
+        EXPECT_FALSE(pc_loaded.shared_rounds());
+        EXPECT_EQ(pc_loaded.trees.size(), ex.trees.size());
+    }
 }
 
 TEST(SharedRoundsTest, JsonRejectsInvalidVectorTrees) {
     const Data d = make_data();
-    const miter::Model m = fit_shared(d, false).model;
+    // Format 2 vector trees in the full form (the oblivious form is checked in test_oblivious).
+    const miter::Model m = miter::expand_model_trees(fit_shared(d, false).model);
     const std::string json = miter::model_to_json(m);
     auto replace_first = [](std::string s, const std::string& from, const std::string& to) {
         const auto pos = s.find(from);

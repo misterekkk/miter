@@ -184,7 +184,7 @@ def test_split_importance_counts_each_symmetric_level_once() -> None:
     X = rng.normal(size=(2000, 5))
     y = X[:, 0] + X[:, 1] ** 2 + 0.1 * rng.normal(size=2000)
     m = MiterRegressor(n_estimators=5, max_depth=4, early_stopping_rounds=None).fit(X, y)
-    trees = json.loads(_core.model_to_json(m._model))["trees"]
+    trees = json.loads(_core.model_to_json(m._model, 1))["trees"]  # full trees: 2^d nodes per level
     once = np.zeros(5, dtype=np.int64)
     per_node = np.zeros(5, dtype=np.int64)
     for t in trees:
@@ -199,3 +199,12 @@ def test_split_importance_counts_each_symmetric_level_once() -> None:
                     once[f] += 1
     np.testing.assert_array_equal(m.feature_importances_, once)
     assert per_node.sum() > once.sum()
+    # The stored form (oblivious unless MITER_EXP_COMPACT_TREES=0) holds each level once.
+    stored = json.loads(_core.model_to_json(m._model))
+    if stored["format_version"] == 3:
+        levels = np.zeros(5, dtype=np.int64)
+        for t in stored["trees"]:
+            for nd in t["levels"]:
+                for f in nd["features"] if nd["kind"] == "oblique" else [nd["feature"]]:
+                    levels[f] += 1
+        np.testing.assert_array_equal(levels, once)

@@ -51,40 +51,38 @@ def main(out: Path) -> None:
             est = Est(n_estimators=3, num_leaves=7, max_depth=3 if grow == "symmetric" else -1, grow_policy=grow,
                       quantizer=quantizer, early_stopping_rounds=None, random_state=written, n_jobs=1, **extra)
             est.fit(X, y)
-            est.save_model(str(out / f"{task}_{grow}_{quantizer}_{variant}.json"))
+            name = f"{task}_{grow}_{quantizer}_{variant}"
+            est.save_model(str(out / f"{name}.json"))  # symmetric: oblivious trees (format 3)
+            if grow == "symmetric":  # and the same model in the full form (format 1)
+                est.save_model(str(out / f"{name}_full.json"), format_version=1)
             written += 1
     # A numeric-only model (no categorical metadata) and one tree.
     X, y = data("regression")
     miter.MiterRegressor(n_estimators=1, early_stopping_rounds=None).fit(X[["a", "b"]], y).save_model(
         str(out / "regression_numeric_one_tree.json"))
-    # A K=5 shared multiclass model (format 2 vector trees).
+    # A K=5 shared multiclass model (format 2 vector trees in the full form).
     X5, y5 = data("regression", seed=99)
     y5_cls = np.digitize(y5, np.quantile(y5, [0.2, 0.4, 0.6, 0.8]))
     miter.MiterClassifier(
         n_estimators=3, num_leaves=7, max_depth=3, grow_policy="symmetric",
         multiclass_trees="shared", early_stopping_rounds=None, random_state=99, n_jobs=1,
-    ).fit(X5, y5_cls).save_model(str(out / "multiclass_k5_shared_symmetric.json"))
-    # Oblivious trees (format 3): single-output, per-class and shared multiclass, every split kind.
-    from miter import _core
-
-    _core._set_compact_trees(1)
-    try:
-        for task, extra in [("binary", {}), ("regression", {"max_ctr_complexity": 2}),
-                            ("multiclass", {"multiclass_trees": "per_class"})]:
-            X, y = data(task, seed=written)
-            Est = miter.MiterRegressor if task == "regression" else miter.MiterClassifier
-            Est(n_estimators=3, max_depth=3, grow_policy="symmetric", early_stopping_rounds=None,
-                random_state=written, n_jobs=1, **extra).fit(X, y).save_model(
-                str(out / f"{task}_oblivious.json"))
-            written += 1
-        miter.MiterClassifier(
-            n_estimators=3, max_depth=2, grow_policy="symmetric", multiclass_trees="shared",
-            early_stopping_rounds=None, random_state=98, n_jobs=1,
-        ).fit(X5, y5_cls).save_model(str(out / "multiclass_k5_shared_oblivious.json"))
+    ).fit(X5, y5_cls).save_model(str(out / "multiclass_k5_shared_symmetric.json"), format_version=2)
+    # Oblivious trees (format 3, the default for symmetric trees): single-output, per-class and
+    # shared multiclass, every split kind.
+    for task, extra in [("binary", {}), ("regression", {"max_ctr_complexity": 2}),
+                        ("multiclass", {"multiclass_trees": "per_class"})]:
+        X, y = data(task, seed=written)
+        Est = miter.MiterRegressor if task == "regression" else miter.MiterClassifier
+        Est(n_estimators=3, max_depth=3, grow_policy="symmetric", early_stopping_rounds=None,
+            random_state=written, n_jobs=1, **extra).fit(X, y).save_model(
+            str(out / f"{task}_oblivious.json"))
         written += 1
-    finally:
-        _core._set_compact_trees(-1)
-    print(written + 2, "models in", out)
+    miter.MiterClassifier(
+        n_estimators=3, max_depth=2, grow_policy="symmetric", multiclass_trees="shared",
+        early_stopping_rounds=None, random_state=98, n_jobs=1,
+    ).fit(X5, y5_cls).save_model(str(out / "multiclass_k5_shared_oblivious.json"))
+    written += 1
+    print(len(list(out.glob("*.json"))), "models in", out)
 
 
 if __name__ == "__main__":
