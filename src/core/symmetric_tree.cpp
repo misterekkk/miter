@@ -222,7 +222,6 @@ void qhist_quantize(SymmetricWorkspace& sym, const float* g_seq, const float* h_
     const std::size_t n_chunks = (n_root + kDetChunkRows - 1U) / kDetChunkRows;
     std::vector<std::uint64_t> chunk_sg(n_chunks);
     std::vector<std::uint64_t> chunk_sh(n_chunks);
-    const bool par = n_threads > 1 && n_chunks > 1U && n_root >= 32768U;
     int bits = sym.qcfg.bits;
     for (;;) {
         const double qg_max = std::ldexp(1.0, bits - 1) - 1.0;
@@ -234,7 +233,8 @@ void qhist_quantize(SymmetricWorkspace& sym, const float* g_seq, const float* h_
         // Levels: qg / qh as dequantized floats; q_w holds (|g level| | h level << 32) until the
         // layout is known. Per-chunk integer sums (exact, so the reduction order does not matter).
 #ifdef _OPENMP
-#pragma omp parallel for schedule(static) num_threads(n_threads) if (par)
+#pragma omp parallel for schedule(static)                                                          \
+    num_threads(n_threads) if (n_threads > 1 && n_chunks > 1U && n_root >= 32768U)
 #endif
         for (std::ptrdiff_t cs = 0; cs < static_cast<std::ptrdiff_t>(n_chunks); ++cs) {
             const auto c = static_cast<std::size_t>(cs);
@@ -285,7 +285,8 @@ void qhist_quantize(SymmetricWorkspace& sym, const float* g_seq, const float* h_
             const unsigned hsh = sym.q_hshift;
             const unsigned gsh = sym.q_gshift;
 #ifdef _OPENMP
-#pragma omp parallel for schedule(static) num_threads(n_threads) if (par)
+#pragma omp parallel for schedule(static)                                                          \
+    num_threads(n_threads) if (n_threads > 1 && n_chunks > 1U && n_root >= 32768U)
 #endif
             for (std::ptrdiff_t ts = 0; ts < static_cast<std::ptrdiff_t>(n_root); ++ts) {
                 const auto t = static_cast<std::size_t>(ts);
