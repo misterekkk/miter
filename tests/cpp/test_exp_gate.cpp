@@ -29,6 +29,11 @@ TEST(ExpGate, KindsAndRows) {
     EXPECT_TRUE(c.admits(Objective::Multiclass, 500U));
     EXPECT_FALSE(c.admits(Objective::Multiclass, 501U));
     EXPECT_FALSE(c.admits(Objective::Regression, 100U));
+    const auto m = parse_exp_gate("mc:1000");
+    EXPECT_FALSE(m.admits(Objective::Binary, 100U));
+    EXPECT_TRUE(m.admits(Objective::Multiclass, 1000U));
+    EXPECT_FALSE(m.admits(Objective::Multiclass, 1001U));
+    EXPECT_FALSE(m.admits(Objective::Regression, 100U));
     const auto a = parse_exp_gate("all:0");
     EXPECT_FALSE(a.admits(Objective::Regression, 1U));
     EXPECT_TRUE(parse_exp_gate("all:20").admits(Objective::Regression, 20U));

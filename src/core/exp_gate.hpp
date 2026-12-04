@@ -5,7 +5,7 @@
 // bit-identical).
 //
 // MITER_EXP_GATE = "<kinds>:<max rows>", unset or empty = no gate (the switches act on every fit):
-//   kinds  bin (binary only), clf (binary and multiclass) or all;
+//   kinds  bin (binary only), mc (multiclass only), clf (binary and multiclass) or all;
 //   rows   the switches act only when the training rows of the fit are <= this number.
 // Example: MITER_EXP_GATE=bin:1000. Outside the gate, the fit runs as if both switches were unset.
 //
@@ -48,11 +48,14 @@ inline ExpGate parse_exp_gate(const char* raw) {
     const std::string s(raw);
     const std::size_t colon = s.find(':');
     if (colon == std::string::npos || colon + 1U >= s.size()) {
-        throw std::invalid_argument("MITER_EXP_GATE must be <bin|clf|all>:<max rows>, got " + s);
+        throw std::invalid_argument("MITER_EXP_GATE must be <bin|mc|clf|all>:<max rows>, got " + s);
     }
     const std::string kinds = s.substr(0, colon);
     if (kinds == "bin") {
         g.binary = true;
+    } else if (kinds == "mc") {
+        g.binary = false;
+        g.multiclass = true;
     } else if (kinds == "clf") {
         g.multiclass = true;
     } else if (kinds == "all") {
