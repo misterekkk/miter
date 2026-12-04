@@ -19,13 +19,16 @@
 #include <vector>
 
 #include "model/lignum_export.hpp"
+#include "model/oblivious.hpp"
 
 namespace miter {
 
 namespace {
 
-/// Format 2 adds vector trees (`leaf_values`, shared multiclass rounds stored once). A model
-/// without them is still written as format 1, byte for byte as before.
+/// Format 2 adds vector trees (`leaf_values`, shared multiclass rounds stored once). Format 3 adds
+/// oblivious trees (`depth`, `levels`, `leaf_values`: Tree::oblivious). A model without them is
+/// still written as format 1 or 2, byte for byte as before.
+constexpr int kJsonFormatVersionOblivious = 3;
 constexpr int kJsonFormatVersion = 2;
 constexpr int kJsonFormatVersionScalar = 1;
 constexpr std::size_t kMaxJsonDepth = 128U;
@@ -573,6 +576,90 @@ std::uint64_t u64_from_hex(std::string_view s) {
     return v;
 }
 
+void write_children(std::ostringstream& os, const Node& nd, bool with_children) {
+    if (with_children) {
+        os << ", \"left_child\": " << nd.left_child << ", \"right_child\": " << nd.right_child;
+    }
+}
+
+/// Node `nd` of `tree` as a JSON object; the split of an oblivious level has no child links.
+void write_node(std::ostringstream& os, const Tree& tree, const Node& nd, bool with_children) {
+    os << "{\"kind\": ";
+    write_escaped_string(os, node_kind_to_str(nd.kind));
+    if (nd.kind == NodeKind::Leaf) {
+        os << ", \"leaf_value\": ";
+        write_finite_double(os, nd.leaf_value, "leaf_value");
+    } else if (nd.kind == NodeKind::Axis) {
+        write_children(os, nd, with_children);
+        os << ", \"feature\": " << nd.feature << ", \"threshold_u16\": " << nd.threshold_u16
+           << ", \"nan_go_left\": " << (nd.nan_go_left ? "true" : "false") << ", \"split_gain\": ";
+        write_finite_double(os, nd.split_gain, "split_gain");
+    } else if (nd.kind == NodeKind::Categorical) {
+        const auto& bs = tree.cat_bitsets[nd.cat_bitset_offset];
+        write_children(os, nd, with_children);
+        os << ", \"feature\": " << nd.feature << ", \"left_categories\": [";
+        bool first = true;
+        for (unsigned int code = 0; code < 256U; ++code) {
+            if (cat_bitset_test(bs, static_cast<std::uint8_t>(code))) {
+                if (!first) {
+                    os << ", ";
+                }
+                os << code;
+                first = false;
+            }
+        }
+        os << "]"
+           << ", \"default_go_left\": " << (nd.nan_go_left ? "true" : "false")
+           << ", \"split_gain\": ";
+        write_finite_double(os, nd.split_gain, "split_gain");
+    } else if (nd.kind == NodeKind::Oblique) {
+        const std::uint8_t k = nd.oblique_k;
+        const std::uint32_t* feats =
+            (k <= 3U) ? nd.oblique_features
+                      : tree.oblique_overflow[nd.overflow_offset].features.data();
+        const std::int16_t* weights =
+            (k <= 3U) ? nd.oblique_weights
+                      : tree.oblique_overflow[nd.overflow_offset].weights.data();
+        const std::int64_t thr = (k <= 3U)
+                                     ? static_cast<std::int64_t>(nd.threshold_i32)
+                                     : tree.oblique_overflow[nd.overflow_offset].threshold_i64;
+        write_children(os, nd, with_children);
+        os << ", \"k\": " << static_cast<unsigned int>(k) << ", \"features\": [";
+        for (std::uint8_t q = 0; q < k; ++q) {
+            if (q > 0U) {
+                os << ", ";
+            }
+            os << feats[q];
+        }
+        os << "], \"weights\": [";
+        for (std::uint8_t q = 0; q < k; ++q) {
+            if (q > 0U) {
+                os << ", ";
+            }
+            os << weights[q];
+        }
+        os << "], \"threshold\": " << thr
+           << ", \"nan_go_left\": " << (nd.nan_go_left ? "true" : "false") << ", \"split_gain\": ";
+        write_finite_double(os, nd.split_gain, "split_gain");
+    } else if (nd.kind == NodeKind::Ctr) {
+        write_children(os, nd, with_children);
+        os << ", \"ctr_id\": " << nd.feature << ", \"ctr_threshold\": ";
+        write_finite_double(os, static_cast<double>(nd.ctr_threshold), "ctr_threshold");
+        os << ", \"split_gain\": ";
+        write_finite_double(os, nd.split_gain, "split_gain");
+    }
+    os << "}";
+}
+
+int json_format_version(const Model& model) {
+    for (const Tree& tree : model.trees) {
+        if (tree.oblivious) {
+            return kJsonFormatVersionOblivious;
+        }
+    }
+    return model.shared_rounds() ? kJsonFormatVersion : kJsonFormatVersionScalar;
+}
+
 } // namespace
 
 std::string model_to_json(const Model& model) {
@@ -581,8 +668,7 @@ std::string model_to_json(const Model& model) {
     os << std::setprecision(17);
 
     os << "{\n";
-    os << "  \"format_version\": "
-       << (model.shared_rounds() ? kJsonFormatVersion : kJsonFormatVersionScalar) << ",\n";
+    os << "  \"format_version\": " << json_format_version(model) << ",\n";
     os << "  \"miter_version\": ";
     write_escaped_string(os, model.miter_version);
     os << ",\n";
@@ -794,80 +880,28 @@ std::string model_to_json(const Model& model) {
     os << "  \"trees\": [\n";
     for (std::size_t t = 0; t < model.trees.size(); ++t) {
         const auto& tree = model.trees[t];
+        if (tree.oblivious) {
+            os << "    {\"depth\": " << tree.depth() << ", \"levels\": [\n";
+            for (std::size_t d = 0; d < tree.nodes.size(); ++d) {
+                os << "      ";
+                write_node(os, tree, tree.nodes[d], false);
+                os << (d + 1U < tree.nodes.size() ? "," : "") << "\n";
+            }
+            os << "    ], \"leaf_values\": [";
+            for (std::size_t j = 0; j < tree.leaf_values.size(); ++j) {
+                if (j > 0U) {
+                    os << ", ";
+                }
+                write_finite_double(os, tree.leaf_values[j], "leaf_values");
+            }
+            os << "]}" << (t + 1U < model.trees.size() ? "," : "") << "\n";
+            continue;
+        }
         os << "    {\"n_leaves\": " << tree.n_leaves << ", \"nodes\": [\n";
         for (std::size_t n_idx = 0; n_idx < tree.nodes.size(); ++n_idx) {
-            const Node& nd = tree.nodes[n_idx];
-            os << "      {\"kind\": ";
-            write_escaped_string(os, node_kind_to_str(nd.kind));
-            if (nd.kind == NodeKind::Leaf) {
-                os << ", \"leaf_value\": ";
-                write_finite_double(os, nd.leaf_value, "leaf_value");
-            } else if (nd.kind == NodeKind::Axis) {
-                os << ", \"left_child\": " << nd.left_child
-                   << ", \"right_child\": " << nd.right_child << ", \"feature\": " << nd.feature
-                   << ", \"threshold_u16\": " << nd.threshold_u16
-                   << ", \"nan_go_left\": " << (nd.nan_go_left ? "true" : "false")
-                   << ", \"split_gain\": ";
-                write_finite_double(os, nd.split_gain, "split_gain");
-            } else if (nd.kind == NodeKind::Categorical) {
-                const auto& bs = tree.cat_bitsets[nd.cat_bitset_offset];
-                os << ", \"left_child\": " << nd.left_child
-                   << ", \"right_child\": " << nd.right_child << ", \"feature\": " << nd.feature
-                   << ", \"left_categories\": [";
-                bool first = true;
-                for (unsigned int code = 0; code < 256U; ++code) {
-                    if (cat_bitset_test(bs, static_cast<std::uint8_t>(code))) {
-                        if (!first) {
-                            os << ", ";
-                        }
-                        os << code;
-                        first = false;
-                    }
-                }
-                os << "]"
-                   << ", \"default_go_left\": " << (nd.nan_go_left ? "true" : "false")
-                   << ", \"split_gain\": ";
-                write_finite_double(os, nd.split_gain, "split_gain");
-            } else if (nd.kind == NodeKind::Oblique) {
-                const std::uint8_t k = nd.oblique_k;
-                const std::uint32_t* feats =
-                    (k <= 3U) ? nd.oblique_features
-                              : tree.oblique_overflow[nd.overflow_offset].features.data();
-                const std::int16_t* weights =
-                    (k <= 3U) ? nd.oblique_weights
-                              : tree.oblique_overflow[nd.overflow_offset].weights.data();
-                const std::int64_t thr =
-                    (k <= 3U) ? static_cast<std::int64_t>(nd.threshold_i32)
-                              : tree.oblique_overflow[nd.overflow_offset].threshold_i64;
-                os << ", \"left_child\": " << nd.left_child
-                   << ", \"right_child\": " << nd.right_child
-                   << ", \"k\": " << static_cast<unsigned int>(k) << ", \"features\": [";
-                for (std::uint8_t q = 0; q < k; ++q) {
-                    if (q > 0U) {
-                        os << ", ";
-                    }
-                    os << feats[q];
-                }
-                os << "], \"weights\": [";
-                for (std::uint8_t q = 0; q < k; ++q) {
-                    if (q > 0U) {
-                        os << ", ";
-                    }
-                    os << weights[q];
-                }
-                os << "], \"threshold\": " << thr
-                   << ", \"nan_go_left\": " << (nd.nan_go_left ? "true" : "false")
-                   << ", \"split_gain\": ";
-                write_finite_double(os, nd.split_gain, "split_gain");
-            } else if (nd.kind == NodeKind::Ctr) {
-                os << ", \"left_child\": " << nd.left_child
-                   << ", \"right_child\": " << nd.right_child << ", \"ctr_id\": " << nd.feature
-                   << ", \"ctr_threshold\": ";
-                write_finite_double(os, static_cast<double>(nd.ctr_threshold), "ctr_threshold");
-                os << ", \"split_gain\": ";
-                write_finite_double(os, nd.split_gain, "split_gain");
-            }
-            os << "}" << (n_idx + 1U < tree.nodes.size() ? "," : "") << "\n";
+            os << "      ";
+            write_node(os, tree, tree.nodes[n_idx], true);
+            os << (n_idx + 1U < tree.nodes.size() ? "," : "") << "\n";
         }
         os << "    ]";
         if (tree.is_vector()) {
@@ -975,6 +1009,181 @@ void validate_vector_tree(const Tree& tree, std::size_t K) {
     }
 }
 
+/// Node of a tree in model JSON (`n_nodes` nodes; a split of an oblivious tree's level has no
+/// child links). Categorical and k > 3 oblique splits append their set / weights to `tree`.
+Node parse_node(const JsonObject& no, Tree& tree, const Model& model, std::size_t n_nodes,
+                bool with_children) {
+    Node nd;
+    nd.kind = node_kind_from_str(require_field(no, "kind").as_string());
+    if (nd.kind == NodeKind::Leaf) {
+        if (!with_children) {
+            throw std::runtime_error("An oblivious tree level must be a split in model JSON");
+        }
+        nd.leaf_value = require_field(no, "leaf_value").as_double();
+    } else if (nd.kind == NodeKind::Axis) {
+        const std::int64_t lc = with_children ? require_field(no, "left_child").as_i64() : 0;
+        const std::int64_t rc = with_children ? require_field(no, "right_child").as_i64() : 0;
+        const std::int64_t feat = require_field(no, "feature").as_i64();
+        const std::int64_t thr = require_field(no, "threshold_u16").as_i64();
+        if (lc < 0 || rc < 0 || static_cast<std::size_t>(lc) >= n_nodes ||
+            static_cast<std::size_t>(rc) >= n_nodes || feat < 0 ||
+            static_cast<std::size_t>(feat) >= model.n_features || thr < 0 || thr > 65535) {
+            throw std::runtime_error("Out-of-bounds node indices/threshold in model JSON");
+        }
+        if (model.feature_kinds[static_cast<std::size_t>(feat)] != 0U) {
+            throw std::runtime_error("Axis split on a categorical feature in model JSON");
+        }
+        if (model.quantizers[static_cast<std::size_t>(feat)].is_constant && thr >= 1 &&
+            thr <= 65534) {
+            throw std::runtime_error("Invalid threshold_u16 on constant feature in model JSON");
+        }
+        nd.left_child = static_cast<std::uint32_t>(lc);
+        nd.right_child = static_cast<std::uint32_t>(rc);
+        nd.feature = static_cast<std::uint32_t>(feat);
+        nd.threshold_u16 = static_cast<std::uint16_t>(thr);
+        nd.nan_go_left = require_field(no, "nan_go_left").as_bool();
+        nd.split_gain = require_field(no, "split_gain").as_double();
+    } else if (nd.kind == NodeKind::Categorical) {
+        const std::int64_t lc = with_children ? require_field(no, "left_child").as_i64() : 0;
+        const std::int64_t rc = with_children ? require_field(no, "right_child").as_i64() : 0;
+        const std::int64_t feat = require_field(no, "feature").as_i64();
+        if (lc < 0 || rc < 0 || static_cast<std::size_t>(lc) >= n_nodes ||
+            static_cast<std::size_t>(rc) >= n_nodes || feat < 0 ||
+            static_cast<std::size_t>(feat) >= model.n_features ||
+            model.feature_kinds[static_cast<std::size_t>(feat)] != 1U) {
+            throw std::runtime_error("Invalid categorical node indices in model JSON");
+        }
+        nd.left_child = static_cast<std::uint32_t>(lc);
+        nd.right_child = static_cast<std::uint32_t>(rc);
+        nd.feature = static_cast<std::uint32_t>(feat);
+        nd.nan_go_left = require_field(no, "default_go_left").as_bool();
+        nd.split_gain = require_field(no, "split_gain").as_double();
+
+        CatBitset bs;
+        for (const auto& lv : require_field(no, "left_categories").as_array()) {
+            const std::int64_t code = lv.as_i64();
+            if (code < 0 || code > 255) {
+                throw std::runtime_error("Categorical code out of range [0, 255] in JSON");
+            }
+            cat_bitset_set(bs, static_cast<std::uint8_t>(code));
+        }
+        nd.cat_bitset_offset = static_cast<std::uint32_t>(tree.cat_bitsets.size());
+        tree.cat_bitsets.push_back(bs);
+    } else if (nd.kind == NodeKind::Oblique) {
+        const std::int64_t lc = with_children ? require_field(no, "left_child").as_i64() : 0;
+        const std::int64_t rc = with_children ? require_field(no, "right_child").as_i64() : 0;
+        const std::int64_t k_i64 = require_field(no, "k").as_i64();
+        if (lc < 0 || rc < 0 || static_cast<std::size_t>(lc) >= n_nodes ||
+            static_cast<std::size_t>(rc) >= n_nodes || k_i64 < 2 || k_i64 > 8) {
+            throw std::runtime_error("Invalid oblique node indices or k in model JSON");
+        }
+        const auto k = static_cast<std::uint8_t>(k_i64);
+        const auto& feats_arr = require_field(no, "features").as_array();
+        const auto& weights_arr = require_field(no, "weights").as_array();
+        if (feats_arr.size() != k || weights_arr.size() != k) {
+            throw std::runtime_error("Oblique features/weights array length mismatch");
+        }
+        const std::int64_t thr = require_field(no, "threshold").as_i64();
+        nd.left_child = static_cast<std::uint32_t>(lc);
+        nd.right_child = static_cast<std::uint32_t>(rc);
+        nd.oblique_k = k;
+        nd.nan_go_left = require_field(no, "nan_go_left").as_bool();
+        nd.split_gain = require_field(no, "split_gain").as_double();
+
+        if (k <= 3U) {
+            if (thr < -2147483648LL || thr > 2147483647LL) {
+                throw std::runtime_error("Oblique int32 threshold out of range in JSON");
+            }
+            nd.threshold_i32 = static_cast<std::int32_t>(thr);
+            for (std::uint8_t q = 0; q < k; ++q) {
+                const std::int64_t fi = feats_arr[q].as_i64();
+                const std::int64_t wi = weights_arr[q].as_i64();
+                if (fi < 0 || static_cast<std::size_t>(fi) >= model.n_features ||
+                    model.feature_kinds[static_cast<std::size_t>(fi)] != 0U || wi < -16384 ||
+                    wi > 16384) {
+                    throw std::runtime_error("Invalid oblique feature/weight in model JSON");
+                }
+                nd.oblique_features[q] = static_cast<std::uint32_t>(fi);
+                nd.oblique_weights[q] = static_cast<std::int16_t>(wi);
+            }
+        } else {
+            ObliqueOverflow ov;
+            ov.threshold_i64 = thr;
+            ov.features.reserve(k);
+            ov.weights.reserve(k);
+            for (std::uint8_t q = 0; q < k; ++q) {
+                const std::int64_t fi = feats_arr[q].as_i64();
+                const std::int64_t wi = weights_arr[q].as_i64();
+                if (fi < 0 || static_cast<std::size_t>(fi) >= model.n_features ||
+                    model.feature_kinds[static_cast<std::size_t>(fi)] != 0U || wi < -16384 ||
+                    wi > 16384) {
+                    throw std::runtime_error("Invalid oblique feature/weight in model JSON");
+                }
+                ov.features.push_back(static_cast<std::uint32_t>(fi));
+                ov.weights.push_back(static_cast<std::int16_t>(wi));
+            }
+            nd.overflow_offset = static_cast<std::uint32_t>(tree.oblique_overflow.size());
+            tree.oblique_overflow.push_back(std::move(ov));
+        }
+    } else if (nd.kind == NodeKind::Ctr) {
+        const std::int64_t lc = with_children ? require_field(no, "left_child").as_i64() : 0;
+        const std::int64_t rc = with_children ? require_field(no, "right_child").as_i64() : 0;
+        const std::int64_t cid = require_field(no, "ctr_id").as_i64();
+        if (lc < 0 || rc < 0 || static_cast<std::size_t>(lc) >= n_nodes ||
+            static_cast<std::size_t>(rc) >= n_nodes || cid < 0 ||
+            static_cast<std::size_t>(cid) >= model.ctr_tables.size()) {
+            throw std::runtime_error("Invalid ctr node indices in model JSON");
+        }
+        nd.left_child = static_cast<std::uint32_t>(lc);
+        nd.right_child = static_cast<std::uint32_t>(rc);
+        nd.feature = static_cast<std::uint32_t>(cid);
+        nd.ctr_threshold = static_cast<float>(require_field(no, "ctr_threshold").as_double());
+        if (!std::isfinite(nd.ctr_threshold)) {
+            throw std::runtime_error("ctr_threshold must be a finite float in model JSON");
+        }
+        nd.split_gain = require_field(no, "split_gain").as_double();
+    } else {
+        throw std::runtime_error("Unsupported node kind in model JSON");
+    }
+    return nd;
+}
+
+/// An oblivious tree in model JSON: `depth` in [0, kMaxObliviousDepth], one split per level and
+/// 2^depth leaves of 1 value (or n_classes values: a vector tree of a multiclass model), finite.
+Tree parse_oblivious_tree(const JsonObject& to, const Model& model) {
+    const std::int64_t depth = require_field(to, "depth").as_i64();
+    if (depth < 0 || depth > static_cast<std::int64_t>(kMaxObliviousDepth)) {
+        throw std::runtime_error("Oblivious tree depth must be in [0, 8] in model JSON");
+    }
+    const auto& levels = require_field(to, "levels").as_array();
+    if (levels.size() != static_cast<std::size_t>(depth)) {
+        throw std::runtime_error("Oblivious tree must have one level per depth in model JSON");
+    }
+    Tree tree;
+    tree.oblivious = true;
+    tree.n_leaves = std::uint32_t{1} << static_cast<unsigned int>(depth);
+    tree.nodes.reserve(levels.size());
+    for (const auto& lv : levels) {
+        tree.nodes.push_back(parse_node(lv.as_object(), tree, model, 1U, false));
+    }
+    const auto& vals = require_field(to, "leaf_values").as_array();
+    const std::size_t n_leaves = tree.n_leaves;
+    const std::size_t K = model.n_outputs();
+    if (vals.size() != n_leaves && (K < 2U || vals.size() != n_leaves * K)) {
+        throw std::runtime_error(
+            "Oblivious tree leaf_values must hold 1 or n_classes values per leaf in model JSON");
+    }
+    tree.leaf_values.reserve(vals.size());
+    for (const auto& v : vals) {
+        const double x = v.as_double();
+        if (!std::isfinite(x)) {
+            throw std::runtime_error("leaf_values must be finite in model JSON");
+        }
+        tree.leaf_values.push_back(x);
+    }
+    return tree;
+}
+
 } // namespace
 
 Model model_from_json(std::string_view json_text) {
@@ -983,7 +1192,8 @@ Model model_from_json(std::string_view json_text) {
     const auto& root = root_val.as_object();
 
     const std::int64_t fmt = require_field(root, "format_version").as_i64();
-    if (fmt != kJsonFormatVersionScalar && fmt != kJsonFormatVersion) {
+    if (fmt != kJsonFormatVersionScalar && fmt != kJsonFormatVersion &&
+        fmt != kJsonFormatVersionOblivious) {
         throw std::runtime_error("Unsupported miter model JSON format_version");
     }
 
@@ -1288,6 +1498,17 @@ Model model_from_json(std::string_view json_text) {
 
     for (const auto& tv : require_field(root, "trees").as_array()) {
         const auto& to = tv.as_object();
+        if (to.find("levels") != to.end()) {
+            if (fmt < kJsonFormatVersionOblivious) {
+                throw std::runtime_error("Oblivious trees need model JSON format_version 3");
+            }
+            Tree tree = parse_oblivious_tree(to, model);
+            if (!model.trees.empty() && tree.is_vector() != model.trees.front().is_vector()) {
+                throw std::runtime_error("Model JSON mixes vector and single-output trees");
+            }
+            model.trees.push_back(std::move(tree));
+            continue;
+        }
         Tree tree;
         const std::int64_t nl_i64 = require_field(to, "n_leaves").as_i64();
         if (nl_i64 < 1 || nl_i64 > 0xFFFFFFFFLL) {
@@ -1300,141 +1521,7 @@ Model model_from_json(std::string_view json_text) {
         }
         tree.nodes.reserve(nodes_arr.size());
         for (const auto& nv : nodes_arr) {
-            const auto& no = nv.as_object();
-            Node nd;
-            nd.kind = node_kind_from_str(require_field(no, "kind").as_string());
-            if (nd.kind == NodeKind::Leaf) {
-                nd.leaf_value = require_field(no, "leaf_value").as_double();
-            } else if (nd.kind == NodeKind::Axis) {
-                const std::int64_t lc = require_field(no, "left_child").as_i64();
-                const std::int64_t rc = require_field(no, "right_child").as_i64();
-                const std::int64_t feat = require_field(no, "feature").as_i64();
-                const std::int64_t thr = require_field(no, "threshold_u16").as_i64();
-                if (lc < 0 || rc < 0 || static_cast<std::size_t>(lc) >= nodes_arr.size() ||
-                    static_cast<std::size_t>(rc) >= nodes_arr.size() || feat < 0 ||
-                    static_cast<std::size_t>(feat) >= model.n_features || thr < 0 || thr > 65535) {
-                    throw std::runtime_error("Out-of-bounds node indices/threshold in model JSON");
-                }
-                if (model.feature_kinds[static_cast<std::size_t>(feat)] != 0U) {
-                    throw std::runtime_error("Axis split on a categorical feature in model JSON");
-                }
-                if (model.quantizers[static_cast<std::size_t>(feat)].is_constant && thr >= 1 &&
-                    thr <= 65534) {
-                    throw std::runtime_error(
-                        "Invalid threshold_u16 on constant feature in model JSON");
-                }
-                nd.left_child = static_cast<std::uint32_t>(lc);
-                nd.right_child = static_cast<std::uint32_t>(rc);
-                nd.feature = static_cast<std::uint32_t>(feat);
-                nd.threshold_u16 = static_cast<std::uint16_t>(thr);
-                nd.nan_go_left = require_field(no, "nan_go_left").as_bool();
-                nd.split_gain = require_field(no, "split_gain").as_double();
-            } else if (nd.kind == NodeKind::Categorical) {
-                const std::int64_t lc = require_field(no, "left_child").as_i64();
-                const std::int64_t rc = require_field(no, "right_child").as_i64();
-                const std::int64_t feat = require_field(no, "feature").as_i64();
-                if (lc < 0 || rc < 0 || static_cast<std::size_t>(lc) >= nodes_arr.size() ||
-                    static_cast<std::size_t>(rc) >= nodes_arr.size() || feat < 0 ||
-                    static_cast<std::size_t>(feat) >= model.n_features ||
-                    model.feature_kinds[static_cast<std::size_t>(feat)] != 1U) {
-                    throw std::runtime_error("Invalid categorical node indices in model JSON");
-                }
-                nd.left_child = static_cast<std::uint32_t>(lc);
-                nd.right_child = static_cast<std::uint32_t>(rc);
-                nd.feature = static_cast<std::uint32_t>(feat);
-                nd.nan_go_left = require_field(no, "default_go_left").as_bool();
-                nd.split_gain = require_field(no, "split_gain").as_double();
-
-                CatBitset bs;
-                for (const auto& lv : require_field(no, "left_categories").as_array()) {
-                    const std::int64_t code = lv.as_i64();
-                    if (code < 0 || code > 255) {
-                        throw std::runtime_error("Categorical code out of range [0, 255] in JSON");
-                    }
-                    cat_bitset_set(bs, static_cast<std::uint8_t>(code));
-                }
-                nd.cat_bitset_offset = static_cast<std::uint32_t>(tree.cat_bitsets.size());
-                tree.cat_bitsets.push_back(bs);
-            } else if (nd.kind == NodeKind::Oblique) {
-                const std::int64_t lc = require_field(no, "left_child").as_i64();
-                const std::int64_t rc = require_field(no, "right_child").as_i64();
-                const std::int64_t k_i64 = require_field(no, "k").as_i64();
-                if (lc < 0 || rc < 0 || static_cast<std::size_t>(lc) >= nodes_arr.size() ||
-                    static_cast<std::size_t>(rc) >= nodes_arr.size() || k_i64 < 2 || k_i64 > 8) {
-                    throw std::runtime_error("Invalid oblique node indices or k in model JSON");
-                }
-                const auto k = static_cast<std::uint8_t>(k_i64);
-                const auto& feats_arr = require_field(no, "features").as_array();
-                const auto& weights_arr = require_field(no, "weights").as_array();
-                if (feats_arr.size() != k || weights_arr.size() != k) {
-                    throw std::runtime_error("Oblique features/weights array length mismatch");
-                }
-                const std::int64_t thr = require_field(no, "threshold").as_i64();
-                nd.left_child = static_cast<std::uint32_t>(lc);
-                nd.right_child = static_cast<std::uint32_t>(rc);
-                nd.oblique_k = k;
-                nd.nan_go_left = require_field(no, "nan_go_left").as_bool();
-                nd.split_gain = require_field(no, "split_gain").as_double();
-
-                if (k <= 3U) {
-                    if (thr < -2147483648LL || thr > 2147483647LL) {
-                        throw std::runtime_error("Oblique int32 threshold out of range in JSON");
-                    }
-                    nd.threshold_i32 = static_cast<std::int32_t>(thr);
-                    for (std::uint8_t q = 0; q < k; ++q) {
-                        const std::int64_t fi = feats_arr[q].as_i64();
-                        const std::int64_t wi = weights_arr[q].as_i64();
-                        if (fi < 0 || static_cast<std::size_t>(fi) >= model.n_features ||
-                            model.feature_kinds[static_cast<std::size_t>(fi)] != 0U ||
-                            wi < -16384 || wi > 16384) {
-                            throw std::runtime_error(
-                                "Invalid oblique feature/weight in model JSON");
-                        }
-                        nd.oblique_features[q] = static_cast<std::uint32_t>(fi);
-                        nd.oblique_weights[q] = static_cast<std::int16_t>(wi);
-                    }
-                } else {
-                    ObliqueOverflow ov;
-                    ov.threshold_i64 = thr;
-                    ov.features.reserve(k);
-                    ov.weights.reserve(k);
-                    for (std::uint8_t q = 0; q < k; ++q) {
-                        const std::int64_t fi = feats_arr[q].as_i64();
-                        const std::int64_t wi = weights_arr[q].as_i64();
-                        if (fi < 0 || static_cast<std::size_t>(fi) >= model.n_features ||
-                            model.feature_kinds[static_cast<std::size_t>(fi)] != 0U ||
-                            wi < -16384 || wi > 16384) {
-                            throw std::runtime_error(
-                                "Invalid oblique feature/weight in model JSON");
-                        }
-                        ov.features.push_back(static_cast<std::uint32_t>(fi));
-                        ov.weights.push_back(static_cast<std::int16_t>(wi));
-                    }
-                    nd.overflow_offset = static_cast<std::uint32_t>(tree.oblique_overflow.size());
-                    tree.oblique_overflow.push_back(std::move(ov));
-                }
-            } else if (nd.kind == NodeKind::Ctr) {
-                const std::int64_t lc = require_field(no, "left_child").as_i64();
-                const std::int64_t rc = require_field(no, "right_child").as_i64();
-                const std::int64_t cid = require_field(no, "ctr_id").as_i64();
-                if (lc < 0 || rc < 0 || static_cast<std::size_t>(lc) >= nodes_arr.size() ||
-                    static_cast<std::size_t>(rc) >= nodes_arr.size() || cid < 0 ||
-                    static_cast<std::size_t>(cid) >= model.ctr_tables.size()) {
-                    throw std::runtime_error("Invalid ctr node indices in model JSON");
-                }
-                nd.left_child = static_cast<std::uint32_t>(lc);
-                nd.right_child = static_cast<std::uint32_t>(rc);
-                nd.feature = static_cast<std::uint32_t>(cid);
-                nd.ctr_threshold =
-                    static_cast<float>(require_field(no, "ctr_threshold").as_double());
-                if (!std::isfinite(nd.ctr_threshold)) {
-                    throw std::runtime_error("ctr_threshold must be a finite float in model JSON");
-                }
-                nd.split_gain = require_field(no, "split_gain").as_double();
-            } else {
-                throw std::runtime_error("Unsupported node kind in model JSON");
-            }
-            tree.nodes.push_back(nd);
+            tree.nodes.push_back(parse_node(nv.as_object(), tree, model, nodes_arr.size(), true));
         }
         validate_tree_structure(tree);
         if (const auto lv = to.find("leaf_values"); lv != to.end()) {
@@ -1460,6 +1547,10 @@ Model model_from_json(std::string_view json_text) {
         (model.params.multiclass_trees == MulticlassTrees::Shared ||
          (model.params.multiclass_trees == MulticlassTrees::Auto && model.n_classes >= 4U))) {
         compact_shared_rounds(model);
+    }
+    // With MITER_EXP_COMPACT_TREES=1 the symmetric trees of older files load in the oblivious form.
+    if (compact_trees_enabled()) {
+        compact_model_trees(model);
     }
     if (model.best_iteration > model.n_rounds()) {
         throw std::runtime_error("best_iteration exceeds number of rounds in model JSON");

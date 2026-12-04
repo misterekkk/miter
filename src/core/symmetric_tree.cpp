@@ -19,6 +19,7 @@
 #include "core/tree_learner.hpp"
 #include "data/quantizer.hpp"
 #include "model/evaluator.hpp"
+#include "model/oblivious.hpp"
 #include "util/fast_div.hpp"
 #include "util/threading.hpp"
 
@@ -114,6 +115,7 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     const std::size_t n = ds.n_rows();
     samp_codes.clear();
     samp_codes_stride = 0U;
+    compact_trees = compact_trees_enabled();
     const int d = (params.max_depth > 0) ? params.max_depth : 6;
     max_depth = static_cast<std::size_t>(std::clamp(d, 1, 8));
     max_level_leaves = std::size_t{1} << (max_depth - 1U);
@@ -692,11 +694,14 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
     }
 
-    // Materialize complete binary tree of depth actual_depth.
+    // The tree: one split per level (the oblivious form), or the complete binary tree of depth
+    // actual_depth with each level's split copied into its 2^d nodes (the full form).
     const std::size_t n_final_leaves = std::size_t{1} << actual_depth;
+    const bool compact = sym.compact_trees;
     Tree tree;
     tree.n_leaves = static_cast<std::uint32_t>(n_final_leaves);
-    tree.nodes.resize(2U * n_final_leaves - 1U);
+    tree.oblivious = compact;
+    tree.nodes.resize(compact ? actual_depth : (2U * n_final_leaves - 1U));
 
     for (std::size_t d = 0U; d < actual_depth; ++d) {
         const SymSplitChoice& sp = level_splits[d];
@@ -713,14 +718,16 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             tree.oblique_overflow.push_back(std::move(ov));
         }
 
-        const std::size_t level_start = (std::size_t{1} << d) - 1U;
-        const std::size_t level_cnt = std::size_t{1} << d;
+        const std::size_t level_start = compact ? d : (std::size_t{1} << d) - 1U;
+        const std::size_t level_cnt = compact ? 1U : std::size_t{1} << d;
         for (std::size_t k = 0U; k < level_cnt; ++k) {
             const std::size_t u = level_start + k;
             Node& nd = tree.nodes[u];
             nd.kind = sp.kind;
-            nd.left_child = static_cast<std::uint32_t>(2U * u + 1U);
-            nd.right_child = static_cast<std::uint32_t>(2U * u + 2U);
+            if (!compact) {
+                nd.left_child = static_cast<std::uint32_t>(2U * u + 1U);
+                nd.right_child = static_cast<std::uint32_t>(2U * u + 2U);
+            }
             nd.split_gain = (k == 0U) ? sp.gain : 0.0;
             if (sp.kind == NodeKind::Axis) {
                 nd.nan_go_left = sp.axis.nan_go_left;
@@ -756,9 +763,14 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         const double denom = leaf_h[l] + lam;
         const double val = (leaf_c[l] > 0 && denom > 0.0) ? (lr * (-leaf_g[l] / denom)) : 0.0;
         leaf_vals[l] = val;
-        Node& ln = tree.nodes[(n_final_leaves - 1U) + l];
-        ln.kind = NodeKind::Leaf;
-        ln.leaf_value = val;
+        if (!compact) {
+            Node& ln = tree.nodes[(n_final_leaves - 1U) + l];
+            ln.kind = NodeKind::Leaf;
+            ln.leaf_value = val;
+        }
+    }
+    if (compact) {
+        tree.leaf_values.assign(leaf_vals, leaf_vals + n_final_leaves);
     }
 
     if (train_scores != nullptr) {

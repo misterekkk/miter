@@ -9,6 +9,7 @@
 #include <string>
 
 #include "data/quantizer.hpp"
+#include "model/oblivious.hpp"
 
 namespace miter {
 
@@ -204,10 +205,22 @@ RawForest export_raw_forest(const Model& model, std::size_t num_iteration, std::
 }
 
 RawTree export_raw_tree(const Model& model, std::size_t tree_index) {
-    const Tree& tree = model.trees.at(tree_index);
+    const Tree& stored = model.trees.at(tree_index);
+    // lignum takes binary trees: an oblivious tree goes out in its full form (the nodes the
+    // symmetric learner wrote before the oblivious form existed).
+    Tree expanded;
+    if (stored.oblivious) {
+        expanded = expand_oblivious(stored);
+    }
+    const Tree& tree = stored.oblivious ? expanded : stored;
     RawTree rt;
     rt.leaf_values = tree.leaf_values;
     rt.nodes.resize(tree.nodes.size());
+    // The nodes of a symmetric level share their split: its raw threshold is found once.
+    std::uint32_t cached_feature = 0U;
+    std::uint16_t cached_u16 = 0U;
+    double cached_threshold = 0.0;
+    bool cached = false;
     for (std::size_t i = 0; i < tree.nodes.size(); ++i) {
         const Node& n = tree.nodes[i];
         RawNode& r = rt.nodes[i];
@@ -231,7 +244,14 @@ RawTree export_raw_tree(const Model& model, std::size_t tree_index) {
                 r.right = n.left_child;
                 r.default_right = n.nan_go_left;
             } else {
-                r.threshold = axis_raw_threshold(model.quantizers.at(n.feature), n.threshold_u16);
+                if (!cached || cached_feature != n.feature || cached_u16 != n.threshold_u16) {
+                    cached_threshold =
+                        axis_raw_threshold(model.quantizers.at(n.feature), n.threshold_u16);
+                    cached_feature = n.feature;
+                    cached_u16 = n.threshold_u16;
+                    cached = true;
+                }
+                r.threshold = cached_threshold;
             }
             break;
         case NodeKind::Categorical: {

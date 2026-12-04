@@ -65,63 +65,81 @@ float eval_ctr_value(const Model& model, std::uint32_t ctr_id, const std::uint32
     return lookup_ctr_table(tbl, h);
 }
 
-/// Walks the tree for one row and returns the id of the leaf node it reaches.
+/// Whether the row goes left at split `node` of `tree`.
+bool goes_left_u16(const Tree& tree, const Node& node, const std::uint16_t* row_codes,
+                   const Model* model, const std::uint32_t* row_cat_hashes,
+                   const std::size_t* feature_to_cat_idx) noexcept {
+    bool go_left = false;
+    if (node.kind == NodeKind::Axis) {
+        const std::uint16_t u = row_codes[node.feature];
+        go_left = (u == kQ16NanCode) ? node.nan_go_left : (u < node.threshold_u16);
+    } else if (node.kind == NodeKind::Categorical) {
+        const auto code = static_cast<std::uint8_t>(row_codes[node.feature]);
+        go_left = cat_bitset_test(tree.cat_bitsets[node.cat_bitset_offset], code);
+    } else if (node.kind == NodeKind::Ctr) {
+        const float val =
+            eval_ctr_value(*model, node.feature, row_cat_hashes, 1U, 0U, feature_to_cat_idx);
+        go_left = (val < node.ctr_threshold);
+    } else {
+        const std::uint8_t k = node.oblique_k;
+        if (k <= 3U) {
+            const std::uint16_t u0 = row_codes[node.oblique_features[0]];
+            const std::uint16_t u1 = row_codes[node.oblique_features[1]];
+            const std::uint16_t u2 =
+                (k == 3U) ? row_codes[node.oblique_features[2]] : std::uint16_t{0};
+            if (u0 == kQ16NanCode || u1 == kQ16NanCode || (k == 3U && u2 == kQ16NanCode)) {
+                go_left = node.nan_go_left;
+            } else {
+                const std::int32_t c0 = Q16Quantizer::to_signed_code(u0);
+                const std::int32_t c1 = Q16Quantizer::to_signed_code(u1);
+                const std::int32_t c2 =
+                    (k == 3U) ? static_cast<std::int32_t>(Q16Quantizer::to_signed_code(u2)) : 0;
+                const std::int32_t p32 = static_cast<std::int32_t>(node.oblique_weights[0]) * c0 +
+                                         static_cast<std::int32_t>(node.oblique_weights[1]) * c1 +
+                                         static_cast<std::int32_t>(node.oblique_weights[2]) * c2;
+                go_left = (p32 < node.threshold_i32);
+            }
+        } else {
+            const auto& ov = tree.oblique_overflow[node.overflow_offset];
+            std::int64_t acc = 0;
+            bool missing = false;
+            for (std::uint8_t q = 0; q < k; ++q) {
+                const std::uint16_t u = row_codes[ov.features[q]];
+                if (u == kQ16NanCode) {
+                    missing = true;
+                    break;
+                }
+                acc += static_cast<std::int64_t>(ov.weights[q]) *
+                       static_cast<std::int64_t>(Q16Quantizer::to_signed_code(u));
+            }
+            go_left = missing ? node.nan_go_left : (acc < ov.threshold_i64);
+        }
+    }
+    return go_left;
+}
+
+/// Walks the tree for one row: the id of the leaf node it reaches (full form) or the leaf's index
+/// (oblivious form: bit depth - 1 - d set when the row goes right at level d).
 std::uint32_t leaf_of_u16(const Tree& tree, const std::uint16_t* row_codes, const Model* model,
                           const std::uint32_t* row_cat_hashes,
                           const std::size_t* feature_to_cat_idx) noexcept {
+    if (tree.oblivious) {
+        std::uint32_t leaf = 0U;
+        for (const Node& node : tree.nodes) {
+            const bool go_left =
+                goes_left_u16(tree, node, row_codes, model, row_cat_hashes, feature_to_cat_idx);
+            leaf = (leaf << 1U) | (go_left ? 0U : 1U);
+        }
+        return leaf;
+    }
     std::uint32_t nid = 0U;
     for (;;) {
         const Node& node = tree.nodes[nid];
         if (node.kind == NodeKind::Leaf) {
             return nid;
         }
-        bool go_left = false;
-        if (node.kind == NodeKind::Axis) {
-            const std::uint16_t u = row_codes[node.feature];
-            go_left = (u == kQ16NanCode) ? node.nan_go_left : (u < node.threshold_u16);
-        } else if (node.kind == NodeKind::Categorical) {
-            const auto code = static_cast<std::uint8_t>(row_codes[node.feature]);
-            go_left = cat_bitset_test(tree.cat_bitsets[node.cat_bitset_offset], code);
-        } else if (node.kind == NodeKind::Ctr) {
-            const float val =
-                eval_ctr_value(*model, node.feature, row_cat_hashes, 1U, 0U, feature_to_cat_idx);
-            go_left = (val < node.ctr_threshold);
-        } else {
-            const std::uint8_t k = node.oblique_k;
-            if (k <= 3U) {
-                const std::uint16_t u0 = row_codes[node.oblique_features[0]];
-                const std::uint16_t u1 = row_codes[node.oblique_features[1]];
-                const std::uint16_t u2 =
-                    (k == 3U) ? row_codes[node.oblique_features[2]] : std::uint16_t{0};
-                if (u0 == kQ16NanCode || u1 == kQ16NanCode || (k == 3U && u2 == kQ16NanCode)) {
-                    go_left = node.nan_go_left;
-                } else {
-                    const std::int32_t c0 = Q16Quantizer::to_signed_code(u0);
-                    const std::int32_t c1 = Q16Quantizer::to_signed_code(u1);
-                    const std::int32_t c2 =
-                        (k == 3U) ? static_cast<std::int32_t>(Q16Quantizer::to_signed_code(u2)) : 0;
-                    const std::int32_t p32 =
-                        static_cast<std::int32_t>(node.oblique_weights[0]) * c0 +
-                        static_cast<std::int32_t>(node.oblique_weights[1]) * c1 +
-                        static_cast<std::int32_t>(node.oblique_weights[2]) * c2;
-                    go_left = (p32 < node.threshold_i32);
-                }
-            } else {
-                const auto& ov = tree.oblique_overflow[node.overflow_offset];
-                std::int64_t acc = 0;
-                bool missing = false;
-                for (std::uint8_t q = 0; q < k; ++q) {
-                    const std::uint16_t u = row_codes[ov.features[q]];
-                    if (u == kQ16NanCode) {
-                        missing = true;
-                        break;
-                    }
-                    acc += static_cast<std::int64_t>(ov.weights[q]) *
-                           static_cast<std::int64_t>(Q16Quantizer::to_signed_code(u));
-                }
-                go_left = missing ? node.nan_go_left : (acc < ov.threshold_i64);
-            }
-        }
+        const bool go_left =
+            goes_left_u16(tree, node, row_codes, model, row_cat_hashes, feature_to_cat_idx);
         nid = go_left ? node.left_child : node.right_child;
     }
 }
@@ -129,8 +147,9 @@ std::uint32_t leaf_of_u16(const Tree& tree, const std::uint16_t* row_codes, cons
 double eval_tree_u16(const Tree& tree, const std::uint16_t* row_codes, const Model* model = nullptr,
                      const std::uint32_t* row_cat_hashes = nullptr,
                      const std::size_t* feature_to_cat_idx = nullptr) noexcept {
-    return tree.nodes[leaf_of_u16(tree, row_codes, model, row_cat_hashes, feature_to_cat_idx)]
-        .leaf_value;
+    const std::uint32_t leaf =
+        leaf_of_u16(tree, row_codes, model, row_cat_hashes, feature_to_cat_idx);
+    return tree.oblivious ? tree.leaf_values[leaf] : tree.nodes[leaf].leaf_value;
 }
 
 /// Adds round `t` of a multiclass model to the row's K scores `dst` (one walk for a vector tree,
@@ -142,7 +161,8 @@ void add_round_u16(const Model& model, std::size_t t, std::size_t K, const std::
         const Tree& tree = model.trees[t];
         const std::uint32_t leaf =
             leaf_of_u16(tree, row_codes, &model, row_cat_hashes, feature_to_cat_idx);
-        const double* v = tree.leaf_values.data() + tree.leaf_slot(leaf) * K;
+        const std::size_t slot = tree.oblivious ? leaf : tree.leaf_slot(leaf);
+        const double* v = tree.leaf_values.data() + slot * K;
         for (std::size_t k = 0; k < K; ++k) {
             dst[k] += v[k];
         }
@@ -239,7 +259,17 @@ std::vector<std::uint64_t> Model::feature_importances_split() const {
     };
     for (std::size_t tc = 0; tc < n_trees * copies; ++tc) {
         const auto& tree = trees[tc / copies];
-        if (params.grow_policy == GrowPolicy::Symmetric && is_symmetric_tree_layout(tree)) {
+        if (tree.oblivious) {
+            // One node per level; the full form's level holds 2^d copies of it, counted once in
+            // a symmetric model (as below) and 2^d times otherwise.
+            const bool once = params.grow_policy == GrowPolicy::Symmetric;
+            for (std::size_t d = 0U; d < tree.nodes.size(); ++d) {
+                const std::size_t reps = once ? 1U : (std::size_t{1} << d);
+                for (std::size_t r = 0U; r < reps; ++r) {
+                    count_node(tree, tree.nodes[d]);
+                }
+            }
+        } else if (params.grow_policy == GrowPolicy::Symmetric && is_symmetric_tree_layout(tree)) {
             for (std::size_t level_start = 0U; level_start < tree.n_leaves - 1U;
                  level_start = 2U * level_start + 1U) {
                 count_node(tree, tree.nodes[level_start]);
@@ -261,6 +291,8 @@ std::vector<double> Model::feature_importances_gain() const {
     const std::size_t copies = shared_rounds() ? n_outputs() : 1U;
     for (std::size_t tc = 0; tc < n_trees * copies; ++tc) {
         const auto& tree = trees[tc / copies];
+        // An oblivious tree's nodes are its levels, each with the level's gain: the full form's
+        // other nodes of a level hold gain 0, and adding 0 leaves a sum that starts at +0 as is.
         for (const Node& node : tree.nodes) {
             if (node.kind == NodeKind::Axis || node.kind == NodeKind::Categorical) {
                 if (node.feature < n_features) {
@@ -688,7 +720,95 @@ void Evaluator::add_tree_predictions_from_codes(
         (model != nullptr && cat_hashes_col_major != nullptr && feature_to_cat_idx != nullptr);
     const std::size_t vec_k = tree.is_vector() ? tree.leaf_values.size() / tree.n_leaves : 0U;
 
+    // Direction of row i at split `node`: 0 left, 1 right, -1 when the inputs it needs were not
+    // given (the row's walk stops and the tree adds nothing to it).
+    auto direction = [&](const Node& node, std::size_t i) noexcept -> int {
+        bool go_left = false;
+        if (node.kind == NodeKind::Axis) {
+            if (!has_codes) {
+                return -1;
+            }
+            const std::size_t num_idx = feature_to_num_idx[node.feature];
+            const std::uint16_t u =
+                Q16Quantizer::to_unsigned_code(codes_col_major[num_idx * n_rows + i]);
+            go_left = (u == kQ16NanCode) ? node.nan_go_left : (u < node.threshold_u16);
+        } else if (node.kind == NodeKind::Categorical) {
+            if (bins_col_major == nullptr) {
+                return -1;
+            }
+            const std::uint8_t code =
+                bins_col_major[static_cast<std::size_t>(node.feature) * n_rows + i];
+            go_left = cat_bitset_test(tree.cat_bitsets[node.cat_bitset_offset], code);
+        } else if (node.kind == NodeKind::Ctr) {
+            if (!has_ctrs) {
+                return -1;
+            }
+            const float val = eval_ctr_value(*model, node.feature, cat_hashes_col_major, n_rows, i,
+                                             feature_to_cat_idx->data());
+            go_left = (val < node.ctr_threshold);
+        } else {
+            if (!has_codes) {
+                return -1;
+            }
+            const std::uint8_t k = node.oblique_k;
+            if (k <= 3U) {
+                const std::int16_t c0 =
+                    codes_col_major[feature_to_num_idx[node.oblique_features[0]] * n_rows + i];
+                const std::int16_t c1 =
+                    codes_col_major[feature_to_num_idx[node.oblique_features[1]] * n_rows + i];
+                const std::int16_t c2 =
+                    (k == 3U)
+                        ? codes_col_major[feature_to_num_idx[node.oblique_features[2]] * n_rows + i]
+                        : static_cast<std::int16_t>(0);
+                if (c0 == kQ16SignedNanCode || c1 == kQ16SignedNanCode ||
+                    (k == 3U && c2 == kQ16SignedNanCode)) {
+                    go_left = node.nan_go_left;
+                } else {
+                    const std::int32_t p32 =
+                        static_cast<std::int32_t>(node.oblique_weights[0]) * c0 +
+                        static_cast<std::int32_t>(node.oblique_weights[1]) * c1 +
+                        static_cast<std::int32_t>(node.oblique_weights[2]) * c2;
+                    go_left = (p32 < node.threshold_i32);
+                }
+            } else {
+                const auto& ov = tree.oblique_overflow[node.overflow_offset];
+                std::int64_t acc = 0;
+                bool missing = false;
+                for (std::uint8_t q = 0; q < k; ++q) {
+                    const std::int16_t c =
+                        codes_col_major[feature_to_num_idx[ov.features[q]] * n_rows + i];
+                    if (c == kQ16SignedNanCode) {
+                        missing = true;
+                        break;
+                    }
+                    acc += static_cast<std::int64_t>(ov.weights[q]) * static_cast<std::int64_t>(c);
+                }
+                go_left = missing ? node.nan_go_left : (acc < ov.threshold_i64);
+            }
+        }
+        return go_left ? 0 : 1;
+    };
+
     auto score_row = [&](std::size_t i) noexcept {
+        if (tree.oblivious) {
+            std::size_t leaf = 0U;
+            for (const Node& node : tree.nodes) {
+                const int dir = direction(node, i);
+                if (dir < 0) {
+                    return;
+                }
+                leaf = (leaf << 1U) | static_cast<std::size_t>(dir);
+            }
+            if (vec_k == 0U) {
+                scores[i] += tree.leaf_values[leaf];
+            } else {
+                const double* v = tree.leaf_values.data() + leaf * vec_k;
+                for (std::size_t k = 0; k < vec_k; ++k) {
+                    scores[k * n_rows + i] += v[k];
+                }
+            }
+            return;
+        }
         std::uint32_t nid = 0U;
         for (;;) {
             const Node& node = tree.nodes[nid];
@@ -703,72 +823,11 @@ void Evaluator::add_tree_predictions_from_codes(
                 }
                 break;
             }
-            bool go_left = false;
-            if (node.kind == NodeKind::Axis) {
-                if (!has_codes) {
-                    break;
-                }
-                const std::size_t num_idx = feature_to_num_idx[node.feature];
-                const std::uint16_t u =
-                    Q16Quantizer::to_unsigned_code(codes_col_major[num_idx * n_rows + i]);
-                go_left = (u == kQ16NanCode) ? node.nan_go_left : (u < node.threshold_u16);
-            } else if (node.kind == NodeKind::Categorical) {
-                if (bins_col_major == nullptr) {
-                    break;
-                }
-                const std::uint8_t code =
-                    bins_col_major[static_cast<std::size_t>(node.feature) * n_rows + i];
-                go_left = cat_bitset_test(tree.cat_bitsets[node.cat_bitset_offset], code);
-            } else if (node.kind == NodeKind::Ctr) {
-                if (!has_ctrs) {
-                    break;
-                }
-                const float val = eval_ctr_value(*model, node.feature, cat_hashes_col_major, n_rows,
-                                                 i, feature_to_cat_idx->data());
-                go_left = (val < node.ctr_threshold);
-            } else {
-                if (!has_codes) {
-                    break;
-                }
-                const std::uint8_t k = node.oblique_k;
-                if (k <= 3U) {
-                    const std::int16_t c0 =
-                        codes_col_major[feature_to_num_idx[node.oblique_features[0]] * n_rows + i];
-                    const std::int16_t c1 =
-                        codes_col_major[feature_to_num_idx[node.oblique_features[1]] * n_rows + i];
-                    const std::int16_t c2 =
-                        (k == 3U) ? codes_col_major[feature_to_num_idx[node.oblique_features[2]] *
-                                                        n_rows +
-                                                    i]
-                                  : static_cast<std::int16_t>(0);
-                    if (c0 == kQ16SignedNanCode || c1 == kQ16SignedNanCode ||
-                        (k == 3U && c2 == kQ16SignedNanCode)) {
-                        go_left = node.nan_go_left;
-                    } else {
-                        const std::int32_t p32 =
-                            static_cast<std::int32_t>(node.oblique_weights[0]) * c0 +
-                            static_cast<std::int32_t>(node.oblique_weights[1]) * c1 +
-                            static_cast<std::int32_t>(node.oblique_weights[2]) * c2;
-                        go_left = (p32 < node.threshold_i32);
-                    }
-                } else {
-                    const auto& ov = tree.oblique_overflow[node.overflow_offset];
-                    std::int64_t acc = 0;
-                    bool missing = false;
-                    for (std::uint8_t q = 0; q < k; ++q) {
-                        const std::int16_t c =
-                            codes_col_major[feature_to_num_idx[ov.features[q]] * n_rows + i];
-                        if (c == kQ16SignedNanCode) {
-                            missing = true;
-                            break;
-                        }
-                        acc +=
-                            static_cast<std::int64_t>(ov.weights[q]) * static_cast<std::int64_t>(c);
-                    }
-                    go_left = missing ? node.nan_go_left : (acc < ov.threshold_i64);
-                }
+            const int dir = direction(node, i);
+            if (dir < 0) {
+                break;
             }
-            nid = go_left ? node.left_child : node.right_child;
+            nid = (dir == 0) ? node.left_child : node.right_child;
         }
     };
 

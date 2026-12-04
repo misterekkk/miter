@@ -87,22 +87,39 @@ struct ObliqueOverflow {
     std::int64_t threshold_i64 = 0;
 };
 
+/// A tree in one of two forms.
+///
+/// Full form (`oblivious == false`): `nodes` is a binary tree, node 0 the root.
+///
+/// Oblivious form (`oblivious == true`, a symmetric tree stored compactly): `nodes` holds one
+/// split per level, root level first (`depth() == nodes.size()`, at most 8). A level's node carries
+/// the split exactly as each node of that level in the full form, its `split_gain` is the level's
+/// gain and its child links are unused (0). There are no leaf nodes: `n_leaves == 2^depth` and the
+/// leaf values are in `leaf_values` (`n_leaves` values, or `n_leaves * K` for a vector tree). A row
+/// that goes right at level d sets bit (depth - 1 - d) of its leaf index, which is the leaf's
+/// position among the last `n_leaves` nodes of the full form.
 struct Tree {
     std::vector<Node> nodes;
     std::vector<ObliqueOverflow> oblique_overflow;
     std::vector<CatBitset> cat_bitsets;
     std::uint32_t n_leaves = 1;
     /// Vector tree (a shared multiclass round): one structure, K leaf values per leaf. Empty for a
-    /// single-output tree. The leaves are the last `n_leaves` nodes (the symmetric layout); leaf
-    /// `l` (node `nodes.size() - n_leaves + l`) holds values `[l * K, (l + 1) * K)` in class order,
-    /// and its `Node::leaf_value` is unused (0).
+    /// single-output tree in the full form. The leaves are the last `n_leaves` nodes (the symmetric
+    /// layout); leaf `l` (node `nodes.size() - n_leaves + l`) holds values `[l * K, (l + 1) * K)`
+    /// in class order, and its `Node::leaf_value` is unused (0). In the oblivious form it holds
+    /// every leaf's value(s), single-output trees included (K = 1).
     std::vector<double> leaf_values;
+    bool oblivious = false;
 
-    [[nodiscard]] bool is_vector() const noexcept { return !leaf_values.empty(); }
-    /// Index of a leaf node among the leaves (vector trees only).
+    [[nodiscard]] bool is_vector() const noexcept {
+        return oblivious ? (leaf_values.size() > n_leaves) : !leaf_values.empty();
+    }
+    /// Index of a leaf node among the leaves (vector trees in the full form only).
     [[nodiscard]] std::size_t leaf_slot(std::uint32_t node_id) const noexcept {
         return static_cast<std::size_t>(node_id) - (nodes.size() - n_leaves);
     }
+    /// Levels of an oblivious tree.
+    [[nodiscard]] std::size_t depth() const noexcept { return nodes.size(); }
 };
 
 struct QuantizerInfo {

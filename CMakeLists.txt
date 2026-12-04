@@ -107,6 +107,7 @@ add_library(miter STATIC
     src/model/json_io.cpp
     src/model/lignum_export.cpp
     src/model/lignum_bridge.cpp
+    src/model/oblivious.cpp
 )
 
 set_target_properties(miter PROPERTIES

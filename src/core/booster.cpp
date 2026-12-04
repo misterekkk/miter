@@ -413,11 +413,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 }
                 const std::size_t L = shape.n_leaves;
                 const std::uint8_t* leaf_of = ws.sym.leaf_ids.data();
-                const std::size_t first_leaf = shape.nodes.size() - L;
                 std::vector<double> G(L);
                 std::vector<double> H(L);
                 std::vector<std::int64_t> C(L);
-                // One vector tree per round: the shared structure, K leaf values per leaf.
+                // One vector tree per round: the shared structure, K leaf values per leaf (in
+                // the oblivious form they replace the sketch's single values).
                 Tree tree = std::move(shape);
                 tree.leaf_values.assign(L * K, 0.0);
                 for (std::size_t k = 0U; k < K; ++k) {
@@ -442,8 +442,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         sk[i] += val[leaf_of[i]];
                     }
                 }
-                for (std::size_t l = 0U; l < L; ++l) {
-                    tree.nodes[first_leaf + l].leaf_value = 0.0;
+                if (!tree.oblivious) {
+                    const std::size_t first_leaf = tree.nodes.size() - L;
+                    for (std::size_t l = 0U; l < L; ++l) {
+                        tree.nodes[first_leaf + l].leaf_value = 0.0;
+                    }
                 }
                 model.trees.push_back(std::move(tree));
             } else {

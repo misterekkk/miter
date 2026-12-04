@@ -24,6 +24,7 @@
 #include "model/json_io.hpp"
 #include "model/lignum_bridge.hpp"
 #include "model/lignum_export.hpp"
+#include "model/oblivious.hpp"
 
 namespace nb = nanobind;
 
@@ -833,6 +834,9 @@ NB_MODULE(_core, m) {
 
     m.def("model_to_json", &miter::model_to_json, nb::arg("model"));
     m.def("model_from_json", &miter::model_from_json, nb::arg("json_text"));
+    // Internal (tests and format checks): trees in the full form, the oblivious-form switch.
+    m.def("_model_expand_trees", &miter::expand_model_trees, nb::arg("model"));
+    m.def("_set_compact_trees", &miter::set_compact_trees_override, nb::arg("value"));
     m.def("save_model_json", &miter::save_model_json, nb::arg("model"), nb::arg("path"));
     m.def("load_model_json", &miter::load_model_json, nb::arg("path"));
 }

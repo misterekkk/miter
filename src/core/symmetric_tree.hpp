@@ -34,6 +34,7 @@ struct SymmetricWorkspace {
     std::size_t max_prev_leaves = 0;  // max_level_leaves / 2
     std::size_t prev_axis_total_bins = 0;
     bool use_axis_sub = false;
+    bool compact_trees = false; // store the trees in the oblivious form (compact_trees_enabled)
     std::size_t max_threads = 1;
     std::size_t max_chunks = 0;
 
