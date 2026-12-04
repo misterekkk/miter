@@ -318,6 +318,34 @@ void qreconstruct_from_small(QBin* hist_f, const QBin* prev_f, const std::uint8_
     }
 }
 
+// The small child's rows of [r0, r1) written to [pos, end) of the small-row buffers, in row order.
+// Branch-free: every row is written at pos and pos advances only for the kept ones, so the next
+// row overwrites a rejected one. The loop stops once [pos, end) is full, so a chunk never writes
+// into the next chunk's range.
+void compact_small_chunk(const std::uint8_t* leaf_ids, const std::uint32_t* rows,
+                         bool is_contiguous, const float* g_seq, const float* h_seq,
+                         const std::uint8_t* small_bit, std::size_t r0, std::size_t r1,
+                         std::size_t pos, std::size_t end, SymmetricWorkspace& sym) noexcept {
+    std::uint32_t* s_rows = sym.small_rows.data();
+    std::uint8_t* s_pairs = sym.small_pairs.data();
+    float* s_g = sym.small_g.data();
+    float* s_h = sym.small_h.data();
+    const bool q = sym.q_int;
+    std::uint64_t* s_qw = q ? sym.small_qw.data() : nullptr;
+    const std::uint64_t* qw = q ? sym.q_w.data() : nullptr;
+    for (std::size_t t = r0; t < r1 && pos < end; ++t) {
+        const std::uint8_t l = leaf_ids[t];
+        s_rows[pos] = is_contiguous ? static_cast<std::uint32_t>(t) : rows[t];
+        s_pairs[pos] = static_cast<std::uint8_t>(l >> 1U);
+        s_g[pos] = g_seq[t];
+        s_h[pos] = h_seq[t];
+        if (q) {
+            s_qw[pos] = qw[t];
+        }
+        pos += static_cast<std::size_t>((l & 1U) == small_bit[l >> 1U]);
+    }
+}
+
 } // namespace
 
 void reconstruct_sym_hist_from_small(HistBin* hist_f, const HistBin* prev_f,
@@ -764,39 +792,15 @@ std::size_t collect_small_pair_rows(const std::uint8_t* leaf_ids, const std::uin
             const auto cu = static_cast<std::size_t>(c);
             const std::size_t r0 = cu * kDetChunkRows;
             const std::size_t r1 = std::min(r0 + kDetChunkRows, n_root);
-            std::size_t pos = sym.chunk_small_offs[cu];
-            for (std::size_t t = r0; t < r1; ++t) {
-                const std::uint8_t l = leaf_ids[t];
-                if ((l & 1U) == small_bit_out[l >> 1U]) {
-                    sym.small_rows[pos] = is_contiguous ? static_cast<std::uint32_t>(t) : rows[t];
-                    sym.small_pairs[pos] = static_cast<std::uint8_t>(l >> 1U);
-                    sym.small_g[pos] = g_seq[t];
-                    sym.small_h[pos] = h_seq[t];
-                    if (sym.q_int) {
-                        sym.small_qw[pos] = sym.q_w[t];
-                    }
-                    ++pos;
-                }
-            }
+            compact_small_chunk(leaf_ids, rows, is_contiguous, g_seq, h_seq, small_bit_out, r0, r1,
+                                sym.chunk_small_offs[cu], sym.chunk_small_offs[cu + 1U], sym);
         }
     } else {
         for (std::size_t c = 0U; c < n_chunks; ++c) {
             const std::size_t r0 = c * kDetChunkRows;
             const std::size_t r1 = std::min(r0 + kDetChunkRows, n_root);
-            std::size_t pos = sym.chunk_small_offs[c];
-            for (std::size_t t = r0; t < r1; ++t) {
-                const std::uint8_t l = leaf_ids[t];
-                if ((l & 1U) == small_bit_out[l >> 1U]) {
-                    sym.small_rows[pos] = is_contiguous ? static_cast<std::uint32_t>(t) : rows[t];
-                    sym.small_pairs[pos] = static_cast<std::uint8_t>(l >> 1U);
-                    sym.small_g[pos] = g_seq[t];
-                    sym.small_h[pos] = h_seq[t];
-                    if (sym.q_int) {
-                        sym.small_qw[pos] = sym.q_w[t];
-                    }
-                    ++pos;
-                }
-            }
+            compact_small_chunk(leaf_ids, rows, is_contiguous, g_seq, h_seq, small_bit_out, r0, r1,
+                                sym.chunk_small_offs[c], sym.chunk_small_offs[c + 1U], sym);
         }
     }
     return n_small;
