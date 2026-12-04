@@ -67,14 +67,18 @@ bool model_rounds_share_structure(const Model& model) {
         return false;
     }
     auto same = [](const Tree& a, const Tree& b) {
-        if (a.nodes.size() != b.nodes.size() || a.cat_bitsets.size() != b.cat_bitsets.size() ||
+        if (a.nodes.size() != b.nodes.size() || a.n_leaves != b.n_leaves ||
+            !a.leaf_values.empty() || !b.leaf_values.empty() ||
+            a.cat_bitsets.size() != b.cat_bitsets.size() ||
             a.oblique_overflow.size() != b.oblique_overflow.size()) {
             return false;
         }
         for (std::size_t i = 0; i < a.nodes.size(); ++i) {
             const Node& x = a.nodes[i];
             const Node& y = b.nodes[i];
-            if (x.kind != y.kind) {
+            if (x.kind != y.kind ||
+                std::bit_cast<std::uint64_t>(x.split_gain) !=
+                    std::bit_cast<std::uint64_t>(y.split_gain)) {
                 return false;
             }
             if (x.kind == NodeKind::Leaf) {
@@ -91,7 +95,9 @@ bool model_rounds_share_structure(const Model& model) {
                 !std::equal(std::begin(x.oblique_weights), std::end(x.oblique_weights),
                             std::begin(y.oblique_weights)) ||
                 x.overflow_offset != y.overflow_offset ||
-                x.cat_bitset_offset != y.cat_bitset_offset) {
+                x.cat_bitset_offset != y.cat_bitset_offset ||
+                std::bit_cast<std::uint64_t>(x.leaf_value) !=
+                    std::bit_cast<std::uint64_t>(y.leaf_value)) {
                 return false;
             }
         }
@@ -103,6 +109,9 @@ bool model_rounds_share_structure(const Model& model) {
         return a.oblique_overflow.empty(); // overflow splits are not exported (k > 3)
     };
     auto leaves_last = [](const Tree& t) {
+        if (t.n_leaves == 0U || t.n_leaves > t.nodes.size()) {
+            return false;
+        }
         const std::size_t first_leaf = t.nodes.size() - t.n_leaves;
         for (std::size_t i = 0; i < t.nodes.size(); ++i) {
             if ((t.nodes[i].kind == NodeKind::Leaf) != (i >= first_leaf)) {
