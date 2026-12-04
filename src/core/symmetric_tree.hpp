@@ -95,6 +95,10 @@ struct SymmetricWorkspace {
     std::vector<std::uint8_t> efb_default_code; // per feature: its default bin code
     AlignedBuffer<std::uint8_t> efb_cols;       // n_bundles x n rows
     AlignedBuffer<HistBin> efb_hists;           // n_bundles x max_level_leaves x 256
+    // E27 (H, HN): gradients with B rows zeroed, and each row's half (1 = B).
+    std::vector<float> e27_g;
+    std::vector<float> e27_h;
+    std::vector<std::uint8_t> e27_b;
 
     void prepare(const Dataset& ds, const Params& params);
 };
