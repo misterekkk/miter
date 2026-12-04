@@ -546,7 +546,8 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     const std::uint8_t* leaf_ids, std::size_t n_leaves, const float* g_seq, const float* h_seq,
     const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c,
     const double* parent_score, std::size_t tree_index, int level, const Params& params,
-    ObliqueScratch& scratch, SymmetricWorkspace& sym);
+    ObliqueScratch& scratch, SymmetricWorkspace& sym, const std::int16_t* codes_override = nullptr,
+    std::size_t n_rows_override = 0U);
 
 void build_efb_bundles(const Dataset& ds, const Params& params, SymmetricWorkspace& sym,
                        std::size_t& total_bins);

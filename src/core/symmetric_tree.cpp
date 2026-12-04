@@ -14,6 +14,7 @@
 #endif
 
 #include "core/categorical.hpp"
+#include "core/exp_mvs.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_internal.hpp"
 #include "core/tree_learner.hpp"
@@ -109,6 +110,242 @@ void advance_sym_leaves(const SymSplitChoice& /*unused*/, std::uint8_t* leaf_ids
     }
 }
 
+// MITER_EXP_MVS rule=se: the runner-up of a level (best axis / categorical split on another
+// feature than the winner's), offered in the scan order.
+struct MvsRuleCands {
+    bool on = false;
+    double g1 = -std::numeric_limits<double>::infinity();
+    double g2 = -std::numeric_limits<double>::infinity();
+    bool cat1 = false;
+    bool cat2 = false;
+    AxisSplitCandidate a1, a2;
+    CatSplitCandidate c1, c2;
+    void reset() noexcept {
+        g1 = g2 = -std::numeric_limits<double>::infinity();
+    }
+    void offer(const AxisSplitCandidate& c) noexcept {
+        if (!on || !c.valid) {
+            return;
+        }
+        if (c.gain > g1) {
+            g2 = g1; cat2 = cat1; a2 = a1; c2 = c1;
+            g1 = c.gain; cat1 = false; a1 = c;
+        } else if (c.gain > g2) {
+            g2 = c.gain; cat2 = false; a2 = c;
+        }
+    }
+    void offer(const CatSplitCandidate& c) noexcept {
+        if (!on || !c.valid) {
+            return;
+        }
+        if (c.gain > g1) {
+            g2 = g1; cat2 = cat1; a2 = a1; c2 = c1;
+            g1 = c.gain; cat1 = true; c1 = c;
+        } else if (c.gain > g2) {
+            g2 = c.gain; cat2 = true; c2 = c;
+        }
+    }
+};
+
+// rule=se check of one level, after the rows were advanced by the winning split (leaf_ids = parent
+// leaf * 2 + side, leaf_g / leaf_h = the children's weighted sums). Returns false when the gain gap
+// to the runner-up is below z * its sampling SE. Chunked reduction in fixed order keeps 1 == 4
+// threads bit-identical.
+bool mvs_rule_level_ok(const Dataset& ds, TreeWorkspace& ws, std::size_t n_root,
+                       std::size_t n_parents, const double* leaf_g, const double* leaf_h,
+                       const SymSplitChoice& choice, NodeKind ru_kind,
+                       const AxisSplitCandidate& ra, const CatSplitCandidate& rc,
+                       const ObliqueSplitCandidate& ro, const CtrSplitCandidate& rctr,
+                       double ru_gain, const CtrGrowContext* ctr_ctx, double lam, double z,
+                       double tau, int n_threads) {
+    const std::size_t n = ds.n_rows();
+    const std::size_t nc = n_parents * 4U; // (parent, best side, runner side)
+    const std::size_t stride_acc = nc * 3U + n_parents * 4U; // <= 2048 for max_depth <= 8
+    const std::size_t n_chunks = (n_root + kDetChunkRows - 1U) / kDetChunkRows;
+    const bool par = (n_threads > 1 && n_chunks > 1U && n_root >= 32768U);
+    if (par) {
+        ws.sym.mvs_rule_acc.resize(n_chunks * stride_acc);
+    }
+
+    const std::uint32_t* rows = ws.row_indices.data();
+    const std::uint8_t* leaf_ids = ws.sym.leaf_ids.data();
+    const float* g_seq = ws.g_ordered.data();
+    const float* h_seq = ws.h_ordered.data();
+    const double* qgg = ws.mvs_qgg.data();
+    const double* qgh = ws.mvs_qgh.data();
+    const double* qhh = ws.mvs_qhh.data();
+
+    double total_acc[2048] = {};
+    auto run_all = [&](auto pred) noexcept {
+        if (par) {
+            double* base = ws.sym.mvs_rule_acc.data();
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 1) num_threads(n_threads)
+#endif
+            for (std::ptrdiff_t c = 0; c < static_cast<std::ptrdiff_t>(n_chunks); ++c) {
+                const auto cu = static_cast<std::size_t>(c);
+                const std::size_t r0 = cu * kDetChunkRows;
+                const std::size_t r1 = std::min(r0 + kDetChunkRows, n_root);
+                double* buf = base + cu * stride_acc;
+                std::fill_n(buf, stride_acc, 0.0);
+                double* sgg = buf;
+                double* sgh = sgg + nc;
+                double* shh = sgh + nc;
+                double* rg = shh + nc;
+                double* rh = rg + n_parents * 2U;
+                for (std::size_t t = r0; t < r1; ++t) {
+                    const std::size_t sp = pred(t) ? 0U : 1U;
+                    const std::size_t lid = leaf_ids[t];
+                    const std::size_t par_i = lid >> 1U;
+                    const std::size_t cell = lid * 2U + sp;
+                    sgg[cell] += qgg[t];
+                    sgh[cell] += qgh[t];
+                    shh[cell] += qhh[t];
+                    rg[par_i * 2U + sp] += static_cast<double>(g_seq[t]);
+                    rh[par_i * 2U + sp] += static_cast<double>(h_seq[t]);
+                }
+            }
+            for (std::size_t c = 0U; c < n_chunks; ++c) {
+                const double* buf = base + c * stride_acc;
+                for (std::size_t i = 0U; i < stride_acc; ++i) {
+                    total_acc[i] += buf[i];
+                }
+            }
+        } else {
+            double chunk_buf[2048];
+            for (std::size_t c = 0U; c < n_chunks; ++c) {
+                const std::size_t r0 = c * kDetChunkRows;
+                const std::size_t r1 = std::min(r0 + kDetChunkRows, n_root);
+                std::fill_n(chunk_buf, stride_acc, 0.0);
+                double* sgg = chunk_buf;
+                double* sgh = sgg + nc;
+                double* shh = sgh + nc;
+                double* rg = shh + nc;
+                double* rh = rg + n_parents * 2U;
+                for (std::size_t t = r0; t < r1; ++t) {
+                    const std::size_t sp = pred(t) ? 0U : 1U;
+                    const std::size_t lid = leaf_ids[t];
+                    const std::size_t par_i = lid >> 1U;
+                    const std::size_t cell = lid * 2U + sp;
+                    sgg[cell] += qgg[t];
+                    sgh[cell] += qgh[t];
+                    shh[cell] += qhh[t];
+                    rg[par_i * 2U + sp] += static_cast<double>(g_seq[t]);
+                    rh[par_i * 2U + sp] += static_cast<double>(h_seq[t]);
+                }
+                for (std::size_t i = 0U; i < stride_acc; ++i) {
+                    total_acc[i] += chunk_buf[i];
+                }
+            }
+        }
+    };
+
+    if (ru_kind == NodeKind::Axis) {
+        const std::uint32_t f = ra.feature;
+        const std::uint8_t* col = ds.bins_col_major().data() + static_cast<std::size_t>(f) * n;
+        const auto& binner = ds.binner(f);
+        const std::uint8_t thr_bin = ra.bin_idx;
+        if (!binner.has_nan) {
+            run_all([col, rows, thr_bin](std::size_t t) noexcept { return col[rows[t]] <= thr_bin; });
+        } else {
+            const std::uint8_t nan_bin = binner.nan_bin();
+            const bool nan_left = ra.nan_go_left;
+            run_all([col, rows, thr_bin, nan_bin, nan_left](std::size_t t) noexcept {
+                const std::uint8_t b = col[rows[t]];
+                return (b == nan_bin) ? nan_left : (b <= thr_bin);
+            });
+        }
+    } else if (ru_kind == NodeKind::Categorical) {
+        const std::uint8_t* col =
+            ds.bins_col_major().data() + static_cast<std::size_t>(rc.feature) * n;
+        const CatBitset bs = rc.left_bitset;
+        run_all([col, rows, &bs](std::size_t t) noexcept {
+            return cat_bitset_test(bs, col[rows[t]]);
+        });
+    } else if (ru_kind == NodeKind::Ctr) {
+        const std::uint8_t* win_bins = ctr_ctx->state->win_ctr_bins.data();
+        const std::uint8_t win_b = rctr.bin_idx;
+        run_all([win_bins, rows, win_b](std::size_t t) noexcept {
+            return win_bins[rows[t]] <= win_b;
+        });
+    } else {
+        const std::int16_t* codes_base = ds.codes_col_major().data();
+        if (ro.k <= 3U) {
+            const std::int16_t* c0 = codes_base + static_cast<std::size_t>(ro.num_indices[0]) * n;
+            const std::int16_t* c1 = codes_base + static_cast<std::size_t>(ro.num_indices[1]) * n;
+            const std::int16_t* c2 =
+                (ro.k == 3U) ? (codes_base + static_cast<std::size_t>(ro.num_indices[2]) * n) : c0;
+            const std::int32_t w0 = ro.weights[0];
+            const std::int32_t w1 = ro.weights[1];
+            const std::int32_t w2 = (ro.k == 3U) ? ro.weights[2] : 0;
+            const auto thr = static_cast<std::int32_t>(ro.threshold);
+            const bool nan_left = ro.nan_go_left;
+            run_all([c0, c1, c2, rows, w0, w1, w2, thr, nan_left](std::size_t t) noexcept {
+                const std::size_t idx = rows[t];
+                const std::int16_t x0 = c0[idx];
+                const std::int16_t x1 = c1[idx];
+                const std::int16_t x2 = c2[idx];
+                if (x0 == kQ16SignedNanCode || x1 == kQ16SignedNanCode ||
+                    x2 == kQ16SignedNanCode) {
+                    return nan_left;
+                }
+                return (w0 * x0 + w1 * x1 + w2 * x2) < thr;
+            });
+        } else {
+            const std::int64_t thr = ro.threshold;
+            const bool nan_left = ro.nan_go_left;
+            run_all([codes_base, n, rows, &ro, thr, nan_left](std::size_t t) noexcept {
+                const std::size_t idx = rows[t];
+                std::int64_t acc = 0;
+                for (std::uint8_t q = 0; q < ro.k; ++q) {
+                    const std::int16_t x =
+                        codes_base[static_cast<std::size_t>(ro.num_indices[q]) * n + idx];
+                    if (x == kQ16SignedNanCode) {
+                        return nan_left;
+                    }
+                    acc += static_cast<std::int64_t>(ro.weights[q]) * static_cast<std::int64_t>(x);
+                }
+                return acc < thr;
+            });
+        }
+    }
+
+    const double* sgg = total_acc;
+    const double* sgh = sgg + nc;
+    const double* shh = sgh + nc;
+    const double* rg = shh + nc;
+    const double* rh = rg + n_parents * 2U;
+
+    const double inv_db = (choice.kind == NodeKind::Ctr) ? (1.0 / choice.ctr.denom) : 1.0;
+    const double inv_dr = (ru_kind == NodeKind::Ctr) ? (1.0 / rctr.denom) : 1.0;
+    const double diff_inv = inv_dr - inv_db;
+
+    double var = 0.0;
+    for (std::size_t par_i = 0U; par_i < n_parents; ++par_i) {
+        const double pg = leaf_g[par_i * 2U] + leaf_g[par_i * 2U + 1U];
+        const double ph = leaf_h[par_i * 2U] + leaf_h[par_i * 2U + 1U];
+        const double pd = ph + lam;
+        const double pv = (pd > 0.0) ? (pg / pd) : 0.0;
+        for (std::size_t s = 0U; s < 2U; ++s) {
+            const std::size_t bl = par_i * 2U + s;
+            const double bd = leaf_h[bl] + lam;
+            const double bv = (bd > 0.0) ? leaf_g[bl] / bd : 0.0;
+            for (std::size_t sp = 0U; sp < 2U; ++sp) {
+                const std::size_t rl = par_i * 2U + sp;
+                const double rd = rh[rl] + lam;
+                const double rv = (rd > 0.0) ? rg[rl] / rd : 0.0;
+                const double a = 2.0 * (inv_db * bv - inv_dr * rv + diff_inv * pv);
+                const double c = -(inv_db * bv * bv - inv_dr * rv * rv + diff_inv * pv * pv);
+                const std::size_t cell = bl * 2U + sp;
+                var += a * a * sgg[cell] + 2.0 * a * c * sgh[cell] + c * c * shh[cell];
+            }
+        }
+    }
+    const double zse = z * std::sqrt(std::max(var, 0.0));
+    const double gap = choice.gain - ru_gain;
+    return gap >= zse || zse <= tau * choice.gain;
+}
+
 } // namespace
 
 void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
@@ -201,10 +438,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     const float* g_seq = g;
     const float* h_seq = h;
     if (bagging) {
-        for (std::size_t t = 0; t < n_root; ++t) {
-            const std::uint32_t r = rows[t];
-            ws.g_ordered[t] = g[r];
-            ws.h_ordered[t] = h[r];
+        if (!ws.mvs_pre_gathered) {
+            for (std::size_t t = 0; t < n_root; ++t) {
+                const std::uint32_t r = rows[t];
+                ws.g_ordered[t] = g[r];
+                ws.h_ordered[t] = h[r];
+            }
         }
         g_seq = ws.g_ordered.data();
         h_seq = ws.h_ordered.data();
@@ -288,6 +527,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     const double min_gain = params.min_gain_to_split;
     const int n_threads =
         std::min(resolve_num_threads(params.n_jobs), static_cast<int>(sym.max_threads));
+    MvsRuleCands rule;
+    rule.on = ws.mvs_pre_gathered && mvs_flags().rule_se;
+    std::vector<double> saved_cat_gain;
+    if (rule.on && allow_ctr) {
+        saved_cat_gain = ctr_ctx->state->cat_split_gain;
+    }
 
     for (std::size_t d = 0U; d < depth_limit; ++d) {
         if (n_root < 2U) {
@@ -304,6 +549,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
 
         SymSplitChoice choice;
+        rule.reset();
         const auto& active_num = ws.layout.active_num_features;
         const std::size_t n_num_act = active_num.size();
         const auto& active_cat = ws.layout.active_cat_features;
@@ -361,6 +607,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     ds, f, nb, has_nan, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, parent_score,
                     total_h, lam, min_h, min_c, min_gain, params, tree_index, static_cast<int>(d),
                     choice.axis.gain);
+                rule.offer(c);
                 if (c.valid && c.gain > choice.axis.gain) {
                     choice.axis = c;
                 }
@@ -457,6 +704,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 }
             }
             for (const AxisSplitCandidate& c : cand_res) {
+                rule.offer(c);
                 if (c.valid && c.gain > choice.axis.gain) {
                     choice.axis = c;
                 }
@@ -502,6 +750,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                              total_h, lam, min_h, min_c, min_gain, params);
                 }
                 for (const CatSplitCandidate& c : cand_res) {
+                    rule.offer(c);
                     if (c.valid && c.gain > choice.cat.gain) {
                         choice.cat = c;
                     }
@@ -522,6 +771,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     const CatSplitCandidate c =
                         scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c,
                                              total_h, lam, min_h, min_c, min_gain, params);
+                    rule.offer(c);
                     if (c.valid && c.gain > choice.cat.gain) {
                         choice.cat = c;
                     }
@@ -539,7 +789,29 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             (params.m_mult > 0) &&
             (params.oblique_max_depth < 0 || static_cast<int>(d) <= params.oblique_max_depth) &&
             (ws.oblique.cur_m > 0U);
-        if (allow_oblique) {
+        if (allow_oblique && ws.mvs_pre_gathered && !ws.mvs_codes.empty()) {
+            // MITER_EXP_MVS: the sample's codes are gathered into a contiguous matrix per tree.
+            const bool sampled = params.oblique_sample_rows > 0 &&
+                                 n_root > static_cast<std::size_t>(params.oblique_sample_rows);
+            const std::int16_t* cc = ws.mvs_codes.data();
+            if (d == 0U) {
+                sym.samp_codes_stride = 0U; // a new sample: the strided codes are gathered again
+            }
+            choice.oblique =
+                sampled ? find_sym_oblique_split_sampled(
+                              ds, rows, n_root, true, leaf_ids, n_leaves, g_seq, h_seq, leaf_g,
+                              leaf_h, leaf_c, parent_score, tree_index, static_cast<int>(d), params,
+                              ws.oblique, sym, cc, n_root)
+                        : find_sym_oblique_split(ds, rows, n_root, true, leaf_ids, n_leaves, g_seq,
+                                                 h_seq, leaf_g, leaf_h, leaf_c, parent_score,
+                                                 tree_index, static_cast<int>(d), params,
+                                                 ws.oblique, sym, cc, n_root);
+            if (choice.oblique.valid && (!choice.valid || choice.oblique.gain > choice.gain)) {
+                choice.kind = NodeKind::Oblique;
+                choice.gain = choice.oblique.gain;
+                choice.valid = true;
+            }
+        } else if (allow_oblique) {
             const bool sampled = params.oblique_sample_rows > 0 &&
                                  n_root > static_cast<std::size_t>(params.oblique_sample_rows);
             choice.oblique =
@@ -576,31 +848,6 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         if (!choice.valid) {
             break;
         }
-        if (allow_ctr && (choice.kind == NodeKind::Categorical || choice.kind == NodeKind::Ctr)) {
-            auto& gain = ctr_ctx->state->cat_split_gain;
-            if (choice.kind == NodeKind::Categorical) {
-                if (choice.cat.feature < gain.size()) {
-                    gain[choice.cat.feature] += choice.gain;
-                }
-            } else {
-                const auto& feats = choice.ctr.proj.cat_features;
-                for (const std::uint32_t f : feats) {
-                    if (f < gain.size()) {
-                        gain[f] += choice.gain / static_cast<double>(feats.size());
-                    }
-                }
-            }
-        }
-        if (choice.kind == NodeKind::Categorical) {
-            add_unique_ctr_proj(used_projs, CtrProjection{{choice.cat.feature}});
-        } else if (choice.kind == NodeKind::Ctr) {
-            choice.ctr_id = ctr_ctx->state->register_ctr(choice.ctr.proj, choice.ctr.kind,
-                                                         ctr_ctx->target_id, choice.ctr.prior_id,
-                                                         choice.ctr.prior_value, *ctr_ctx->model);
-            add_unique_ctr_proj(used_projs, choice.ctr.proj);
-        }
-        level_splits[d] = choice;
-        actual_depth = d + 1U;
 
         const std::size_t next_leaves = n_leaves * 2U;
         if (choice.kind == NodeKind::Axis) {
@@ -635,6 +882,14 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         } else if (choice.kind == NodeKind::Ctr) {
             const std::uint8_t* win_bins = ctr_ctx->state->win_ctr_bins.data();
             const std::uint8_t win_b = ctr_ctx->state->win_ctr_bin_idx;
+            if (ws.mvs_pre_gathered) {
+                // MITER_EXP_MVS: this level's online CTR side for every row (routing after growth).
+                std::uint8_t* bits = ws.mvs_ctr_bits.data();
+                const auto bit = static_cast<std::uint8_t>(1U << d);
+                for (std::size_t i = 0U; i < n; ++i) {
+                    bits[i] |= (win_bins[i] <= win_b) ? std::uint8_t{0} : bit;
+                }
+            }
             advance_sym_leaves(choice, leaf_ids, n_root, next_leaves, params.n_jobs, sym, g_seq,
                                h_seq, leaf_g, leaf_h, leaf_c,
                                [win_bins, rows, is_contiguous, win_b](std::size_t t) noexcept {
@@ -692,12 +947,102 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     });
             }
         }
+
+        const MvsFlags& mf = mvs_flags();
+        if (rule.on && (mf.rule_dmax == 0U || d < mf.rule_dmax)) {
+            // rule=se: runner-up is the best split among other-feature Axis/Cat, non-winner
+            // Oblique, and non-winner Ctr.
+            const bool win_ac =
+                (choice.kind == NodeKind::Axis || choice.kind == NodeKind::Categorical);
+            const bool ru_ac_valid = win_ac ? std::isfinite(rule.g2) : std::isfinite(rule.g1);
+            NodeKind ru_kind = NodeKind::Leaf;
+            double ru_gain = -std::numeric_limits<double>::infinity();
+            AxisSplitCandidate ra;
+            CatSplitCandidate rc;
+            if (ru_ac_valid) {
+                const bool ru_cat = win_ac ? rule.cat2 : rule.cat1;
+                ru_kind = ru_cat ? NodeKind::Categorical : NodeKind::Axis;
+                ru_gain = win_ac ? rule.g2 : rule.g1;
+                ra = win_ac ? rule.a2 : rule.a1;
+                rc = win_ac ? rule.c2 : rule.c1;
+            }
+            if (choice.kind != NodeKind::Oblique && choice.oblique.valid &&
+                choice.oblique.gain > ru_gain) {
+                ru_kind = NodeKind::Oblique;
+                ru_gain = choice.oblique.gain;
+            }
+            if (choice.kind != NodeKind::Ctr && choice.ctr.valid && choice.ctr.gain > ru_gain) {
+                ru_kind = NodeKind::Ctr;
+                ru_gain = choice.ctr.gain;
+            }
+            if (ru_kind != NodeKind::Leaf) {
+                if (!mvs_rule_level_ok(ds, ws, n_root, n_leaves, leaf_g, leaf_h, choice, ru_kind,
+                                       ra, rc, choice.oblique, choice.ctr, ru_gain, ctr_ctx, lam,
+                                       mf.z, mf.tau, n_threads)) {
+                    ws.mvs_rule_fail = true;
+                    break;
+                }
+            }
+        }
+        if (allow_ctr && (choice.kind == NodeKind::Categorical || choice.kind == NodeKind::Ctr)) {
+            auto& gain = ctr_ctx->state->cat_split_gain;
+            if (choice.kind == NodeKind::Categorical) {
+                if (choice.cat.feature < gain.size()) {
+                    gain[choice.cat.feature] += choice.gain;
+                }
+            } else {
+                const auto& feats = choice.ctr.proj.cat_features;
+                for (const std::uint32_t f : feats) {
+                    if (f < gain.size()) {
+                        gain[f] += choice.gain / static_cast<double>(feats.size());
+                    }
+                }
+            }
+        }
+        if (choice.kind == NodeKind::Categorical) {
+            add_unique_ctr_proj(used_projs, CtrProjection{{choice.cat.feature}});
+        } else if (choice.kind == NodeKind::Ctr) {
+            if (!rule.on) {
+                choice.ctr_id = ctr_ctx->state->register_ctr(
+                    choice.ctr.proj, choice.ctr.kind, ctr_ctx->target_id, choice.ctr.prior_id,
+                    choice.ctr.prior_value, *ctr_ctx->model);
+            }
+            add_unique_ctr_proj(used_projs, choice.ctr.proj);
+        }
+        level_splits[d] = choice;
+        actual_depth = d + 1U;
+    }
+
+    if (rule.on && ws.mvs_rule_fail) {
+        if (allow_ctr) {
+            ctr_ctx->state->cat_split_gain = std::move(saved_cat_gain);
+        }
+        sym.ctr_prev.clear();
+        sym.ctr_prev_tree = static_cast<std::size_t>(-1);
+        sym.ctr_prev_depth = static_cast<std::size_t>(-1);
+        return Tree{};
+    }
+    if (rule.on && allow_ctr) {
+        for (std::size_t d = 0U; d < actual_depth; ++d) {
+            SymSplitChoice& sp = level_splits[d];
+            if (sp.kind == NodeKind::Ctr) {
+                sp.ctr_id = ctr_ctx->state->register_ctr(sp.ctr.proj, sp.ctr.kind,
+                                                         ctr_ctx->target_id, sp.ctr.prior_id,
+                                                         sp.ctr.prior_value, *ctr_ctx->model);
+            }
+        }
     }
 
     // The tree: one split per level (the oblivious form), or the complete binary tree of depth
     // actual_depth with each level's split copied into its 2^d nodes (the full form).
     const std::size_t n_final_leaves = std::size_t{1} << actual_depth;
     const bool compact = sym.compact_trees;
+    if (ws.mvs_pre_gathered && mvs_flags().rule_eff) {
+        for (std::size_t l = 0U; l < n_final_leaves; ++l) {
+            ws.mvs_samp_g[l] = leaf_g[l];
+            ws.mvs_samp_h[l] = leaf_h[l];
+        }
+    }
     Tree tree;
     tree.n_leaves = static_cast<std::uint32_t>(n_final_leaves);
     tree.oblivious = compact;

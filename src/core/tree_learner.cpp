@@ -4,15 +4,20 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <numeric>
+#include <stdexcept>
 #ifdef _OPENMP
 #include <omp.h>
 #endif
 #include <vector>
 
 #include "core/categorical.hpp"
+#include "core/ctr.hpp"
+#include "core/exp_mvs.hpp"
 #include "core/rng.hpp"
 #include "data/quantizer.hpp"
 #include "model/evaluator.hpp"
@@ -823,6 +828,39 @@ void TreeWorkspace::prepare(const Dataset& ds, const Params& params) {
         }
     }
     oob_rows.clear();
+    mvs_last_leaf = -1.0;
+    mvs_rate_mult = 1.0;
+    mvs_try_mult = 1.0;
+    mvs_rule_fail = false;
+    mvs_eff_ema = 1.0;
+    mvs_eff_trees = 0U;
+    mvs_active = false;
+    mvs_pre_gathered = false;
+    mvs_n_root = 0U;
+    mvs_score_g = nullptr;
+    mvs_score_k = 0U;
+    if (params.grow_policy == GrowPolicy::Symmetric && params.bagging_fraction >= 1.0 &&
+        mvs_effective_rate(mvs_flags(), ds.n_rows(), 1.0, ds.n_features(), 1U) > 0.0) {
+        const std::size_t nr = ds.n_rows();
+        const std::size_t nb = (nr + kMvsBlock - 1U) / kMvsBlock;
+        const auto nt = static_cast<std::size_t>(std::max(resolve_num_threads(params.n_jobs), 1));
+        oob_rows.resize(nr);
+        mvs_w.resize(nr);
+        mvs_wt.resize(nr);
+        if (mvs_flags().rule_se) {
+            mvs_qgg.resize(nr);
+            mvs_qgh.resize(nr);
+            mvs_qhh.resize(nr);
+        } else {
+            mvs_qgg.clear();
+            mvs_qgh.clear();
+            mvs_qhh.clear();
+        }
+        mvs_leaf_of.resize(nr);
+        mvs_scratch.resize(nt * 2U * kMvsBlock);
+        mvs_blk_cnt.resize(nb);
+        mvs_blk_off.resize(nb + 1U);
+    }
     if (params.bagging_fraction < 1.0) {
         oob_rows.reserve(ds.n_rows());
     }
@@ -899,20 +937,549 @@ void TreeWorkspace::prepare(const Dataset& ds, const Params& params) {
     }
 }
 
+namespace {
+
+// ---------------------------------------------------------------------------------------------
+// MITER_EXP_MVS: fast MVS draw.
+
+// mu > 0 with sum_i min(1, v_i / mu) = target (target < m, v_i >= 0), by a three-way quickselect
+// in expected O(m); v is permuted. Returns 0 when no finite mu exists (then the rows with v > 0 are
+// kept with p = 1 and the others never: only possible when some v_i = 0).
+double mvs_threshold(double* v, std::size_t m, double target) noexcept {
+    std::size_t lo = 0U;
+    std::size_t hi = m;
+    double s_small = 0.0;  // sum of values known to be below mu
+    double n_large = 0.0;  // count of values known to be >= mu (p = 1)
+    while (lo < hi) {
+        const double a = v[lo];
+        const double b = v[lo + (hi - lo) / 2U];
+        const double c = v[hi - 1U];
+        const double x = std::max(std::min(a, b), std::min(std::max(a, b), c));
+        std::size_t lt = lo;
+        std::size_t i = lo;
+        std::size_t gt = hi;
+        double sum_lt = 0.0;
+        while (i < gt) {
+            const double vi = v[i];
+            if (vi < x) {
+                sum_lt += vi;
+                std::swap(v[lt], v[i]);
+                ++lt;
+                ++i;
+            } else if (vi > x) {
+                --gt;
+                std::swap(v[i], v[gt]);
+            } else {
+                ++i;
+            }
+        }
+        // f(x) = sum min(1, v / x): values >= x count 1, the others v / x.
+        if (x <= 0.0) {
+            // Values below 0 do not exist; at mu -> 0+ the zeros get p = 0, the rest p = 1.
+            const double f = n_large + static_cast<double>(hi - gt);
+            if (f > target) {
+                lo = gt;
+            } else {
+                n_large += static_cast<double>(hi - gt);
+                hi = lt;
+            }
+            continue;
+        }
+        const double f = n_large + static_cast<double>(hi - lt) + (s_small + sum_lt) / x;
+        if (f > target) { // mu > x: values <= x are small
+            s_small += sum_lt + x * static_cast<double>(gt - lt);
+            lo = gt;
+        } else { // mu <= x: values >= x are large
+            n_large += static_cast<double>(hi - lt);
+            hi = lt;
+        }
+    }
+    const double denom = target - n_large;
+    if (denom <= 0.0 || s_small <= 0.0) {
+        return 0.0;
+    }
+    return s_small / denom;
+}
+
+// One MVS sample for this tree: row_indices[0, n_s) ascending, g_ordered / h_ordered = w * g, w * h,
+// mvs_wt = w, oob_rows[0, n - n_s) the rest. mu is solved once on a fixed strided subsample of the
+// scores (any mu keeps the 1 / p weights unbiased; only the sample size varies a little), then one
+// branch-free pass per block of kMvsBlock rows (RNG keyed by (random_state, tree, block)) writes the
+// block's rows in place, and an in-order compaction moves them to their final offsets. The result
+// does not depend on the thread count. Returns n_s.
+std::size_t mvs_draw(const Dataset& ds, const Params& params, std::size_t tree_index, std::size_t n,
+                     const float* g, const float* h, TreeWorkspace& ws) {
+    const MvsFlags& f = mvs_flags();
+    const float* sg = (ws.mvs_score_g != nullptr) ? ws.mvs_score_g : g;
+    const std::size_t K = (ws.mvs_score_g != nullptr) ? ws.mvs_score_k : 1U;
+    const auto gnorm2 = [sg, K, n](std::size_t i) noexcept {
+        if (K == 1U) {
+            const double gi = static_cast<double>(sg[i]);
+            return gi * gi;
+        }
+        double acc = 0.0;
+        for (std::size_t k = 0U; k < K; ++k) {
+            const double gi = static_cast<double>(sg[k * n + i]);
+            acc += gi * gi;
+        }
+        return acc;
+    };
+    const bool uniform = (f.lam == MvsLambda::Uniform);
+    double lambda = 0.0;
+    if (f.lam == MvsLambda::CatBoost && ws.mvs_last_leaf >= 0.0) {
+        lambda = ws.mvs_last_leaf * ws.mvs_last_leaf;
+    } else if (f.lam == MvsLambda::CatBoost || f.lam == MvsLambda::MeanG) {
+        // (mean |g|)^2, summed per fixed chunk in order (thread-independent).
+        double m = 0.0;
+        for (std::size_t c0 = 0U; c0 < n; c0 += kDetChunkRows) {
+            const std::size_t c1 = std::min(n, c0 + kDetChunkRows);
+            double cs = 0.0;
+            for (std::size_t i = c0; i < c1; ++i) {
+                cs += std::sqrt(gnorm2(i));
+            }
+            m += cs;
+        }
+        m /= static_cast<double>(n);
+        lambda = m * m;
+    }
+    const std::size_t k_out = (ws.mvs_score_g != nullptr && ws.mvs_score_k > 0U) ? ws.mvs_score_k : 1U;
+    const double rate =
+        mvs_effective_rate(f, n, ws.mvs_rate_mult * ws.mvs_try_mult, ds.n_features(), k_out);
+    bool keep_all = rate >= 1.0;
+    double inv_mu = 0.0; // p = min(1, s * inv_mu); 0 with mu "0+" (keep s > 0 only)
+    bool mu_zero = false;
+    if (!uniform && !keep_all) {
+        constexpr std::size_t kSub = 16384U;
+        const std::size_t stride = (n + kSub - 1U) / kSub;
+        const std::size_t m = (n + stride - 1U) / stride;
+        double* v = ws.mvs_scratch.data();
+        for (std::size_t j = 0U; j < m; ++j) {
+            v[j] = std::sqrt(lambda + gnorm2(j * stride));
+        }
+        const double mu = mvs_threshold(v, m, rate * static_cast<double>(m));
+        if (mu > 0.0) {
+            inv_mu = 1.0 / mu;
+        } else {
+            mu_zero = true;
+        }
+    }
+    const std::size_t n_blk = (n + kMvsBlock - 1U) / kMvsBlock;
+    const int n_threads = std::max(resolve_num_threads(params.n_jobs), 1);
+    std::uint32_t* rows = ws.row_indices.data();
+    std::uint32_t* oob = ws.oob_rows.data();
+    float* go = ws.g_ordered.data();
+    float* ho = ws.h_ordered.data();
+    double* wt = ws.mvs_wt.data();
+    const bool need_se = f.rule_se;
+    double* qgg = need_se ? ws.mvs_qgg.data() : nullptr;
+    double* qgh = need_se ? ws.mvs_qgh.data() : nullptr;
+    double* qhh = need_se ? ws.mvs_qhh.data() : nullptr;
+    const auto draw_block = [&](std::size_t blk) noexcept {
+        const std::size_t b0 = blk * kMvsBlock;
+        const std::size_t b1 = std::min(n, b0 + kMvsBlock);
+        CounterRng rng(params.random_state, static_cast<std::uint64_t>(tree_index),
+                       static_cast<std::uint64_t>(blk), 0U, kPurposeMvsFast);
+        std::size_t pos = b0;
+        std::size_t opos = b0;
+        for (std::size_t i = b0; i < b1; ++i) {
+            double p = 1.0;
+            if (!keep_all) {
+                if (uniform) {
+                    p = rate;
+                } else {
+                    const double si = std::sqrt(lambda + gnorm2(i));
+                    p = mu_zero ? (si > 0.0 ? 1.0 : 0.0) : std::min(1.0, si * inv_mu);
+                }
+            }
+            const double u = rng.next_uniform01();
+            const bool keep = u < p;
+            const double w = keep ? 1.0 / p : 0.0;
+            const float gf = static_cast<float>(w * static_cast<double>(g[i]));
+            const float hf = static_cast<float>(w * static_cast<double>(h[i]));
+            rows[pos] = static_cast<std::uint32_t>(i);
+            go[pos] = gf;
+            ho[pos] = hf;
+            wt[pos] = w;
+            if (need_se) {
+                const double q = keep ? (1.0 - p) : 0.0;
+                const double gv = static_cast<double>(gf);
+                const double hv = static_cast<double>(hf);
+                qgg[pos] = q * gv * gv;
+                qgh[pos] = q * gv * hv;
+                qhh[pos] = q * hv * hv;
+            }
+            oob[opos] = static_cast<std::uint32_t>(i);
+            pos += keep ? 1U : 0U;
+            opos += keep ? 0U : 1U;
+        }
+        ws.mvs_blk_cnt[blk] = pos - b0;
+    };
+    if (n_threads > 1 && n_blk > 1U) {
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) num_threads(n_threads)
+#endif
+        for (std::ptrdiff_t b = 0; b < static_cast<std::ptrdiff_t>(n_blk); ++b) {
+            draw_block(static_cast<std::size_t>(b));
+        }
+    } else {
+        for (std::size_t b = 0U; b < n_blk; ++b) {
+            draw_block(b);
+        }
+    }
+    // Compaction in block order: every destination offset is at most the block start, so the
+    // moves never overwrite a block not yet moved.
+    std::size_t n_s = 0U;
+    std::size_t n_o = 0U;
+    for (std::size_t b = 0U; b < n_blk; ++b) {
+        const std::size_t b0 = b * kMvsBlock;
+        const std::size_t cnt = ws.mvs_blk_cnt[b];
+        const std::size_t ocnt = std::min(n, b0 + kMvsBlock) - b0 - cnt;
+        if (n_s != b0 && cnt > 0U) {
+            std::memmove(rows + n_s, rows + b0, cnt * sizeof(std::uint32_t));
+            std::memmove(go + n_s, go + b0, cnt * sizeof(float));
+            std::memmove(ho + n_s, ho + b0, cnt * sizeof(float));
+            std::memmove(wt + n_s, wt + b0, cnt * sizeof(double));
+            if (need_se) {
+                std::memmove(qgg + n_s, qgg + b0, cnt * sizeof(double));
+                std::memmove(qgh + n_s, qgh + b0, cnt * sizeof(double));
+                std::memmove(qhh + n_s, qhh + b0, cnt * sizeof(double));
+            }
+        }
+        if (n_o != b0 && ocnt > 0U) {
+            std::memmove(oob + n_o, oob + b0, ocnt * sizeof(std::uint32_t));
+        }
+        n_s += cnt;
+        n_o += ocnt;
+    }
+    return n_s;
+}
+
+// Leaf values on all rows (leaf_all) and the training scores of every row, for a tree grown on the
+// sample; also lambda's state for the next draw.
+void mvs_finish_tree(const Dataset& ds, const Params& params, Tree& tree, const float* g,
+                     const float* h, TreeWorkspace& ws, double* train_scores) {
+    const std::size_t n = ds.n_rows();
+    mvs_route_all_rows(ds, params, tree, ws);
+    const std::size_t L = tree.n_leaves;
+    // Oblivious form: the values in leaf_values; full form: in the last L nodes.
+    const bool obl = tree.oblivious;
+    const std::size_t first_leaf = obl ? 0U : tree.nodes.size() - L;
+    double val[256] = {};
+    const bool leaf_all = mvs_flags().leaf_all;
+    const std::uint8_t* leaf_of = ws.mvs_leaf_of.data();
+    const int n_threads = std::max(resolve_num_threads(params.n_jobs), 1);
+    const std::size_t n_chunks = (n + kDetChunkRows - 1U) / kDetChunkRows;
+    if (leaf_all) {
+        SymmetricWorkspace& sym = ws.sym;
+        const auto acc_chunk = [&](std::size_t c) noexcept {
+            const std::size_t r0 = c * kDetChunkRows;
+            const std::size_t r1 = std::min(r0 + kDetChunkRows, n);
+            double* cg = sym.chunk_leaf_g.data() + c * L;
+            double* ch = sym.chunk_leaf_h.data() + c * L;
+            std::int32_t* cc = sym.chunk_leaf_c.data() + c * L;
+            std::fill(cg, cg + L, 0.0);
+            std::fill(ch, ch + L, 0.0);
+            std::fill(cc, cc + L, 0);
+            for (std::size_t i = r0; i < r1; ++i) {
+                const std::uint8_t l = leaf_of[i];
+                cg[l] += static_cast<double>(g[i]);
+                ch[l] += static_cast<double>(h[i]);
+                cc[l] += 1;
+            }
+        };
+        if (n_threads > 1 && n_chunks > 1U) {
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) num_threads(n_threads)
+#endif
+            for (std::ptrdiff_t c = 0; c < static_cast<std::ptrdiff_t>(n_chunks); ++c) {
+                acc_chunk(static_cast<std::size_t>(c));
+            }
+        } else {
+            for (std::size_t c = 0U; c < n_chunks; ++c) {
+                acc_chunk(c);
+            }
+        }
+        double G[256] = {};
+        double H[256] = {};
+        std::int64_t C[256] = {};
+        for (std::size_t c = 0U; c < n_chunks; ++c) {
+            for (std::size_t l = 0U; l < L; ++l) {
+                G[l] += sym.chunk_leaf_g[c * L + l];
+                H[l] += sym.chunk_leaf_h[c * L + l];
+                C[l] += sym.chunk_leaf_c[c * L + l];
+            }
+        }
+        for (std::size_t l = 0U; l < L; ++l) {
+            const double denom = H[l] + params.lambda_l2;
+            val[l] = (C[l] > 0 && denom > 0.0) ? params.learning_rate * (-G[l] / denom) : 0.0;
+            if (obl) {
+                tree.leaf_values[l] = val[l];
+            } else {
+                tree.nodes[first_leaf + l].leaf_value = val[l];
+            }
+        }
+        if (mvs_flags().rule_eff) {
+            mvs_update_eff(ws, L, G, H, params.lambda_l2);
+        }
+    } else {
+        for (std::size_t l = 0U; l < L; ++l) {
+            val[l] = obl ? tree.leaf_values[l] : tree.nodes[first_leaf + l].leaf_value;
+        }
+    }
+    double abs_sum = 0.0;
+    for (std::size_t l = 0U; l < L; ++l) {
+        abs_sum += std::abs(val[l]);
+    }
+    ws.mvs_last_leaf = (L > 0U) ? abs_sum / static_cast<double>(L) : 0.0;
+    if (train_scores != nullptr) {
+        if (n_threads > 1 && n_chunks > 1U) {
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) num_threads(n_threads)
+#endif
+            for (std::ptrdiff_t c = 0; c < static_cast<std::ptrdiff_t>(n_chunks); ++c) {
+                const std::size_t r0 = static_cast<std::size_t>(c) * kDetChunkRows;
+                const std::size_t r1 = std::min(r0 + kDetChunkRows, n);
+                for (std::size_t i = r0; i < r1; ++i) {
+                    train_scores[i] += val[leaf_of[i]];
+                }
+            }
+        } else {
+            for (std::size_t i = 0U; i < n; ++i) {
+                train_scores[i] += val[leaf_of[i]];
+            }
+        }
+    }
+}
+
+} // namespace
+
+void mvs_route_all_rows(const Dataset& ds, const Params& params, const Tree& tree,
+                        TreeWorkspace& ws) {
+    const std::size_t n = ds.n_rows();
+    std::uint8_t* leaf_of = ws.mvs_leaf_of.data();
+    const std::size_t p_num = ds.n_num_features();
+    const std::int16_t* codes = (p_num > 0U) ? ds.codes_col_major().data() : nullptr;
+    const std::uint8_t* ctr_bits = ws.mvs_ctr_bits.data();
+    // Level by level over contiguous rows (a symmetric tree shares one split per level), with the
+    // evaluator's predicates, so every row lands where prediction puts it.
+    const std::size_t depth = [&tree] {
+        std::size_t d = 0U;
+        while ((std::size_t{1} << d) < tree.n_leaves) {
+            ++d;
+        }
+        return d;
+    }();
+    const std::uint8_t* bins = ds.bins_col_major().data();
+    const auto& f2n = ws.feature_to_num_idx;
+    const auto route_chunk = [&](std::size_t r0, std::size_t r1) noexcept {
+        std::memset(leaf_of + r0, 0, r1 - r0);
+        for (std::size_t d = 0U; d < depth; ++d) {
+            // The level's split: node d (oblivious form) or the level's first node (full form).
+            const Node& nd = tree.nodes[tree.oblivious ? d : (std::size_t{1} << d) - 1U];
+            if (nd.kind == NodeKind::Axis) {
+                const std::int16_t* col = codes + f2n[nd.feature] * n;
+                const std::uint16_t thr = nd.threshold_u16;
+                const std::uint8_t nan_right = nd.nan_go_left ? 0U : 1U;
+                for (std::size_t i = r0; i < r1; ++i) {
+                    const std::uint16_t u = Q16Quantizer::to_unsigned_code(col[i]);
+                    const std::uint8_t right =
+                        (u == kQ16NanCode) ? nan_right : static_cast<std::uint8_t>(u >= thr);
+                    leaf_of[i] = static_cast<std::uint8_t>((leaf_of[i] << 1U) | right);
+                }
+            } else if (nd.kind == NodeKind::Ctr) {
+                for (std::size_t i = r0; i < r1; ++i) {
+                    const auto right = static_cast<std::uint8_t>((ctr_bits[i] >> d) & 1U);
+                    leaf_of[i] = static_cast<std::uint8_t>((leaf_of[i] << 1U) | right);
+                }
+            } else if (nd.kind == NodeKind::Categorical) {
+                const std::uint8_t* col = bins + static_cast<std::size_t>(nd.feature) * n;
+                const CatBitset& bs = tree.cat_bitsets[nd.cat_bitset_offset];
+                for (std::size_t i = r0; i < r1; ++i) {
+                    const std::uint8_t right = cat_bitset_test(bs, col[i]) ? 0U : 1U;
+                    leaf_of[i] = static_cast<std::uint8_t>((leaf_of[i] << 1U) | right);
+                }
+            } else if (nd.oblique_k <= 3U) {
+                const std::uint8_t k = nd.oblique_k;
+                const std::int16_t* c0 = codes + f2n[nd.oblique_features[0]] * n;
+                const std::int16_t* c1 = codes + f2n[nd.oblique_features[1]] * n;
+                const std::int16_t* c2 = (k == 3U) ? codes + f2n[nd.oblique_features[2]] * n : c0;
+                const std::int32_t w0 = nd.oblique_weights[0];
+                const std::int32_t w1 = nd.oblique_weights[1];
+                const std::int32_t w2 = (k == 3U) ? nd.oblique_weights[2] : 0;
+                const std::int32_t thr = nd.threshold_i32;
+                const std::uint8_t nan_right = nd.nan_go_left ? 0U : 1U;
+                for (std::size_t i = r0; i < r1; ++i) {
+                    const std::int16_t x0 = c0[i];
+                    const std::int16_t x1 = c1[i];
+                    const std::int16_t x2 = c2[i];
+                    const bool miss = x0 == kQ16SignedNanCode || x1 == kQ16SignedNanCode ||
+                                      x2 == kQ16SignedNanCode;
+                    const std::int32_t p = w0 * x0 + w1 * x1 + w2 * x2;
+                    const std::uint8_t right = miss ? nan_right : static_cast<std::uint8_t>(p >= thr);
+                    leaf_of[i] = static_cast<std::uint8_t>((leaf_of[i] << 1U) | right);
+                }
+            } else {
+                const auto& ov = tree.oblique_overflow[nd.overflow_offset];
+                const std::uint8_t nan_right = nd.nan_go_left ? 0U : 1U;
+                for (std::size_t i = r0; i < r1; ++i) {
+                    std::int64_t acc = 0;
+                    bool miss = false;
+                    for (std::size_t q = 0U; q < ov.features.size(); ++q) {
+                        const std::int16_t c = codes[f2n[ov.features[q]] * n + i];
+                        if (c == kQ16SignedNanCode) {
+                            miss = true;
+                            break;
+                        }
+                        acc += static_cast<std::int64_t>(ov.weights[q]) * static_cast<std::int64_t>(c);
+                    }
+                    const std::uint8_t right =
+                        miss ? nan_right : static_cast<std::uint8_t>(acc >= ov.threshold_i64);
+                    leaf_of[i] = static_cast<std::uint8_t>((leaf_of[i] << 1U) | right);
+                }
+            }
+        }
+    };
+    constexpr std::size_t kChunk = 16384U;
+    const std::size_t n_chunks = (n + kChunk - 1U) / kChunk;
+    const int n_threads = std::max(resolve_num_threads(params.n_jobs), 1);
+    if (n_threads > 1 && n_chunks > 1U) {
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) num_threads(n_threads)
+#endif
+        for (std::ptrdiff_t c = 0; c < static_cast<std::ptrdiff_t>(n_chunks); ++c) {
+            const std::size_t r0 = static_cast<std::size_t>(c) * kChunk;
+            route_chunk(r0, std::min(n, r0 + kChunk));
+        }
+    } else {
+        route_chunk(0U, n);
+    }
+    static const bool check = std::getenv("MITER_EXP_MVS_CHECK") != nullptr;
+    if (check) {
+        std::size_t bad = 0U;
+        for (std::size_t t = 0U; t < ws.mvs_n_root; ++t) {
+            bad += (leaf_of[ws.row_indices[t]] != ws.sym.leaf_ids[t]) ? 1U : 0U;
+        }
+        if (bad > 0U) {
+            std::fprintf(stderr, "MVS check: %zu of %zu sample rows routed differently\n", bad,
+                         ws.mvs_n_root);
+        }
+    }
+}
+
+void mvs_update_eff(TreeWorkspace& ws, std::size_t L, const double* G_all, const double* H_all,
+                    double lam) noexcept {
+    const MvsFlags& mf = mvs_flags();
+    double num = 0.0;
+    double den = 0.0;
+    for (std::size_t l = 0U; l < L; ++l) {
+        const double da = H_all[l] + lam;
+        const double ds = ws.mvs_samp_h[l] + lam;
+        const double ua = (da > 0.0) ? (-G_all[l] / da) : 0.0;
+        const double us = (ds > 0.0) ? (-ws.mvs_samp_g[l] / ds) : 0.0;
+        const double d = us - ua;
+        num += da * d * d;
+        den += da * ua * ua;
+    }
+    const double eff = (den > 0.0) ? std::clamp(1.0 - num / den, -1.0, 1.0) : 1.0;
+    const double a = mf.eff_ema;
+    ws.mvs_eff_ema = (1.0 - a) * ws.mvs_eff_ema + a * eff;
+    ++ws.mvs_eff_trees;
+    if (ws.mvs_eff_trees >= mf.eff_warm && ws.mvs_eff_ema < mf.eff_thr) {
+        ws.mvs_rate_mult *= 2.0;
+        ws.mvs_eff_ema = 1.0;
+        ws.mvs_eff_trees = 0U;
+    }
+}
+
 Tree grow_tree(const Dataset& ds, const float* g, const float* h, const Params& params,
                std::size_t tree_index, TreeWorkspace& ws, double* train_scores,
                const CtrGrowContext* ctr_ctx) {
     const std::size_t n = ds.n_rows();
     const auto max_leaves = static_cast<std::size_t>(std::max(params.num_leaves, 1));
     const bool bagging = params.bagging_fraction < 1.0;
+    const std::size_t k_out =
+        (ws.mvs_score_g != nullptr && ws.mvs_score_k > 0U) ? ws.mvs_score_k : 1U;
+    const bool mvs_on =
+        params.grow_policy == GrowPolicy::Symmetric && !bagging && !ws.mvs_w.empty() &&
+        mvs_effective_rate(mvs_flags(), n, ws.mvs_rate_mult, ds.n_features(), k_out) > 0.0;
     std::size_t n_root = n;
     if (bagging) {
         n_root = draw_bag(params, tree_index, n, ws.row_indices.data(), ws.oob_rows);
-    } else {
+    } else if (!mvs_on) {
         std::iota(ws.row_indices.begin(), ws.row_indices.end(), 0U);
     }
     if (params.feature_fraction < 1.0) {
         select_features(params, tree_index, ws);
+    }
+    ws.mvs_active = false;
+    if (mvs_on) {
+        const MvsFlags& mf = mvs_flags();
+        ws.mvs_try_mult = 1.0;
+        ++mvs_stats().trees;
+        for (;;) {
+            n_root = mvs_draw(ds, params, tree_index, n, g, h, ws);
+            ++mvs_stats().tries;
+            mvs_stats().rows += static_cast<double>(n_root) / static_cast<double>(n);
+            // The oblique search reads the sample's codes from one contiguous matrix.
+            const std::size_t p_num = ds.n_num_features();
+            if (params.m_mult > 0 && ws.oblique.cur_m > 0U && p_num > 0U && n_root > 0U) {
+                ws.mvs_codes.resize(p_num * n_root);
+                const std::int16_t* src = ds.codes_col_major().data();
+                const std::uint32_t* rows = ws.row_indices.data();
+                const int nt = std::max(resolve_num_threads(params.n_jobs), 1);
+    #ifdef _OPENMP
+    #pragma omp parallel for schedule(static) num_threads(nt) if (nt > 1 && p_num > 1U)
+    #endif
+                for (std::ptrdiff_t fs = 0; fs < static_cast<std::ptrdiff_t>(p_num); ++fs) {
+                    const auto f = static_cast<std::size_t>(fs);
+                    const std::int16_t* col = src + f * n;
+                    std::int16_t* dst = ws.mvs_codes.data() + f * n_root;
+                    for (std::size_t t = 0U; t < n_root; ++t) {
+                        dst[t] = col[rows[t]];
+                    }
+                }
+            } else {
+                ws.mvs_codes.clear();
+            }
+            ws.mvs_n_root = n_root;
+            ws.mvs_active = true;
+            ws.mvs_pre_gathered = true;
+            if (ctr_ctx != nullptr && ds.n_cat_features() > 0U) {
+                ws.mvs_ctr_bits.assign(n, 0U);
+            }
+            ws.mvs_rule_fail = false;
+            Tree t = grow_symmetric_tree(ds, g, h, params, tree_index, ws, n_root, true, nullptr,
+                                         ctr_ctx);
+            ws.mvs_pre_gathered = false;
+            if (!ws.mvs_rule_fail) {
+                ws.sym.samp_codes_stride = 0U;
+                if (train_scores != nullptr) {
+                    mvs_finish_tree(ds, params, t, g, h, ws, train_scores);
+                }
+                return t;
+            }
+            // rule=se: the split choice was within the sampling noise; a sample twice as large.
+            if (mf.sticky) {
+                ws.mvs_rate_mult *= 2.0;
+            } else {
+                ws.mvs_try_mult *= 2.0;
+            }
+            if (mvs_effective_rate(mf, n, ws.mvs_rate_mult * ws.mvs_try_mult, ds.n_features(),
+                                   k_out) <= 0.0) {
+                break;
+            }
+        }
+        // All rows: the base's tree.
+        ws.mvs_active = false;
+        ws.mvs_try_mult = 1.0;
+        ws.mvs_rule_fail = false;
+        ws.sym.samp_codes_stride = 0U;
+        ++mvs_stats().full;
+        mvs_stats().rows += 1.0;
+        n_root = n;
+        std::iota(ws.row_indices.begin(), ws.row_indices.end(), 0U);
+        return grow_symmetric_tree(ds, g, h, params, tree_index, ws, n_root, false, train_scores,
+                                   ctr_ctx);
     }
     if (params.grow_policy == GrowPolicy::Symmetric) {
         return grow_symmetric_tree(ds, g, h, params, tree_index, ws, n_root, bagging, train_scores,

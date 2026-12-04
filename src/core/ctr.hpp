@@ -52,6 +52,7 @@ struct CtrSplitCandidate {
     std::uint8_t bin_idx = 0;
     float threshold = 0.0f;
     double gain = -1.0;
+    double denom = 1.0;
     bool valid = false;
 };
 
