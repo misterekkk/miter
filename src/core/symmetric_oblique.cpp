@@ -447,8 +447,10 @@ void sym_oblique_pass2_cand(const std::int16_t* codes, std::size_t n_rows,
 
 // pass2 for G candidates in one sweep over the rows: G independent histograms, each filled in row
 // order exactly as sym_oblique_pass2_cand would, so the results are identical; the independent
-// read-modify-write chains overlap instead of stalling on repeated bins.
-template <std::size_t G>
+// read-modify-write chains overlap instead of stalling on repeated bins. UnitH (every hessian is
+// 1.0): the hessian sums are not accumulated; set_unit_h fills them from the counts afterwards
+// (a sum of c ones in double is exactly c), so the histograms are identical.
+template <std::size_t G, bool UnitH = false>
 void sym_oblique_pass2_multi(const std::int16_t* codes, std::size_t n_rows,
                              const std::uint32_t* leaf_rows, std::size_t n_root, bool is_contiguous,
                              const ObliqueCandMeta* const* cms, const std::int32_t* pmins,
@@ -472,14 +474,154 @@ void sym_oblique_pass2_multi(const std::int16_t* codes, std::size_t n_rows,
             const std::size_t t = mb0 + i;
             const std::size_t base = static_cast<std::size_t>(leaf_ids[t]) * kStride;
             const double gv = static_cast<double>(g_seq[t]);
-            const double hv = static_cast<double>(h_seq[t]);
+            const double hv = UnitH ? 0.0 : static_cast<double>(h_seq[t]);
             for (std::size_t gi = 0; gi < G; ++gi) {
                 HistBin& dst = hists[gi][base + bins[gi][i]];
                 dst.g += gv;
-                dst.h += hv;
+                if constexpr (!UnitH) {
+                    dst.h += hv;
+                }
                 dst.c += 1;
             }
         }
+    }
+}
+
+// h = c in the leaves with rows of an oblique histogram filled with UnitH.
+void set_unit_h(HistBin* hist, std::size_t n_leaves, const std::int32_t* leaf_c) noexcept {
+    constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        if (leaf_c[l] <= 0) {
+            continue;
+        }
+        HistBin* hb = hist + l * kStride;
+        for (std::size_t b = 0; b < kStride; ++b) {
+            hb[b].h = static_cast<double>(hb[b].c);
+        }
+    }
+}
+
+// sym_oblique_pass2_multi for 1..4 candidates (G = n), with the unit-hessian shortcut when
+// unit_h.
+void sym_oblique_pass2_multi_n(std::size_t n, bool unit_h, const std::int16_t* codes,
+                               std::size_t n_rows, const std::uint32_t* leaf_rows,
+                               std::size_t n_root, bool is_contiguous,
+                               const ObliqueCandMeta* const* cms, const std::int32_t* pmins,
+                               const FastDiv64* divs, bool store_proj,
+                               const std::int32_t* const* p_cols, const std::uint8_t* leaf_ids,
+                               const float* g_seq, const float* h_seq, HistBin* const* hists,
+                               std::size_t n_leaves, const std::int32_t* leaf_c) noexcept {
+#define MITER_P2(GG, U)                                                                            \
+    sym_oblique_pass2_multi<GG, U>(codes, n_rows, leaf_rows, n_root, is_contiguous, cms, pmins,    \
+                                   divs, store_proj, p_cols, leaf_ids, g_seq, h_seq, hists)
+    if (unit_h) {
+        switch (n) {
+        case 4U:
+            MITER_P2(4U, true);
+            break;
+        case 3U:
+            MITER_P2(3U, true);
+            break;
+        case 2U:
+            MITER_P2(2U, true);
+            break;
+        default:
+            MITER_P2(1U, true);
+            break;
+        }
+        for (std::size_t gi = 0; gi < n; ++gi) {
+            set_unit_h(hists[gi], n_leaves, leaf_c);
+        }
+    } else {
+        switch (n) {
+        case 4U:
+            MITER_P2(4U, false);
+            break;
+        case 3U:
+            MITER_P2(3U, false);
+            break;
+        case 2U:
+            MITER_P2(2U, false);
+            break;
+        default:
+            MITER_P2(1U, false);
+            break;
+        }
+    }
+#undef MITER_P2
+}
+
+// Integer twin of sym_oblique_pass2_multi (MITER_EXP_QHIST): the same rows and bins, each adding
+// its packed word (gradient level, hessian level, 1) to one 64-bit bin.
+template <std::size_t G>
+void qsym_oblique_pass2_multi(const std::int16_t* codes, std::size_t n_rows,
+                              const std::uint32_t* leaf_rows, std::size_t n_root,
+                              bool is_contiguous, const ObliqueCandMeta* const* cms,
+                              const std::int32_t* pmins, const FastDiv64* divs, bool store_proj,
+                              const std::int32_t* const* p_cols, const std::uint8_t* leaf_ids,
+                              const std::uint64_t* qw, QBin* const* hists) noexcept {
+    constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
+    ObliqueFastBin bdivs[G];
+    for (std::size_t gi = 0; gi < G; ++gi) {
+        bdivs[gi].init(divs[gi]);
+    }
+    std::uint8_t bins[G][kObliqueMicroBlock];
+    for (std::size_t mb0 = 0; mb0 < n_root; mb0 += kObliqueMicroBlock) {
+        const std::size_t len = std::min(kObliqueMicroBlock, n_root - mb0);
+        for (std::size_t gi = 0; gi < G; ++gi) {
+            sym_oblique_pass2_bins(codes, n_rows, leaf_rows, is_contiguous, mb0, len, *cms[gi],
+                                   pmins[gi], bdivs[gi], store_proj, p_cols[gi], bins[gi]);
+        }
+        for (std::size_t i = 0; i < len; ++i) {
+            const std::size_t t = mb0 + i;
+            const std::size_t base = static_cast<std::size_t>(leaf_ids[t]) * kStride;
+            const std::uint64_t w = qw[t];
+            for (std::size_t gi = 0; gi < G; ++gi) {
+                hists[gi][base + bins[gi][i]] += w;
+            }
+        }
+    }
+}
+
+// Zeroes the active leaves of G packed histograms, fills them (qsym_oblique_pass2_multi) and
+// writes their HistBin form into hists.
+void qsym_oblique_pass2_group(std::size_t G, const std::int16_t* codes, std::size_t n_rows,
+                              const std::uint32_t* leaf_rows, std::size_t n_root,
+                              bool is_contiguous, const ObliqueCandMeta* const* cms,
+                              const std::int32_t* pmins, const FastDiv64* divs, bool store_proj,
+                              const std::int32_t* const* p_cols, const std::uint8_t* leaf_ids,
+                              const SymmetricWorkspace& sym, const std::uint64_t* qw,
+                              std::size_t n_leaves, const std::int32_t* leaf_c, QBin* const* qhists,
+                              HistBin* const* hists) noexcept {
+    constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
+    for (std::size_t gi = 0; gi < G; ++gi) {
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            if (leaf_c[l] > 0) {
+                std::memset(static_cast<void*>(qhists[gi] + l * kStride), 0,
+                            kStride * sizeof(QBin));
+            }
+        }
+    }
+    switch (G) {
+    case 4U:
+        qsym_oblique_pass2_multi<4U>(codes, n_rows, leaf_rows, n_root, is_contiguous, cms, pmins,
+                                     divs, store_proj, p_cols, leaf_ids, qw, qhists);
+        break;
+    case 3U:
+        qsym_oblique_pass2_multi<3U>(codes, n_rows, leaf_rows, n_root, is_contiguous, cms, pmins,
+                                     divs, store_proj, p_cols, leaf_ids, qw, qhists);
+        break;
+    case 2U:
+        qsym_oblique_pass2_multi<2U>(codes, n_rows, leaf_rows, n_root, is_contiguous, cms, pmins,
+                                     divs, store_proj, p_cols, leaf_ids, qw, qhists);
+        break;
+    default:
+        qsym_oblique_pass2_multi<1U>(codes, n_rows, leaf_rows, n_root, is_contiguous, cms, pmins,
+                                     divs, store_proj, p_cols, leaf_ids, qw, qhists);
+        break;
+    }
+    for (std::size_t gi = 0; gi < G; ++gi) {
+        qbins_to_hist(qhists[gi], hists[gi], n_leaves, kStride, leaf_c, sym);
     }
 }
 
@@ -880,6 +1022,18 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
     }
 
     const bool store_proj = (n_root * m <= scratch.proj_buf.size());
+    // MITER_EXP_QHIST integer kernels: only on the tree's own rows (not the oblique_sample_rows
+    // sample, whose gradients are a gathered copy).
+    // (the tree's rows, or the oblique_sample_rows sample with its gathered packed words).
+    const std::uint64_t* qw_seq = nullptr;
+    if (sym.q_int) {
+        if (g_seq == sym.q_g.data()) {
+            qw_seq = sym.q_w.data();
+        } else if (g_seq == sym.samp_g.data() && sym.samp_qw.size() >= n_root) {
+            qw_seq = sym.samp_qw.data();
+        }
+    }
+    const bool qmode = qw_seq != nullptr;
     std::int32_t* proj_buf = scratch.proj_buf.data();
     const std::size_t n_chunks = (n_root + kDetChunkRows - 1U) / kDetChunkRows;
     const ObliqueCandMeta* metas = scratch.cand_meta.data();
@@ -982,29 +1136,22 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 g_divs[gi] = scratch.active_divs[a0 + gi];
                 g_pcols[gi] = store_proj ? (proj_buf + jj * n_root) : nullptr;
                 g_hists[gi] = sym.multi_hists.data() + (tid * 4U + gi) * hist_elems;
-                zero_active_leaves(g_hists[gi], n_leaves, kStride, leaf_c);
+                if (!qmode) {
+                    zero_active_leaves(g_hists[gi], n_leaves, kStride, leaf_c);
+                }
             }
-            switch (gl) {
-            case 4U:
-                sym_oblique_pass2_multi<4U>(codes, n_rows, leaf_rows, n_root, is_contiguous, g_cms,
-                                            g_pmins, g_divs, store_proj, g_pcols, leaf_ids, g_seq,
-                                            h_seq, g_hists);
-                break;
-            case 3U:
-                sym_oblique_pass2_multi<3U>(codes, n_rows, leaf_rows, n_root, is_contiguous, g_cms,
-                                            g_pmins, g_divs, store_proj, g_pcols, leaf_ids, g_seq,
-                                            h_seq, g_hists);
-                break;
-            case 2U:
-                sym_oblique_pass2_multi<2U>(codes, n_rows, leaf_rows, n_root, is_contiguous, g_cms,
-                                            g_pmins, g_divs, store_proj, g_pcols, leaf_ids, g_seq,
-                                            h_seq, g_hists);
-                break;
-            default:
-                sym_oblique_pass2_multi<1U>(codes, n_rows, leaf_rows, n_root, is_contiguous, g_cms,
-                                            g_pmins, g_divs, store_proj, g_pcols, leaf_ids, g_seq,
-                                            h_seq, g_hists);
-                break;
+            if (qmode) {
+                QBin* q_hists[4];
+                for (std::size_t gi = 0; gi < gl; ++gi) {
+                    q_hists[gi] = sym.q_obl.data() + (tid * 4U + gi) * hist_elems;
+                }
+                qsym_oblique_pass2_group(gl, codes, n_rows, leaf_rows, n_root, is_contiguous, g_cms,
+                                         g_pmins, g_divs, store_proj, g_pcols, leaf_ids, sym,
+                                         qw_seq, n_leaves, leaf_c, q_hists, g_hists);
+            } else {
+                sym_oblique_pass2_multi_n(
+                    gl, sym.unit_h, codes, n_rows, leaf_rows, n_root, is_contiguous, g_cms, g_pmins,
+                    g_divs, store_proj, g_pcols, leaf_ids, g_seq, h_seq, g_hists, n_leaves, leaf_c);
             }
             for (std::size_t gi = 0; gi < gl; ++gi) {
                 const std::size_t a = a0 + gi;
@@ -1080,20 +1227,46 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                     g_divs[gi] = scratch.active_divs[a + gi];
                     g_pcols[gi] = store_proj ? (proj_buf + jj * n_root) : nullptr;
                     g_hists[gi] = sym.multi_hists.data() + gi * hist_elems;
-                    zero_active_leaves(g_hists[gi], n_leaves, kStride, leaf_c);
+                    if (!qmode) {
+                        zero_active_leaves(g_hists[gi], n_leaves, kStride, leaf_c);
+                    }
                 }
-                sym_oblique_pass2_multi<kPass2Group>(
-                    codes, n_rows, leaf_rows, n_root, is_contiguous, g_cms, g_pmins, g_divs,
-                    store_proj, g_pcols, leaf_ids, g_seq, h_seq, g_hists);
+                if (qmode) {
+                    QBin* q_hists[kPass2Group];
+                    for (std::size_t gi = 0; gi < kPass2Group; ++gi) {
+                        q_hists[gi] = sym.q_obl.data() + gi * hist_elems;
+                    }
+                    qsym_oblique_pass2_group(kPass2Group, codes, n_rows, leaf_rows, n_root,
+                                             is_contiguous, g_cms, g_pmins, g_divs, store_proj,
+                                             g_pcols, leaf_ids, sym, qw_seq, n_leaves, leaf_c,
+                                             q_hists, g_hists);
+                } else {
+                    sym_oblique_pass2_multi_n(kPass2Group, sym.unit_h, codes, n_rows, leaf_rows,
+                                              n_root, is_contiguous, g_cms, g_pmins, g_divs,
+                                              store_proj, g_pcols, leaf_ids, g_seq, h_seq, g_hists,
+                                              n_leaves, leaf_c);
+                }
             }
             hist = sym.multi_hists.data() + slot * hist_elems;
         } else {
             hist = sym.oblique_thread_hists.data();
-            zero_active_leaves(hist, n_leaves, kStride, leaf_c);
+            if (!(qmode && !use_chunk_wave)) {
+                zero_active_leaves(hist, n_leaves, kStride, leaf_c);
+            }
         }
 
         if (a < grouped) {
             // filled above
+        } else if (qmode && !use_chunk_wave) {
+            const ObliqueCandMeta* q_cms[1] = {&cm};
+            const std::int32_t q_pmins[1] = {scratch.cand_pmin[j]};
+            const FastDiv64 q_divs[1] = {scratch.active_divs[a]};
+            const std::int32_t* q_pcols[1] = {p_col};
+            QBin* q_hists[1] = {sym.q_obl1.data()};
+            HistBin* h_out[1] = {hist};
+            qsym_oblique_pass2_group(1U, codes, n_rows, leaf_rows, n_root, is_contiguous, q_cms,
+                                     q_pmins, q_divs, store_proj, q_pcols, leaf_ids, sym, qw_seq,
+                                     n_leaves, leaf_c, q_hists, h_out);
         } else if (!use_chunk_wave) {
             sym_oblique_pass2_cand(codes, n_rows, leaf_rows, n_root, is_contiguous, 0U, n_root, cm,
                                    scratch.cand_pmin[j], scratch.active_divs[a], store_proj, p_col,
@@ -1181,6 +1354,9 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     sym.samp_g.resize(n_s);
     sym.samp_h.resize(n_s);
     sym.samp_leaf.resize(n_s);
+    if (sym.q_int) {
+        sym.samp_qw.resize(n_s);
+    }
     double sg[kSymMaxLeaves] = {};
     double sh[kSymMaxLeaves] = {};
     std::int32_t sc[kSymMaxLeaves] = {};
@@ -1191,6 +1367,9 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
         sym.samp_g[t] = g_seq[i];
         sym.samp_h[t] = h_seq[i];
         sym.samp_leaf[t] = leaf_ids[i];
+        if (sym.q_int) {
+            sym.samp_qw[t] = sym.q_w[i];
+        }
         sg[leaf_ids[i]] += static_cast<double>(g_seq[i]);
         sh[leaf_ids[i]] += static_cast<double>(h_seq[i]);
         sc[leaf_ids[i]] += 1;
@@ -1353,6 +1532,29 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
         const std::size_t c0 = static_cast<std::size_t>(ci) * kRefitChunk;
         const std::size_t c1 = std::min(n_root, c0 + kRefitChunk);
         HistBin* h = chunk_hists + static_cast<std::size_t>(ci) * hist_size;
+        if (narrow && fast_div) {
+            // The same bins through pass 2's binning (32-bit multiply-shift division, NEON; the
+            // missing sentinel is the same INT32_MIN and maps to the same bin kObliqueBins).
+            ObliqueCandMeta cm;
+            cm.k = static_cast<std::uint8_t>(k);
+            cm.has_nan = 1U;
+            ObliqueFastBin bdiv;
+            bdiv.init(div);
+            std::uint8_t bins[kObliqueMicroBlock];
+            for (std::size_t mb0 = c0; mb0 < c1; mb0 += kObliqueMicroBlock) {
+                const std::size_t len = std::min(kObliqueMicroBlock, c1 - mb0);
+                sym_oblique_pass2_bins(nullptr, 0U, nullptr, true, mb0, len, cm,
+                                       static_cast<std::int32_t>(pmin), bdiv, true, projv32, bins);
+                for (std::size_t i = 0; i < len; ++i) {
+                    const std::size_t t = mb0 + i;
+                    HistBin& hb = h[static_cast<std::size_t>(leaf_ids[t]) * kStride + bins[i]];
+                    hb.g += static_cast<double>(g_seq[t]);
+                    hb.h += static_cast<double>(h_seq[t]);
+                    hb.c += 1;
+                }
+            }
+            continue;
+        }
         for (std::size_t i = c0; i < c1; ++i) {
             const std::int64_t p =
                 narrow ? (projv32[i] == kNanProj32 ? kNanProj : projv32[i]) : projv[i];

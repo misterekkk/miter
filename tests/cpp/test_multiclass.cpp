@@ -129,6 +129,7 @@ TEST(MulticlassTest, BitwiseExactnessConvergenceAndJsonRoundtripMixed) {
         prm.early_stopping_rounds = 0;
         prm.random_state = 17U;
         prm.n_jobs = 1;
+        prm.record_train_loss = true;
 
         const auto res =
             miter::fit_booster(ds, miter::Objective::Multiclass, y, sw, nullptr, {}, {}, prm);

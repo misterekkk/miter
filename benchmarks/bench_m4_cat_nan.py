@@ -196,7 +196,7 @@ def run_part_a_categorical(lines: list[str]) -> None:
             t_m = time.perf_counter() - t0
             p_mit = m_mit.predict(df_cat.iloc[te])
             f_mit.append(float(np.sqrt(np.mean((p_mit - yv[te]) ** 2)) / sd))
-            ms_m_list.append(t_m * 1000.0 / max(len(m_mit.train_loss_), 1))
+            ms_m_list.append(t_m * 1000.0 / max(len(m_mit.val_loss_), 1))
 
         ml = float(np.mean(f_lgb))
         mcb = float(np.mean(f_cb))

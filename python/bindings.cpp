@@ -595,6 +595,7 @@ NB_MODULE(_core, m) {
         .def_rw("early_stopping_rate", &miter::Params::early_stopping_rate)
         .def_rw("early_stopping_offset", &miter::Params::early_stopping_offset)
         .def_rw("time_limit", &miter::Params::time_limit)
+        .def_rw("record_train_loss", &miter::Params::record_train_loss)
         .def_rw("n_jobs", &miter::Params::n_jobs)
         .def_rw("random_state", &miter::Params::random_state)
         .def_rw("feature_fraction", &miter::Params::feature_fraction)

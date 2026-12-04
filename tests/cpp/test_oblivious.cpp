@@ -127,6 +127,7 @@ miter::TrainResult fit(const Data& d, const Config& c, bool compact) {
     const std::vector<std::string> names = {"x0", "x1", "x2", "x3", "x4", "cs", "cb"};
     const auto ds = miter::Dataset::fit_mixed(kN, kinds, names, d.num_views, d.cat_views);
     miter::Params prm{};
+    prm.record_train_loss = true; // compared bit for bit below
     prm.grow_policy = miter::GrowPolicy::Symmetric;
     prm.multiclass_trees = c.mc;
     prm.max_depth = c.depth;

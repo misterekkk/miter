@@ -49,6 +49,7 @@ miter.MiterRegressor(
     early_stopping_rate: float = 0.0,
     early_stopping_offset: int = 0,
     time_limit: float | None = None,
+    record_train_loss: bool = False,
     n_jobs: int = -1,
     random_state: int = 0,
 ) -> None
@@ -128,7 +129,7 @@ scikit-learn: R² (regressor) or accuracy (classifier).
 | `feature_importances_gain_` | Total gain per input feature. |
 | `n_features_in_` | Number of features seen in `fit`. |
 | `feature_names_in_` | Column names seen in `fit` (DataFrame input only). |
-| `train_loss_` | Training loss after each iteration. |
+| `train_loss_` | Training loss after each iteration (empty unless `record_train_loss=True`). |
 | `val_loss_` | Validation loss after each iteration (with `eval_set`). |
 
 ## `miter.MiterClassifier`
@@ -175,6 +176,7 @@ miter.MiterClassifier(
     early_stopping_rate: float = 0.0,
     early_stopping_offset: int = 0,
     time_limit: float | None = None,
+    record_train_loss: bool = False,
     n_jobs: int = -1,
     random_state: int = 0,
 ) -> None
@@ -263,7 +265,7 @@ scikit-learn: R² (regressor) or accuracy (classifier).
 | `n_features_in_` | Number of features seen in `fit`. |
 | `feature_names_in_` | Column names seen in `fit` (DataFrame input only). |
 | `classes_` | Class labels (classifier only). |
-| `train_loss_` | Training loss after each iteration. |
+| `train_loss_` | Training loss after each iteration (empty unless `record_train_loss=True`). |
 | `val_loss_` | Validation loss after each iteration (with `eval_set`). |
 
 ## Build information

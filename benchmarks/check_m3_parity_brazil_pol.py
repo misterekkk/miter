@@ -84,7 +84,7 @@ def run(name: str, method: str, n_seeds: int) -> None:
                     early_stopping_rounds=50, n_jobs=1, random_state=seed,
                 ).fit(X[a], yv[a], eval_set=[(X[b], yv[b])])
                 pred = m.predict(X[te])
-                trees = len(m.train_loss_)
+                trees = len(m.val_loss_)
             else:
                 m = ObliqueGBInt(selector="R", m=2 * m0, bin_sample=-3, random_state=seed, **CFG
                                  ).fit(Q[a], yv[a], Q[b], yv[b])

@@ -16,12 +16,14 @@
 #include "core/symmetric_tree.hpp"
 #include "core/tree_learner.hpp"
 #include "model/evaluator.hpp"
+#include "util/threading.hpp"
 
 namespace miter {
 
 namespace {
 
 constexpr std::uint64_t kPurposeSharedSketch = 0x5E12U;
+constexpr std::size_t kMaxSymLeaves = 256U; // symmetric trees: max_depth <= 8
 /// Shared multiclass trees: largest K (one random projection coefficient per class on the stack).
 constexpr std::size_t kSharedMaxClasses = 64U;
 /// `MulticlassTrees::Auto` uses shared trees from this many classes on (E24a: k0 = 4).
@@ -340,6 +342,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
 
         const bool shared = use_shared_multiclass(params, K);
+        const int n_threads = std::max(resolve_num_threads(params.n_jobs), 1);
+        static_cast<void>(n_threads); // read only by the OpenMP pragmas below
         std::vector<float> sketch_g;
         std::vector<float> sketch_h;
         if (shared) {
@@ -348,7 +352,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
 
         TrainResult result;
-        result.train_loss.reserve(static_cast<std::size_t>(params.n_estimators));
+        if (params.record_train_loss) {
+            result.train_loss.reserve(static_cast<std::size_t>(params.n_estimators));
+        }
         if (has_valid) {
             result.valid_loss.reserve(static_cast<std::size_t>(params.n_estimators));
         }
@@ -380,14 +386,22 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 for (std::size_t k = 0U; k < K; ++k) {
                     v[k] = rng.next_normal();
                 }
-                for (std::size_t i = 0U; i < n; ++i) {
+                // Per row, independent of the others: parallel without changing a bit.
+                const float* gp = g.data();
+                float* skg = sketch_g.data();
+                float* skh = sketch_h.data();
+                const double* swp = sample_weight.empty() ? nullptr : sample_weight.data();
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) num_threads(n_threads) if (n_threads > 1 && n >= 32768U)
+#endif
+                for (std::ptrdiff_t is = 0; is < static_cast<std::ptrdiff_t>(n); ++is) {
+                    const auto i = static_cast<std::size_t>(is);
                     double acc = 0.0;
                     for (std::size_t k = 0U; k < K; ++k) {
-                        acc += v[k] * static_cast<double>(g[k * n + i]);
+                        acc += v[k] * static_cast<double>(gp[k * n + i]);
                     }
-                    sketch_g[i] = static_cast<float>(acc);
-                    sketch_h[i] =
-                        sample_weight.empty() ? 1.0F : static_cast<float>(sample_weight[i]);
+                    skg[i] = static_cast<float>(acc);
+                    skh[i] = (swp == nullptr) ? 1.0F : static_cast<float>(swp[i]);
                 }
                 // CTR tables of a shared round use one class's target, cycling over the classes.
                 CtrGrowContext shared_ctx;
@@ -413,31 +427,43 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 }
                 const std::size_t L = shape.n_leaves;
                 const std::uint8_t* leaf_of = ws.sym.leaf_ids.data();
-                std::vector<double> G(L);
-                std::vector<double> H(L);
-                std::vector<std::int64_t> C(L);
                 // One vector tree per round: the shared structure, K leaf values per leaf (in
-                // the oblivious form they replace the sketch's single values).
+                // the oblivious form they replace the sketch's single values). Each class's sums
+                // run over the rows in order, so the classes can run in parallel exactly.
                 Tree tree = std::move(shape);
                 tree.leaf_values.assign(L * K, 0.0);
-                for (std::size_t k = 0U; k < K; ++k) {
-                    std::fill(G.begin(), G.end(), 0.0);
-                    std::fill(H.begin(), H.end(), 0.0);
-                    std::fill(C.begin(), C.end(), 0);
+                std::vector<std::int64_t> C(L, 0);
+                for (std::size_t i = 0U; i < n; ++i) {
+                    ++C[leaf_of[i]];
+                }
+                double* lv = tree.leaf_values.data();
+                const float* gq = g.data();
+                const float* h_ptr = h.data();
+                double* sc = scores.data();
+                const double lam = params.lambda_l2;
+                const double lr = params.learning_rate;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 1)                                                      \
+    num_threads(n_threads) if (n_threads > 1 && n >= 8192U)
+#endif
+                for (std::ptrdiff_t ks = 0; ks < static_cast<std::ptrdiff_t>(K); ++ks) {
+                    const auto k = static_cast<std::size_t>(ks);
+                    double G[kMaxSymLeaves] = {};
+                    double H[kMaxSymLeaves] = {};
+                    double val[kMaxSymLeaves] = {};
+                    const float* gk = gq + k * n;
+                    const float* hk = h_ptr + k * n;
                     for (std::size_t i = 0U; i < n; ++i) {
                         const std::size_t l = leaf_of[i];
-                        G[l] += static_cast<double>(g[k * n + i]);
-                        H[l] += static_cast<double>(h[k * n + i]);
-                        ++C[l];
+                        G[l] += static_cast<double>(gk[i]);
+                        H[l] += static_cast<double>(hk[i]);
                     }
-                    std::vector<double> val(L);
                     for (std::size_t l = 0U; l < L; ++l) {
-                        const double denom = H[l] + params.lambda_l2;
-                        val[l] = (C[l] > 0 && denom > 0.0) ? params.learning_rate * (-G[l] / denom)
-                                                           : 0.0;
-                        tree.leaf_values[l * K + k] = val[l];
+                        const double denom = H[l] + lam;
+                        val[l] = (C[l] > 0 && denom > 0.0) ? lr * (-G[l] / denom) : 0.0;
+                        lv[l * K + k] = val[l];
                     }
-                    double* sk = scores.data() + k * n;
+                    double* sk = sc + k * n;
                     for (std::size_t i = 0U; i < n; ++i) {
                         sk[i] += val[leaf_of[i]];
                     }
@@ -474,8 +500,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 }
             }
 
-            result.train_loss.push_back(compute_multiclass_loss(scores.data(), n, k_classes, y,
-                                                                sample_weight, params.n_jobs));
+            if (params.record_train_loss) {
+                result.train_loss.push_back(compute_multiclass_loss(scores.data(), n, k_classes, y,
+                                                                    sample_weight, params.n_jobs));
+            }
 
             if (has_valid) {
                 const std::int16_t* valid_codes =
@@ -610,7 +638,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     }
 
     TrainResult result;
-    result.train_loss.reserve(static_cast<std::size_t>(params.n_estimators));
+    if (params.record_train_loss) {
+        result.train_loss.reserve(static_cast<std::size_t>(params.n_estimators));
+    }
     if (has_valid) {
         result.valid_loss.reserve(static_cast<std::size_t>(params.n_estimators));
     }
@@ -640,8 +670,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
         model.trees.push_back(std::move(tree));
 
-        result.train_loss.push_back(
-            compute_loss(objective, scores, y, sample_weight, params.n_jobs));
+        if (params.record_train_loss) {
+            result.train_loss.push_back(
+                compute_loss(objective, scores, y, sample_weight, params.n_jobs));
+        }
 
         if (has_valid) {
             const std::int16_t* valid_codes =

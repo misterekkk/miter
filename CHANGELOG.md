@@ -6,6 +6,15 @@ All notable changes to miter. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **`train_loss_` is empty unless `record_train_loss=True`.** Computing the training-set loss
+  after every tree was one extra pass over the training rows per round (with `exp`/`log1p` for
+  classification), up to about a fifth of the fit time for multiclass, and only filled
+  `train_loss_`. New parameter `record_train_loss` (default `False`; C++ `Params::record_train_loss`)
+  restores it. Models, validation losses, `best_iteration_` and predictions do not change. Use
+  `best_iteration_`, or `len(val_loss_)` with an `eval_set`, to count the trees built.
+
 ### Fixed
 
 - **Categories with fewer than 100 training rows were invisible on small data. Models with such

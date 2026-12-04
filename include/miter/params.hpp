@@ -73,6 +73,10 @@ struct Params {
     double early_stopping_rate = 0.0;
     int early_stopping_offset = 0;
     double time_limit = 0.0;
+    /// Compute the training-set loss after every round (TrainResult::train_loss). Off: the list
+    /// stays empty and each round skips one pass over the training rows. Training itself is the
+    /// same either way. Not stored in model files.
+    bool record_train_loss = false;
     int n_jobs = -1;
     std::uint64_t random_state = 0;
     /// Per-tree fraction of features (axis + categorical candidates and oblique pool), in (0, 1].

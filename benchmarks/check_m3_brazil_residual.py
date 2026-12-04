@@ -94,7 +94,7 @@ def run(variant: str, s_lo: int, s_hi: int, combo: set[str], folds: list[int]) -
                                          lambda_l2=1.0, min_gain_to_split=0.0, max_bin=255, m_mult=2, k_proj=0,
                                          early_stopping_rounds=50, n_jobs=1, random_state=seed
                                          ).fit(X[a], y[a], eval_set=[(X[b], y[b])])
-                pred, trees = m.predict(X[te]), len(m.train_loss_)
+                pred, trees = m.predict(X[te]), len(m.val_loss_)
             else:
                 m = cls(selector="R", m=2 * m0, bin_sample=-3, random_state=seed, **c.CFG).fit(Q[a], y[a], Q[b], y[b])
                 pred, trees = m.predict(Q[te]), int(m.best_iteration_)

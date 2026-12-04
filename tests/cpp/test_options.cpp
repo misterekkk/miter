@@ -203,6 +203,7 @@ TEST(OptionsTest, BaggingFitsOnSubsetButKeepsLearning) {
     const auto ds = miter::Dataset::fit_numeric(d.X.data(), d.n, d.p, false);
     auto prm = base_params();
     prm.bagging_fraction = 0.5;
+    prm.record_train_loss = true;
     const auto res = fit(ds, d, prm);
     ASSERT_FALSE(res.train_loss.empty());
     EXPECT_LT(res.train_loss.back(), res.train_loss.front());

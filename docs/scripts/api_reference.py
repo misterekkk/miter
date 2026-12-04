@@ -35,7 +35,7 @@ ATTRIBUTES = {
     "n_features_in_": "Number of features seen in `fit`.",
     "feature_names_in_": "Column names seen in `fit` (DataFrame input only).",
     "classes_": "Class labels (classifier only).",
-    "train_loss_": "Training loss after each iteration.",
+    "train_loss_": "Training loss after each iteration (empty unless `record_train_loss=True`).",
     "val_loss_": "Validation loss after each iteration (with `eval_set`).",
 }
 
