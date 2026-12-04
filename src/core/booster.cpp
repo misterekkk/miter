@@ -348,7 +348,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
 
         TrainResult result;
-        result.train_loss.reserve(static_cast<std::size_t>(params.n_estimators));
+        if (params.record_train_loss) {
+            result.train_loss.reserve(static_cast<std::size_t>(params.n_estimators));
+        }
         if (has_valid) {
             result.valid_loss.reserve(static_cast<std::size_t>(params.n_estimators));
         }
@@ -474,8 +476,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 }
             }
 
-            result.train_loss.push_back(compute_multiclass_loss(scores.data(), n, k_classes, y,
-                                                                sample_weight, params.n_jobs));
+            if (params.record_train_loss) {
+                result.train_loss.push_back(compute_multiclass_loss(scores.data(), n, k_classes, y,
+                                                                    sample_weight, params.n_jobs));
+            }
 
             if (has_valid) {
                 const std::int16_t* valid_codes =
@@ -610,7 +614,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     }
 
     TrainResult result;
-    result.train_loss.reserve(static_cast<std::size_t>(params.n_estimators));
+    if (params.record_train_loss) {
+        result.train_loss.reserve(static_cast<std::size_t>(params.n_estimators));
+    }
     if (has_valid) {
         result.valid_loss.reserve(static_cast<std::size_t>(params.n_estimators));
     }
@@ -640,8 +646,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
         model.trees.push_back(std::move(tree));
 
-        result.train_loss.push_back(
-            compute_loss(objective, scores, y, sample_weight, params.n_jobs));
+        if (params.record_train_loss) {
+            result.train_loss.push_back(
+                compute_loss(objective, scores, y, sample_weight, params.n_jobs));
+        }
 
         if (has_valid) {
             const std::int16_t* valid_codes =

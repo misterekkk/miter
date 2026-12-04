@@ -349,6 +349,7 @@ class _BaseMiterEstimator(_SklearnBase):
         early_stopping_rate: float = 0.0,
         early_stopping_offset: int = 0,
         time_limit: float | None = None,
+        record_train_loss: bool = False,
         n_jobs: int = -1,
         random_state: int = 0,
     ) -> None:
@@ -389,6 +390,7 @@ class _BaseMiterEstimator(_SklearnBase):
         self.early_stopping_rate = early_stopping_rate
         self.early_stopping_offset = early_stopping_offset
         self.time_limit = time_limit
+        self.record_train_loss = record_train_loss
         self.n_jobs = n_jobs
         self.random_state = random_state
 
@@ -442,6 +444,9 @@ class _BaseMiterEstimator(_SklearnBase):
         p.early_stopping_rate = float(self.early_stopping_rate)
         p.early_stopping_offset = int(self.early_stopping_offset)
         p.time_limit = 0.0 if self.time_limit is None else float(self.time_limit)
+        if not isinstance(self.record_train_loss, (bool, np.bool_)):
+            raise ValueError(f"record_train_loss must be a bool, got {self.record_train_loss!r}")
+        p.record_train_loss = bool(self.record_train_loss)
         p.n_jobs = int(self.n_jobs)
         if isinstance(self.random_state, bool) or int(self.random_state) < 0:
             raise ValueError(f"random_state must be a non-negative integer, got {self.random_state!r}")

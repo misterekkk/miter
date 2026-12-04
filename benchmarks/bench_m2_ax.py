@@ -325,7 +325,7 @@ def run_openml_parity(out_lines: list[str]) -> None:
                 metric_name = "log-loss"
 
             ms_l = (t_lgb * 1000.0) / max(len(m_lgb.dump_model()["tree_info"]), 1)
-            ms_m = (t_mit * 1000.0) / max(len(m_mit.train_loss_), 1)
+            ms_m = (t_mit * 1000.0) / max(len(m_mit.val_loss_), 1)
             row = (
                 f"| {name} | {kind} | {metric_name} | {val_l:.4f} | {val_m:.4f} | {h_metric_str} | "
                 f"{m_lgb.best_iteration}/{m_mit.best_iteration_}/{h_trees_str} | "

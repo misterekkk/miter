@@ -214,3 +214,30 @@ def test_ctr_combo_min_rows_gates_combinations() -> None:
     assert not np.array_equal(gated_off.predict(X), MiterRegressor(**kw).fit(X, y).predict(X))
     with pytest.raises(ValueError, match="ctr_combo_min_rows"):
         MiterRegressor(ctr_combo_min_rows=-1).fit(X, y)
+
+
+
+@pytest.mark.parametrize("n_classes", [0, 2, 3])
+def test_record_train_loss_changes_nothing_else(n_classes: int, tmp_path: Any) -> None:
+    rng = np.random.default_rng(5)
+    X = rng.normal(size=(600, 6))
+    est: Any
+    if n_classes == 0:
+        y = X[:, 0] + 0.3 * rng.normal(size=600)
+        est = MiterRegressor
+    else:
+        y = np.digitize(X[:, 0] + 0.5 * X[:, 1], [-0.5, 0.5][: n_classes - 1]).astype(int)
+        est = MiterClassifier
+    kw: dict[str, Any] = dict(n_estimators=40, early_stopping_rounds=5, n_jobs=1, random_state=3)
+    a = est(**kw).fit(X[:400], y[:400], eval_set=[(X[400:], y[400:])])
+    b = est(record_train_loss=True, **kw).fit(X[:400], y[:400], eval_set=[(X[400:], y[400:])])
+    assert a.train_loss_ == []
+    assert len(b.train_loss_) == len(b.val_loss_) > 0
+    assert a.val_loss_ == b.val_loss_
+    assert a.best_iteration_ == b.best_iteration_
+    a.save_model(str(tmp_path / "a.json"))
+    b.save_model(str(tmp_path / "b.json"))
+    assert (tmp_path / "a.json").read_bytes() == (tmp_path / "b.json").read_bytes()
+    np.testing.assert_array_equal(a.predict(X), b.predict(X))
+    with pytest.raises(ValueError, match="record_train_loss"):
+        est(record_train_loss=1).fit(X[:400], y[:400])

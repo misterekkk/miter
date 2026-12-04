@@ -267,7 +267,7 @@ def run_openml_regression_parity(lines: list[str]) -> None:
             t_m = time.perf_counter() - t0
             p_mit = m_mit.predict(X[te])
             f_mit.append(float(np.sqrt(np.mean((p_mit - yv[te]) ** 2)) / sd))
-            ms_m_list.append(t_m * 1000.0 / max(len(m_mit.train_loss_), 1))
+            ms_m_list.append(t_m * 1000.0 / max(len(m_mit.val_loss_), 1))
 
             t7_path = HISTREE_T7_DIR / f"{name}_{fold}.json"
             if t7_path.exists():
@@ -387,7 +387,7 @@ def run_openml_clf_parity(lines: list[str]) -> None:
         lgb_vals.append(ll_l)
         diff = 100.0 * (ll_m - ll_l) / ll_l
         ms_l = t_l * 1000.0 / max(len(m_lgb.dump_model()["tree_info"]), 1)
-        ms_m = t_m * 1000.0 / max(len(m_mit.train_loss_), 1)
+        ms_m = t_m * 1000.0 / max(len(m_mit.val_loss_), 1)
         row = f"| {name} | {ll_l:.4f} | {ll_m:.4f} | {diff:+.2f}% | {ms_l:.2f} / {ms_m:.2f} |"
         print(row, flush=True)
         lines.append(row)

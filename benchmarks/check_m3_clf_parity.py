@@ -185,7 +185,7 @@ def run_unit(name, did, task_id, fold, outdir):
     secs = time.perf_counter() - t0
     res["miter"] = dict(
         logloss=logloss(yv[te], mm.predict_proba(X[te])[:, 1]),
-        trees_trained=len(mm.train_loss_),
+        trees_trained=len(mm.val_loss_),
         secs=secs,
     )
     for attr in ("best_iteration_", "best_iteration"):

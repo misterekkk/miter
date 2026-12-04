@@ -63,7 +63,7 @@ def run(name: str) -> None:
         p = m.predict(X[te])
         t7 = json.loads((HISTREE_T7_DIR / f"{name}_{fold}.json").read_text(encoding="utf-8"))
         res.append(dict(fold=fold, miter=float(np.sqrt(np.mean((p - yv[te]) ** 2)) / sd),
-                        t7=float(t7["clean|Q16r_int"]["nrmse"]), trees=len(m.train_loss_), secs=secs))
+                        t7=float(t7["clean|Q16r_int"]["nrmse"]), trees=len(m.val_loss_), secs=secs))
     RAW.mkdir(parents=True, exist_ok=True)
     (RAW / f"m3_parity_t7_16_{name}.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
     print(name, "done", flush=True)

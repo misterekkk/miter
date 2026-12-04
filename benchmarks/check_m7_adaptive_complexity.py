@@ -146,7 +146,7 @@ def fit_eval(kind, variant, X, y, a, b, te, fold, n_fit):
             metric = float(np.sqrt(np.mean((pred - y[te]) ** 2)) / np.std(y[te]))
         else:
             metric = logloss(y[te], m.predict_proba(X[te])[:, 1])
-        trees = len(m.train_loss_)
+        trees = len(m.val_loss_)
         params = ";".join(f"{k}={v}" for k, v in sorted(over.items())) or "default"
     return metric, trees, time.perf_counter() - t0, params
 

@@ -57,6 +57,7 @@ class Params:
     early_stopping_rate: float
     early_stopping_offset: int
     time_limit: float
+    record_train_loss: bool
     n_jobs: int
     random_state: int
     feature_fraction: float
