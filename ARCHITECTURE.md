@@ -130,10 +130,11 @@ CatBoost-style online target statistics, enabled with `max_ctr_complexity` (0 = 
 - **Symmetric (`grow_policy="symmetric"`, the default of the Python estimators).** Oblivious trees: every level uses one split for all of
   its nodes, chosen by the gain summed over the level. Oblique and CTR candidates compete like axis
   ones. Depth is `max_depth` (1–8, default 6), so a tree has `2^depth` leaves addressed by a bit
-  index. Histograms use pairwise subtraction across the level. With `MITER_EXP_COMPACT_TREES=1` a
-  finished tree is stored in the oblivious form (`Tree::oblivious`, src/model/oblivious.*): one
-  split per level and the leaf table, instead of the full binary tree with each level's split
-  copied into its 2^d nodes. The evaluator, importances and JSON (format 3) read it directly.
+  index. Histograms use pairwise subtraction across the level. A finished tree is stored in the
+  oblivious form (`Tree::oblivious`, src/model/oblivious.*; opt-out `MITER_EXP_COMPACT_TREES=0`):
+  one split per level and the leaf table, instead of the full binary tree with each level's split
+  copied into its 2^d nodes. The evaluator, importances and JSON (format 3) read it directly;
+  `model_to_json(model, 1 or 2)` expands it for older readers.
   lignum receives the oblivious trees as they are (`ir::Tree::levels` / `leaves`,
   `export_raw_tree(..., keep_oblivious)`; a NaN-vs-rest level flips its bit of the leaf index) and
   builds only its symmetric kernel from them (`symmetric_only`): no complete trees or node

@@ -116,6 +116,35 @@ All notable changes to miter. The format follows
 
 ### Changed
 
+- **Symmetric trees are stored in the oblivious form, and their models are saved as JSON
+  `format_version` 3.** A symmetric tree (the default `grow_policy`) is stored as one split per
+  level and a table of 2^depth leaf values (K values per leaf for a shared multiclass round),
+  instead of the full binary tree that repeats each level's split in all of its 2^d nodes.
+  - **Exact:** training, predictions (miter's evaluator and lignum), `best_iteration`, the CTR
+    tables and both feature importances are equal bit for bit to the full form. The model written
+    in the full form gives the same file as before (all 62 reference configurations).
+  - **Size:** 6 classes, 293 rows, depth 8, learning rate 0.01 (4898 rounds): model in memory
+    322 MB → 64 MB, pickle 324 MB → 84 MB. lignum builds its predictor straight from the
+    oblivious trees (its symmetric kernel only): 309 MB → about 61 MB, build peak +729 MB →
+    +92 MB RSS. `LignumPredictor.save` rebuilds the full form and writes the same file as before.
+  - **Model JSON:** symmetric models are written as `format_version` 3 (`depth`, `levels`,
+    `leaf_values` per tree). Leaf-wise models stay format 1 or 2, byte for byte. Files of formats 1
+    and 2 still load (their symmetric trees are converted). The reader refuses a tree with both
+    `levels` and `nodes` / `n_leaves`, and child links inside a level.
+  - **Migration:** older miter cannot read format 3. For such readers, save with
+    `save_model(path, format_version=1)` (what miter 0.1.0 reads), or `2` for shared multiclass
+    rounds, which format 1 cannot hold (C++: `model_to_json(model, format_version)`). The trees
+    are written in the full form: the same file a full-form fit writes. Pickles always hold the
+    newest format.
+  - **Opt-out for this release:** `MITER_EXP_COMPACT_TREES=0` (read when a fit starts and when a
+    model is loaded) stores full trees as before, loads every file in the full form and saves
+    formats 1 and 2 again. It will be removed in a later release.
+  - **lignum 0.6.0** is required (oblivious build).
+- **The TabArena / AutoGluon adapter (`miter.tabarena.MiterModel`) does not keep a built lignum
+  predictor between predictions.** AutoGluon holds every bagged child in memory; each child now
+  holds only its model and builds the predictor for each call (same predictions). The estimators
+  still cache it (up to 8 per model, one per `num_iteration`); `MITER_EXP_LIGNUM_CACHE=0` turns
+  that off everywhere.
 - **Shared multiclass rounds are stored once.** A shared round (`multiclass_trees="shared"`, and
   `"auto"` from 4 classes on) has one tree structure with K leaf values per leaf. It used to be
   stored as K copies of the tree, one per class; it is now one tree with vector leaves.
@@ -294,26 +323,6 @@ Models saved with them by 0.1.0 still load (the options only affected training).
 
 ### Added
 
-- **Symmetric trees in the oblivious form (experimental, `MITER_EXP_COMPACT_TREES=1`).** A symmetric
-  tree is stored as one split per level and a table of 2^depth leaf values (or K values per leaf for a
-  shared multiclass round), instead of the full binary tree that repeats each level's split in all
-  of its 2^d nodes. Off by default: models are unchanged unless the variable is set.
-  - **When it applies:** set when a fit starts, every tree is stored in this form as soon as it is
-    grown; set when a model is loaded, the symmetric trees of older files (formats 1 and 2) are
-    converted.
-  - **Exact:** training, predictions (miter's evaluator and lignum, which receives the full trees),
-    `best_iteration`, the CTR tables and both feature importances are equal bit for bit, and the
-    model expanded back to full trees saves to the same file as a fit without the variable (all 62
-    reference configurations).
-  - **Size:** 6 classes, 293 rows, depth 8, learning rate 0.01 (4898 rounds): model in memory
-    322 MB → 64 MB, pickle 324 MB → 84 MB.
-  - **lignum predictor:** built straight from the oblivious trees (lignum's symmetric kernel only,
-    no complete trees or node kernels), with the same predictions bit for bit. For the model
-    above, the predictor shrinks from 309 MB to about 61 MB, and its build peak from +729 MB to
-    +92 MB RSS. `LignumPredictor.save` rebuilds the full form and writes the same file.
-  - **Model JSON:** a model with oblivious trees is written as `format_version` 3 (`depth`,
-    `levels`, `leaf_values` per tree); other models stay format 1 or 2, byte for byte. An older
-    miter cannot read format 3.
 - **Adaptive early-stopping patience:** `early_stopping_rate` and `early_stopping_offset`. Training
   stops after max(`early_stopping_rounds`, round(rate × best round + offset)) rounds without
   improvement, the rule AutoGluon applies to its GBDTs (rate 0.3, offset 20). The defaults (0, 0)
