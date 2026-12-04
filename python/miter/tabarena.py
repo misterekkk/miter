@@ -139,7 +139,7 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
             raise ValueError(f"Unknown miter hyperparameters: {unknown}")
         kwargs = {k: params[k] for k in _FORWARDED if k in params}
         cls = MiterRegressor if self.problem_type == REGRESSION else MiterClassifier
-        return cls(
+        est = cls(
             **kwargs,
             **(self._early_stopping(params.get("early_stopping_rounds"), n_train) if has_val
                else {"early_stopping_rounds": None}),
@@ -147,6 +147,10 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
             n_jobs=n_jobs,
             random_state=int(self.random_seed or 0),
         )
+        # AutoGluon keeps every bagged child in memory and predicts each one a few times (OOF,
+        # then the test set): do not hold a built lignum predictor per child between calls.
+        est._cache_predictor = False
+        return est
 
     def _fit(
         self,
