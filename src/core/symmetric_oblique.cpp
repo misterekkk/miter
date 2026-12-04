@@ -590,8 +590,8 @@ void qsym_oblique_pass2_group(std::size_t G, const std::int16_t* codes, std::siz
                               bool is_contiguous, const ObliqueCandMeta* const* cms,
                               const std::int32_t* pmins, const FastDiv64* divs, bool store_proj,
                               const std::int32_t* const* p_cols, const std::uint8_t* leaf_ids,
-                              const SymmetricWorkspace& sym, std::size_t n_leaves,
-                              const std::int32_t* leaf_c, QBin* const* qhists,
+                              const SymmetricWorkspace& sym, const std::uint64_t* qw,
+                              std::size_t n_leaves, const std::int32_t* leaf_c, QBin* const* qhists,
                               HistBin* const* hists) noexcept {
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
     for (std::size_t gi = 0; gi < G; ++gi) {
@@ -602,7 +602,6 @@ void qsym_oblique_pass2_group(std::size_t G, const std::int16_t* codes, std::siz
             }
         }
     }
-    const std::uint64_t* qw = sym.q_w.data();
     switch (G) {
     case 4U:
         qsym_oblique_pass2_multi<4U>(codes, n_rows, leaf_rows, n_root, is_contiguous, cms, pmins,
@@ -1025,7 +1024,16 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
     const bool store_proj = (n_root * m <= scratch.proj_buf.size());
     // MITER_EXP_QHIST integer kernels: only on the tree's own rows (not the oblique_sample_rows
     // sample, whose gradients are a gathered copy).
-    const bool qmode = sym.q_int && g_seq == sym.q_g.data();
+    // (the tree's rows, or the oblique_sample_rows sample with its gathered packed words).
+    const std::uint64_t* qw_seq = nullptr;
+    if (sym.q_int) {
+        if (g_seq == sym.q_g.data()) {
+            qw_seq = sym.q_w.data();
+        } else if (g_seq == sym.samp_g.data() && sym.samp_qw.size() >= n_root) {
+            qw_seq = sym.samp_qw.data();
+        }
+    }
+    const bool qmode = qw_seq != nullptr;
     std::int32_t* proj_buf = scratch.proj_buf.data();
     const std::size_t n_chunks = (n_root + kDetChunkRows - 1U) / kDetChunkRows;
     const ObliqueCandMeta* metas = scratch.cand_meta.data();
@@ -1139,7 +1147,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 }
                 qsym_oblique_pass2_group(gl, codes, n_rows, leaf_rows, n_root, is_contiguous, g_cms,
                                          g_pmins, g_divs, store_proj, g_pcols, leaf_ids, sym,
-                                         n_leaves, leaf_c, q_hists, g_hists);
+                                         qw_seq, n_leaves, leaf_c, q_hists, g_hists);
             } else {
                 sym_oblique_pass2_multi_n(
                     gl, sym.unit_h, codes, n_rows, leaf_rows, n_root, is_contiguous, g_cms, g_pmins,
@@ -1230,8 +1238,8 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                     }
                     qsym_oblique_pass2_group(kPass2Group, codes, n_rows, leaf_rows, n_root,
                                              is_contiguous, g_cms, g_pmins, g_divs, store_proj,
-                                             g_pcols, leaf_ids, sym, n_leaves, leaf_c, q_hists,
-                                             g_hists);
+                                             g_pcols, leaf_ids, sym, qw_seq, n_leaves, leaf_c,
+                                             q_hists, g_hists);
                 } else {
                     sym_oblique_pass2_multi_n(kPass2Group, sym.unit_h, codes, n_rows, leaf_rows,
                                               n_root, is_contiguous, g_cms, g_pmins, g_divs,
@@ -1257,8 +1265,8 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             QBin* q_hists[1] = {sym.q_obl1.data()};
             HistBin* h_out[1] = {hist};
             qsym_oblique_pass2_group(1U, codes, n_rows, leaf_rows, n_root, is_contiguous, q_cms,
-                                     q_pmins, q_divs, store_proj, q_pcols, leaf_ids, sym, n_leaves,
-                                     leaf_c, q_hists, h_out);
+                                     q_pmins, q_divs, store_proj, q_pcols, leaf_ids, sym, qw_seq,
+                                     n_leaves, leaf_c, q_hists, h_out);
         } else if (!use_chunk_wave) {
             sym_oblique_pass2_cand(codes, n_rows, leaf_rows, n_root, is_contiguous, 0U, n_root, cm,
                                    scratch.cand_pmin[j], scratch.active_divs[a], store_proj, p_col,
@@ -1346,6 +1354,9 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     sym.samp_g.resize(n_s);
     sym.samp_h.resize(n_s);
     sym.samp_leaf.resize(n_s);
+    if (sym.q_int) {
+        sym.samp_qw.resize(n_s);
+    }
     double sg[kSymMaxLeaves] = {};
     double sh[kSymMaxLeaves] = {};
     std::int32_t sc[kSymMaxLeaves] = {};
@@ -1356,6 +1367,9 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
         sym.samp_g[t] = g_seq[i];
         sym.samp_h[t] = h_seq[i];
         sym.samp_leaf[t] = leaf_ids[i];
+        if (sym.q_int) {
+            sym.samp_qw[t] = sym.q_w[i];
+        }
         sg[leaf_ids[i]] += static_cast<double>(g_seq[i]);
         sh[leaf_ids[i]] += static_cast<double>(h_seq[i]);
         sc[leaf_ids[i]] += 1;

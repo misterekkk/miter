@@ -72,6 +72,7 @@ struct SymmetricWorkspace {
     std::vector<float> samp_g;
     std::vector<float> samp_h;
     std::vector<std::uint8_t> samp_leaf;
+    std::vector<std::uint64_t> samp_qw; // MITER_EXP_QHIST packed words of the sample
     std::vector<HistBin> samp_hist;
     std::vector<std::int64_t> samp_proj;
     std::vector<HistBin> multi_hists;      // single-threaded grouped oblique pass2
