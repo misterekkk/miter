@@ -3,12 +3,13 @@
     MITER_DEV_RAW=$S/mc1_raw MC1_SUITE=mc1_suite.json python mc1_summarize.py
 
 Per problem: err = mean over its outer splits (log loss), rel = 100 * (arm / BASE - 1).
-Rule (METHODOLOGY_v2 §4, scope = the arm's K range):
-  1 effect   median rel < 0 and the 90% bootstrap interval of the median (10,000 resamples of problems,
-             seed 0) entirely < 0 (superiority); non-inferiority variant: upper end <= +0.5%;
-  3 harm     #problems with rel > band (band = 95th percentile of |A/A rel| over the multiclass
-             problems of the scope's A/A pairs) <= #A/A problems beyond the band + 2;
-  5 time     sum of secs arm / BASE (reported; SH_ALL's purpose includes speed).
+Rules (METHODOLOGY_v2 §4 as amended in the prereg; band = 95th percentile of |A/A rel| over the
+multiclass A/A pairs; harm = #problems with rel > band <= #A/A problems beyond the band + 2):
+  SH_ALL (K = 3):     non-inferiority: upper end of the 90% bootstrap interval of the median rel
+                      (10,000 resamples of problems, seed 0) <= +0.5%; harm; time sum(arm)/sum(BASE) <= 1.0.
+  SH_CAP30K (K >= 4): effect on the capped problems CAPPED (capped_set.py): median rel < 0 and no
+                      capped problem with rel > band; harm over all K >= 4; time on CAPPED <= 1.35;
+                      reports children whose best iteration reaches >= 99% of 30,000 (column at_cap).
 Reported by K band: 3 | 4-5 | 6-9 | >= 10, and by size bin.
 """
 from __future__ import annotations
@@ -22,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 HERE = Path(__file__).resolve().parent
+CAPPED = [71, 76, 79]  # capped_set.py on miter-dev BASE (movement_libras, JapaneseVowels, nursery)
 RAW = Path(os.environ["MITER_DEV_RAW"])
 SUITE = json.loads((HERE / os.environ.get("MC1_SUITE", "mc1_suite.json")).read_text())
 DEV_RAW = Path(os.environ["DEV_RAW"])  # miter-dev raw results (BASE / BASE_AA)
@@ -79,13 +81,26 @@ def main() -> None:
         harm = int((rel > bnd).sum())
         aa_scope = aa_all[aa_all.index.isin(rel.index)] if arm != "BASE_AA" else aa_all
         aa_harm = int((aa_scope > bnd).sum())
-        tr = t[arm].reindex(rel.index).sum() / t.BASE.reindex(rel.index).sum()
+        harm_ok = harm <= aa_harm + 2
         print(f"\n{arm}: {len(rel)} problems, median {rel.median():+.3f}%, CI90 [{lo:+.3f}, {hi:+.3f}], "
-              f"better {int((rel < 0).sum())}/{len(rel)}, harm {harm} (A/A in scope {aa_harm}, allowed {aa_harm + 2}), "
-              f"time {tr:.3f}x")
-        print(f"  rule 1 superiority: {'PASS' if hi < 0 and rel.median() < 0 else 'fail'}; "
-              f"non-inferiority (hi <= +0.5%): {'PASS' if hi <= 0.5 else 'fail'}; "
-              f"rule 3 harm: {'PASS' if harm <= aa_harm + 2 else 'fail'}")
+              f"better {int((rel < 0).sum())}/{len(rel)}, harm {harm} (A/A in scope {aa_harm}, allowed {aa_harm + 2})")
+        if arm == "SH_CAP30K":
+            cap = [p for p in CAPPED if p in rel.index]
+            rc = rel.loc[cap]
+            tr = t[arm].reindex(cap).sum() / t.BASE.reindex(cap).sum()
+            eff = len(cap) == len(CAPPED) and rc.median() < 0 and not (rc > bnd).any()
+            at30 = df[(df.arm == arm)].groupby("pid").at_cap.sum() if "at_cap" in df else pd.Series(dtype=float)
+            print(f"  capped {cap}: rel {rc.round(3).tolist()}, median {rc.median():+.3f}%, time {tr:.3f}x; "
+                  f"children at >= 99% of 30k: {int(at30.sum())} ({at30[at30 > 0].to_dict()})")
+            print(f"  effect: {'PASS' if eff else 'fail'}; harm: {'PASS' if harm_ok else 'fail'}; "
+                  f"time <= 1.35x on capped: {'PASS' if tr <= 1.35 else 'fail'}; "
+                  f"VERDICT {'PASS' if eff and harm_ok and tr <= 1.35 else 'FAIL'}")
+        else:
+            tr = t[arm].reindex(rel.index).sum() / t.BASE.reindex(rel.index).sum()
+            ni = hi <= 0.5
+            print(f"  non-inferiority (hi <= +0.5%): {'PASS' if ni else 'fail'}; harm: {'PASS' if harm_ok else 'fail'}; "
+                  f"time {tr:.3f}x <= 1.0: {'PASS' if tr <= 1.0 else 'fail'}"
+                  + (f"; VERDICT {'PASS' if ni and harm_ok and tr <= 1.0 else 'FAIL'}" if arm == "SH_ALL" else " (A/A check)"))
         tab = meta.loc[rel.index].assign(rel=rel.round(3), base=e.BASE.reindex(rel.index).round(5),
                                          arm=e[arm].reindex(rel.index).round(5),
                                          t_ratio=(t[arm] / t.BASE).reindex(rel.index).round(2))

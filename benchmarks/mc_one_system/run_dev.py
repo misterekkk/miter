@@ -299,6 +299,8 @@ def cmd_one(arm_name, role, pid):
             row = dict(pid=prob["pid"], name=prob["name"], kind=kind, form=prob["form"], n_src=prob["n_src"],
                        n_train=len(pool), n_test=len(te), split=s, arm=arm_name, err=_err(kind, y[te], p),
                        trees=float(np.median(trees)), children=len(kids), trees_le5=int(sum(t <= 5 for t in trees)),
+                       trees_max=int(max(trees)),  # task K: children whose best iteration reaches >= 99% of the round cap
+                       at_cap=int(sum(t >= 0.99 * int(arm.get("params", {}).get("n_estimators", MAX_ROUNDS)) for t in trees)),
                        secs=time.perf_counter() - t0)
             with out.open("w", newline="") as fh:
                 w = csv.DictWriter(fh, fieldnames=list(row))
