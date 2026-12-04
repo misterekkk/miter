@@ -64,6 +64,26 @@ def main(out: Path) -> None:
         n_estimators=3, num_leaves=7, max_depth=3, grow_policy="symmetric",
         multiclass_trees="shared", early_stopping_rounds=None, random_state=99, n_jobs=1,
     ).fit(X5, y5_cls).save_model(str(out / "multiclass_k5_shared_symmetric.json"))
+    # Oblivious trees (format 3): single-output, per-class and shared multiclass, every split kind.
+    from miter import _core
+
+    _core._set_compact_trees(1)
+    try:
+        for task, extra in [("binary", {}), ("regression", {"max_ctr_complexity": 2}),
+                            ("multiclass", {"multiclass_trees": "per_class"})]:
+            X, y = data(task, seed=written)
+            Est = miter.MiterRegressor if task == "regression" else miter.MiterClassifier
+            Est(n_estimators=3, max_depth=3, grow_policy="symmetric", early_stopping_rounds=None,
+                random_state=written, n_jobs=1, **extra).fit(X, y).save_model(
+                str(out / f"{task}_oblivious.json"))
+            written += 1
+        miter.MiterClassifier(
+            n_estimators=3, max_depth=2, grow_policy="symmetric", multiclass_trees="shared",
+            early_stopping_rounds=None, random_state=98, n_jobs=1,
+        ).fit(X5, y5_cls).save_model(str(out / "multiclass_k5_shared_oblivious.json"))
+        written += 1
+    finally:
+        _core._set_compact_trees(-1)
     print(written + 2, "models in", out)
 
 
