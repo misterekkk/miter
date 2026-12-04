@@ -23,6 +23,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import preflight  # noqa: E402
 from adapters import ADAPTERS  # noqa: E402
 
 from core import Scheduler, ps_commands, running_elsewhere  # noqa: E402
@@ -143,7 +144,8 @@ def main(argv=None):
         cmd_status(cfg, jobs)
     else:
         Scheduler(jobs, cfg["state_dir"], workers=cfg.get("workers", 4), mem_budget_mb=cfg.get("mem_budget_mb", 12000),
-                  min_free_pct=cfg.get("min_free_pct", 30), class_limits=cfg.get("class_limits")).run()
+                  min_free_pct=cfg.get("min_free_pct", 30), class_limits=cfg.get("class_limits"),
+                  preflight_fn=lambda: preflight.check(cfg.get("preflight"))).run()
 
 
 if __name__ == "__main__":

@@ -100,7 +100,7 @@ class Running:
 class Scheduler:
     def __init__(self, jobs, state_dir, workers=4, mem_budget_mb=12000, min_free_pct=30, poll_s=1.0,
                  class_limits=None, grace_s=5.0, free_fn=free_pct, ps_fn=ps_commands, rss_fn=group_rss_kb,
-                 say=None):
+                 say=None, preflight_fn=None, preflight_log_s=300.0):
         self.pending = sorted(jobs, key=sort_key)
         self.state = Path(state_dir)
         self.state.mkdir(parents=True, exist_ok=True)
@@ -112,6 +112,8 @@ class Scheduler:
         self.running: dict[int, Running] = {}
         self.stopping = False
         self.say = say or self._say
+        self.preflight_fn, self.preflight_log_s = preflight_fn, preflight_log_s  # timing jobs only: None = go, str = wait
+        self._pf_last = (None, 0.0)
         self.counts = {"DONE": 0, "FAIL": 0, "FAIL_MEM": 0, "FAIL_TIME": 0}
 
     # -- logging
@@ -230,6 +232,12 @@ class Scheduler:
                 if j.rclass == "timing" and why in ("ok", "budget", "class"):
                     if self.running:
                         return  # drain: nothing new starts until the exclusive job can run alone
+                    if self.preflight_fn and (why_not := self.preflight_fn()):
+                        last, ts = self._pf_last  # log a change at once, the same reason every preflight_log_s
+                        if why_not != last or time.time() - ts > self.preflight_log_s:
+                            self.say(f"WAIT pre-flight (timing job {j.id}): {why_not}")
+                            self._pf_last = (why_not, time.time())
+                        return
                     pick = (i, j)
                     break
                 if why == "ok":

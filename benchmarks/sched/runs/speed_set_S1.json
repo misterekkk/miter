@@ -1,0 +1,106 @@
+{
+  "state_dir": "${S}/speedset/S1_state",
+  "workers": 1,
+  "mem_budget_mb": 12000,
+  "min_free_pct": 30,
+  "preflight": {
+    "min_idle_pct": 85
+  },
+  "vars": {
+    "S": "/private/tmp/claude-501/-Users-kacperpiotrowski-Studia-Projekt-miter/1f6c6a51-2d6a-4aff-a079-ed693b1ffe42/scratchpad",
+    "PY": "/private/tmp/claude-501/-Users-kacperpiotrowski-Studia-Projekt-miter/1f6c6a51-2d6a-4aff-a079-ed693b1ffe42/scratchpad/venv_speedset/bin/python",
+    "REPO": "/private/tmp/claude-501/-Users-kacperpiotrowski-Studia-Projekt-miter/1f6c6a51-2d6a-4aff-a079-ed693b1ffe42/scratchpad/wt_speedset",
+    "DATA": "/private/tmp/claude-501/-Users-kacperpiotrowski-Studia-Projekt-miter/1f6c6a51-2d6a-4aff-a079-ed693b1ffe42/scratchpad/speedset_data"
+  },
+  "runs": [
+    {
+      "adapter": "speed_set",
+      "python": "${PY}",
+      "repo": "${REPO}",
+      "data": "${DATA}",
+      "plan": [
+        {
+          "threads": 4,
+          "sizes": [
+            10000,
+            50000,
+            200000
+          ],
+          "seeds": 3
+        },
+        {
+          "threads": 4,
+          "sizes": [
+            "full"
+          ],
+          "seeds": 1
+        },
+        {
+          "threads": 1,
+          "sizes": [
+            10000,
+            50000,
+            200000
+          ],
+          "seeds": 3
+        }
+      ],
+      "rclass": "timing",
+      "cap_mb": 1500,
+      "cap_mb_by_size": {
+        "full": 2500
+      },
+      "name": "S1_libs",
+      "out": "${S}/speedset/S1_raw/libs",
+      "methods": [
+        "lgb",
+        "xgb",
+        "cb"
+      ],
+      "priority": 0.5
+    },
+    {
+      "adapter": "speed_set",
+      "python": "${PY}",
+      "repo": "${REPO}",
+      "data": "${DATA}",
+      "plan": [
+        {
+          "threads": 4,
+          "sizes": [
+            10000,
+            50000,
+            200000
+          ],
+          "seeds": 3
+        },
+        {
+          "threads": 4,
+          "sizes": [
+            "full"
+          ],
+          "seeds": 1
+        },
+        {
+          "threads": 1,
+          "sizes": [
+            10000,
+            50000,
+            200000
+          ],
+          "seeds": 3
+        }
+      ],
+      "rclass": "timing",
+      "cap_mb": 1500,
+      "cap_mb_by_size": {
+        "full": 2500
+      },
+      "name": "S1_miter",
+      "out": "${S}/speedset/S1_raw/miter_BASE",
+      "methods": [
+        "miter"
+      ]
+    }
+  ]
+}

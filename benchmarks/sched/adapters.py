@@ -166,5 +166,56 @@ def commands(spec):
     return out
 
 
+# Rough cost of one S fit per library, from the 200k Higgs smoke fits: used only for the order inside a priority
+# tier and as the ETA fallback (bsched status uses the finished jobs' real walls once there are some).
+SPEED_COST = {"miter": 1.7, "lgb": 0.15, "xgb": 0.18, "cb": 0.7}  # 1e-3 s of 1-thread CPU per row, higgs 200k smoke
+
+
+def speed_set(spec):
+    """Speed set S (notes/METHODOLOGY_v2.md 3.6): `run_s.py one --dataset D --size N --method M --threads T --seed K`.
+
+    spec: repo (checkout with benchmarks/speed_set), python, data (frozen arrays + manifest.json), out
+    (done markers = <out>/<D>_<N>_<M>_t<T>_s<K>.json), methods, datasets (default: all in the manifest),
+    plan: [{"threads": 4, "sizes": [10000, 50000, 200000], "seeds": 3}, {"threads": 4, "sizes": ["full"], "seeds": 1}, ...],
+    cap_mb (default) and cap_mb_by_size {"full": 9000, "200000": 5000}, expected_s_per_row (dict method -> s per
+    training row, from the smoke fits) , rclass (use "timing").
+    Order: smallest size first (priority falls with the size rank), then longer jobs first.
+    No `failmem` marker: a job killed above its cap is retried on the next start only if the cap was raised
+    (its marker is <out>/<name>.failmem, so delete it to retry).
+    """
+    root = Path(spec["data"])
+    man = json.loads((root / "manifest.json").read_text())["datasets"]
+    names = spec.get("datasets") or sorted(man)
+    out = Path(spec["out"])
+    per_row = {**{m: 1e-3 * c for m, c in SPEED_COST.items()}, **spec.get("expected_s_per_row", {})}
+    caps = spec.get("cap_mb_by_size", {})
+    jobs = []
+    for ds in names:
+        ent = man[ds]
+        for block in spec["plan"]:
+            for size in block["sizes"]:
+                n = ent["n_pool"] if size == "full" else int(size)
+                if size != "full" and n not in ent["sizes"]:
+                    continue
+                rank = (ent["sizes"].index(n) if n in ent["sizes"] else len(ent["sizes"]) - 1)
+                for m in spec["methods"]:
+                    for seed in range(int(block["seeds"])):
+                        t = int(block["threads"])
+                        name = f"{ds}_{size}_{m}_t{t}_s{seed}"
+                        est = per_row[m] * n * (1.0 if t == 1 else 0.4)
+                        jobs.append(Job(
+                            id=f"{spec.get('name', 'speed_set')}/{name}",
+                            cmd=[spec["python"], "-W", "ignore", str(Path(spec["repo"]) / "benchmarks/speed_set/run_s.py"), "one",
+                                 "--dataset", ds, "--size", str(size), "--method", m, "--threads", str(t), "--seed", str(seed),
+                                 "--data", str(root), "--out", str(out)],
+                            mem_mb=int(caps.get(str(size), spec.get("cap_mb", 4500))),
+                            done=[str(out / f"{name}.json")], fail_marker=str(out / f"{name}.failmem"),
+                            expected_s=est, group=f"{m}-{size}-t{t}",
+                            match=f"--dataset {ds} --size {size} --method {m} --threads {t} --seed {seed} --data {root} --out {out}",
+                            **{**_common(spec, "speed_set"), "rclass": spec.get("rclass", "timing"),
+                               "priority": float(spec.get("priority", 0)) + 100 - 10 * rank - (1 if t == 1 else 0)}))
+    return jobs
+
+
 ADAPTERS = {"miter_dev": miter_dev, "ba_tuned": ba_tuned, "tabarena_v13": tabarena_v13, "calib": calib,
-            "commands": commands}
+            "commands": commands, "speed_set": speed_set}
