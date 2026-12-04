@@ -1016,8 +1016,6 @@ void build_sym_feature_hist_group(
             } else {
                 for (std::size_t p = 0; p < n_pairs; ++p) {
                     if (!empty_leaves || leaf_c[2U * p + small_bit[p]] > 0) {
-                        // qh[gi] points into q_axis, allocated whenever q_int is set.
-                        // NOLINTNEXTLINE(clang-analyzer-core.NonNullParamChecker,clang-analyzer-core.NullPointerArithm)
                         std::memset(static_cast<void*>(qh[gi] + p * st), 0, st * sizeof(QBin));
                     }
                 }
@@ -1034,7 +1032,7 @@ void build_sym_feature_hist_group(
             if (use_sub) {
                 qreconstruct_from_small(qh[gi], qp[gi], small_bit, n_pairs, st, leaf_c);
             }
-            if (sym.use_axis_sub && (d + 1U < depth_limit)) {
+            if (sym.use_axis_sub && (d + 1U < depth_limit) && qp[gi] != nullptr) {
                 for (std::size_t l = 0; l < n_leaves; ++l) {
                     if (!empty_leaves || leaf_c[l] > 0) {
                         std::memcpy(static_cast<void*>(qp[gi] + l * st),
