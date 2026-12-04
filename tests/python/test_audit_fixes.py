@@ -230,6 +230,16 @@ def test_tabarena_prep_converts_pandas_string_dtype() -> None:
         assert isinstance(prepped["s"].dtype, pd.CategoricalDtype)
         assert isinstance(prepped["o"].dtype, pd.CategoricalDtype)
         assert prepped["n"].dtype == np.float64
+        # The adapter's estimators keep no lignum predictor between calls (bagged children).
+        mm = MiterModel()
+        mm.problem_type = "binary"
+        mm.random_seed = 0
+        est = mm._estimator({}, has_val=False, time_limit=None, n_jobs=1, n_train=100)
+        assert est._cache_predictor is False
+        X = np.random.default_rng(0).normal(size=(200, 3))
+        est.set_params(n_estimators=5).fit(X, (X[:, 0] > 0).astype(int))
+        est.predict_proba(X)
+        assert not est._lignum_cache
     finally:
         sys.modules.pop("miter.tabarena", None)
         for name, mod in saved.items():
