@@ -826,19 +826,19 @@ QBin* qtwin(SymmetricWorkspace& sym, const HistBin* h) noexcept {
 // build_sym_feature_hist on quantized gradients (MITER_EXP_QHIST): one packed add per row. Integer
 // sums do not depend on the order, so the chunk waves are only kept for several threads (each wave
 // slot a partial histogram, summed after).
-void qbuild_sym_feature_hist(const std::uint8_t* col, const std::uint32_t* rows,
-                             std::size_t n_root, bool is_contiguous, const std::uint8_t* leaf_ids,
-                             std::size_t d, std::size_t depth_limit, std::size_t n_leaves,
-                             std::size_t stride, bool allow_wave, int n_threads,
-                             std::size_t n_small, const std::uint8_t* small_bit,
-                             SymmetricWorkspace& sym, HistBin* hist_f, HistBin* prev_f,
+void qbuild_sym_feature_hist(const std::uint8_t* col, const std::uint32_t* rows, std::size_t n_root,
+                             bool is_contiguous, const std::uint8_t* leaf_ids, std::size_t d,
+                             std::size_t depth_limit, std::size_t n_leaves, std::size_t stride,
+                             bool allow_wave, int n_threads, std::size_t n_small,
+                             const std::uint8_t* small_bit, SymmetricWorkspace& sym,
+                             HistBin* hist_f, HistBin* prev_f,
                              const std::int32_t* leaf_c) noexcept {
     const bool use_sub = sym.use_axis_sub && (d >= 1U);
     const bool empty_leaves = any_empty_leaf(leaf_c, n_leaves);
     const std::size_t n_pairs = n_leaves / 2U;
     QBin* qh = qtwin(sym, hist_f);
-    QBin* qp = (prev_f != nullptr) ? sym.q_prev.data() + (prev_f - sym.prev_axis_hists.data())
-                                   : nullptr;
+    QBin* qp =
+        (prev_f != nullptr) ? sym.q_prev.data() + (prev_f - sym.prev_axis_hists.data()) : nullptr;
     // Leaves (or pairs, with subtraction) whose histogram is built here.
     const std::size_t n_slots = use_sub ? n_pairs : n_leaves;
     const auto slot_live = [&](std::size_t l) {
