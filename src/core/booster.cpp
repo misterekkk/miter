@@ -343,6 +343,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
 
         const bool shared = use_shared_multiclass(params, K);
         const int n_threads = std::max(resolve_num_threads(params.n_jobs), 1);
+        static_cast<void>(n_threads); // read only by the OpenMP pragmas below
         std::vector<float> sketch_g;
         std::vector<float> sketch_h;
         if (shared) {

@@ -231,6 +231,8 @@ void qbuild_axis_hist_multi(const std::uint8_t* const* cols, const std::uint32_t
         const std::size_t l = leaf_ids[t];
         const std::uint64_t w = qw[t];
         for (std::size_t gi = 0; gi < G; ++gi) {
+            // cols[0..G) are set: the dispatch picks G == the group's feature count.
+            // NOLINTNEXTLINE(clang-analyzer-core.NullDereference)
             hists[gi][l * strides[gi] + cols[gi][r]] += w;
         }
     }
@@ -1014,6 +1016,8 @@ void build_sym_feature_hist_group(
             } else {
                 for (std::size_t p = 0; p < n_pairs; ++p) {
                     if (!empty_leaves || leaf_c[2U * p + small_bit[p]] > 0) {
+                        // qh[gi] points into q_axis, allocated whenever q_int is set.
+                        // NOLINTNEXTLINE(clang-analyzer-core.NonNullParamChecker,clang-analyzer-core.NullPointerArithm)
                         std::memset(static_cast<void*>(qh[gi] + p * st), 0, st * sizeof(QBin));
                     }
                 }

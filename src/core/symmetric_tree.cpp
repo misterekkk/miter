@@ -128,7 +128,7 @@ SymmetricWorkspace::QHistConfig qhist_config_from_env() {
         const std::string key = (eq == std::string::npos) ? "bits" : tok.substr(0U, eq);
         const std::string val = (eq == std::string::npos) ? tok : tok.substr(eq + 1U);
         if (!tok.empty()) {
-            const int iv = std::atoi(val.c_str());
+            const int iv = static_cast<int>(std::strtol(val.c_str(), nullptr, 10));
             if (key == "bits") {
                 cfg.bits = iv;
             } else if (key == "renew") {
