@@ -447,8 +447,10 @@ void sym_oblique_pass2_cand(const std::int16_t* codes, std::size_t n_rows,
 
 // pass2 for G candidates in one sweep over the rows: G independent histograms, each filled in row
 // order exactly as sym_oblique_pass2_cand would, so the results are identical; the independent
-// read-modify-write chains overlap instead of stalling on repeated bins.
-template <std::size_t G>
+// read-modify-write chains overlap instead of stalling on repeated bins. UnitH (every hessian is
+// 1.0): the hessian sums are not accumulated; set_unit_h fills them from the counts afterwards
+// (a sum of c ones in double is exactly c), so the histograms are identical.
+template <std::size_t G, bool UnitH = false>
 void sym_oblique_pass2_multi(const std::int16_t* codes, std::size_t n_rows,
                              const std::uint32_t* leaf_rows, std::size_t n_root, bool is_contiguous,
                              const ObliqueCandMeta* const* cms, const std::int32_t* pmins,
@@ -472,15 +474,81 @@ void sym_oblique_pass2_multi(const std::int16_t* codes, std::size_t n_rows,
             const std::size_t t = mb0 + i;
             const std::size_t base = static_cast<std::size_t>(leaf_ids[t]) * kStride;
             const double gv = static_cast<double>(g_seq[t]);
-            const double hv = static_cast<double>(h_seq[t]);
+            const double hv = UnitH ? 0.0 : static_cast<double>(h_seq[t]);
             for (std::size_t gi = 0; gi < G; ++gi) {
                 HistBin& dst = hists[gi][base + bins[gi][i]];
                 dst.g += gv;
-                dst.h += hv;
+                if constexpr (!UnitH) {
+                    dst.h += hv;
+                }
                 dst.c += 1;
             }
         }
     }
+}
+
+// h = c in the leaves with rows of an oblique histogram filled with UnitH.
+void set_unit_h(HistBin* hist, std::size_t n_leaves, const std::int32_t* leaf_c) noexcept {
+    constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        if (leaf_c[l] <= 0) {
+            continue;
+        }
+        HistBin* hb = hist + l * kStride;
+        for (std::size_t b = 0; b < kStride; ++b) {
+            hb[b].h = static_cast<double>(hb[b].c);
+        }
+    }
+}
+
+// sym_oblique_pass2_multi for 1..4 candidates (G = n), with the unit-hessian shortcut when
+// unit_h.
+void sym_oblique_pass2_multi_n(std::size_t n, bool unit_h, const std::int16_t* codes,
+                               std::size_t n_rows, const std::uint32_t* leaf_rows,
+                               std::size_t n_root, bool is_contiguous,
+                               const ObliqueCandMeta* const* cms, const std::int32_t* pmins,
+                               const FastDiv64* divs, bool store_proj,
+                               const std::int32_t* const* p_cols, const std::uint8_t* leaf_ids,
+                               const float* g_seq, const float* h_seq, HistBin* const* hists,
+                               std::size_t n_leaves, const std::int32_t* leaf_c) noexcept {
+#define MITER_P2(GG, U)                                                                            \
+    sym_oblique_pass2_multi<GG, U>(codes, n_rows, leaf_rows, n_root, is_contiguous, cms, pmins,    \
+                                   divs, store_proj, p_cols, leaf_ids, g_seq, h_seq, hists)
+    if (unit_h) {
+        switch (n) {
+        case 4U:
+            MITER_P2(4U, true);
+            break;
+        case 3U:
+            MITER_P2(3U, true);
+            break;
+        case 2U:
+            MITER_P2(2U, true);
+            break;
+        default:
+            MITER_P2(1U, true);
+            break;
+        }
+        for (std::size_t gi = 0; gi < n; ++gi) {
+            set_unit_h(hists[gi], n_leaves, leaf_c);
+        }
+    } else {
+        switch (n) {
+        case 4U:
+            MITER_P2(4U, false);
+            break;
+        case 3U:
+            MITER_P2(3U, false);
+            break;
+        case 2U:
+            MITER_P2(2U, false);
+            break;
+        default:
+            MITER_P2(1U, false);
+            break;
+        }
+    }
+#undef MITER_P2
 }
 
 // Integer twin of sym_oblique_pass2_multi (MITER_EXP_QHIST): the same rows and bins, each adding
@@ -1073,28 +1141,9 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                                          g_pmins, g_divs, store_proj, g_pcols, leaf_ids, sym,
                                          n_leaves, leaf_c, q_hists, g_hists);
             } else {
-                switch (gl) {
-                case 4U:
-                    sym_oblique_pass2_multi<4U>(codes, n_rows, leaf_rows, n_root, is_contiguous,
-                                                g_cms, g_pmins, g_divs, store_proj, g_pcols,
-                                                leaf_ids, g_seq, h_seq, g_hists);
-                    break;
-                case 3U:
-                    sym_oblique_pass2_multi<3U>(codes, n_rows, leaf_rows, n_root, is_contiguous,
-                                                g_cms, g_pmins, g_divs, store_proj, g_pcols,
-                                                leaf_ids, g_seq, h_seq, g_hists);
-                    break;
-                case 2U:
-                    sym_oblique_pass2_multi<2U>(codes, n_rows, leaf_rows, n_root, is_contiguous,
-                                                g_cms, g_pmins, g_divs, store_proj, g_pcols,
-                                                leaf_ids, g_seq, h_seq, g_hists);
-                    break;
-                default:
-                    sym_oblique_pass2_multi<1U>(codes, n_rows, leaf_rows, n_root, is_contiguous,
-                                                g_cms, g_pmins, g_divs, store_proj, g_pcols,
-                                                leaf_ids, g_seq, h_seq, g_hists);
-                    break;
-                }
+                sym_oblique_pass2_multi_n(
+                    gl, sym.unit_h, codes, n_rows, leaf_rows, n_root, is_contiguous, g_cms, g_pmins,
+                    g_divs, store_proj, g_pcols, leaf_ids, g_seq, h_seq, g_hists, n_leaves, leaf_c);
             }
             for (std::size_t gi = 0; gi < gl; ++gi) {
                 const std::size_t a = a0 + gi;
@@ -1184,9 +1233,10 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                                              g_pcols, leaf_ids, sym, n_leaves, leaf_c, q_hists,
                                              g_hists);
                 } else {
-                    sym_oblique_pass2_multi<kPass2Group>(
-                        codes, n_rows, leaf_rows, n_root, is_contiguous, g_cms, g_pmins, g_divs,
-                        store_proj, g_pcols, leaf_ids, g_seq, h_seq, g_hists);
+                    sym_oblique_pass2_multi_n(kPass2Group, sym.unit_h, codes, n_rows, leaf_rows,
+                                              n_root, is_contiguous, g_cms, g_pmins, g_divs,
+                                              store_proj, g_pcols, leaf_ids, g_seq, h_seq, g_hists,
+                                              n_leaves, leaf_c);
                 }
             }
             hist = sym.multi_hists.data() + slot * hist_elems;
