@@ -1,5 +1,6 @@
 #include <miter/miter.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <nanobind/nanobind.h>
@@ -442,6 +443,11 @@ struct LignumPredictor {
     miter::LignumModelMeta meta; // feature kinds and categories of the inputs (not the trees)
     lignum::Model lm;
     int n_jobs = 1;
+    // A predictor built from oblivious trees (lm.symmetric_only) has no lignum node trees to
+    // save: save() builds the full form from the model, which it keeps for that (else empty).
+    nb::object model;
+    std::size_t num_iteration = 0;
+    std::size_t first_round = 0;
 };
 
 std::uint32_t meta_output_width(const miter::LignumModelMeta& meta) noexcept {
@@ -793,19 +799,41 @@ NB_MODULE(_core, m) {
                std::size_t first_round) {
                 miter::LignumModelMeta meta = miter::LignumModelMeta::from_model(model);
                 lignum::Model lm;
+                // MITER_EXP_COMPACT_TREES: oblivious trees go to lignum as they are stored.
+                const bool keep_oblivious = miter::compact_trees_enabled();
                 {
                     nb::gil_scoped_release release;
-                    lm = miter::to_lignum(model, num_iteration, true, first_round);
+                    lm = miter::to_lignum(model, num_iteration, true, first_round, keep_oblivious);
                 }
-                new (self) LignumPredictor{std::move(meta), std::move(lm), model.params.n_jobs};
+                nb::object owner = lm.symmetric_only ? nb::find(model) : nb::object();
+                new (self) LignumPredictor{std::move(meta),  std::move(lm), model.params.n_jobs,
+                                           std::move(owner), num_iteration, first_round};
             },
             nb::arg("model"), nb::arg("num_iteration") = 0, nb::arg("first_round") = 0)
         .def_prop_ro("binned", [](const LignumPredictor& lp) { return lp.lm.binned != nullptr; })
         .def_prop_ro("n_oblique", [](const LignumPredictor& lp) { return lp.lm.n_oblique; })
         .def_prop_ro("n_ctr_tables", [](const LignumPredictor& lp) { return lp.lm.n_ctr_tables; })
         .def(
-            "save", [](const LignumPredictor& lp, const std::string& path) { lp.lm.save(path); },
+            "save",
+            [](const LignumPredictor& lp, const std::string& path) {
+                if (!lp.lm.symmetric_only) {
+                    lp.lm.save(path);
+                    return;
+                }
+                if (!lp.model.is_valid()) {
+                    throw std::logic_error("LignumPredictor.save: the model is gone");
+                }
+                const auto& model = nb::cast<const miter::Model&>(lp.model);
+                lignum::Model full;
+                {
+                    nb::gil_scoped_release release;
+                    full = miter::to_lignum(model, lp.num_iteration, true, lp.first_round, false);
+                }
+                full.save(path);
+            },
             nb::arg("path"))
+        .def_prop_ro("symmetric_only",
+                     [](const LignumPredictor& lp) { return lp.lm.symmetric_only; })
         .def("predict_raw_f64", &lignum_predict_raw_py<double>, nb::arg("arr").noconvert(),
              nb::arg("from_raw") = nb::none())
         .def("predict_raw_f32", &lignum_predict_raw_py<float>, nb::arg("arr").noconvert(),
@@ -837,6 +865,20 @@ NB_MODULE(_core, m) {
     // Internal (tests and format checks): trees in the full form, the oblivious-form switch.
     m.def("_model_expand_trees", &miter::expand_model_trees, nb::arg("model"));
     m.def("_set_compact_trees", &miter::set_compact_trees_override, nb::arg("value"));
+    // For lignum's memory estimate: the most leaves of a tree, and whether LignumPredictor builds
+    // the model from oblivious trees (the switch is on and every tree is stored in that form).
+    m.def(
+        "_lignum_shape",
+        [](const miter::Model& model) {
+            std::uint32_t max_leaves = 1U;
+            bool all_oblivious = !model.trees.empty();
+            for (const miter::Tree& t : model.trees) {
+                max_leaves = std::max(max_leaves, t.n_leaves);
+                all_oblivious = all_oblivious && t.oblivious;
+            }
+            return std::make_pair(max_leaves, all_oblivious && miter::compact_trees_enabled());
+        },
+        nb::arg("model"));
     m.def("save_model_json", &miter::save_model_json, nb::arg("model"), nb::arg("path"));
     m.def("load_model_json", &miter::load_model_json, nb::arg("path"));
 }

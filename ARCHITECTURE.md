@@ -133,8 +133,12 @@ CatBoost-style online target statistics, enabled with `max_ctr_complexity` (0 = 
   index. Histograms use pairwise subtraction across the level. With `MITER_EXP_COMPACT_TREES=1` a
   finished tree is stored in the oblivious form (`Tree::oblivious`, src/model/oblivious.*): one
   split per level and the leaf table, instead of the full binary tree with each level's split
-  copied into its 2^d nodes. The evaluator, importances and JSON (format 3) read it directly;
-  lignum receives the full form (`expand_oblivious`), one tree at a time.
+  copied into its 2^d nodes. The evaluator, importances and JSON (format 3) read it directly.
+  lignum receives the oblivious trees as they are (`ir::Tree::levels` / `leaves`,
+  `export_raw_tree(..., keep_oblivious)`; a NaN-vs-rest level flips its bit of the leaf index) and
+  builds only its symmetric kernel from them (`symmetric_only`): no complete trees or node
+  kernels, about 18 KB per depth-8 tree of 6 classes instead of 60+. `LignumPredictor.save` of such
+  a predictor rebuilds the full form and writes the same file as before.
 
 The Python estimators resolve `min_data_in_leaf`, `lambda_l2` and `m_mult` from the tree shape when
 they are left as `None`: symmetric 1 / 3.0 / 4, leaf-wise 20 / 1.0 / 2. The C++ `Params` struct

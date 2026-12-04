@@ -170,8 +170,19 @@ std::vector<double> evaluate(const miter::Model& m, const Data& d, std::size_t n
 }
 
 std::vector<double> via_lignum(const miter::Model& m, const Data& d, std::size_t num_iteration,
-                               bool binned, std::size_t first_round = 0) {
-    const lignum::Model lm = miter::to_lignum(m, num_iteration, binned, first_round);
+                               bool binned, std::size_t first_round = 0,
+                               bool keep_oblivious = false) {
+    const lignum::Model lm =
+        miter::to_lignum(m, num_iteration, binned, first_round, keep_oblivious);
+    // Oblivious trees build lignum's symmetric kernel directly when every exported tree is
+    // oblivious and one is at least 2 deep (lignum's conditions for its symmetric kernel).
+    bool all_oblivious = true;
+    std::size_t deepest = 0;
+    for (const miter::Tree& t : m.trees) {
+        all_oblivious = all_oblivious && t.oblivious;
+        deepest = std::max(deepest, t.oblivious ? t.depth() : 0U);
+    }
+    EXPECT_EQ(lm.symmetric_only, keep_oblivious && binned && all_oblivious && deepest >= 2U);
     std::vector<double> raw(kN * width(m));
     miter::lignum_predict_raw(lm, m, kN, d.num_views, d.cat_views, raw.data(), 1);
     return raw;
@@ -243,12 +254,17 @@ void check_config(const Data& d, const Config& c, std::set<int>* kinds_seen) {
         EXPECT_THROW(miter::export_raw_forest(a), std::invalid_argument);
         EXPECT_THROW(miter::export_raw_forest(b), std::invalid_argument);
     } else {
-        for (const bool binned : {true, false}) {
-            expect_bits(via_lignum(b, d, 0, binned), raw, "lignum");
-        }
-        expect_bits(via_lignum(b, d, R / 2U, true), evaluate(a, d, R / 2U), "lignum prefix");
-        if (R >= 2U) {
-            expect_bits(via_lignum(b, d, 0, true, 1), via_lignum(a, d, 0, true, 1), "lignum range");
+        for (const bool keep : {false, true}) {
+            const std::string form = keep ? " (oblivious trees)" : "";
+            for (const bool binned : {true, false}) {
+                expect_bits(via_lignum(b, d, 0, binned, 0, keep), raw, "lignum" + form);
+            }
+            expect_bits(via_lignum(b, d, R / 2U, true, 0, keep), evaluate(a, d, R / 2U),
+                        "lignum prefix" + form);
+            if (R >= 2U) {
+                expect_bits(via_lignum(b, d, 0, true, 1, keep), via_lignum(a, d, 0, true, 1),
+                            "lignum range" + form);
+            }
         }
     }
     // JSON: format 3 round trip; the full-form file loads compact with the switch on and as it is
@@ -479,10 +495,51 @@ TEST(ObliviousTest, DepthZeroTrees) {
         const miter::Model loaded = miter::model_from_json(miter::model_to_json(m));
         EXPECT_EQ(miter::model_to_json(loaded), miter::model_to_json(m));
         EXPECT_EQ(loaded.shared_rounds(), vec);
-        const lignum::Model lm = miter::to_lignum(m);
-        std::vector<double> r3(3U * w);
-        miter::lignum_predict_raw(lm, m, 3U, views, {}, r3.data(), 1);
-        expect_bits(r3, r2, "depth 0 lignum");
+        for (const bool keep : {false, true}) {
+            const lignum::Model lm = miter::to_lignum(m, 0, true, 0, keep);
+            EXPECT_FALSE(lm.symmetric_only); // no tree 2 deep: lignum builds complete trees
+            std::vector<double> r3(3U * w);
+            miter::lignum_predict_raw(lm, m, 3U, views, {}, r3.data(), 1);
+            expect_bits(r3, r2, "depth 0 lignum");
+        }
+    }
+}
+
+TEST(ObliviousTest, NanVersusRestLevelsGoToLignumAsTheirFullForm) {
+    // A NaN-vs-rest split (threshold 65535) goes to lignum with its children swapped; as a level
+    // of an oblivious tree that flips the level's bit of every leaf index instead.
+    const Data d = make_data(9);
+    for (const bool vec : {false, true}) {
+        Config c;
+        c.depth = 4;
+        if (vec) {
+            c.obj = miter::Objective::Multiclass;
+            c.K = 4U;
+            c.mc = miter::MulticlassTrees::Shared;
+        }
+        miter::Model m = fit(d, c, true).model;
+        ASSERT_GE(m.trees.size(), 3U);
+        const auto nan_vs_rest = [&](miter::Tree& t, std::size_t level) {
+            miter::Node& n = t.nodes.at(level);
+            n.kind = miter::NodeKind::Axis;
+            n.feature = 1U; // the column with NaNs
+            n.threshold_u16 = 65535U;
+            n.nan_go_left = (level % 2U) == 0U;
+        };
+        nan_vs_rest(m.trees[0], 1U);
+        nan_vs_rest(m.trees[1], 0U);
+        nan_vs_rest(m.trees[1], 3U);
+        nan_vs_rest(m.trees[2], 0U);
+        nan_vs_rest(m.trees[2], 1U);
+        nan_vs_rest(m.trees[2], 2U);
+        nan_vs_rest(m.trees[2], 3U);
+        const miter::Model full = miter::expand_model_trees(m);
+        const std::vector<double> raw = evaluate(full, d, 0);
+        expect_bits(evaluate(m, d, 0), raw, "evaluator");
+        for (const bool binned : {true, false}) {
+            expect_bits(via_lignum(m, d, 0, binned, 0, true), raw, "oblivious trees");
+            expect_bits(via_lignum(m, d, 0, binned, 0, false), raw, "full trees");
+        }
     }
 }
 

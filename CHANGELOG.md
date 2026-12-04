@@ -134,6 +134,9 @@ All notable changes to miter. The format follows
   time. Each range adds its trees to the raw scores of the ranges before it (lignum
   `predict_raw_from`), so the result equals the whole model's exactly. Smaller models are built at
   once, as before.
+  The size estimate follows the model's shape (leaves per tree and values per leaf, measured on
+  lignum's builds) instead of a fixed 45 KB per tree, so deep shared multiclass models
+  (about 129 KB per tree in the full form) now split at about 3,970 rounds.
 
 - **Multiclass with 4 or more classes grows one shared symmetric structure per round** (new
   parameter `multiclass_trees`, default `"auto"`).
@@ -304,6 +307,10 @@ Models saved with them by 0.1.0 still load (the options only affected training).
     reference configurations).
   - **Size:** 6 classes, 293 rows, depth 8, learning rate 0.01 (4898 rounds): model in memory
     322 MB → 64 MB, pickle 324 MB → 84 MB.
+  - **lignum predictor:** built straight from the oblivious trees (lignum's symmetric kernel only,
+    no complete trees or node kernels), with the same predictions bit for bit. For the model
+    above, the predictor shrinks from 309 MB to about 61 MB, and its build peak from +729 MB to
+    +92 MB RSS. `LignumPredictor.save` rebuilds the full form and writes the same file.
   - **Model JSON:** a model with oblivious trees is written as `format_version` 3 (`depth`,
     `levels`, `leaf_values` per tree); other models stay format 1 or 2, byte for byte. An older
     miter cannot read format 3.

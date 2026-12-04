@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 
 #include "core/ctr.hpp"
 #include "model/lignum_export.hpp"
@@ -28,8 +29,47 @@ LignumModelMeta LignumModelMeta::from_model(const Model& model) {
     return meta;
 }
 
+namespace {
+
+/// A node of a RawTree as a lignum IR node (its leaf vector, if any, is set by the caller).
+void to_lignum_node(const RawNode& r, lignum::ir::Node& n) {
+    n.default_right = r.default_right;
+    n.left = r.left;
+    n.right = r.right;
+    n.feature = r.feature;
+    switch (r.kind) {
+    case RawNode::Kind::Leaf:
+        n.kind = lignum::ir::Node::Kind::Leaf;
+        n.value = r.value;
+        break;
+    case RawNode::Kind::Numeric:
+        n.kind = lignum::ir::Node::Kind::Numeric;
+        n.value = r.threshold;
+        break;
+    case RawNode::Kind::Categorical:
+        n.kind = lignum::ir::Node::Kind::Categorical;
+        n.categories.assign(r.cat_left_codes.begin(), r.cat_left_codes.end());
+        break;
+    case RawNode::Kind::Oblique:
+        n.kind = lignum::ir::Node::Kind::Oblique;
+        n.oblique.k = r.k;
+        for (int q = 0; q < 3; ++q) {
+            n.oblique.features[q] = r.features[q];
+            n.oblique.weights[q] = r.weights[q];
+        }
+        n.oblique.threshold = r.oblique_threshold;
+        break;
+    case RawNode::Kind::Ctr:
+        n.kind = lignum::ir::Node::Kind::Ctr;
+        n.value = r.threshold;
+        break;
+    }
+}
+
+} // namespace
+
 lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binned,
-                        std::size_t first_round) {
+                        std::size_t first_round, bool keep_oblivious) {
     const RawForest raw = export_raw_forest(model, num_iteration, first_round, false);
     const std::size_t p = model.n_features;
     const bool has_ctr = !model.ctr_tables.empty();
@@ -99,7 +139,17 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
     const std::size_t n_out = raw.n_trees;
     f.trees.resize(n_out);
     for (std::size_t t = 0; t < n_out; ++t) {
-        const RawTree rt = export_raw_tree(model, raw.first_tree + t);
+        RawTree rt = export_raw_tree(model, raw.first_tree + t, keep_oblivious);
+        if (rt.oblivious) {
+            auto& levels = f.trees[t].levels;
+            levels.resize(rt.nodes.size());
+            for (std::size_t d = 0; d < levels.size(); ++d) {
+                any_oblique |= rt.nodes[d].kind == RawNode::Kind::Oblique;
+                to_lignum_node(rt.nodes[d], levels[d]);
+            }
+            f.trees[t].leaves = std::move(rt.leaf_values);
+            continue;
+        }
         const std::size_t first_leaf =
             rt.nodes.size() - (rt.leaf_values.size() / (K > 0U ? K : 1U));
         auto& nodes = f.trees[t].nodes;
@@ -107,41 +157,11 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
         for (std::size_t i = 0; i < nodes.size(); ++i) {
             const RawNode& r = rt.nodes[i];
             lignum::ir::Node& n = nodes[i];
-            n.default_right = r.default_right;
-            n.left = r.left;
-            n.right = r.right;
-            n.feature = r.feature;
-            switch (r.kind) {
-            case RawNode::Kind::Leaf:
-                n.kind = lignum::ir::Node::Kind::Leaf;
-                n.value = r.value;
-                if (!rt.leaf_values.empty()) {
-                    const double* v = rt.leaf_values.data() + (i - first_leaf) * K;
-                    n.values.assign(v, v + K);
-                }
-                break;
-            case RawNode::Kind::Numeric:
-                n.kind = lignum::ir::Node::Kind::Numeric;
-                n.value = r.threshold;
-                break;
-            case RawNode::Kind::Categorical:
-                n.kind = lignum::ir::Node::Kind::Categorical;
-                n.categories.assign(r.cat_left_codes.begin(), r.cat_left_codes.end());
-                break;
-            case RawNode::Kind::Oblique:
-                any_oblique = true;
-                n.kind = lignum::ir::Node::Kind::Oblique;
-                n.oblique.k = r.k;
-                for (int q = 0; q < 3; ++q) {
-                    n.oblique.features[q] = r.features[q];
-                    n.oblique.weights[q] = r.weights[q];
-                }
-                n.oblique.threshold = r.oblique_threshold;
-                break;
-            case RawNode::Kind::Ctr:
-                n.kind = lignum::ir::Node::Kind::Ctr;
-                n.value = r.threshold;
-                break;
+            any_oblique |= r.kind == RawNode::Kind::Oblique;
+            to_lignum_node(r, n);
+            if (r.kind == RawNode::Kind::Leaf && !rt.leaf_values.empty()) {
+                const double* v = rt.leaf_values.data() + (i - first_leaf) * K;
+                n.values.assign(v, v + K);
             }
         }
     }
@@ -188,7 +208,7 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
             dst.values = src.values;
         }
     }
-    return lignum::build_model(f, binned);
+    return lignum::build_model(std::move(f), binned);
 }
 
 void lignum_predict_raw(const lignum::Model& lm, const LignumModelMeta& meta, std::size_t n_rows,

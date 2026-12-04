@@ -228,11 +228,23 @@ def _to_numeric_matrix_view(
 
 
 
-# lignum holds about 45 KB per tree once built (2026-12-03: symmetric depth-6 trees); a model
-# above this budget is built and predicted in ranges of rounds instead of all at once. Shared
-# multiclass rounds are built as one tree with vector leaves (one tree per round); per-class
-# models have K trees per round.
-_LIGNUM_KB_PER_TREE = 45
+def _lignum_kb_per_tree(model: Any) -> float:
+    """Peak memory (KB) of building one tree into lignum, the unit of the budget below.
+
+    Measured 2026-12-04 (RSS during the first predict and live heap of the built predictor) on
+    symmetric trees of L leaves with W values each (W = K for shared multiclass rounds): built
+    from full trees lignum holds about L * (8W + 64) bytes (nodes in three forms plus the leaf
+    table) and peaks at about 4.5 times that while building; built straight from oblivious trees
+    (MITER_EXP_COMPACT_TREES) it holds the leaf table, L * 8W bytes, and peaks at about 1.5 times
+    that. Depth 8, K = 6: about 130 KB per tree from full trees, 19 KB from oblivious ones. L is
+    the most leaves of any tree of the model.
+    """
+    k = model.n_classes if (model.objective == _core.Objective.Multiclass and model.n_classes > 1) else 1
+    width = k if model.shared_rounds else 1
+    leaves, oblivious = _core._lignum_shape(model)
+    if oblivious:
+        return leaves * 8 * width * 1.5 / 1000 + 0.5
+    return leaves * (8 * width + 64) * 4.5 / 1000
 
 
 def _lignum_parts(model: Any, n_iter: int) -> list[tuple[int, int]] | None:
@@ -242,9 +254,10 @@ def _lignum_parts(model: Any, n_iter: int) -> list[tuple[int, int]] | None:
     k = model.n_classes if (model.objective == _core.Objective.Multiclass and model.n_classes > 1) else 1
     rounds = min(model.best_iteration if n_iter == 0 else n_iter, model.n_rounds)
     built_per_round = 1 if model.shared_rounds else k
-    if budget_mb <= 0 or rounds * built_per_round * _LIGNUM_KB_PER_TREE <= budget_mb * 1000:
+    kb_per_round = built_per_round * _lignum_kb_per_tree(model)
+    if budget_mb <= 0 or rounds * kb_per_round <= budget_mb * 1000:
         return None
-    step = max(1, (budget_mb * 1000) // (built_per_round * _LIGNUM_KB_PER_TREE))
+    step = max(1, int(budget_mb * 1000 // kb_per_round))
     return [(r, min(r + step, rounds)) for r in range(0, rounds, step)]
 
 

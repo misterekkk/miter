@@ -42,6 +42,10 @@ struct RawTree {
     /// Vector tree (shared multiclass round): K values per leaf, leaf l (the l-th leaf node in
     /// node order; the leaves are last) at [l * K, (l + 1) * K). Empty for a single-output tree.
     std::vector<double> leaf_values;
+    /// Oblivious form (export_raw_tree with keep_oblivious): `nodes` holds one split per level,
+    /// root level first (children unused), and `leaf_values` every leaf's value(s) in lignum's
+    /// leaf order (a row going right at level d sets bit depth - 1 - d), single-output trees too.
+    bool oblivious = false;
 };
 
 /// `RawForest::tree_outputs` entry of a vector tree: it adds to every class.
@@ -86,7 +90,8 @@ void compact_shared_rounds(Model& model);
 RawForest export_raw_forest(const Model& model, std::size_t num_iteration = 0,
                             std::size_t first_round = 0, bool with_trees = true);
 
-/// Tree `tree_index` of the model in lignum's split semantics (as in export_raw_forest).
-RawTree export_raw_tree(const Model& model, std::size_t tree_index);
+/// Tree `tree_index` of the model in lignum's split semantics (as in export_raw_forest). An
+/// oblivious tree goes out in its full form, or in the oblivious form with `keep_oblivious`.
+RawTree export_raw_tree(const Model& model, std::size_t tree_index, bool keep_oblivious = false);
 
 } // namespace miter

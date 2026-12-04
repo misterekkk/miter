@@ -6,7 +6,15 @@ import miter
 import numpy as np
 import pandas as pd
 import pytest
+from miter import booster
 from miter.booster import _lignum_parts
+
+
+@pytest.fixture
+def _big_trees(monkeypatch: pytest.MonkeyPatch) -> None:
+    """50 KB per tree, so that MITER_LIGNUM_MAX_MB=1 splits these small models in any tree form
+    (built from oblivious trees lignum holds far less: see _lignum_kb_per_tree)."""
+    monkeypatch.setattr(booster, "_lignum_kb_per_tree", lambda model: 50.0)
 
 
 def _data(kind: str) -> tuple[pd.DataFrame, np.ndarray]:
@@ -25,6 +33,7 @@ def _data(kind: str) -> tuple[pd.DataFrame, np.ndarray]:
 
 @pytest.mark.parametrize("inputs", ["mixed", "f64", "f32"])
 @pytest.mark.parametrize("kind", ["reg", "bin", "shared", "per_class"])
+@pytest.mark.usefixtures("_big_trees")
 def test_parts_match_whole(kind: str, inputs: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Each range adds its trees to the previous ranges' raw scores: bit for bit the whole model."""
     X, y = _data(kind)
@@ -67,6 +76,7 @@ def test_small_model_not_split(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _lignum_parts(m._model, 0) is None
 
 
+@pytest.mark.usefixtures("_big_trees")
 def test_parts_k_gt_3_fallback_to_evaluator(monkeypatch: pytest.MonkeyPatch, tmp_path: object) -> None:
     """C++-trained / JSON models with oblique k > 3 cannot export to lignum and must fall back in _predict_raw_parts."""
     import json
@@ -100,6 +110,7 @@ def test_parts_k_gt_3_fallback_to_evaluator(monkeypatch: pytest.MonkeyPatch, tmp
     np.testing.assert_array_equal(got.view(np.uint64), expected.view(np.uint64))
 
 
+@pytest.mark.usefixtures("_big_trees")
 def test_parts_mixed_dtype_numeric_dataframe_and_ctr(monkeypatch: pytest.MonkeyPatch) -> None:
     """Mixed-dtype numeric DataFrames, small batches (<64), and CTR models work bit-identically under parts."""
     rng = np.random.default_rng(11)

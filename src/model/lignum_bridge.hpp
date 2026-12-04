@@ -33,9 +33,14 @@ struct LignumModelMeta {
  * miter's category codes (0..K-1, OTHER = K, MISSING = K + 1), with 32-bit string hashes appended
  * at `n_features + sub_idx` when native CTR tables are present.
  * Raw scores equal Evaluator::predict_raw bit for bit.
+ *
+ * keep_oblivious: trees stored in the oblivious form go to lignum as oblivious trees, so a model
+ * whose trees all are builds lignum's symmetric kernel directly, without lignum's node trees
+ * (lignum::Model::symmetric_only: no save, no compiled mode). Otherwise they go out in their
+ * full form, as before the oblivious form existed. Raw scores are the same either way.
  */
 lignum::Model to_lignum(const Model& model, std::size_t num_iteration = 0, bool binned = true,
-                        std::size_t first_round = 0);
+                        std::size_t first_round = 0, bool keep_oblivious = false);
 
 /**
  * @brief Raw scores of `lm` (built by to_lignum from `meta`) for miter's column views.

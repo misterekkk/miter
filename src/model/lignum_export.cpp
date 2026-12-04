@@ -198,14 +198,127 @@ RawForest export_raw_forest(const Model& model, std::size_t num_iteration, std::
     if (with_trees) {
         out.trees.reserve(n_trees);
         for (std::size_t t = 0; t < n_trees; ++t) {
-            out.trees.push_back(export_raw_tree(model, t0 + t));
+            out.trees.push_back(export_raw_tree(model, t0 + t, false));
         }
     }
     return out;
 }
 
-RawTree export_raw_tree(const Model& model, std::size_t tree_index) {
+namespace {
+
+/// Split `n` of `tree` in lignum's semantics, its children `left` / `right` (as miter's: left on
+/// a miter "left" decision). Returns true when the children were swapped: a NaN-vs-rest split
+/// (threshold 65535) goes out as threshold -inf with the children swapped and the default flipped.
+/// `cache` remembers the last axis threshold found (the nodes of a symmetric level share it).
+struct AxisCache {
+    std::uint32_t feature = 0U;
+    std::uint16_t u16 = 0U;
+    double threshold = 0.0;
+    bool valid = false;
+};
+
+bool export_split(const Model& model, const Tree& tree, const Node& n, std::uint32_t left,
+                  std::uint32_t right, RawNode& r, AxisCache& cache) {
+    r.left = left;
+    r.right = right;
+    r.default_right = !n.nan_go_left;
+    switch (n.kind) {
+    case NodeKind::Leaf:
+        r.kind = RawNode::Kind::Leaf;
+        r.value = n.leaf_value;
+        break;
+    case NodeKind::Axis:
+        r.kind = RawNode::Kind::Numeric;
+        r.feature = n.feature;
+        if (n.threshold_u16 == kQ16NanCode) {
+            // NaN-vs-rest split: every non-NaN value goes left. No double x satisfies
+            // encode(x) >= 65535, so swap the children: threshold -inf sends every
+            // non-NaN value right (to the old left child), NaN takes the flipped default.
+            r.threshold = -std::numeric_limits<double>::infinity();
+            r.left = right;
+            r.right = left;
+            r.default_right = n.nan_go_left;
+            return true;
+        }
+        if (!cache.valid || cache.feature != n.feature || cache.u16 != n.threshold_u16) {
+            cache.threshold = axis_raw_threshold(model.quantizers.at(n.feature), n.threshold_u16);
+            cache.feature = n.feature;
+            cache.u16 = n.threshold_u16;
+            cache.valid = true;
+        }
+        r.threshold = cache.threshold;
+        break;
+    case NodeKind::Categorical: {
+        r.kind = RawNode::Kind::Categorical;
+        r.feature = n.feature;
+        const CatBitset& bs = tree.cat_bitsets.at(n.cat_bitset_offset);
+        for (unsigned c = 0; c < 256U; ++c) {
+            if (cat_bitset_test(bs, static_cast<std::uint8_t>(c))) {
+                r.cat_left_codes.push_back(static_cast<std::uint16_t>(c));
+            }
+        }
+        // Missing values arrive as the MISSING code, never as NaN.
+        r.default_right = false;
+        break;
+    }
+    case NodeKind::Oblique:
+        if (n.oblique_k > 3U) {
+            throw std::invalid_argument("export_raw_forest: oblique split with k = " +
+                                        std::to_string(n.oblique_k) + " (only k <= 3 is exported)");
+        }
+        r.kind = RawNode::Kind::Oblique;
+        r.k = n.oblique_k;
+        for (int q = 0; q < 3; ++q) {
+            r.features[q] = n.oblique_features[q];
+            r.weights[q] = (q < n.oblique_k) ? n.oblique_weights[q] : std::int16_t{0};
+        }
+        if (r.k == 2U) {
+            r.features[2] =
+                r.features[0]; // weight 0: contributes nothing, NaN check is a duplicate
+        }
+        r.oblique_threshold = n.threshold_i32;
+        break;
+    case NodeKind::Ctr:
+        r.kind = RawNode::Kind::Ctr;
+        r.feature = n.feature;
+        r.threshold = static_cast<double>(n.ctr_threshold);
+        r.default_right = false;
+        break;
+    }
+    return false;
+}
+
+} // namespace
+
+RawTree export_raw_tree(const Model& model, std::size_t tree_index, bool keep_oblivious) {
     const Tree& stored = model.trees.at(tree_index);
+    RawTree rt;
+    AxisCache cache;
+    if (stored.oblivious && keep_oblivious) {
+        // One split per level; a level going out with swapped children (NaN-vs-rest) flips its
+        // bit of every leaf's index (bit depth - 1 - d for level d).
+        const std::size_t depth = stored.depth();
+        rt.oblivious = true;
+        rt.nodes.resize(depth);
+        std::size_t flip = 0U;
+        for (std::size_t d = 0; d < depth; ++d) {
+            if (export_split(model, stored, stored.nodes[d], 0U, 0U, rt.nodes[d], cache)) {
+                flip |= std::size_t{1} << (depth - 1U - d);
+            }
+        }
+        const std::size_t n_leaves = std::size_t{1} << depth;
+        const std::size_t width = stored.leaf_values.size() / n_leaves;
+        if (flip == 0U) {
+            rt.leaf_values = stored.leaf_values;
+        } else {
+            rt.leaf_values.resize(stored.leaf_values.size());
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                std::copy_n(stored.leaf_values.data() + ((l ^ flip) * width), width,
+                            rt.leaf_values.data() + (l * width));
+            }
+        }
+        return rt;
+    }
     // lignum takes binary trees: an oblivious tree goes out in its full form (the nodes the
     // symmetric learner wrote before the oblivious form existed).
     Tree expanded;
@@ -213,85 +326,11 @@ RawTree export_raw_tree(const Model& model, std::size_t tree_index) {
         expanded = expand_oblivious(stored);
     }
     const Tree& tree = stored.oblivious ? expanded : stored;
-    RawTree rt;
     rt.leaf_values = tree.leaf_values;
     rt.nodes.resize(tree.nodes.size());
-    // The nodes of a symmetric level share their split: its raw threshold is found once.
-    std::uint32_t cached_feature = 0U;
-    std::uint16_t cached_u16 = 0U;
-    double cached_threshold = 0.0;
-    bool cached = false;
     for (std::size_t i = 0; i < tree.nodes.size(); ++i) {
         const Node& n = tree.nodes[i];
-        RawNode& r = rt.nodes[i];
-        r.left = n.left_child;
-        r.right = n.right_child;
-        r.default_right = !n.nan_go_left;
-        switch (n.kind) {
-        case NodeKind::Leaf:
-            r.kind = RawNode::Kind::Leaf;
-            r.value = n.leaf_value;
-            break;
-        case NodeKind::Axis:
-            r.kind = RawNode::Kind::Numeric;
-            r.feature = n.feature;
-            if (n.threshold_u16 == kQ16NanCode) {
-                // NaN-vs-rest split: every non-NaN value goes left. No double x satisfies
-                // encode(x) >= 65535, so swap the children: threshold -inf sends every
-                // non-NaN value right (to the old left child), NaN takes the flipped default.
-                r.threshold = -std::numeric_limits<double>::infinity();
-                r.left = n.right_child;
-                r.right = n.left_child;
-                r.default_right = n.nan_go_left;
-            } else {
-                if (!cached || cached_feature != n.feature || cached_u16 != n.threshold_u16) {
-                    cached_threshold =
-                        axis_raw_threshold(model.quantizers.at(n.feature), n.threshold_u16);
-                    cached_feature = n.feature;
-                    cached_u16 = n.threshold_u16;
-                    cached = true;
-                }
-                r.threshold = cached_threshold;
-            }
-            break;
-        case NodeKind::Categorical: {
-            r.kind = RawNode::Kind::Categorical;
-            r.feature = n.feature;
-            const CatBitset& bs = tree.cat_bitsets.at(n.cat_bitset_offset);
-            for (unsigned c = 0; c < 256U; ++c) {
-                if (cat_bitset_test(bs, static_cast<std::uint8_t>(c))) {
-                    r.cat_left_codes.push_back(static_cast<std::uint16_t>(c));
-                }
-            }
-            // Missing values arrive as the MISSING code, never as NaN.
-            r.default_right = false;
-            break;
-        }
-        case NodeKind::Oblique:
-            if (n.oblique_k > 3U) {
-                throw std::invalid_argument(
-                    "export_raw_forest: oblique split with k = " + std::to_string(n.oblique_k) +
-                    " (only k <= 3 is exported)");
-            }
-            r.kind = RawNode::Kind::Oblique;
-            r.k = n.oblique_k;
-            for (int q = 0; q < 3; ++q) {
-                r.features[q] = n.oblique_features[q];
-                r.weights[q] = (q < n.oblique_k) ? n.oblique_weights[q] : std::int16_t{0};
-            }
-            if (r.k == 2U) {
-                r.features[2] =
-                    r.features[0]; // weight 0: contributes nothing, NaN check is a duplicate
-            }
-            r.oblique_threshold = n.threshold_i32;
-            break;
-        case NodeKind::Ctr:
-            r.kind = RawNode::Kind::Ctr;
-            r.feature = n.feature;
-            r.threshold = static_cast<double>(n.ctr_threshold);
-            r.default_right = false;
-            break;
-        }
+        export_split(model, tree, n, n.left_child, n.right_child, rt.nodes[i], cache);
     }
     return rt;
 }
