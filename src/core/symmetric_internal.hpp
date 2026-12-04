@@ -532,6 +532,12 @@ inline void zero_active_leaves(HistBin* dst, std::size_t n_leaves, std::size_t s
 
 /// Level histogram of n_pairs * 2 leaves from the small children's (first n_pairs * stride entries
 /// of hist_f) and the previous level's (prev_f): large = parent - small, written in place.
+// reconstruct_sym_hist_from_small on packed QBin histograms (MITER_EXP_QHIST): large = parent -
+// small, word by word (every field of the large child is >= 0, so no borrow crosses fields).
+void qreconstruct_from_small(QBin* hist_f, const QBin* prev_f, const std::uint8_t* small_bit,
+                             std::size_t n_pairs, std::size_t stride,
+                             const std::int32_t* leaf_c) noexcept;
+
 void reconstruct_sym_hist_from_small(HistBin* hist_f, const HistBin* prev_f,
                                      const std::uint8_t* small_bit, std::size_t n_pairs,
                                      std::size_t stride,

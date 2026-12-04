@@ -160,6 +160,34 @@ inline void fill_ctr_hists_small(std::size_t n_small, const std::uint32_t* s_row
     }
 }
 
+/// fill_ctr_hists / fill_ctr_hists_small on quantized gradients (MITER_EXP_QHIST): one packed
+/// 64-bit add per row and job. Small = true reads the small children's rows (index = pair).
+/// NG = 0 takes the count at run time.
+template <std::size_t NG, bool Small>
+inline void qfill_ctr_hists(std::size_t n, bool is_contiguous, const std::uint32_t* rows,
+                            const std::uint8_t* ids, const std::uint64_t* qw, std::size_t ng_rt,
+                            const std::uint8_t* const* bins_in, const std::size_t* strides_in,
+                            QBin* const* hists_in) noexcept {
+    constexpr std::size_t kMax = (NG > 0U) ? NG : MITER_CTR_GROUP;
+    const std::size_t ng = (NG > 0U) ? NG : ng_rt;
+    const std::uint8_t* bins[kMax];
+    std::size_t strides[kMax];
+    QBin* hists[kMax];
+    for (std::size_t k = 0; k < ng; ++k) {
+        bins[k] = bins_in[k];
+        strides[k] = strides_in[k];
+        hists[k] = hists_in[k];
+    }
+    for (std::size_t t = 0; t < n; ++t) {
+        const std::size_t r = (!Small && is_contiguous) ? t : rows[t];
+        const std::size_t leaf = ids[t];
+        const std::uint64_t w = qw[t];
+        for (std::size_t k = 0; k < ng; ++k) {
+            hists[k][leaf * strides[k] + bins[k][r]] += w;
+        }
+    }
+}
+
 CtrSplitCandidate
 find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_cat,
                    const std::vector<CtrProjection>& used_projs, const std::uint8_t* leaf_ids,
@@ -431,32 +459,45 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
     // column is fixed within a tree, since the permutation is tree_index % n_perms). Jobs with one
     // are built from the small children only, the large = parent - small. Jobs are grouped apart.
     const std::size_t n_pairs = n_leaves / 2U;
+    // With MITER_EXP_QHIST integer kernels (sym.q_int, fixed within a tree) the kept histograms
+    // are the packed QBin twins (qhist) and the HistBins are converted from them for the scan.
+    const bool q = sym.q_int;
     std::vector<const HistBin*> prev_of(jobs.size(), nullptr);
+    std::vector<const QBin*> qprev_of(q ? jobs.size() : 0U, nullptr);
     if (prev_ok) {
         for (const std::size_t ji : live) {
             const CtrScoreJob& job = jobs[ji];
             const std::size_t stride = job.col->borders.size() + 1U;
             auto match = [&](const SymmetricWorkspace::CtrLevelHist& e) noexcept {
-                return !e.hist.empty() && e.kind == job.kind && e.prior_id == job.prior_id &&
-                       e.stride == stride && e.hist.size() == n_pairs * stride &&
+                const std::size_t sz = q ? e.qhist.size() : e.hist.size();
+                return sz != 0U && e.kind == job.kind && e.prior_id == job.prior_id &&
+                       e.stride == stride && sz == n_pairs * stride &&
                        e.proj == cand_projs[job.proj_idx];
             };
+            const SymmetricWorkspace::CtrLevelHist* hit = nullptr;
             if (ji < sym.ctr_prev.size() && match(sym.ctr_prev[ji])) {
-                prev_of[ji] = sym.ctr_prev[ji].hist.data();
-                continue;
-            }
-            for (const auto& e : sym.ctr_prev) {
-                if (match(e)) {
-                    prev_of[ji] = e.hist.data();
-                    break;
+                hit = &sym.ctr_prev[ji];
+            } else {
+                for (const auto& e : sym.ctr_prev) {
+                    if (match(e)) {
+                        hit = &e;
+                        break;
+                    }
                 }
+            }
+            if (hit != nullptr && q) {
+                qprev_of[ji] = hit->qhist.data();
+            } else if (hit != nullptr) {
+                prev_of[ji] = hit->hist.data();
             }
         }
     }
     // Jobs without a previous histogram first, then those with one, each in job order.
     const std::size_t n_live_full = static_cast<std::size_t>(
         std::stable_partition(live.begin(), live.end(),
-                              [&](std::size_t ji) noexcept { return prev_of[ji] == nullptr; }) -
+                              [&](std::size_t ji) noexcept {
+                                  return q ? qprev_of[ji] == nullptr : prev_of[ji] == nullptr;
+                              }) -
         live.begin());
     // This level's histograms are kept for the next one if they fit the budget.
     constexpr std::size_t kCtrKeepBytes = std::size_t{128} << 20U;
@@ -477,6 +518,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             e.prior_id = jobs[ji].prior_id;
             e.stride = jobs[ji].col->borders.size() + 1U;
             e.hist.clear();
+            e.qhist.clear();
         }
     }
 
@@ -496,6 +538,9 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
     if (sym.ctr_group_hists.size() < need) {
         sym.ctr_group_hists.resize(need);
     }
+    if (q && sym.ctr_group_qhists.size() < need) {
+        sym.ctr_group_qhists.resize(need);
+    }
 
     std::vector<CtrSplitCandidate> job_results(jobs.size());
     auto score_group = [&](std::size_t gi, std::size_t tid) {
@@ -511,9 +556,47 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             strides[k] = col.borders.size() + 1U;
             hists[k] = sym.ctr_group_hists.data() + (tid * kGroup + k) * hist_cap;
             bins[k] = col.bins.data();
-            std::fill_n(hists[k], (sub ? n_pairs : n_leaves) * strides[k], HistBin{});
+            if (!q) {
+                std::fill_n(hists[k], (sub ? n_pairs : n_leaves) * strides[k], HistBin{});
+            }
         }
-        if (sub) {
+        if (q) {
+            QBin* qhists[kGroup] = {};
+            const std::size_t slots = sub ? n_pairs : n_leaves;
+            for (std::size_t k = 0; k < ng; ++k) {
+                qhists[k] = sym.ctr_group_qhists.data() + (tid * kGroup + k) * hist_cap;
+                std::fill_n(qhists[k], slots * strides[k], QBin{0});
+            }
+            if (sub) {
+                const std::uint32_t* s_rows = sym.small_rows.data();
+                const std::uint8_t* s_pairs = sym.small_pairs.data();
+                const std::uint64_t* s_qw = sym.small_qw.data();
+                if (ng == kGroup) {
+                    qfill_ctr_hists<kGroup, true>(n_small, false, s_rows, s_pairs, s_qw, ng, bins,
+                                                  strides, qhists);
+                } else {
+                    qfill_ctr_hists<0U, true>(n_small, false, s_rows, s_pairs, s_qw, ng, bins,
+                                              strides, qhists);
+                }
+                for (std::size_t k = 0; k < ng; ++k) {
+                    qreconstruct_from_small(qhists[k], qprev_of[live[j0 + k]], small_bit, n_pairs,
+                                            strides[k], nullptr);
+                }
+            } else if (ng == kGroup) {
+                qfill_ctr_hists<kGroup, false>(n_root, is_contiguous, rows, leaf_ids,
+                                               sym.q_w.data(), ng, bins, strides, qhists);
+            } else {
+                qfill_ctr_hists<0U, false>(n_root, is_contiguous, rows, leaf_ids, sym.q_w.data(),
+                                           ng, bins, strides, qhists);
+            }
+            for (std::size_t k = 0; k < ng; ++k) {
+                if (keep) {
+                    sym.ctr_cur[live[j0 + k]].qhist.assign(qhists[k],
+                                                           qhists[k] + n_leaves * strides[k]);
+                }
+                qbins_to_hist(qhists[k], hists[k], n_leaves, strides[k], nullptr, sym);
+            }
+        } else if (sub) {
             const std::uint32_t* s_rows = sym.small_rows.data();
             const std::uint8_t* s_pairs = sym.small_pairs.data();
             if (ng == kGroup) {
@@ -544,7 +627,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                 }
             }
         }
-        if (keep) {
+        if (keep && !q) {
             for (std::size_t k = 0; k < ng; ++k) {
                 sym.ctr_cur[live[j0 + k]].hist.assign(hists[k], hists[k] + n_leaves * strides[k]);
             }

@@ -1518,8 +1518,18 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     const std::int64_t range = pmax - pmin + 1;
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
     const std::size_t hist_size = n_leaves * kStride;
-    sym.samp_hist.assign(n_chunks * hist_size, HistBin{});
+    // MITER_EXP_QHIST integer kernels: packed per-chunk histograms (exact integer sums, reduced
+    // in any order), converted once.
+    const bool q = sym.q_int;
+    const std::uint64_t* qw = q ? sym.q_w.data() : nullptr;
+    if (q) {
+        sym.samp_qhist.assign(n_chunks * hist_size, QBin{0});
+        sym.samp_hist.resize(hist_size);
+    } else {
+        sym.samp_hist.assign(n_chunks * hist_size, HistBin{});
+    }
     HistBin* chunk_hists = sym.samp_hist.data();
+    QBin* qchunk_hists = q ? sym.samp_qhist.data() : nullptr;
     // For k <= 3, |p| < 3 * 2^14 * 2^15, so (p - pmin) * kObliqueBins < 2^38 and range < 2^34: the
     // exact multiply-shift division applies (same quotient as oblique_bin_index, no hardware div).
     const bool fast_div = k <= 3;
@@ -1531,7 +1541,8 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     for (std::ptrdiff_t ci = 0; ci < static_cast<std::ptrdiff_t>(n_chunks); ++ci) {
         const std::size_t c0 = static_cast<std::size_t>(ci) * kRefitChunk;
         const std::size_t c1 = std::min(n_root, c0 + kRefitChunk);
-        HistBin* h = chunk_hists + static_cast<std::size_t>(ci) * hist_size;
+        HistBin* h = q ? nullptr : chunk_hists + static_cast<std::size_t>(ci) * hist_size;
+        QBin* qh = q ? qchunk_hists + static_cast<std::size_t>(ci) * hist_size : nullptr;
         if (narrow && fast_div) {
             // The same bins through pass 2's binning (32-bit multiply-shift division, NEON; the
             // missing sentinel is the same INT32_MIN and maps to the same bin kObliqueBins).
@@ -1545,6 +1556,13 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
                 const std::size_t len = std::min(kObliqueMicroBlock, c1 - mb0);
                 sym_oblique_pass2_bins(nullptr, 0U, nullptr, true, mb0, len, cm,
                                        static_cast<std::int32_t>(pmin), bdiv, true, projv32, bins);
+                if (q) {
+                    for (std::size_t i = 0; i < len; ++i) {
+                        const std::size_t t = mb0 + i;
+                        qh[static_cast<std::size_t>(leaf_ids[t]) * kStride + bins[i]] += qw[t];
+                    }
+                    continue;
+                }
                 for (std::size_t i = 0; i < len; ++i) {
                     const std::size_t t = mb0 + i;
                     HistBin& hb = h[static_cast<std::size_t>(leaf_ids[t]) * kStride + bins[i]];
@@ -1565,6 +1583,10 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
                                            static_cast<std::uint64_t>(kObliqueBins)))
                              : oblique_bin_index(p, pmin, range);
             }
+            if (q) {
+                qh[static_cast<std::size_t>(leaf_ids[i]) * kStride + b] += qw[i];
+                continue;
+            }
             HistBin& hb = h[static_cast<std::size_t>(leaf_ids[i]) * kStride + b];
             hb.g += static_cast<double>(g_seq[i]);
             hb.h += static_cast<double>(h_seq[i]);
@@ -1573,7 +1595,16 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     }
     bool any_nan = false;
     HistBin* hist = chunk_hists; // chunk 0 accumulates the others, in chunk order
-    for (std::size_t ci = 1; ci < n_chunks; ++ci) {
+    if (q) {
+        for (std::size_t ci = 1; ci < n_chunks; ++ci) {
+            const QBin* qc = qchunk_hists + ci * hist_size;
+            for (std::size_t j = 0; j < hist_size; ++j) {
+                qchunk_hists[j] += qc[j];
+            }
+        }
+        qbins_to_hist(qchunk_hists, hist, n_leaves, kStride, nullptr, sym);
+    }
+    for (std::size_t ci = 1; ci < n_chunks && !q; ++ci) {
         const HistBin* h = chunk_hists + ci * hist_size;
         for (std::size_t j = 0; j < hist_size; ++j) {
             hist[j].g += h[j].g;

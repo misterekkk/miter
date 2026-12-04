@@ -48,6 +48,7 @@ struct SymmetricWorkspace {
         std::uint8_t prior_id = 0;
         std::size_t stride = 0;
         std::vector<HistBin> hist;
+        std::vector<QBin> qhist; // MITER_EXP_QHIST integer kernels: the packed twin (hist empty)
     };
     std::vector<CtrLevelHist> ctr_prev;
     std::vector<CtrLevelHist> ctr_cur;
@@ -74,6 +75,7 @@ struct SymmetricWorkspace {
     std::vector<std::uint8_t> samp_leaf;
     std::vector<std::uint64_t> samp_qw; // MITER_EXP_QHIST packed words of the sample
     std::vector<HistBin> samp_hist;
+    std::vector<QBin> samp_qhist; // MITER_EXP_QHIST: the exact refit's packed chunk histograms
     std::vector<std::int64_t> samp_proj;
     std::vector<HistBin> multi_hists;      // single-threaded grouped oblique pass2
     std::vector<HistBin> axis_multi_hists; // grouped axis histograms, 4 per thread
@@ -101,7 +103,10 @@ struct SymmetricWorkspace {
         int bits = 0;      // 0 = off; else gradient levels |q_g| <= 2^(bits-1)-1, q_h <= 2^bits-1
         bool renew = true; // leaf values from the exact gradients
         bool int_kernels = true; // integer histogram kernels (else double kernels, same result)
+        bool auto_bits = false;  // lower the bits until the packed fields fit (this tree's sums)
+        bool trace = false;      // one stderr line per tree (bits, integer kernels, field widths)
     } qcfg;
+    int q_bits = 0;           // this tree's bits (< qcfg.bits when auto_bits lowered them)
     bool q_int = false;       // this tree: integer kernels active
     double q_gs = 1.0;        // this tree's gradient step (a power of two)
     double q_hs = 1.0;        // this tree's hessian step (a power of two)
@@ -115,6 +120,9 @@ struct SymmetricWorkspace {
     AlignedBuffer<QBin> q_prev;            // mirrors prev_axis_hists
     AlignedBuffer<QBin> q_obl;             // mirrors multi_hists
     AlignedBuffer<QBin> q_obl1;            // mirrors oblique_thread_hists
+    AlignedBuffer<QBin> q_efb;             // mirrors efb_hists
+    AlignedBuffer<QBin> q_wave;            // mirrors wave_hists
+    std::vector<QBin> ctr_group_qhists;    // mirrors ctr_group_hists
 
     void prepare(const Dataset& ds, const Params& params);
 };

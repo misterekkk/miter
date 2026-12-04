@@ -291,35 +291,6 @@ void qbuild_group_dispatch(std::size_t n_feat, bool small, const std::uint8_t* c
     }
 }
 
-// reconstruct_sym_hist_from_small on QBin.
-void qreconstruct_from_small(QBin* hist_f, const QBin* prev_f, const std::uint8_t* small_bit,
-                             std::size_t n_pairs, std::size_t stride,
-                             const std::int32_t* leaf_c) noexcept {
-    for (std::size_t p = n_pairs; p > 0U; --p) {
-        const std::size_t pp = p - 1U;
-        const std::size_t sb = small_bit[pp];
-        const std::size_t small_l = 2U * pp + sb;
-        const std::size_t large_l = 2U * pp + (1U - sb);
-        if (leaf_c != nullptr && leaf_c[small_l] == 0) {
-            if (leaf_c[large_l] > 0) {
-                std::memcpy(static_cast<void*>(hist_f + large_l * stride),
-                            static_cast<const void*>(prev_f + pp * stride), stride * sizeof(QBin));
-            }
-            continue;
-        }
-        const QBin* src_small = hist_f + pp * stride;
-        const QBin* __restrict src_prev = prev_f + pp * stride;
-        QBin* dst_small = hist_f + small_l * stride;
-        QBin* __restrict dst_large = hist_f + large_l * stride;
-        for (std::size_t b = 0U; b < stride; ++b) {
-            const QBin sh = src_small[b];
-            const QBin ph = src_prev[b];
-            dst_small[b] = sh;
-            dst_large[b] = ph - sh; // every field of the large child is >= 0: no borrow
-        }
-    }
-}
-
 // The small child's rows of [r0, r1) written to [pos, end) of the small-row buffers, in row order.
 // Branch-free: every row is written at pos and pos advances only for the kept ones, so the next
 // row overwrites a rejected one. The loop stops once [pos, end) is full, so a chunk never writes
@@ -349,6 +320,34 @@ void compact_small_chunk(const std::uint8_t* leaf_ids, const std::uint32_t* rows
 }
 
 } // namespace
+
+void qreconstruct_from_small(QBin* hist_f, const QBin* prev_f, const std::uint8_t* small_bit,
+                             std::size_t n_pairs, std::size_t stride,
+                             const std::int32_t* leaf_c) noexcept {
+    for (std::size_t p = n_pairs; p > 0U; --p) {
+        const std::size_t pp = p - 1U;
+        const std::size_t sb = small_bit[pp];
+        const std::size_t small_l = 2U * pp + sb;
+        const std::size_t large_l = 2U * pp + (1U - sb);
+        if (leaf_c != nullptr && leaf_c[small_l] == 0) {
+            if (leaf_c[large_l] > 0) {
+                std::memcpy(static_cast<void*>(hist_f + large_l * stride),
+                            static_cast<const void*>(prev_f + pp * stride), stride * sizeof(QBin));
+            }
+            continue;
+        }
+        const QBin* src_small = hist_f + pp * stride;
+        const QBin* __restrict src_prev = prev_f + pp * stride;
+        QBin* dst_small = hist_f + small_l * stride;
+        QBin* __restrict dst_large = hist_f + large_l * stride;
+        for (std::size_t b = 0U; b < stride; ++b) {
+            const QBin sh = src_small[b];
+            const QBin ph = src_prev[b];
+            dst_small[b] = sh;
+            dst_large[b] = ph - sh; // every field of the large child is >= 0: no borrow
+        }
+    }
+}
 
 void reconstruct_sym_hist_from_small(HistBin* hist_f, const HistBin* prev_f,
                                      const std::uint8_t* small_bit, std::size_t n_pairs,
@@ -808,6 +807,116 @@ std::size_t collect_small_pair_rows(const std::uint8_t* leaf_ids, const std::uin
     return n_small;
 }
 
+namespace {
+
+// The QBin twin of a HistBin buffer of the workspace (same offset in the mirrored QBin buffer).
+QBin* qtwin(SymmetricWorkspace& sym, const HistBin* h) noexcept {
+    const auto in = [h](const auto& buf) {
+        return buf.size() > 0U && h >= buf.data() && h < buf.data() + buf.size();
+    };
+    if (in(sym.axis_multi_hists)) {
+        return sym.q_axis.data() + (h - sym.axis_multi_hists.data());
+    }
+    if (in(sym.efb_hists)) {
+        return sym.q_efb.data() + (h - sym.efb_hists.data());
+    }
+    return nullptr;
+}
+
+// build_sym_feature_hist on quantized gradients (MITER_EXP_QHIST): one packed add per row. Integer
+// sums do not depend on the order, so the chunk waves are only kept for several threads (each wave
+// slot a partial histogram, summed after).
+void qbuild_sym_feature_hist(const std::uint8_t* col, const std::uint32_t* rows,
+                             std::size_t n_root, bool is_contiguous, const std::uint8_t* leaf_ids,
+                             std::size_t d, std::size_t depth_limit, std::size_t n_leaves,
+                             std::size_t stride, bool allow_wave, int n_threads,
+                             std::size_t n_small, const std::uint8_t* small_bit,
+                             SymmetricWorkspace& sym, HistBin* hist_f, HistBin* prev_f,
+                             const std::int32_t* leaf_c) noexcept {
+    const bool use_sub = sym.use_axis_sub && (d >= 1U);
+    const bool empty_leaves = any_empty_leaf(leaf_c, n_leaves);
+    const std::size_t n_pairs = n_leaves / 2U;
+    QBin* qh = qtwin(sym, hist_f);
+    QBin* qp = (prev_f != nullptr) ? sym.q_prev.data() + (prev_f - sym.prev_axis_hists.data())
+                                   : nullptr;
+    // Leaves (or pairs, with subtraction) whose histogram is built here.
+    const std::size_t n_slots = use_sub ? n_pairs : n_leaves;
+    const auto slot_live = [&](std::size_t l) {
+        if (!empty_leaves) {
+            return true;
+        }
+        return use_sub ? (leaf_c[2U * l + small_bit[l]] > 0) : (leaf_c[l] > 0);
+    };
+    const auto zero = [&](QBin* dst) {
+        for (std::size_t l = 0; l < n_slots; ++l) {
+            if (slot_live(l)) {
+                std::memset(static_cast<void*>(dst + l * stride), 0, stride * sizeof(QBin));
+            }
+        }
+    };
+    zero(qh);
+    const std::uint32_t* r_all = use_sub ? sym.small_rows.data() : rows;
+    const std::uint8_t* ids = use_sub ? sym.small_pairs.data() : leaf_ids;
+    const std::size_t cnt = use_sub ? n_small : n_root;
+    const std::uint64_t* qw = use_sub ? sym.small_qw.data() : sym.q_w.data();
+    const bool contig = use_sub ? false : is_contiguous;
+    const std::size_t n_chunks = (cnt + kDetChunkRows - 1U) / kDetChunkRows;
+    const bool use_wave = allow_wave && n_threads > 1 && (n_chunks > 1U) && (cnt >= 32768U);
+    const std::size_t strides[1] = {stride};
+    if (!use_wave) {
+        const std::uint8_t* cols[1] = {col};
+        QBin* hs[1] = {qh};
+        qbuild_group_dispatch(1U, use_sub, cols, r_all, cnt, contig, ids, strides, qw, hs);
+    } else {
+        // Row ranges in parallel into the wave slots, then summed into qh (exact integer adds).
+        const std::size_t elems = n_slots * stride;
+        for (std::size_t w_base = 0; w_base < n_chunks; w_base += kWaveChunks) {
+            const std::size_t w_len = std::min(kWaveChunks, n_chunks - w_base);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 1) num_threads(n_threads)
+#endif
+            for (std::ptrdiff_t w = 0; w < static_cast<std::ptrdiff_t>(w_len); ++w) {
+                const auto wu = static_cast<std::size_t>(w);
+                const std::size_t c = w_base + wu;
+                const std::size_t r0 = c * kDetChunkRows;
+                const std::size_t r1 = std::min(r0 + kDetChunkRows, cnt);
+                QBin* wh = sym.q_wave.data() + wu * elems;
+                zero(wh);
+                const std::uint8_t* cols[1] = {contig ? col + r0 : col};
+                QBin* hs[1] = {wh};
+                qbuild_group_dispatch(1U, use_sub, cols, contig ? nullptr : r_all + r0, r1 - r0,
+                                      contig, ids + r0, strides, qw + r0, hs);
+            }
+            for (std::size_t w = 0; w < w_len; ++w) {
+                const QBin* wh = sym.q_wave.data() + w * elems;
+                for (std::size_t l = 0; l < n_slots; ++l) {
+                    if (!slot_live(l)) {
+                        continue;
+                    }
+                    const std::size_t off = l * stride;
+                    for (std::size_t b = 0; b < stride; ++b) {
+                        qh[off + b] += wh[off + b];
+                    }
+                }
+            }
+        }
+    }
+    if (use_sub) {
+        qreconstruct_from_small(qh, qp, small_bit, n_pairs, stride, leaf_c);
+    }
+    if (sym.use_axis_sub && (d + 1U < depth_limit) && qp != nullptr) {
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            if (!empty_leaves || leaf_c[l] > 0) {
+                std::memcpy(static_cast<void*>(qp + l * stride),
+                            static_cast<const void*>(qh + l * stride), stride * sizeof(QBin));
+            }
+        }
+    }
+    qbins_to_hist(qh, hist_f, n_leaves, stride, leaf_c, sym);
+}
+
+} // namespace
+
 void build_sym_feature_hist(const std::uint8_t* col, const std::uint32_t* rows, std::size_t n_root,
                             bool is_contiguous, const std::uint8_t* leaf_ids, const float* g_seq,
                             const float* h_seq, std::size_t d, std::size_t depth_limit,
@@ -817,6 +926,12 @@ void build_sym_feature_hist(const std::uint8_t* col, const std::uint32_t* rows, 
                             const std::int32_t* leaf_c) noexcept {
     const bool use_sub = sym.use_axis_sub && (d >= 1U);
     const bool empty_leaves = any_empty_leaf(leaf_c, n_leaves);
+    if (sym.q_int) {
+        qbuild_sym_feature_hist(col, rows, n_root, is_contiguous, leaf_ids, d, depth_limit,
+                                n_leaves, stride, allow_wave, n_threads, n_small, small_bit, sym,
+                                hist_f, prev_f, leaf_c);
+        return;
+    }
     if (!use_sub) {
         const std::size_t h_elems = n_leaves * stride;
         zero_active_leaves(hist_f, n_leaves, stride, leaf_c);

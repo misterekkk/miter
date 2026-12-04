@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -112,7 +113,8 @@ void advance_sym_leaves(const SymSplitChoice& /*unused*/, std::uint8_t* leaf_ids
     }
 }
 
-// MITER_EXP_QHIST: "bits=B[,renew=0|1][,int=0|1]" or just "B" (2 <= B <= 15). Unset / "0" = off.
+// MITER_EXP_QHIST: "bits=B[,renew=0|1][,int=0|1][,auto=0|1][,trace=0|1]" or just "B"
+// (2 <= B <= 15). Unset / "0" = off.
 SymmetricWorkspace::QHistConfig qhist_config_from_env() {
     SymmetricWorkspace::QHistConfig cfg;
     const char* v = std::getenv("MITER_EXP_QHIST"); // NOLINT(concurrency-mt-unsafe)
@@ -135,6 +137,10 @@ SymmetricWorkspace::QHistConfig qhist_config_from_env() {
                 cfg.renew = iv != 0;
             } else if (key == "int") {
                 cfg.int_kernels = iv != 0;
+            } else if (key == "auto") {
+                cfg.auto_bits = iv != 0;
+            } else if (key == "trace") {
+                cfg.trace = iv != 0;
             } else {
                 throw std::invalid_argument("MITER_EXP_QHIST: unknown key " + key);
             }
@@ -170,15 +176,28 @@ inline double qhist_step(double m, double q) noexcept {
     return std::max(s, std::ldexp(1.0, -120));
 }
 
+// Smallest b with v < 2^b (v >= 0).
+inline unsigned qhist_width(std::uint64_t v) noexcept {
+    unsigned b = 0U;
+    while (b < 64U && (v >> b) != 0U) {
+        ++b;
+    }
+    return b;
+}
+
 // Quantizes this tree's gradients (MITER_EXP_QHIST): integer levels with unbiased stochastic
 // rounding keyed by (random_state, tree, row), so the result is independent of the thread count,
 // and their dequantized float values (exact: small integer times a power of two).
+//
+// Packed word: count in [0, cb) bits, hessian levels in [cb, cb + hb), gradient levels (signed) in
+// [cb + hb, 64). The widths come from this tree's exact sums (count n_root, sum of hessian levels,
+// sum of |gradient levels|): every bin of every histogram sums a subset of the rows, so no field
+// ever carries into the next. With unit hessians the hessian field is left out (it equals the
+// count). When the fields do not fit in 64 bits the tree uses the double kernels; with auto=1 the
+// bits are lowered first (largest B <= bits that fits), down to 2.
 void qhist_quantize(SymmetricWorkspace& sym, const float* g_seq, const float* h_seq,
                     const std::uint32_t* rows, bool is_contiguous, std::size_t n_root,
                     const Params& params, std::size_t tree_index, int n_threads) {
-    const int bits = sym.qcfg.bits;
-    const double qg_max = std::ldexp(1.0, bits - 1) - 1.0;
-    const double qh_max = std::ldexp(1.0, bits) - 1.0;
     double gmax = 0.0;
     double hmax = 0.0;
     bool unit = true;
@@ -187,27 +206,6 @@ void qhist_quantize(SymmetricWorkspace& sym, const float* g_seq, const float* h_
         hmax = std::max(hmax, static_cast<double>(h_seq[t]));
         unit = unit && (h_seq[t] == 1.0F);
     }
-    const double gs = qhist_step(gmax, qg_max);
-    const double hs = qhist_step(hmax, qh_max);
-    sym.q_gs = gs;
-    sym.q_hs = hs;
-    // Packed word: count in [0, cb) bits, hessian levels in [cb, cb + hb), gradient levels (signed)
-    // in [cb + hb, 64). Each field holds the sum over all n_root rows, so no field ever carries
-    // into the next; with unit hessians the hessian field is left out (it equals the count).
-    const auto width = [](double v) {
-        unsigned b = 0U;
-        while (b < 64U && std::ldexp(1.0, static_cast<int>(b)) <= v) {
-            ++b;
-        }
-        return b; // smallest b with v < 2^b
-    };
-    const double nr = static_cast<double>(n_root);
-    const unsigned cb = width(nr);
-    const unsigned hb = unit ? 0U : width(nr * qh_max);
-    const unsigned gb = width(nr * qg_max) + 1U;
-    sym.q_hshift = cb;
-    sym.q_gshift = cb + hb;
-    sym.q_int = sym.qcfg.int_kernels && (cb + hb + gb <= 64U);
     if (sym.q_g.size() < n_root) {
         sym.q_g.resize(n_root);
         sym.q_h.resize(n_root);
@@ -219,33 +217,88 @@ void qhist_quantize(SymmetricWorkspace& sym, const float* g_seq, const float* h_
     float* qg = sym.q_g.data();
     float* qh = sym.q_h.data();
     std::uint64_t* qw = sym.q_w.data();
-    const bool q_int = sym.q_int;
-    const unsigned hsh = sym.q_hshift;
-    const unsigned gsh = sym.q_gshift;
-    const double inv_gs = 1.0 / gs;
-    const double inv_hs = 1.0 / hs;
+    const unsigned cb = qhist_width(static_cast<std::uint64_t>(n_root));
+    const std::size_t n_chunks = (n_root + kDetChunkRows - 1U) / kDetChunkRows;
+    std::vector<std::uint64_t> chunk_sg(n_chunks);
+    std::vector<std::uint64_t> chunk_sh(n_chunks);
+    const bool par = n_threads > 1 && n_chunks > 1U && n_root >= 32768U;
+    int bits = sym.qcfg.bits;
+    for (;;) {
+        const double qg_max = std::ldexp(1.0, bits - 1) - 1.0;
+        const double qh_max = std::ldexp(1.0, bits) - 1.0;
+        const double gs = qhist_step(gmax, qg_max);
+        const double hs = qhist_step(hmax, qh_max);
+        const double inv_gs = 1.0 / gs;
+        const double inv_hs = 1.0 / hs;
+        // Levels: qg / qh as dequantized floats; q_w holds (|g level| | h level << 32) until the
+        // layout is known. Per-chunk integer sums (exact, so the reduction order does not matter).
 #ifdef _OPENMP
-#pragma omp parallel for schedule(static)                                                          \
-    num_threads(n_threads) if (n_threads > 1 && n_root >= 32768U)
+#pragma omp parallel for schedule(static) num_threads(n_threads) if (par)
 #endif
-    for (std::ptrdiff_t ts = 0; ts < static_cast<std::ptrdiff_t>(n_root); ++ts) {
-        const auto t = static_cast<std::size_t>(ts);
-        const std::uint64_t r = is_contiguous ? t : rows[t];
-        const double u = qhist_uniform(key, 2U * r);
-        const double v = qhist_uniform(key, 2U * r + 1U);
-        // inv_gs is a power of two, so g * inv_gs is exact; floor(x + u) rounds x up with
-        // probability frac(x): E[q] = x.
-        const double xg = static_cast<double>(g_seq[t]) * inv_gs;
-        const double xh = static_cast<double>(h_seq[t]) * inv_hs;
-        const double fg = std::min(std::max(std::floor(xg + u), -qg_max), qg_max);
-        const double fh = std::min(std::max(std::floor(xh + v), 0.0), qh_max);
-        const auto ig = static_cast<std::int64_t>(fg);
-        const auto ih = static_cast<std::uint64_t>(fh);
-        if (q_int) {
-            qw[t] = (static_cast<std::uint64_t>(ig) << gsh) + (unit ? 0U : (ih << hsh)) + 1U;
+        for (std::ptrdiff_t cs = 0; cs < static_cast<std::ptrdiff_t>(n_chunks); ++cs) {
+            const auto c = static_cast<std::size_t>(cs);
+            const std::size_t t0 = c * kDetChunkRows;
+            const std::size_t t1 = std::min(t0 + kDetChunkRows, n_root);
+            std::uint64_t sg = 0U;
+            std::uint64_t sh = 0U;
+            for (std::size_t t = t0; t < t1; ++t) {
+                const std::uint64_t r = is_contiguous ? t : rows[t];
+                const double u = qhist_uniform(key, 2U * r);
+                const double v = qhist_uniform(key, 2U * r + 1U);
+                // inv_gs is a power of two, so g * inv_gs is exact; floor(x + u) rounds x up with
+                // probability frac(x): E[q] = x.
+                const double xg = static_cast<double>(g_seq[t]) * inv_gs;
+                const double xh = static_cast<double>(h_seq[t]) * inv_hs;
+                const double fg = std::min(std::max(std::floor(xg + u), -qg_max), qg_max);
+                const double fh = std::min(std::max(std::floor(xh + v), 0.0), qh_max);
+                const auto ag = static_cast<std::uint64_t>(std::fabs(fg));
+                const auto ih = static_cast<std::uint64_t>(fh);
+                sg += ag;
+                sh += ih;
+                qg[t] = static_cast<float>(fg * gs);
+                qh[t] = static_cast<float>(fh * hs);
+            }
+            chunk_sg[c] = sg;
+            chunk_sh[c] = sh;
         }
-        qg[t] = static_cast<float>(fg * gs);
-        qh[t] = static_cast<float>(fh * hs);
+        std::uint64_t sum_g = 0U;
+        std::uint64_t sum_h = 0U;
+        for (std::size_t c = 0U; c < n_chunks; ++c) {
+            sum_g += chunk_sg[c];
+            sum_h += chunk_sh[c];
+        }
+        const unsigned hb = unit ? 0U : qhist_width(sum_h);
+        const unsigned gb = qhist_width(sum_g) + 1U;
+        const bool fits = cb + hb + gb <= 64U;
+        if (!fits && sym.qcfg.auto_bits && sym.qcfg.int_kernels && bits > 2) {
+            --bits;
+            continue;
+        }
+        sym.q_bits = bits;
+        sym.q_gs = gs;
+        sym.q_hs = hs;
+        sym.q_hshift = cb;
+        sym.q_gshift = cb + hb;
+        sym.q_int = sym.qcfg.int_kernels && fits;
+        if (sym.q_int) {
+            const unsigned hsh = sym.q_hshift;
+            const unsigned gsh = sym.q_gshift;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) num_threads(n_threads) if (par)
+#endif
+            for (std::ptrdiff_t ts = 0; ts < static_cast<std::ptrdiff_t>(n_root); ++ts) {
+                const auto t = static_cast<std::size_t>(ts);
+                // Exact: qg[t] is a small integer times the power of two gs.
+                const auto ig = static_cast<std::int64_t>(static_cast<double>(qg[t]) * inv_gs);
+                const auto ih = static_cast<std::uint64_t>(static_cast<double>(qh[t]) * inv_hs);
+                qw[t] = (static_cast<std::uint64_t>(ig) << gsh) + (unit ? 0U : (ih << hsh)) + 1U;
+            }
+        }
+        if (sym.qcfg.trace) {
+            std::fprintf(stderr, "qhist tree=%zu n=%zu bits=%d int=%d widths=%u/%u/%u\n",
+                         tree_index, n_root, bits, sym.q_int ? 1 : 0, cb, hb, gb);
+        }
+        return;
     }
 }
 
@@ -331,6 +384,8 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
         q_obl.resize(multi_hists.size());
         q_obl1.resize(oblique_thread_hists.size());
         small_qw.resize(small_g.size());
+        q_efb.resize(efb_hists.size());
+        q_wave.resize(wave_hists.size());
     }
 
     const std::size_t final_leaves = std::size_t{1} << max_depth;
