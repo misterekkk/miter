@@ -675,6 +675,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                     if (scored_gain > min_gain && (!cand.valid || scored_gain > cand.gain)) {
                         cand.valid = true;
                         cand.gain = scored_gain;
+                        cand.denom = denom;
                         cand.kind = job.kind;
                         cand.prior_id = job.prior_id;
                         cand.prior_value = job.prior_value;

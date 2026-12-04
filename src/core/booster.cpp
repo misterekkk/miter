@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/exp_mvs.hpp"
 #include "core/objective.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_tree.hpp"
@@ -416,9 +417,14 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     shared_ctx.target_id = static_cast<std::uint32_t>(ctr_k);
                     shared_ctx.is_unit_target = true;
                 }
+                // MITER_EXP_MVS: rows are scored on the L2 norm of the K class gradients.
+                ws.mvs_score_g = g.data();
+                ws.mvs_score_k = K;
                 Tree shape = grow_tree(ds, sketch_g.data(), sketch_h.data(), params,
                                        static_cast<std::size_t>(t) * K, ws, nullptr,
                                        ctr_active ? &shared_ctx : nullptr);
+                ws.mvs_score_g = nullptr;
+                ws.mvs_score_k = 0U;
                 if (ctr_active) {
                     finalize_pending_ctr_tables(ds, ctr_state, shared_ctx.target_y,
                                                 shared_ctx.prior, shared_ctx.sample_weight,
@@ -427,14 +433,43 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 }
                 const std::size_t L = shape.n_leaves;
                 const std::uint8_t* leaf_of = ws.sym.leaf_ids.data();
+                // MITER_EXP_MVS: the structure was grown on a sample. Every row's leaf from the
+                // finished tree; leaf values from all rows (leaf=all) or the weighted sample.
+                const bool mvs = ws.mvs_active;
+                bool mvs_samp = false;
+                if (mvs) {
+                    mvs_route_all_rows(ds, params, shape, ws);
+                    leaf_of = ws.mvs_leaf_of.data();
+                    mvs_samp = !mvs_flags().leaf_all;
+                    if (mvs_flags().rule_eff && mvs_flags().leaf_all) {
+                        double G_sk[256] = {};
+                        double H_sk[256] = {};
+                        for (std::size_t i = 0U; i < n; ++i) {
+                            const std::size_t l = leaf_of[i];
+                            G_sk[l] += static_cast<double>(sketch_g[i]);
+                            H_sk[l] += static_cast<double>(sketch_h[i]);
+                        }
+                        mvs_update_eff(ws, L, G_sk, H_sk, params.lambda_l2);
+                    }
+                }
                 // One vector tree per round: the shared structure, K leaf values per leaf (in
                 // the oblivious form they replace the sketch's single values). Each class's sums
                 // run over the rows in order, so the classes can run in parallel exactly.
                 Tree tree = std::move(shape);
                 tree.leaf_values.assign(L * K, 0.0);
                 std::vector<std::int64_t> C(L, 0);
-                for (std::size_t i = 0U; i < n; ++i) {
-                    ++C[leaf_of[i]];
+                const std::uint8_t* mvs_lid = ws.sym.leaf_ids.data();
+                const std::uint32_t* mvs_rows = ws.row_indices.data();
+                const double* mvs_wt = mvs_samp ? ws.mvs_wt.data() : nullptr;
+                const std::size_t mvs_n = mvs_samp ? ws.mvs_n_root : 0U;
+                if (mvs_samp) {
+                    for (std::size_t pos = 0U; pos < mvs_n; ++pos) {
+                        ++C[mvs_lid[pos]];
+                    }
+                } else {
+                    for (std::size_t i = 0U; i < n; ++i) {
+                        ++C[leaf_of[i]];
+                    }
                 }
                 double* lv = tree.leaf_values.data();
                 const float* gq = g.data();
@@ -453,10 +488,20 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     double val[kMaxSymLeaves] = {};
                     const float* gk = gq + k * n;
                     const float* hk = h_ptr + k * n;
-                    for (std::size_t i = 0U; i < n; ++i) {
-                        const std::size_t l = leaf_of[i];
-                        G[l] += static_cast<double>(gk[i]);
-                        H[l] += static_cast<double>(hk[i]);
+                    if (mvs_samp) {
+                        for (std::size_t pos = 0U; pos < mvs_n; ++pos) {
+                            const std::size_t i = mvs_rows[pos];
+                            const std::size_t l = mvs_lid[pos];
+                            const double w = mvs_wt[pos];
+                            G[l] += w * static_cast<double>(gk[i]);
+                            H[l] += w * static_cast<double>(hk[i]);
+                        }
+                    } else {
+                        for (std::size_t i = 0U; i < n; ++i) {
+                            const std::size_t l = leaf_of[i];
+                            G[l] += static_cast<double>(gk[i]);
+                            H[l] += static_cast<double>(hk[i]);
+                        }
                     }
                     for (std::size_t l = 0U; l < L; ++l) {
                         const double denom = H[l] + lam;
@@ -473,6 +518,17 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     for (std::size_t l = 0U; l < L; ++l) {
                         tree.nodes[first_leaf + l].leaf_value = 0.0;
                     }
+                }
+                if (mvs) {
+                    // Summed class by class, leaf by leaf (the order of the serial loop).
+                    double mvs_leaf_abs = 0.0;
+                    for (std::size_t k = 0U; k < K; ++k) {
+                        for (std::size_t l = 0U; l < L; ++l) {
+                            mvs_leaf_abs += std::abs(lv[l * K + k]);
+                        }
+                    }
+                    ws.mvs_last_leaf = mvs_leaf_abs / static_cast<double>(K * L);
+                    ws.mvs_active = false;
                 }
                 model.trees.push_back(std::move(tree));
             } else {
@@ -532,6 +588,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     since_best = 0;
                 } else {
                     ++since_best;
+                    if (mvs_flags().escalate > 0 && since_best % mvs_flags().escalate == 0) {
+                        ws.mvs_rate_mult *= 2.0; // MITER_EXP_MVS esc=: a larger sample on stalls
+                    }
                     if (params.early_stopping_rounds > 0 &&
                         since_best >= early_stopping_patience(params, best_iter)) {
                         break;
@@ -695,6 +754,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 since_best = 0;
             } else {
                 ++since_best;
+                if (mvs_flags().escalate > 0 && since_best % mvs_flags().escalate == 0) {
+                    ws.mvs_rate_mult *= 2.0; // MITER_EXP_MVS esc=: a larger sample on stalls
+                }
                 if (params.early_stopping_rounds > 0 &&
                     since_best >= early_stopping_patience(params, best_iter)) {
                     break;
