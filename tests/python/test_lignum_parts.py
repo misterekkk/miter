@@ -65,3 +65,79 @@ def test_small_model_not_split(monkeypatch: pytest.MonkeyPatch) -> None:
     m = miter.MiterClassifier(n_estimators=20, early_stopping_rounds=None, random_state=0).fit(X, y)
     monkeypatch.delenv("MITER_LIGNUM_MAX_MB", raising=False)
     assert _lignum_parts(m._model, 0) is None
+
+
+def test_parts_k_gt_3_fallback_to_evaluator(monkeypatch: pytest.MonkeyPatch, tmp_path: object) -> None:
+    """C++-trained / JSON models with oblique k > 3 cannot export to lignum and must fall back in _predict_raw_parts."""
+    import json
+    from pathlib import Path
+
+    rng = np.random.default_rng(7)
+    X = rng.normal(size=(400, 5))
+    y = (X[:, 0] + X[:, 1] > 0.0).astype(int)
+    m = miter.MiterClassifier(n_estimators=80, early_stopping_rounds=None, m_mult=0, random_state=0).fit(X, y)
+    data = json.loads(m._model.to_json())
+    # Patch node 0 of tree 0 to an oblique k=4 split (which lignum export rejects with ValueError).
+    node0 = data["trees"][0]["nodes"][0]
+    node0["kind"] = "oblique"
+    node0["k"] = 4
+    node0["features"] = [0, 1, 2, 3]
+    node0["weights"] = [1, -1, 1, -1]
+    node0["threshold"] = 0
+    node0.pop("feature", None)
+    node0.pop("threshold_u16", None)
+    p = Path(str(tmp_path)) / "k4.json"
+    p.write_text(json.dumps(data))
+    loaded = miter.MiterClassifier()
+    loaded.load_model(str(p))
+
+    monkeypatch.setenv("MITER_LIGNUM_MAX_MB", "1")
+    parts = _lignum_parts(loaded._model, 0)
+    assert parts is not None and len(parts) > 1
+    got = loaded.predict_proba(X)
+    loaded._lignum = lambda n: None  # type: ignore[method-assign]
+    expected = loaded.__class__.predict_proba(loaded, X)
+    np.testing.assert_array_equal(got.view(np.uint64), expected.view(np.uint64))
+
+
+def test_parts_mixed_dtype_numeric_dataframe_and_ctr(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mixed-dtype numeric DataFrames, small batches (<64), and CTR models work bit-identically under parts."""
+    rng = np.random.default_rng(11)
+    n = 500
+    X_num = pd.DataFrame({
+        "f0": rng.normal(size=n).astype(np.float32),
+        "f1": rng.integers(-20, 20, size=n, dtype=np.int64),
+        "f2": rng.normal(size=n).astype(np.float64),
+        "f3": rng.normal(size=n).astype(np.float32),
+    })
+    y_bin = (X_num["f0"] + 0.1 * X_num["f1"] > 0).astype(int).to_numpy()
+    m_num = miter.MiterClassifier(n_estimators=120, early_stopping_rounds=None, random_state=0).fit(X_num, y_bin)
+
+    monkeypatch.setenv("MITER_LIGNUM_MAX_MB", "1")
+    assert _lignum_parts(m_num._model, 0) is not None
+    for batch in (X_num, X_num.iloc[:17]):
+        split_raw = m_num._predict_raw(batch)
+        monkeypatch.setenv("MITER_LIGNUM_MAX_MB", "0")
+        whole_raw = m_num._predict_raw(batch)
+        np.testing.assert_array_equal(split_raw.view(np.uint64), whole_raw.view(np.uint64))
+        monkeypatch.setenv("MITER_LIGNUM_MAX_MB", "1")
+
+    # CTR + shared multiclass small batch (<64)
+    X_cat, y_mc = _data("shared")
+    X_cat["hi"] = pd.Categorical([f"h{v}" for v in rng.integers(0, 40, len(X_cat))])
+    m_ctr = miter.MiterClassifier(
+        n_estimators=60,
+        early_stopping_rounds=None,
+        multiclass_trees="shared",
+        max_ctr_complexity=1,
+        ctr_min_cardinality=0,
+        ctr_combo_min_rows=0,
+        random_state=0,
+    ).fit(X_cat, y_mc)
+    monkeypatch.setenv("MITER_LIGNUM_MAX_MB", "1")
+    assert _lignum_parts(m_ctr._model, 0) is not None
+    small = X_cat.iloc[:13]
+    split_ctr = m_ctr._predict_raw(small)
+    monkeypatch.setenv("MITER_LIGNUM_MAX_MB", "0")
+    whole_ctr = m_ctr._predict_raw(small)
+    np.testing.assert_array_equal(split_ctr.view(np.uint64), whole_ctr.view(np.uint64))

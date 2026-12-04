@@ -57,7 +57,14 @@ def main(out: Path) -> None:
     X, y = data("regression")
     miter.MiterRegressor(n_estimators=1, early_stopping_rounds=None).fit(X[["a", "b"]], y).save_model(
         str(out / "regression_numeric_one_tree.json"))
-    print(written + 1, "models in", out)
+    # A K=5 shared multiclass model (format 2 vector trees).
+    X5, y5 = data("regression", seed=99)
+    y5_cls = np.digitize(y5, np.quantile(y5, [0.2, 0.4, 0.6, 0.8]))
+    miter.MiterClassifier(
+        n_estimators=3, num_leaves=7, max_depth=3, grow_policy="symmetric",
+        multiclass_trees="shared", early_stopping_rounds=None, random_state=99, n_jobs=1,
+    ).fit(X5, y5_cls).save_model(str(out / "multiclass_k5_shared_symmetric.json"))
+    print(written + 2, "models in", out)
 
 
 if __name__ == "__main__":

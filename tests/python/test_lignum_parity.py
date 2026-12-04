@@ -175,3 +175,57 @@ def test_saved_model_equals_miter_on_every_lignum_kernel(lignum_module, tmp_path
         compiled.compiled_min_rows = 0
         _same(compiled.predict(Xt, raw_score=True), ref)
         _same(np.vstack([np.atleast_2d(compiled.predict(Xt.iloc[[i]], raw_score=True)) for i in range(10)]), ref[:10])
+
+
+@pytest.mark.filterwarnings("ignore:overflow encountered in cast:RuntimeWarning")
+@pytest.mark.parametrize("features", ["numeric", "ctr"])
+def test_shared_k5_equals_miter_on_every_lignum_kernel(lignum_module, tmp_path, features):
+    """Full parity matrix (pandas / Arrow / RecordBatchReader / direct / binned / compiled) on K=5 vector trees."""
+    lignum = lignum_module
+    X, score = _data("regression", features, tails=True, n=2400, seed=11)
+    y5 = np.digitize(score, np.quantile(score, [0.2, 0.4, 0.6, 0.8]))
+    Xt = _perturb(X.iloc[:800].reset_index(drop=True), 12)
+    extra = {"max_ctr_complexity": 2} if features == "ctr" else {}
+    est = miter.MiterClassifier(
+        n_estimators=20,
+        grow_policy="symmetric",
+        quantizer="auto_dataset",
+        multiclass_trees="shared",
+        random_state=3,
+        n_jobs=2,
+        early_stopping_rounds=None,
+        **extra,
+    ).fit(X.iloc[800:], y5[800:])
+    assert est._model.shared_rounds
+
+    ref = _evaluator(est, Xt)
+    _same(est._predict_raw(Xt), ref)
+    path = tmp_path / "model_k5.bin"
+    _core.LignumPredictor(est._model, 0).save(str(path))
+    binned = lignum.load(path)
+    _same(binned.predict(Xt, raw_score=True), ref)
+    _same(binned.predict(Xt, raw_score=True, n_jobs=1), ref)
+    _same(lignum.load(path, binned=False).predict(Xt, raw_score=True), ref)
+    try:
+        import pyarrow as pa
+    except ImportError:
+        pa = None
+    if pa is not None:
+        table = pa.Table.from_pandas(Xt, preserve_index=False)
+        _same(binned.predict(table, raw_score=True), ref)
+        _same(
+            binned.predict(
+                pa.RecordBatchReader.from_batches(table.schema, table.to_batches(max_chunksize=97)),
+                raw_score=True,
+            ),
+            ref,
+        )
+    rows = Xt.iloc[:10].astype(object).values.tolist()
+    _same(np.vstack([np.atleast_2d(binned.predict(r, raw_score=True)) for r in rows]).reshape(10, -1), ref[:10])
+    _same(binned.predict(Xt), est.predict_proba(Xt))
+    if binned.uses_binned and _has_c_compiler():
+        compiled = lignum.load(path)
+        compiled.compile(jobs=2, block_trees=3)
+        compiled.compiled_min_rows = 0
+        _same(compiled.predict(Xt, raw_score=True), ref)
+        _same(np.vstack([np.atleast_2d(compiled.predict(Xt.iloc[[i]], raw_score=True)) for i in range(10)]), ref[:10])

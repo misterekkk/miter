@@ -278,4 +278,169 @@ TEST(SharedRoundsTest, JsonRejectsInvalidVectorTrees) {
     t.nodes[1].right_child = 4U;
     unordered.trees.front() = t;
     EXPECT_NO_THROW(miter::model_from_json(miter::model_to_json(unordered)));
+
+    // empty leaf_values on format-2 object (present as []) or short leaf_values
+    EXPECT_THROW(miter::model_from_json(
+                     replace_first(json, "\"leaf_values\": [", "\"leaf_values\": [], \"x_drop\": [")),
+                 std::runtime_error);
+    {
+        const std::string needle = "\"leaf_values\": [";
+        const auto pos = json.find(needle);
+        ASSERT_NE(pos, std::string::npos);
+        const auto comma = json.find(',', pos + needle.size());
+        ASSERT_NE(comma, std::string::npos);
+        std::string short_lv = json;
+        short_lv.erase(pos + needle.size(), comma - (pos + needle.size()) + 1U);
+        EXPECT_THROW(miter::model_from_json(short_lv), std::runtime_error);
+    }
+    // best_iteration exceeding n_rounds() is rejected cleanly (guards overflow in importances)
+    EXPECT_THROW(miter::model_from_json(
+                     replace_first(json, "\"best_iteration\": " + std::to_string(m.best_iteration),
+                                   "\"best_iteration\": 999999999")),
+                 std::runtime_error);
+}
+
+TEST(SharedRoundsTest, Format1PreservesK3AutoDifferentGainsAndCompactsGenuineShared) {
+    // 1. Repro #3: K=3 multiclass_trees=Auto with matching split structures and different gains.
+    {
+        miter::Model m;
+        m.objective = miter::Objective::Multiclass;
+        m.n_classes = 3U;
+        m.init_scores = {0.0, 0.0, 0.0};
+        m.n_features = 2U;
+        m.best_iteration = 1U;
+        m.feature_names = {"f0", "f1"};
+        m.feature_kinds = {0U, 0U};
+        m.quantizers = {{0.0, 1.0, false, {}}, {0.0, 1.0, false, {}}};
+        m.cat_features.resize(2U);
+        m.params.grow_policy = miter::GrowPolicy::Symmetric;
+        m.params.multiclass_trees = miter::MulticlassTrees::Auto;
+        m.params.bagging_fraction = 1.0;
+
+        for (std::size_t k = 0; k < 3U; ++k) {
+            miter::Tree tr;
+            tr.n_leaves = 2U;
+            tr.nodes.resize(3U);
+            tr.nodes[0].kind = miter::NodeKind::Axis;
+            tr.nodes[0].feature = 0U;
+            tr.nodes[0].threshold_u16 = 32768U;
+            tr.nodes[0].left_child = 1U;
+            tr.nodes[0].right_child = 2U;
+            tr.nodes[0].split_gain = 10.0 * static_cast<double>(k + 1U);
+            tr.nodes[1].leaf_value = -0.1 * static_cast<double>(k + 1U);
+            tr.nodes[2].leaf_value = 0.2 * static_cast<double>(k + 1U);
+            m.trees.push_back(std::move(tr));
+        }
+
+        const std::vector<double> gains_before = m.feature_importances_gain();
+        const std::string json1 = miter::model_to_json(m);
+        EXPECT_NE(json1.find("\"format_version\": 1"), std::string::npos);
+        const miter::Model loaded = miter::model_from_json(json1);
+        EXPECT_FALSE(loaded.shared_rounds());
+        EXPECT_EQ(loaded.trees.size(), 3U);
+        expect_bits(loaded.feature_importances_gain(), gains_before, "K=3 auto split_gain");
+    }
+
+    // 2. Genuine shared format-1 (K=5, symmetric, equal split_gain) compacts both with and
+    // without the "multiclass_trees" field, with bitwise-equal importances before and after.
+    {
+        const Data d = make_data();
+        const miter::Model m = fit_shared(d, false).model;
+        const miter::Model ex = expand(m);
+        const std::vector<std::uint64_t> splits_before = ex.feature_importances_split();
+        const std::vector<double> gains_before = ex.feature_importances_gain();
+        const std::string json1 = miter::model_to_json(ex);
+
+        std::string legacy_json1 = json1;
+        const std::string mt_key = ", \"multiclass_trees\": \"auto\"";
+        const auto pos = legacy_json1.find(mt_key);
+        ASSERT_NE(pos, std::string::npos);
+        legacy_json1.erase(pos, mt_key.size());
+
+        for (const std::string* s : {&json1, &legacy_json1}) {
+            const miter::Model loaded = miter::model_from_json(*s);
+            ASSERT_TRUE(loaded.shared_rounds());
+            EXPECT_EQ(loaded.trees.size(), m.trees.size());
+            EXPECT_EQ(loaded.feature_importances_split(), splits_before);
+            expect_bits(loaded.feature_importances_gain(), gains_before, "genuine format-1 gains");
+        }
+    }
+}
+
+TEST(SharedRoundsTest, DepthZeroCtrEarlyStopAndNumericViews) {
+    // 1. Depth-0 vector tree matches expanded format across evaluator, lignum, and JSON roundtrip.
+    {
+        miter::Model m;
+        m.objective = miter::Objective::Multiclass;
+        m.n_classes = kK;
+        m.init_scores = {0.1, -0.2, 0.3, -0.4, 0.0};
+        m.n_features = 2U;
+        m.best_iteration = 1U;
+        m.feature_names = {"x0", "x1"};
+        m.feature_kinds = {0U, 0U};
+        m.quantizers = {{0.0, 1.0, false, {}}, {0.0, 1.0, false, {}}};
+        m.cat_features.resize(2U);
+        m.params.grow_policy = miter::GrowPolicy::Symmetric;
+        m.params.multiclass_trees = miter::MulticlassTrees::Shared;
+
+        miter::Tree d0;
+        d0.n_leaves = 1U;
+        d0.nodes.resize(1U);
+        d0.leaf_values = {0.5, -0.5, 0.25, -0.25, 0.125};
+        m.trees.push_back(std::move(d0));
+
+        const miter::Model ex = expand(m);
+        std::mt19937_64 rng(99);
+        std::vector<double> X(2U * 40U);
+        for (double& x : X) x = std::normal_distribution<double>(0.0, 1.0)(rng);
+        std::vector<miter::NumericColumnView> views(2U);
+        views[0] = miter::NumericColumnView{X.data(), nullptr, 1U};
+        views[1] = miter::NumericColumnView{X.data() + 40U, nullptr, 1U};
+
+        std::vector<double> want(40U * kK), got(40U * kK), got_l(40U * kK);
+        miter::Evaluator::predict_raw_views(ex, 40U, views, want.data(), 0U, 1);
+        miter::Evaluator::predict_raw_views(m, 40U, views, got.data(), 0U, 2);
+        expect_bits(got, want, "depth-0 predict_raw_views");
+
+        const lignum::Model lm = miter::to_lignum(m, 0U, true);
+        miter::lignum_predict_raw(lm, m, 40U, views, {}, got_l.data(), 2);
+        expect_bits(got_l, want, "depth-0 lignum");
+
+        const miter::Model reloaded = miter::model_from_json(miter::model_to_json(m));
+        std::fill(got.begin(), got.end(), 0.0);
+        miter::Evaluator::predict_raw_views(reloaded, 40U, views, got.data(), 0U, 1);
+        expect_bits(got, want, "depth-0 json roundtrip");
+    }
+
+    // 2. CTR + early stopping + n_jobs=2 on shared multiclass fit.
+    const Data d = make_data();
+    const auto ds = miter::Dataset::fit_mixed(
+        kN,
+        {miter::FeatureKind::Numeric, miter::FeatureKind::Numeric, miter::FeatureKind::Numeric,
+         miter::FeatureKind::Categorical},
+        {"x0", "x1", "x2", "c0"}, d.num_views, d.cat_views);
+    std::vector<double> yv = d.y;
+    std::mt19937_64 rng(17);
+    for (std::size_t i = 0; i < kN; ++i) {
+        if (i % 5U < 2U) yv[i] = static_cast<double>(rng() % kK);
+    }
+    const auto vds = ds.transform_mixed(kN, d.num_views, d.cat_views);
+    miter::Params prm{};
+    prm.grow_policy = miter::GrowPolicy::Symmetric;
+    prm.multiclass_trees = miter::MulticlassTrees::Shared;
+    prm.max_depth = 3;
+    prm.max_ctr_complexity = 1;
+    prm.ctr_min_cardinality = 0;
+    prm.ctr_combo_min_rows = 0;
+    prm.early_stopping_rounds = 4;
+    prm.n_estimators = 60;
+    prm.random_state = 5U;
+    prm.n_jobs = 2;
+
+    const auto res = miter::fit_booster(ds, miter::Objective::Multiclass, d.y, {}, &vds, yv, {}, prm);
+    const miter::Model& m = res.model;
+    ASSERT_TRUE(m.shared_rounds());
+    const miter::Model ex = expand(m);
+    expect_bits(evaluate(m, d), evaluate(ex, d), "CTR shared evaluator vs expanded");
+    expect_bits(via_lignum(m, d), evaluate(ex, d), "CTR shared lignum vs expanded");
 }
