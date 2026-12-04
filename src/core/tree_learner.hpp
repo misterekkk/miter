@@ -73,7 +73,12 @@ struct TreeWorkspace {
     double mvs_eff_ema = 1.0;       // rule=eff: EMA of Newton step efficiency
     std::size_t mvs_eff_trees = 0U; // rule=eff: trees since last rate double
     std::vector<std::uint8_t> mvs_leaf_of;
-    std::vector<std::int16_t> mvs_codes; // sample's numeric codes, column-major (oblique search)
+    std::size_t mvs_trace_tree = 0U;     // MITER_EXP_MVS_TRACE: tree index of the trace lines
+    const float* mvs_score_h = nullptr;  // mc=norm: class-major K x n hessians (shared mc)
+    std::vector<std::uint8_t> mvs_force; // rare=K: 1 = row always kept (weight 1)
+    std::size_t mvs_n_force = 0U;
+    std::vector<std::uint8_t> mvs_full_ids; // cat=full / trace: every row's leaf while growing
+    std::vector<std::int16_t> mvs_codes;    // sample's numeric codes, column-major (oblique search)
     // Per row, bit d = went right at CTR level d, from the online CTR values every row has while
     // the tree grows (so rows outside the sample see what the base's training rows see).
     std::vector<std::uint8_t> mvs_ctr_bits;

@@ -10,6 +10,7 @@
 #include <limits>
 #include <numeric>
 #include <stdexcept>
+#include <unordered_map>
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -860,6 +861,31 @@ void TreeWorkspace::prepare(const Dataset& ds, const Params& params) {
         mvs_leaf_of.resize(nr);
         mvs_scratch.resize(nt * 2U * kMvsBlock);
         mvs_blk_cnt.resize(nb);
+        // rare=K: a row is always kept when one of its categorical levels (by hash, so levels
+        // merged into OTHER still count apart) occurs fewer than K times in the training set.
+        mvs_force.clear();
+        mvs_n_force = 0U;
+        const std::size_t n_cat = ds.n_cat_features();
+        if (mvs_flags().rare_k > 0U && n_cat > 0U) {
+            mvs_force.assign(nr, 0U);
+            const std::uint32_t* hashes = ds.cat_hashes_col_major().data();
+            std::unordered_map<std::uint32_t, std::uint32_t> cnt;
+            for (std::size_t c = 0U; c < n_cat; ++c) {
+                const std::uint32_t* col = hashes + c * nr;
+                cnt.clear();
+                for (std::size_t i = 0U; i < nr; ++i) {
+                    ++cnt[col[i]];
+                }
+                for (std::size_t i = 0U; i < nr; ++i) {
+                    if (cnt[col[i]] < mvs_flags().rare_k) {
+                        mvs_force[i] = 1U;
+                    }
+                }
+            }
+            for (std::size_t i = 0U; i < nr; ++i) {
+                mvs_n_force += mvs_force[i];
+            }
+        }
     }
     if (params.bagging_fraction < 1.0) {
         oob_rows.reserve(ds.n_rows());
@@ -1010,8 +1036,14 @@ double mvs_threshold(double* v, std::size_t m, double target) noexcept {
 std::size_t mvs_draw(const Dataset& ds, const Params& params, std::size_t tree_index, std::size_t n,
                      const float* g, const float* h, TreeWorkspace& ws) {
     const MvsFlags& f = mvs_flags();
-    const float* sg = (ws.mvs_score_g != nullptr) ? ws.mvs_score_g : g;
-    const std::size_t K = (ws.mvs_score_g != nullptr) ? ws.mvs_score_k : 1U;
+    // mc=sk: shared multiclass rounds score on the sketch gradient g itself.
+    const bool vec = ws.mvs_score_g != nullptr && f.mc != MvsMcScore::Sketch;
+    const float* sg = vec ? ws.mvs_score_g : g;
+    const std::size_t K = vec ? ws.mvs_score_k : 1U;
+    // mc=norm: sqrt(|g|^2 + lambda * |h|^2) over the K classes.
+    const float* sh = (vec && f.mc == MvsMcScore::Norm) ? ws.mvs_score_h : nullptr;
+    const std::uint8_t* force =
+        (f.rare_k > 0U && ws.mvs_n_force > 0U) ? ws.mvs_force.data() : nullptr;
     const auto gnorm2 = [sg, K, n](std::size_t i) noexcept {
         if (K == 1U) {
             const double gi = static_cast<double>(sg[i]);
@@ -1021,6 +1053,14 @@ std::size_t mvs_draw(const Dataset& ds, const Params& params, std::size_t tree_i
         for (std::size_t k = 0U; k < K; ++k) {
             const double gi = static_cast<double>(sg[k * n + i]);
             acc += gi * gi;
+        }
+        return acc;
+    };
+    const auto hnorm2 = [sh, K, n](std::size_t i) noexcept {
+        double acc = 0.0;
+        for (std::size_t k = 0U; k < K; ++k) {
+            const double hi = static_cast<double>(sh[k * n + i]);
+            acc += hi * hi;
         }
         return acc;
     };
@@ -1046,18 +1086,39 @@ std::size_t mvs_draw(const Dataset& ds, const Params& params, std::size_t tree_i
         (ws.mvs_score_g != nullptr && ws.mvs_score_k > 0U) ? ws.mvs_score_k : 1U;
     const double rate =
         mvs_effective_rate(f, n, ws.mvs_rate_mult * ws.mvs_try_mult, ds.n_features(), k_out);
-    bool keep_all = rate >= 1.0;
+    // mc=norm: lambda scales squared hessians, so it is taken without the learning rate (a
+    // Newton step's square times h^2 is on the scale of g^2).
+    const double lam_h = (sh != nullptr && params.learning_rate > 0.0)
+                             ? lambda / (params.learning_rate * params.learning_rate)
+                             : 0.0;
+    const auto score = [&](std::size_t i) noexcept {
+        return (sh != nullptr) ? std::sqrt(gnorm2(i) + lam_h * hnorm2(i))
+                               : std::sqrt(lambda + gnorm2(i));
+    };
+    // rare=K: forced rows are kept with p = 1; the others share the rest of the expected sample.
+    double rate_free = rate;
+    if (force != nullptr && rate < 1.0) {
+        const double nf = static_cast<double>(n - ws.mvs_n_force);
+        rate_free = (nf > 0.0)
+                        ? (rate * static_cast<double>(n) - static_cast<double>(ws.mvs_n_force)) / nf
+                        : 1.0;
+        rate_free = std::max(rate_free, 0.05 * rate);
+    }
+    bool keep_all = rate >= 1.0 || rate_free >= 1.0;
     double inv_mu = 0.0; // p = min(1, s * inv_mu); 0 with mu "0+" (keep s > 0 only)
     bool mu_zero = false;
     if (!uniform && !keep_all) {
         constexpr std::size_t kSub = 16384U;
         const std::size_t stride = std::max<std::size_t>((n + kSub - 1U) / kSub, 1U);
-        const std::size_t m = (n + stride - 1U) / stride;
+        const std::size_t m_all = (n + stride - 1U) / stride;
         double* v = ws.mvs_scratch.data();
-        for (std::size_t j = 0U; j < m; ++j) {
-            v[j] = std::sqrt(lambda + gnorm2(j * stride));
+        std::size_t m = 0U;
+        for (std::size_t j = 0U; j < m_all; ++j) {
+            if (force == nullptr || force[j * stride] == 0U) {
+                v[m++] = score(j * stride);
+            }
         }
-        const double mu = mvs_threshold(v, m, rate * static_cast<double>(m));
+        const double mu = (m > 0U) ? mvs_threshold(v, m, rate_free * static_cast<double>(m)) : 0.0;
         if (mu > 0.0) {
             inv_mu = 1.0 / mu;
         } else {
@@ -1084,11 +1145,11 @@ std::size_t mvs_draw(const Dataset& ds, const Params& params, std::size_t tree_i
         std::size_t opos = b0;
         for (std::size_t i = b0; i < b1; ++i) {
             double p = 1.0;
-            if (!keep_all) {
+            if (!keep_all && (force == nullptr || force[i] == 0U)) {
                 if (uniform) {
-                    p = rate;
+                    p = rate_free;
                 } else {
-                    const double si = std::sqrt(lambda + gnorm2(i));
+                    const double si = score(i);
                     p = mu_zero ? (si > 0.0 ? 1.0 : 0.0) : std::min(1.0, si * inv_mu);
                 }
             }
@@ -1219,7 +1280,7 @@ void mvs_finish_tree(const Dataset& ds, const Params& params, Tree& tree, const 
                 tree.nodes[first_leaf + l].leaf_value = val[l];
             }
         }
-        if (mvs_flags().rule_eff) {
+        if (mvs_flags().rule_eff || mvs_trace_file() != nullptr) {
             mvs_update_eff(ws, L, G, H, params.lambda_l2);
         }
     } else {
@@ -1366,6 +1427,16 @@ void mvs_route_all_rows(const Dataset& ds, const Params& params, const Tree& tre
             std::fprintf(stderr, "MVS check: %zu of %zu sample rows routed differently\n", bad,
                          ws.mvs_n_root);
         }
+        if (ws.mvs_full_ids.size() == n) {
+            std::size_t bad_full = 0U;
+            for (std::size_t i = 0U; i < n; ++i) {
+                bad_full += (leaf_of[i] != ws.mvs_full_ids[i]) ? 1U : 0U;
+            }
+            if (bad_full > 0U) {
+                std::fprintf(stderr, "MVS check: %zu of %zu rows off the full state\n", bad_full,
+                             n);
+            }
+        }
     }
 }
 
@@ -1384,11 +1455,20 @@ void mvs_update_eff(TreeWorkspace& ws, std::size_t L, const double* G_all, const
         den += da * ua * ua;
     }
     const double eff = (den > 0.0) ? std::clamp(1.0 - num / den, -1.0, 1.0) : 1.0;
+    if (std::FILE* tf = mvs_trace_file(); tf != nullptr) {
+        std::fprintf(tf, "T\t%zu\t%.5f\t%.4f\t%.5f\t%.5f\n", ws.mvs_trace_tree,
+                     static_cast<double>(ws.mvs_n_root) /
+                         static_cast<double>(ws.mvs_leaf_of.size()),
+                     ws.mvs_rate_mult, eff, ws.mvs_eff_ema);
+    }
+    if (!mf.rule_eff) {
+        return;
+    }
     const double a = mf.eff_ema;
     ws.mvs_eff_ema = (1.0 - a) * ws.mvs_eff_ema + a * eff;
     ++ws.mvs_eff_trees;
     if (ws.mvs_eff_trees >= mf.eff_warm && ws.mvs_eff_ema < mf.eff_thr) {
-        ws.mvs_rate_mult *= 2.0;
+        ws.mvs_rate_mult *= mf.grow;
         ws.mvs_eff_ema = 1.0;
         ws.mvs_eff_trees = 0U;
     }
@@ -1418,6 +1498,7 @@ Tree grow_tree(const Dataset& ds, const float* g, const float* h, const Params& 
     if (mvs_on) {
         const MvsFlags& mf = mvs_flags();
         ws.mvs_try_mult = 1.0;
+        ws.mvs_trace_tree = tree_index;
         ++mvs_stats().trees;
         for (;;) {
             n_root = mvs_draw(ds, params, tree_index, n, g, h, ws);

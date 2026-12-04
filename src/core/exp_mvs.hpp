@@ -32,6 +32,20 @@
 //              step (already computed by leaf=all); doubles rate when EMA efficiency drops below
 //              thr=T (default 0.80) after warm=W trees (default 10), smoothing ema=A (default
 //              0.10).
+//   cat=full   categorical set splits and CTR splits are searched on all rows (unweighted g, h,
+//              their own leaf sums), numeric and oblique splits on the sample (default cat=samp);
+//   deb=1      with cat=full: the sample's numeric / oblique gains are compared with the exact
+//              categorical ones less their sampling bias sum_parents Var(G) / (H + lambda);
+//   rare=K     rows whose level of some categorical feature occurs fewer than K times in the
+//              training set are always kept with weight 1; the others are drawn by MVS with mu
+//              solved so that the expected sample size stays rate * n (default 0 = off);
+//   mc=l2      shared multiclass rounds score rows by sqrt(lambda + sum_k g_k^2) (default);
+//   mc=norm    sqrt(sum_k g_k^2 + lambda * sum_k h_k^2) (the MVS paper's vector form);
+//   mc=sk      sqrt(lambda + s^2) on the round's sketch gradient s (the one the structure is
+//              grown on);
+//   grow=F     rule=eff multiplies the rate by F instead of 2 on a low efficiency (F > 1); the
+//              jump to all rows still happens above 0.65;
+//   MITER_EXP_MVS_TRACE=path appends per tree / per level diagnostics (tab-separated) to path.
 //   MITER_EXP_MVS_STATS=1 prints the trees / growths / full-data trees / sampled rows at exit.
 // mu solves sum_i min(1, s_i / mu) = rate * m on a strided subsample of m <= 16384 scores (an O(m)
 // selection, not a sort); row i is kept with p_i = min(1, s_i / mu) (one draw per row, keyed by
@@ -52,6 +66,7 @@
 namespace miter {
 
 enum class MvsLambda : std::uint8_t { CatBoost, Zero, MeanG, Uniform };
+enum class MvsMcScore : std::uint8_t { L2, Norm, Sketch };
 
 struct MvsFlags {
     bool on = false;
@@ -75,6 +90,11 @@ struct MvsFlags {
     double eff_thr = 0.80;
     double eff_ema = 0.10;
     std::size_t eff_warm = 10U;
+    double grow = 2.0;       // grow=F: rate multiplier of rule=eff / esc= steps
+    bool cat_full = false;   // cat=full: categorical and CTR splits searched on all rows
+    bool deb = false;        // deb=1 (with cat=full): sample gains less their noise bias
+    std::size_t rare_k = 0U; // rare=K: rows with a categorical level of count < K always kept
+    MvsMcScore mc = MvsMcScore::L2;
 };
 
 /// Process totals for MITER_EXP_MVS_STATS (printed to stderr at exit).
@@ -207,11 +227,44 @@ inline MvsFlags parse_mvs_flags(const char* raw) {
             } else {
                 throw std::invalid_argument("MITER_EXP_MVS: unknown rs " + v);
             }
+        } else if (k == "cat") {
+            if (v == "full") {
+                f.cat_full = true;
+            } else if (v == "samp") {
+                f.cat_full = false;
+            } else {
+                throw std::invalid_argument("MITER_EXP_MVS: unknown cat " + v);
+            }
+        } else if (k == "deb") {
+            f.deb = (v == "1");
+            if (v != "0" && v != "1") {
+                throw std::invalid_argument("MITER_EXP_MVS: deb must be 0 or 1");
+            }
+        } else if (k == "rare") {
+            f.rare_k = static_cast<std::size_t>(std::stoull(v));
+        } else if (k == "mc") {
+            if (v == "l2") {
+                f.mc = MvsMcScore::L2;
+            } else if (v == "norm") {
+                f.mc = MvsMcScore::Norm;
+            } else if (v == "sk") {
+                f.mc = MvsMcScore::Sketch;
+            } else {
+                throw std::invalid_argument("MITER_EXP_MVS: unknown mc " + v);
+            }
+        } else if (k == "grow") {
+            f.grow = std::stod(v);
+            if (!(f.grow > 1.0)) {
+                throw std::invalid_argument("MITER_EXP_MVS: grow must be > 1");
+            }
         } else if (k == "min") {
             f.min_rows = static_cast<std::size_t>(std::stoull(v));
         } else {
             throw std::invalid_argument("MITER_EXP_MVS: unknown key " + k);
         }
+    }
+    if (f.cat_full && f.rule_se) {
+        throw std::invalid_argument("MITER_EXP_MVS: cat=full does not combine with rule=se");
     }
     return f;
 }
@@ -229,6 +282,17 @@ inline const MvsFlags& mvs_flags() {
         return fl;
     }();
     return flags;
+}
+
+/// MITER_EXP_MVS_TRACE: the diagnostics file (nullptr = off). Experiment only, not thread-safe
+/// across concurrent fits.
+inline std::FILE* mvs_trace_file() {
+    static std::FILE* fp = [] {
+        const char* path = std::getenv("MITER_EXP_MVS_TRACE");
+        return (path != nullptr && path[0] != '\0' && mvs_flags().on) ? std::fopen(path, "a")
+                                                                      : nullptr;
+    }();
+    return fp;
 }
 
 constexpr std::uint64_t kPurposeMvsFast = 0x3F5A11ULL;

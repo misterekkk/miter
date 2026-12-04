@@ -406,11 +406,13 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 // MITER_EXP_MVS: rows are scored on the L2 norm of the K class gradients.
                 ws.mvs_score_g = g.data();
                 ws.mvs_score_k = K;
+                ws.mvs_score_h = h.data();
                 Tree shape = grow_tree(ds, sketch_g.data(), sketch_h.data(), params,
                                        static_cast<std::size_t>(t) * K, ws, nullptr,
                                        ctr_active ? &shared_ctx : nullptr);
                 ws.mvs_score_g = nullptr;
                 ws.mvs_score_k = 0U;
+                ws.mvs_score_h = nullptr;
                 if (ctr_active) {
                     finalize_pending_ctr_tables(ds, ctr_state, shared_ctx.target_y,
                                                 shared_ctx.prior, shared_ctx.sample_weight,
@@ -427,7 +429,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     mvs_route_all_rows(ds, params, shape, ws);
                     leaf_of = ws.mvs_leaf_of.data();
                     mvs_samp = !mvs_flags().leaf_all;
-                    if (mvs_flags().rule_eff && mvs_flags().leaf_all) {
+                    if ((mvs_flags().rule_eff || mvs_trace_file() != nullptr) &&
+                        mvs_flags().leaf_all) {
                         double G_sk[256] = {};
                         double H_sk[256] = {};
                         for (std::size_t i = 0U; i < n; ++i) {

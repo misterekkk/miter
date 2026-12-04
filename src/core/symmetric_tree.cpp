@@ -356,6 +356,176 @@ bool mvs_rule_level_ok(const Dataset& ds, TreeWorkspace& ws, std::size_t n_root,
     return gap >= zse || zse <= tau * choice.gain;
 }
 
+// MITER_EXP_MVS cat=full / MITER_EXP_MVS_TRACE: every row's leaf while a sampled tree grows, with
+// the unweighted leaf sums of all rows (the "full state").
+struct MvsFullState {
+    bool on = false;
+    std::uint8_t* ids = nullptr;
+    double g[kSymMaxLeaves] = {};
+    double h[kSymMaxLeaves] = {};
+    std::int32_t c[kSymMaxLeaves] = {};
+};
+
+void mvs_full_init(MvsFullState& fs, std::size_t n, const float* g, const float* h,
+                   TreeWorkspace& ws) {
+    ws.mvs_full_ids.assign(n, 0U);
+    fs.ids = ws.mvs_full_ids.data();
+    double gs = 0.0;
+    double hs = 0.0;
+    for (std::size_t r0 = 0U; r0 < n; r0 += kDetChunkRows) {
+        const std::size_t r1 = std::min(r0 + kDetChunkRows, n);
+        double cg = 0.0;
+        double ch = 0.0;
+        for (std::size_t i = r0; i < r1; ++i) {
+            cg += static_cast<double>(g[i]);
+            ch += static_cast<double>(h[i]);
+        }
+        gs += cg;
+        hs += ch;
+    }
+    fs.g[0] = gs;
+    fs.h[0] = hs;
+    fs.c[0] = static_cast<std::int32_t>(n);
+    fs.on = true;
+}
+
+// Calls f(pred) with pred(i) = "row i goes left" for the candidate of the given kind in c.
+template <typename F>
+void mvs_with_row_pred(const Dataset& ds, NodeKind kind, const SymSplitChoice& c,
+                       const CtrGrowContext* ctr_ctx, F&& f) {
+    const std::size_t n = ds.n_rows();
+    const std::uint8_t* bins_base = ds.bins_col_major().data();
+    const std::int16_t* codes_base =
+        (ds.n_num_features() > 0U) ? ds.codes_col_major().data() : nullptr;
+    if (kind == NodeKind::Axis) {
+        const std::uint8_t* col = bins_base + static_cast<std::size_t>(c.axis.feature) * n;
+        const auto& binner = ds.binner(c.axis.feature);
+        const std::uint8_t thr = c.axis.bin_idx;
+        if (!binner.has_nan) {
+            f([col, thr](std::size_t i) noexcept { return col[i] <= thr; });
+        } else {
+            const std::uint8_t nan_bin = binner.nan_bin();
+            const bool nan_left = c.axis.nan_go_left;
+            f([col, thr, nan_bin, nan_left](std::size_t i) noexcept {
+                const std::uint8_t b = col[i];
+                return (b == nan_bin) ? nan_left : (b <= thr);
+            });
+        }
+    } else if (kind == NodeKind::Categorical) {
+        const std::uint8_t* col = bins_base + static_cast<std::size_t>(c.cat.feature) * n;
+        const CatBitset bs = c.cat.left_bitset;
+        f([col, &bs](std::size_t i) noexcept { return cat_bitset_test(bs, col[i]); });
+    } else if (kind == NodeKind::Ctr) {
+        const std::uint8_t* win_bins = ctr_ctx->state->win_ctr_bins.data();
+        const std::uint8_t win_b = c.ctr.bin_idx;
+        f([win_bins, win_b](std::size_t i) noexcept { return win_bins[i] <= win_b; });
+    } else {
+        const auto& ob = c.oblique;
+        const std::int64_t thr = ob.threshold;
+        const bool nan_left = ob.nan_go_left;
+        f([codes_base, n, &ob, thr, nan_left](std::size_t i) noexcept {
+            std::int64_t acc = 0;
+            for (std::uint8_t q = 0; q < ob.k; ++q) {
+                const std::int16_t x =
+                    codes_base[static_cast<std::size_t>(ob.num_indices[q]) * n + i];
+                if (x == kQ16SignedNanCode) {
+                    return nan_left;
+                }
+                acc += static_cast<std::int64_t>(ob.weights[q]) * static_cast<std::int64_t>(x);
+            }
+            return acc < thr;
+        });
+    }
+}
+
+// Exact gain on all rows (unweighted) of a split given by pred on the full state's leaves.
+template <typename Pred>
+double mvs_exact_gain(Pred pred, const MvsFullState& fs, std::size_t n, std::size_t n_leaves,
+                      const float* g, const float* h, double lam) noexcept {
+    double lg[kSymMaxLeaves] = {};
+    double lh[kSymMaxLeaves] = {};
+    std::int32_t lc[kSymMaxLeaves] = {};
+    for (std::size_t i = 0U; i < n; ++i) {
+        if (pred(i)) {
+            const std::uint8_t l = fs.ids[i];
+            lg[l] += static_cast<double>(g[i]);
+            lh[l] += static_cast<double>(h[i]);
+            ++lc[l];
+        }
+    }
+    double gain = 0.0;
+    for (std::size_t l = 0U; l < n_leaves; ++l) {
+        const std::int32_t rc = fs.c[l] - lc[l];
+        if (lc[l] <= 0 || rc <= 0) {
+            continue;
+        }
+        const double gr = fs.g[l] - lg[l];
+        const double hr = fs.h[l] - lh[l];
+        const double pd = fs.h[l] + lam;
+        const double ld = lh[l] + lam;
+        const double rd = hr + lam;
+        if (pd <= 0.0 || ld <= 0.0 || rd <= 0.0) {
+            continue;
+        }
+        gain += lg[l] * lg[l] / ld + gr * gr / rd - fs.g[l] * fs.g[l] / pd;
+    }
+    return gain;
+}
+
+// MITER_EXP_MVS_TRACE: the best axis and categorical split gains on all rows (the base's search
+// of this level given the levels above, without CTR and oblique candidates).
+void mvs_shadow_best(const Dataset& ds, const TreeWorkspace& ws, const MvsFullState& fs,
+                     std::size_t n_leaves, const float* g, const float* h, const Params& params,
+                     std::size_t tree_index, int level, double& best_axis, double& best_cat) {
+    const std::size_t n = ds.n_rows();
+    const double lam = params.lambda_l2;
+    double ps[kSymMaxLeaves] = {};
+    double total_h = 0.0;
+    for (std::size_t l = 0U; l < n_leaves; ++l) {
+        total_h += fs.h[l];
+        if (fs.c[l] > 0 && (fs.h[l] + lam) > 0.0) {
+            ps[l] = fs.g[l] * fs.g[l] / (fs.h[l] + lam);
+        }
+    }
+    const std::uint8_t* bins_base = ds.bins_col_major().data();
+    std::vector<HistBin> hist;
+    const auto build = [&](std::uint32_t f, std::size_t stride) {
+        hist.assign(n_leaves * stride, HistBin{});
+        const std::uint8_t* col = bins_base + static_cast<std::size_t>(f) * n;
+        for (std::size_t i = 0U; i < n; ++i) {
+            HistBin& hb = hist[fs.ids[i] * stride + col[i]];
+            hb.g += static_cast<double>(g[i]);
+            hb.h += static_cast<double>(h[i]);
+            hb.c += 1;
+        }
+    };
+    best_axis = -std::numeric_limits<double>::infinity();
+    best_cat = -std::numeric_limits<double>::infinity();
+    for (const std::uint32_t f : ws.layout.active_num_features) {
+        const std::uint16_t nb = ws.layout.num_regular_bins[f];
+        const bool has_nan = ws.layout.has_nan[f] != 0U;
+        build(f, static_cast<std::size_t>(nb) + (has_nan ? 1U : 0U));
+        const AxisSplitCandidate c = scan_sym_axis_feature(
+            ds, f, nb, has_nan, n_leaves, hist.data(), fs.g, fs.h, fs.c, ps, total_h, lam,
+            params.min_sum_hessian_in_leaf, params.min_data_in_leaf, params.min_gain_to_split,
+            params, tree_index, level);
+        if (c.valid && c.gain > best_axis) {
+            best_axis = c.gain;
+        }
+    }
+    for (const std::uint32_t f : ws.layout.active_cat_features) {
+        const std::uint16_t nb = ws.layout.num_regular_bins[f];
+        build(f, nb);
+        const CatSplitCandidate c =
+            scan_sym_cat_feature(f, nb, n_leaves, hist.data(), fs.g, fs.h, fs.c, total_h, lam,
+                                 params.min_sum_hessian_in_leaf, params.min_data_in_leaf,
+                                 params.min_gain_to_split, params);
+        if (c.valid && c.gain > best_cat) {
+            best_cat = c.gain;
+        }
+    }
+}
+
 } // namespace
 
 void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
@@ -520,6 +690,16 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
         sym.unit_h = all_one;
     }
+    // MITER_EXP_MVS cat=full / trace: the full state of every row (unweighted g, h).
+    const MvsFlags& mvf = mvs_flags();
+    std::FILE* const mvs_tf = ws.mvs_pre_gathered ? mvs_trace_file() : nullptr;
+    MvsFullState mfs;
+    if (ws.mvs_pre_gathered && ((mvf.cat_full && ds.n_cat_features() > 0U) || mvs_tf != nullptr)) {
+        mvs_full_init(mfs, n, g, h, ws);
+    } else if (!ws.mvs_full_ids.empty()) {
+        ws.mvs_full_ids.clear();
+    }
+    const bool cat_full = mfs.on && mvf.cat_full;
 
     const std::uint8_t* bins_base = ds.bins_col_major().data();
     const std::size_t p_num = ds.n_num_features();
@@ -727,10 +907,73 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 choice.valid = true;
             }
         }
+        // cat=full,deb=1: a split gain from the weighted sample overstates the exact one by about
+        // sum_parents Var(G_p) / (H_p + lambda) (the same for any split of the level), while the
+        // categorical / CTR gains are exact: the sample's gains are compared less that bias.
+        double mvs_bias = 0.0;
+        if (cat_full && mvf.deb && n_cat_act > 0U) {
+            double var_l[kSymMaxLeaves] = {};
+            const double* wt = ws.mvs_wt.data();
+            for (std::size_t t = 0U; t < n_root; ++t) {
+                const double gv = static_cast<double>(g_seq[t]);
+                var_l[leaf_ids[t]] += (1.0 - 1.0 / wt[t]) * gv * gv;
+            }
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                if (leaf_c[l] > 0 && (leaf_h[l] + lam) > 0.0) {
+                    mvs_bias += var_l[l] / (leaf_h[l] + lam);
+                }
+            }
+            if (choice.valid) {
+                choice.gain -= mvs_bias;
+            }
+        }
+
+        // cat=full: categorical and CTR candidates are searched on the full state (all rows,
+        // unweighted); otherwise on the sample, as the numeric ones.
+        const std::uint8_t* c_ids = leaf_ids;
+        const std::uint32_t* c_rows = rows;
+        std::size_t c_n = n_root;
+        bool c_contig = is_contiguous;
+        const float* c_g = g_seq;
+        const float* c_h = h_seq;
+        const double* c_lg = leaf_g;
+        const double* c_lh = leaf_h;
+        const std::int32_t* c_lc = leaf_c;
+        const double* c_ps = parent_score;
+        double c_total_h = total_h;
+        std::size_t c_small = n_small;
+        const std::uint8_t* c_sb = small_bit;
+        double f_ps[kSymMaxLeaves] = {};
+        std::uint8_t f_small_bit[kSymMaxLeaves / 2U] = {};
+        if (cat_full && n_cat_act > 0U) {
+            c_ids = mfs.ids;
+            c_rows = nullptr;
+            c_n = n;
+            c_contig = true;
+            c_g = g;
+            c_h = h;
+            c_lg = mfs.g;
+            c_lh = mfs.h;
+            c_lc = mfs.c;
+            c_total_h = 0.0;
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                c_total_h += mfs.h[l];
+                if (mfs.c[l] > 0 && (mfs.h[l] + lam) > 0.0) {
+                    f_ps[l] = (mfs.g[l] * mfs.g[l]) / (mfs.h[l] + lam);
+                }
+            }
+            c_ps = f_ps;
+            c_small = 0U;
+            if (d >= 1U && sym.use_axis_sub) {
+                c_small = collect_small_pair_rows(mfs.ids, nullptr, n, true, g, h, mfs.c, n_leaves,
+                                                  n_threads, sym, f_small_bit);
+            }
+            c_sb = f_small_bit;
+        }
 
         // 2. Categorical K1 splits.
         if (n_cat_act > 0U) {
-            if (n_threads > 1 && n_cat_act >= 2U && n_root * n_cat_act >= 20000U) {
+            if (n_threads > 1 && n_cat_act >= 2U && c_n * n_cat_act >= 20000U) {
                 std::vector<CatSplitCandidate> cand_res(n_cat_act);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1) num_threads(n_threads)
@@ -752,12 +995,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                              sym.prev_axis_offsets[f] * sym.max_prev_leaves)
                                           : nullptr;
                     const std::uint8_t* col = bins_base + static_cast<std::size_t>(f) * n;
-                    build_sym_feature_hist(col, rows, n_root, is_contiguous, leaf_ids, g_seq, h_seq,
-                                           d, depth_limit, n_leaves, nb, false, 1, n_small,
-                                           small_bit, sym, hist_f, prev_f, leaf_c);
+                    build_sym_feature_hist(col, c_rows, c_n, c_contig, c_ids, c_g, c_h, d,
+                                           depth_limit, n_leaves, nb, false, 1, c_small, c_sb, sym,
+                                           hist_f, prev_f, c_lc);
                     cand_res[idx] =
-                        scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c,
-                                             total_h, lam, min_h, min_c, min_gain, params);
+                        scan_sym_cat_feature(f, nb, n_leaves, hist_f, c_lg, c_lh, c_lc, c_total_h,
+                                             lam, min_h, min_c, min_gain, params);
                 }
                 for (const CatSplitCandidate& c : cand_res) {
                     rule.offer(c);
@@ -775,12 +1018,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                              sym.prev_axis_offsets[f] * sym.max_prev_leaves)
                                           : nullptr;
                     const std::uint8_t* col = bins_base + static_cast<std::size_t>(f) * n;
-                    build_sym_feature_hist(col, rows, n_root, is_contiguous, leaf_ids, g_seq, h_seq,
-                                           d, depth_limit, n_leaves, nb, allow_wave, n_threads,
-                                           n_small, small_bit, sym, hist_f, prev_f, leaf_c);
+                    build_sym_feature_hist(col, c_rows, c_n, c_contig, c_ids, c_g, c_h, d,
+                                           depth_limit, n_leaves, nb, allow_wave, n_threads,
+                                           c_small, c_sb, sym, hist_f, prev_f, c_lc);
                     const CatSplitCandidate c =
-                        scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c,
-                                             total_h, lam, min_h, min_c, min_gain, params);
+                        scan_sym_cat_feature(f, nb, n_leaves, hist_f, c_lg, c_lh, c_lc, c_total_h,
+                                             lam, min_h, min_c, min_gain, params);
                     rule.offer(c);
                     if (c.valid && c.gain > choice.cat.gain) {
                         choice.cat = c;
@@ -817,9 +1060,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                              h_seq, leaf_g, leaf_h, leaf_c, parent_score,
                                              tree_index, static_cast<int>(d), params, ws.oblique,
                                              sym, cc, n_root);
-            if (choice.oblique.valid && (!choice.valid || choice.oblique.gain > choice.gain)) {
+            if (choice.oblique.valid &&
+                (!choice.valid || choice.oblique.gain - mvs_bias > choice.gain)) {
                 choice.kind = NodeKind::Oblique;
-                choice.gain = choice.oblique.gain;
+                choice.gain = choice.oblique.gain - mvs_bias;
                 choice.valid = true;
             }
         } else if (allow_oblique) {
@@ -845,10 +1089,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         // 4. Online ordered CTR splits (singles & dynamic category/numeric combinations).
         if (allow_ctr && n_cat_act > 0U) {
             choice.ctr = find_sym_ctr_split(
-                ds, active_cat, used_projs, leaf_ids, rows, n_root, is_contiguous, n_leaves, g_seq,
-                h_seq, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h, min_c, min_gain, params,
-                tree_index, d, depth_limit, n_small,
-                (d >= 1U && sym.use_axis_sub) ? small_bit : nullptr, n_threads, sym, *ctr_ctx);
+                ds, active_cat, used_projs, c_ids, c_rows, c_n, c_contig, n_leaves, c_g, c_h, c_lg,
+                c_lh, c_lc, c_ps, lam, min_h, min_c, min_gain, params, tree_index, d, depth_limit,
+                c_small, (d >= 1U && sym.use_axis_sub) ? c_sb : nullptr, n_threads, sym, *ctr_ctx);
             if (choice.ctr.valid && (!choice.valid || choice.ctr.gain > choice.gain)) {
                 choice.kind = NodeKind::Ctr;
                 choice.gain = choice.ctr.gain;
@@ -861,6 +1104,49 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
 
         const std::size_t next_leaves = n_leaves * 2U;
+        if (mfs.on) {
+            if (mvs_tf != nullptr) {
+                // Per kind: the sample's best candidate's gain and its exact gain on all rows;
+                // then the base's best axis / categorical gains on all rows.
+                const NodeKind kinds[4] = {NodeKind::Axis, NodeKind::Categorical, NodeKind::Oblique,
+                                           NodeKind::Ctr};
+                const bool valid[4] = {choice.axis.valid, choice.cat.valid, choice.oblique.valid,
+                                       choice.ctr.valid};
+                const double sg[4] = {choice.axis.gain, choice.cat.gain, choice.oblique.gain,
+                                      choice.ctr.gain};
+                double xg[4] = {};
+                for (int q = 0; q < 4; ++q) {
+                    xg[q] = std::numeric_limits<double>::quiet_NaN();
+                    if (valid[q]) {
+                        mvs_with_row_pred(ds, kinds[q], choice, ctr_ctx, [&](auto pred) {
+                            xg[q] = mvs_exact_gain(pred, mfs, n, n_leaves, g, h, lam);
+                        });
+                        if (kinds[q] == NodeKind::Ctr) {
+                            xg[q] /= choice.ctr.denom;
+                        }
+                    }
+                }
+                double fa = 0.0;
+                double fc = 0.0;
+                mvs_shadow_best(ds, ws, mfs, n_leaves, g, h, params, tree_index,
+                                static_cast<int>(d), fa, fc);
+                const char kc = choice.kind == NodeKind::Axis          ? 'A'
+                                : choice.kind == NodeKind::Categorical ? 'C'
+                                : choice.kind == NodeKind::Oblique     ? 'O'
+                                                                       : 'T';
+                std::fprintf(mvs_tf, "L\t%zu\t%zu\t%c\t%zu", tree_index, d, kc, n_root);
+                for (int q = 0; q < 4; ++q) {
+                    std::fprintf(mvs_tf, "\t%.6g\t%.6g",
+                                 valid[q] ? sg[q] : std::numeric_limits<double>::quiet_NaN(),
+                                 xg[q]);
+                }
+                std::fprintf(mvs_tf, "\t%.6g\t%.6g\n", fa, fc);
+            }
+            mvs_with_row_pred(ds, choice.kind, choice, ctr_ctx, [&](auto pred) {
+                advance_sym_leaves(choice, mfs.ids, n, next_leaves, params.n_jobs, sym, g, h, mfs.g,
+                                   mfs.h, mfs.c, pred);
+            });
+        }
         if (choice.kind == NodeKind::Axis) {
             const std::uint8_t* col = bins_base + static_cast<std::size_t>(choice.axis.feature) * n;
             const auto& binner = ds.binner(choice.axis.feature);
@@ -1048,7 +1334,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // actual_depth with each level's split copied into its 2^d nodes (the full form).
     const std::size_t n_final_leaves = std::size_t{1} << actual_depth;
     const bool compact = sym.compact_trees;
-    if (ws.mvs_pre_gathered && mvs_flags().rule_eff) {
+    if (ws.mvs_pre_gathered && (mvs_flags().rule_eff || mvs_trace_file() != nullptr)) {
         for (std::size_t l = 0U; l < n_final_leaves; ++l) {
             ws.mvs_samp_g[l] = leaf_g[l];
             ws.mvs_samp_h[l] = leaf_h[l];

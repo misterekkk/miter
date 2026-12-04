@@ -60,7 +60,19 @@ CHILD = textwrap.dedent(
 
 @pytest.mark.parametrize("data", ["num", "cat"])
 @pytest.mark.parametrize(
-    "spec", ["rate=0.3", "rate=0.3,rule=eff,thr=0.85", "rate=0.2,leaf=samp", "rate=0.3,rule=se,z=1"]
+    "spec",
+    [
+        "rate=0.3",
+        "rate=0.3,rule=eff,thr=0.85",
+        "rate=0.2,leaf=samp",
+        "rate=0.3,rule=se,z=1",
+        "rate=0.3,cat=full",
+        "rate=0.3,cat=full,deb=1,rule=eff,thr=0.85",
+        "rate=0.3,rare=200",
+        "rate=0.3,mc=sk",
+        "rate=0.3,mc=norm",
+        "rate=0.3,rule=eff,thr=0.85,grow=1.5",
+    ],
 )
 @pytest.mark.parametrize("compact", ["0", "1"])
 def test_mvs_deterministic_and_routed(spec: str, data: str, compact: str) -> None:
@@ -69,7 +81,11 @@ def test_mvs_deterministic_and_routed(spec: str, data: str, compact: str) -> Non
     env["MITER_EXP_MVS_CHECK"] = "1"
     env["MITER_EXP_COMPACT_TREES"] = compact
     p = subprocess.run(
-        [sys.executable, "-c", CHILD, data], env=env, capture_output=True, text=True, timeout=600
+        [sys.executable, "-c", CHILD, data],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
     )
     assert p.returncode == 0, p.stderr[-3000:]
     assert "MVS check:" not in p.stderr, p.stderr[-3000:]
@@ -84,6 +100,55 @@ def test_mvs_bad_spec_raises() -> None:
         "X = np.random.default_rng(0).normal(size=(200, 3))\n"
         "miter.MiterRegressor(n_estimators=2).fit(X, X[:, 0])\n"
     )
-    p = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+    p = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True
+    )
     assert p.returncode != 0
     assert "MITER_EXP_MVS" in p.stderr
+
+
+@pytest.mark.parametrize(
+    "spec", ["rate=0.3,cat=full,rule=se", "rate=0.3,mc=x", "rate=0.3,grow=1"]
+)
+def test_mvs_bad_new_tokens_raise(spec: str) -> None:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MITER_EXP_")}
+    env["MITER_EXP_MVS"] = spec
+    code = (
+        "import numpy as np, miter\n"
+        "X = np.random.default_rng(0).normal(size=(200, 3))\n"
+        "miter.MiterRegressor(n_estimators=2).fit(X, X[:, 0])\n"
+    )
+    p = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True
+    )
+    assert p.returncode != 0
+    assert "MITER_EXP_MVS" in p.stderr
+
+
+def test_mvs_trace_does_not_change_the_model(tmp_path) -> None:
+    """MITER_EXP_MVS_TRACE only writes diagnostics: predictions equal those without it."""
+    code = (
+        "import numpy as np, pandas as pd, miter\n"
+        "r = np.random.default_rng(2); n = 4000\n"
+        "X = pd.DataFrame(r.normal(size=(n, 4)), columns=list('abcd'))\n"
+        "X['c'] = pd.Categorical(r.integers(0, 20, n).astype(str))\n"
+        "y = (X.a + (X.c.cat.codes % 3) + r.normal(size=n) > 1).astype(int)\n"
+        "m = miter.MiterClassifier(n_estimators=20, random_state=0, early_stopping_rounds=None)\n"
+        "print(repr(m.fit(X, y).predict_proba(X)[:, 1].sum()))\n"
+    )
+    outs = []
+    for trace in (None, str(tmp_path / "t.tsv")):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("MITER_EXP_")}
+        env["MITER_EXP_MVS"] = "rate=0.3,cat=full,deb=1"
+        if trace:
+            env["MITER_EXP_MVS_TRACE"] = trace
+        p = subprocess.run(
+            [sys.executable, "-c", code], env=env, capture_output=True, text=True
+        )
+        assert p.returncode == 0, p.stderr[-3000:]
+        outs.append(p.stdout.strip())
+    assert outs[0] == outs[1]
+    lines = (tmp_path / "t.tsv").read_text().splitlines()
+    assert any(ln.startswith("L\t") for ln in lines) and any(
+        ln.startswith("T\t") for ln in lines
+    )
