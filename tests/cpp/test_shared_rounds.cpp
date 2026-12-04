@@ -280,8 +280,8 @@ TEST(SharedRoundsTest, JsonRejectsInvalidVectorTrees) {
     EXPECT_NO_THROW(miter::model_from_json(miter::model_to_json(unordered)));
 
     // empty leaf_values on format-2 object (present as []) or short leaf_values
-    EXPECT_THROW(miter::model_from_json(
-                     replace_first(json, "\"leaf_values\": [", "\"leaf_values\": [], \"x_drop\": [")),
+    EXPECT_THROW(miter::model_from_json(replace_first(json, "\"leaf_values\": [",
+                                                      "\"leaf_values\": [], \"x_drop\": [")),
                  std::runtime_error);
     {
         const std::string needle = "\"leaf_values\": [";
@@ -357,7 +357,8 @@ TEST(SharedRoundsTest, Format1PreservesK3AutoDifferentGainsAndCompactsGenuineSha
         const std::string json1_no_mt = miter::model_to_json(ex_auto);
         EXPECT_EQ(json1_no_mt.find("\"multiclass_trees\""), std::string::npos);
 
-        for (const std::string* s : std::initializer_list<const std::string*>{&json1_shared, &json1_no_mt}) {
+        for (const std::string* s :
+             std::initializer_list<const std::string*>{&json1_shared, &json1_no_mt}) {
             const miter::Model loaded = miter::model_from_json(*s);
             ASSERT_TRUE(loaded.shared_rounds());
             EXPECT_EQ(loaded.trees.size(), m.trees.size());
@@ -392,7 +393,8 @@ TEST(SharedRoundsTest, DepthZeroCtrEarlyStopAndNumericViews) {
         const miter::Model ex = expand(m);
         std::mt19937_64 rng(99);
         std::vector<double> X(2U * 40U);
-        for (double& x : X) x = std::normal_distribution<double>(0.0, 1.0)(rng);
+        for (double& x : X)
+            x = std::normal_distribution<double>(0.0, 1.0)(rng);
         std::vector<miter::NumericColumnView> views(2U);
         views[0] = miter::NumericColumnView{X.data(), nullptr, 1U};
         views[1] = miter::NumericColumnView{X.data() + 40U, nullptr, 1U};
@@ -414,15 +416,16 @@ TEST(SharedRoundsTest, DepthZeroCtrEarlyStopAndNumericViews) {
 
     // 2. CTR + early stopping + n_jobs=2 on shared multiclass fit.
     const Data d = make_data();
-    const auto ds = miter::Dataset::fit_mixed(
-        kN,
-        {miter::FeatureKind::Numeric, miter::FeatureKind::Numeric, miter::FeatureKind::Numeric,
-         miter::FeatureKind::Categorical},
-        {"x0", "x1", "x2", "c0"}, d.num_views, d.cat_views);
+    const auto ds =
+        miter::Dataset::fit_mixed(kN,
+                                  {miter::FeatureKind::Numeric, miter::FeatureKind::Numeric,
+                                   miter::FeatureKind::Numeric, miter::FeatureKind::Categorical},
+                                  {"x0", "x1", "x2", "c0"}, d.num_views, d.cat_views);
     std::vector<double> yv = d.y;
     std::mt19937_64 rng(17);
     for (std::size_t i = 0; i < kN; ++i) {
-        if (i % 5U < 2U) yv[i] = static_cast<double>(rng() % kK);
+        if (i % 5U < 2U)
+            yv[i] = static_cast<double>(rng() % kK);
     }
     const auto vds = ds.transform_mixed(kN, d.num_views, d.cat_views);
     miter::Params prm{};
@@ -437,7 +440,8 @@ TEST(SharedRoundsTest, DepthZeroCtrEarlyStopAndNumericViews) {
     prm.random_state = 5U;
     prm.n_jobs = 2;
 
-    const auto res = miter::fit_booster(ds, miter::Objective::Multiclass, d.y, {}, &vds, yv, {}, prm);
+    const auto res =
+        miter::fit_booster(ds, miter::Objective::Multiclass, d.y, {}, &vds, yv, {}, prm);
     const miter::Model& m = res.model;
     ASSERT_TRUE(m.shared_rounds());
     const miter::Model ex = expand(m);

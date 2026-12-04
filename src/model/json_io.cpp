@@ -1455,8 +1455,8 @@ Model model_from_json(std::string_view json_text) {
     // when shared training was actually possible. Older E24a files without `multiclass_trees`
     // default to Auto and still compact for symmetric K in [4, 64] when gains and splits match.
     if (fmt == 1 && model.objective == Objective::Multiclass &&
-        model.params.grow_policy == GrowPolicy::Symmetric &&
-        model.params.bagging_fraction >= 1.0 && model.n_classes >= 2U && model.n_classes <= 64U &&
+        model.params.grow_policy == GrowPolicy::Symmetric && model.params.bagging_fraction >= 1.0 &&
+        model.n_classes >= 2U && model.n_classes <= 64U &&
         (model.params.multiclass_trees == MulticlassTrees::Shared ||
          (model.params.multiclass_trees == MulticlassTrees::Auto && model.n_classes >= 4U))) {
         compact_shared_rounds(model);

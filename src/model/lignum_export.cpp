@@ -76,9 +76,8 @@ bool model_rounds_share_structure(const Model& model) {
         for (std::size_t i = 0; i < a.nodes.size(); ++i) {
             const Node& x = a.nodes[i];
             const Node& y = b.nodes[i];
-            if (x.kind != y.kind ||
-                std::bit_cast<std::uint64_t>(x.split_gain) !=
-                    std::bit_cast<std::uint64_t>(y.split_gain)) {
+            if (x.kind != y.kind || std::bit_cast<std::uint64_t>(x.split_gain) !=
+                                        std::bit_cast<std::uint64_t>(y.split_gain)) {
                 return false;
             }
             if (x.kind == NodeKind::Leaf) {
