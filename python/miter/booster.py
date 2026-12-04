@@ -248,6 +248,39 @@ def _lignum_parts(model: Any, n_iter: int) -> list[tuple[int, int]] | None:
     return [(r, min(r + step, rounds)) for r in range(0, rounds, step)]
 
 
+def _prepare_predict_inputs(model: Any, X: Any, fitted_on_df: bool) -> tuple[bool, Any]:
+    """Prepare inputs uniformly for lignum and the fallback evaluator (zero-copy or columnar)."""
+    if any(model.is_categorical):
+        return True, _extract_mixed_predict_inputs(X, model, fitted_on_dataframe=fitted_on_df)
+    arr_zc = _try_zero_copy_df_2d(X) if _is_pandas_dataframe(X) else None
+    if _is_pandas_dataframe(X) and arr_zc is None:
+        # Several blocks or dtypes: columns go to lignum one by one, without a 2D copy.
+        return True, _extract_mixed_predict_inputs(X, model, fitted_on_dataframe=fitted_on_df)
+    if arr_zc is not None and fitted_on_df:
+        cols = [str(c) for c in X.columns]
+        if cols != model.feature_names:
+            raise ValueError(f"Feature names mismatch: expected {model.feature_names}, got {cols}")
+    arr = (
+        arr_zc
+        if arr_zc is not None
+        else _to_numeric_matrix_view(
+            X,
+            expected_features=model.n_features,
+            fitted_on_dataframe=fitted_on_df,
+            expected_feature_names=model.feature_names,
+        )
+    )
+    return False, arr
+
+
+def _eval_raw(model: Any, is_mixed: bool, payload: Any, n_iter: int) -> NDArray[np.float64]:
+    if is_mixed:
+        return cast(NDArray[np.float64], _core.predict_raw_mixed(model, *payload, n_iter))
+    if payload.dtype == np.float32:
+        return cast(NDArray[np.float64], _core.predict_raw_f32(model, cast(NDArray[np.float32], payload), n_iter))
+    return cast(NDArray[np.float64], _core.predict_raw_f64(model, cast(NDArray[np.float64], payload), n_iter))
+
+
 class _BaseMiterEstimator(_SklearnBase):
     """Shared training, prediction, parameter, and JSON I/O logic."""
 
@@ -600,72 +633,40 @@ class _BaseMiterEstimator(_SklearnBase):
             raise ValueError(f"num_iteration must be a non-negative integer or None, got {num_iteration!r}")
         n_iter = 0 if num_iteration is None else int(num_iteration)
         parts = _lignum_parts(model, n_iter)
-        predictor = self._lignum(n_iter) if parts is None else None
         fitted_on_df = getattr(self, "_fitted_on_dataframe", False)
         if parts is not None:
-            return self._predict_raw_parts(model, X, parts, fitted_on_df)
-        if any(model.is_categorical):
-            n_rows, num_cols, cat_vocabs, cat_indices = _extract_mixed_predict_inputs(
-                X,
-                model,
-                fitted_on_dataframe=fitted_on_df,
-            )
-            if predictor is None:
-                return _core.predict_raw_mixed(model, n_rows, num_cols, cat_vocabs, cat_indices, n_iter)
-            return predictor.predict_raw_mixed(n_rows, num_cols, cat_vocabs, cat_indices)
-        arr_zc = _try_zero_copy_df_2d(X) if _is_pandas_dataframe(X) else None
-        if _is_pandas_dataframe(X) and arr_zc is None:
-            # Several blocks or dtypes: columns go to lignum one by one, without a 2D copy.
-            n_rows, num_cols, cat_vocabs, cat_indices = _extract_mixed_predict_inputs(
-                X, model, fitted_on_dataframe=fitted_on_df
-            )
-            if predictor is None:
-                return _core.predict_raw_mixed(model, n_rows, num_cols, cat_vocabs, cat_indices, n_iter)
-            return predictor.predict_raw_mixed(n_rows, num_cols, cat_vocabs, cat_indices)
-        if arr_zc is not None and fitted_on_df:
-            cols = [str(c) for c in X.columns]
-            if cols != model.feature_names:
-                raise ValueError(f"Feature names mismatch: expected {model.feature_names}, got {cols}")
-        arr = arr_zc if arr_zc is not None else _to_numeric_matrix_view(
-            X,
-            expected_features=model.n_features,
-            fitted_on_dataframe=fitted_on_df,
-            expected_feature_names=model.feature_names,
-        )
+            return self._predict_raw_parts(model, X, parts, n_iter, fitted_on_df)
+        is_mixed, payload = _prepare_predict_inputs(model, X, fitted_on_df)
+        predictor = self._lignum(n_iter)
         if predictor is None:
-            if arr.dtype == np.float32:
-                return _core.predict_raw_f32(model, cast(NDArray[np.float32], arr), n_iter)
-            return _core.predict_raw_f64(model, cast(NDArray[np.float64], arr), n_iter)
-        if arr.dtype == np.float32:
-            return predictor.predict_raw_f32(cast(NDArray[np.float32], arr))
-        return predictor.predict_raw_f64(cast(NDArray[np.float64], arr))
+            return _eval_raw(model, is_mixed, payload, n_iter)
+        if is_mixed:
+            return predictor.predict_raw_mixed(*payload)
+        if payload.dtype == np.float32:
+            return predictor.predict_raw_f32(cast(NDArray[np.float32], payload))
+        return predictor.predict_raw_f64(cast(NDArray[np.float64], payload))
 
     def _predict_raw_parts(
-        self, model: Any, X: Any, parts: list[tuple[int, int]], fitted_on_df: bool
+        self, model: Any, X: Any, parts: list[tuple[int, int]], n_iter: int, fitted_on_df: bool
     ) -> NDArray[np.float64]:
         """Raw scores of a model too large to hold built in lignum at once (see _lignum_parts):
         each range of rounds is built, predicted and freed in turn. Each range adds its trees to
         the raw scores of the ranges before it (from_raw), in model order, so the result equals
         the whole model's bit for bit. Nothing is cached."""
-        if any(model.is_categorical):
-            inputs = _extract_mixed_predict_inputs(X, model, fitted_on_dataframe=fitted_on_df)
-        else:
-            arr = _to_numeric_matrix_view(
-                X,
-                expected_features=model.n_features,
-                fitted_on_dataframe=fitted_on_df,
-                expected_feature_names=model.feature_names,
-            )
+        is_mixed, payload = _prepare_predict_inputs(model, X, fitted_on_df)
         total: NDArray[np.float64] | None = None
         for first, last in parts:
-            lp = _core.LignumPredictor(model, last, first)
+            try:
+                lp = _core.LignumPredictor(model, last, first)
+            except ValueError:
+                return _eval_raw(model, is_mixed, payload, n_iter)
             start = None if total is None else np.ascontiguousarray(total).reshape(-1)
-            if any(model.is_categorical):
-                total = lp.predict_raw_mixed(*inputs, from_raw=start)
-            elif arr.dtype == np.float32:
-                total = lp.predict_raw_f32(cast(NDArray[np.float32], arr), from_raw=start)
+            if is_mixed:
+                total = lp.predict_raw_mixed(*payload, from_raw=start)
+            elif payload.dtype == np.float32:
+                total = lp.predict_raw_f32(cast(NDArray[np.float32], payload), from_raw=start)
             else:
-                total = lp.predict_raw_f64(cast(NDArray[np.float64], arr), from_raw=start)
+                total = lp.predict_raw_f64(cast(NDArray[np.float64], payload), from_raw=start)
             del lp
         assert total is not None
         return total
