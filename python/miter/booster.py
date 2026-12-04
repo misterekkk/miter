@@ -623,8 +623,16 @@ class _BaseMiterEstimator(_SklearnBase):
 
         None when lignum cannot hold the model: miter's own
         evaluator predicts it then, with the same results.
+
+        Experimental: with MITER_EXP_LIGNUM_CACHE=0 the predictor is built for this call only and
+        freed after it (nothing stays cached), which trades a rebuild per predict for memory.
         """
         model = self._check_fitted()
+        if os.environ.get("MITER_EXP_LIGNUM_CACHE") == "0":
+            try:
+                return _core.LignumPredictor(model, n_iter)
+            except ValueError:
+                return None
         lock: threading.Lock | None = getattr(self, "_lignum_lock", None)
         if lock is None:
             lock = threading.Lock()

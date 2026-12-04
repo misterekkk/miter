@@ -126,3 +126,14 @@ def test_kb_per_tree_estimate() -> None:
     full = _lignum_kb_per_tree(m._model)
     # 2^7 leaves of 5 values: the leaf table is 5.1 KB.
     assert 5.1 < oblivious < 10 < full
+
+
+def test_no_cache_switch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MITER_EXP_LIGNUM_CACHE=0 builds the predictor per call and keeps nothing, same predictions."""
+    m, X = _fit("multi", 5, {"multiclass_trees": "shared", "max_depth": 7})
+    cached = m._predict_raw(X)
+    assert m._lignum_cache
+    m._lignum_cache = {}
+    monkeypatch.setenv("MITER_EXP_LIGNUM_CACHE", "0")
+    np.testing.assert_array_equal(_bits(m._predict_raw(X)), _bits(cached))
+    assert not m._lignum_cache
