@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/exp_dlopt.hpp"
 #include "core/objective.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_tree.hpp"
@@ -356,6 +357,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         double best_val = std::numeric_limits<double>::infinity();
         std::size_t best_iter = 0U;
         int since_best = 0;
+        const detail::ExpDlOpt dl_cfg = detail::exp_dlopt();
+        detail::DlOptRun dl(dl_cfg);
+        Params rp = params;
+        const Params& gp = dl_cfg.on() ? rp : params;
         const auto start_clock = std::chrono::steady_clock::now();
 
         for (int t = 0; t < params.n_estimators; ++t) {
@@ -368,6 +373,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 }
             }
 
+            if (dl_cfg.on()) {
+                rp.learning_rate = params.learning_rate * dl.lr_mult(t);
+                dl.before_round(scores, valid_scores);
+            }
             compute_multiclass_gradients(scores.data(), n, k_classes, y, sample_weight, g.data(),
                                          h.data(), params.n_jobs);
             if (shared) {
@@ -402,7 +411,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     shared_ctx.target_id = static_cast<std::uint32_t>(ctr_k);
                     shared_ctx.is_unit_target = true;
                 }
-                Tree shape = grow_tree(ds, sketch_g.data(), sketch_h.data(), params,
+                Tree shape = grow_tree(ds, sketch_g.data(), sketch_h.data(), gp,
                                        static_cast<std::size_t>(t) * K, ws, nullptr,
                                        ctr_active ? &shared_ctx : nullptr);
                 if (ctr_active) {
@@ -433,8 +442,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     std::vector<double> val(L);
                     for (std::size_t l = 0U; l < L; ++l) {
                         const double denom = H[l] + params.lambda_l2;
-                        val[l] = (C[l] > 0 && denom > 0.0) ? params.learning_rate * (-G[l] / denom)
-                                                           : 0.0;
+                        val[l] =
+                            (C[l] > 0 && denom > 0.0) ? gp.learning_rate * (-G[l] / denom) : 0.0;
                         tree.leaf_values[l * K + k] = val[l];
                     }
                     double* sk = scores.data() + k * n;
@@ -459,7 +468,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         ctr_ctx.target_id = static_cast<std::uint32_t>(k);
                         ctr_ctx.is_unit_target = true;
                     }
-                    Tree tree = grow_tree(ds, g.data() + k * n, h.data() + k * n, params,
+                    Tree tree = grow_tree(ds, g.data() + k * n, h.data() + k * n, gp,
                                           static_cast<std::size_t>(t) * K + k, ws,
                                           scores.data() + k * n, ctr_active ? &ctr_ctx : nullptr);
                     if (ctr_active) {
@@ -473,6 +482,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
 
             result.train_loss.push_back(compute_multiclass_loss(scores.data(), n, k_classes, y,
                                                                 sample_weight, params.n_jobs));
+            if (!has_valid) {
+                dl.after_round(scores, valid_scores, result.train_loss);
+            }
 
             if (has_valid) {
                 const std::int16_t* valid_codes =
@@ -494,13 +506,26 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     compute_multiclass_loss(valid_scores.data(), valid_ds->n_rows, k_classes,
                                             y_valid, valid_sample_weight, params.n_jobs);
                 result.valid_loss.push_back(vloss);
+                dl.after_round(scores, valid_scores, result.train_loss);
 
                 if (vloss < best_val - 1e-12) {
                     best_val = vloss;
                     best_iter = model.n_rounds();
                     since_best = 0;
+                    dl.on_best(scores, valid_scores);
                 } else {
                     ++since_best;
+                    if (dl_cfg.plat > 0.0 &&
+                        dl.maybe_decay(since_best, early_stopping_patience(params, best_iter),
+                                       scores, valid_scores)) {
+                        since_best = 0;
+                        if (dl.take_rollback()) {
+                            model.trees.resize(best_iter * model.trees_per_round());
+                            dl.truncate_rounds(best_iter);
+                            result.train_loss.resize(best_iter);
+                            result.valid_loss.resize(best_iter);
+                        }
+                    }
                     if (params.early_stopping_rounds > 0 &&
                         since_best >= early_stopping_patience(params, best_iter)) {
                         break;
@@ -516,6 +541,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         } else {
             model.best_iteration = model.n_rounds();
         }
+        dl.truncate_rounds(model.n_rounds());
+        dl.fold(model);
 
         // Convert class-major scores [k * n + i] -> row-major [i * K + k] to match Evaluator.
         std::vector<double> row_major_scores(K * n);
@@ -615,6 +642,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     double best_val = std::numeric_limits<double>::infinity();
     std::size_t best_iter = 0U;
     int since_best = 0;
+    const detail::ExpDlOpt dl_cfg = detail::exp_dlopt();
+    detail::DlOptRun dl(dl_cfg);
+    Params rp = params;
+    const Params& gp = dl_cfg.on() ? rp : params;
     const auto start_clock = std::chrono::steady_clock::now();
 
     for (int t = 0; t < params.n_estimators; ++t) {
@@ -627,8 +658,12 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             }
         }
 
+        if (dl_cfg.on()) {
+            rp.learning_rate = params.learning_rate * dl.lr_mult(t);
+            dl.before_round(scores, valid_scores);
+        }
         compute_gradients(objective, scores, y, sample_weight, g.data(), h.data(), params.n_jobs);
-        Tree tree = grow_tree(ds, g.data(), h.data(), params, static_cast<std::size_t>(t), ws,
+        Tree tree = grow_tree(ds, g.data(), h.data(), gp, static_cast<std::size_t>(t), ws,
                               scores.data(), ctr_active ? &ctr_ctx : nullptr);
         if (ctr_active) {
             finalize_pending_ctr_tables(ds, ctr_state, ctr_ctx.target_y, ctr_ctx.prior,
@@ -639,6 +674,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
 
         result.train_loss.push_back(
             compute_loss(objective, scores, y, sample_weight, params.n_jobs));
+        if (!has_valid) {
+            dl.after_round(scores, valid_scores, result.train_loss);
+        }
 
         if (has_valid) {
             const std::int16_t* valid_codes =
@@ -653,13 +691,26 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             const double vloss =
                 compute_loss(objective, valid_scores, y_valid, valid_sample_weight, params.n_jobs);
             result.valid_loss.push_back(vloss);
+            dl.after_round(scores, valid_scores, result.train_loss);
 
             if (vloss < best_val - 1e-12) {
                 best_val = vloss;
                 best_iter = model.trees.size();
                 since_best = 0;
+                dl.on_best(scores, valid_scores);
             } else {
                 ++since_best;
+                if (dl_cfg.plat > 0.0 &&
+                    dl.maybe_decay(since_best, early_stopping_patience(params, best_iter), scores,
+                                   valid_scores)) {
+                    since_best = 0;
+                    if (dl.take_rollback()) {
+                        model.trees.resize(best_iter);
+                        dl.truncate_rounds(best_iter);
+                        result.train_loss.resize(best_iter);
+                        result.valid_loss.resize(best_iter);
+                    }
+                }
                 if (params.early_stopping_rounds > 0 &&
                     since_best >= early_stopping_patience(params, best_iter)) {
                     break;
@@ -675,6 +726,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     } else {
         model.best_iteration = model.trees.size();
     }
+    dl.truncate_rounds(model.trees.size());
+    dl.fold(model);
 
     result.model = std::move(model);
     result.final_train_scores = std::move(scores);
