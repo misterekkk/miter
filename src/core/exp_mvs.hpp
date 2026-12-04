@@ -30,15 +30,16 @@
 //   sticky=0|1 (or rs=tree|sticky): 1 keeps doubled rate for rest of fit, 0 per tree (default 0);
 //   rule=eff   zero-overhead Newton efficiency rule: compares sample leaf step vs full-data leaf
 //              step (already computed by leaf=all); doubles rate when EMA efficiency drops below
-//              thr=T (default 0.80) after warm=W trees (default 10), smoothing ema=A (default 0.10).
+//              thr=T (default 0.80) after warm=W trees (default 10), smoothing ema=A (default
+//              0.10).
 //   MITER_EXP_MVS_STATS=1 prints the trees / growths / full-data trees / sampled rows at exit.
 // mu solves sum_i min(1, s_i / mu) = rate * m on a strided subsample of m <= 16384 scores (an O(m)
 // selection, not a sort); row i is kept with p_i = min(1, s_i / mu) (one draw per row, keyed by
-// (random_state, tree, block)) and gets weight 1 / p_i on g and h. Histograms, subtraction and the row partition
-// work on the sample only (the bagging path). Rows outside the sample are routed through the
-// finished tree. Multiclass: per-class trees sample on their own class gradient; the shared
-// structure samples on the L2 norm of the K class gradients. Leaf-wise trees are unchanged; with
-// bagging_fraction < 1 the switch is ignored.
+// (random_state, tree, block)) and gets weight 1 / p_i on g and h. Histograms, subtraction and the
+// row partition work on the sample only (the bagging path). Rows outside the sample are routed
+// through the finished tree. Multiclass: per-class trees sample on their own class gradient; the
+// shared structure samples on the L2 norm of the K class gradients. Leaf-wise trees are unchanged;
+// with bagging_fraction < 1 the switch is ignored.
 
 #include <algorithm>
 #include <cstddef>
@@ -78,10 +79,10 @@ struct MvsFlags {
 
 /// Process totals for MITER_EXP_MVS_STATS (printed to stderr at exit).
 struct MvsStats {
-    std::size_t trees = 0U;   // trees grown with MVS on
-    std::size_t tries = 0U;   // sampled growths (a failed rule check adds one)
-    std::size_t full = 0U;    // trees that ended on all rows
-    double rows = 0.0;        // sum over growths of n_sample / n (all rows: 1)
+    std::size_t trees = 0U; // trees grown with MVS on
+    std::size_t tries = 0U; // sampled growths (a failed rule check adds one)
+    std::size_t full = 0U;  // trees that ended on all rows
+    double rows = 0.0;      // sum over growths of n_sample / n (all rows: 1)
 };
 inline MvsStats& mvs_stats() {
     static MvsStats s;

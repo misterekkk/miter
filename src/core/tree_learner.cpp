@@ -839,13 +839,14 @@ void TreeWorkspace::prepare(const Dataset& ds, const Params& params) {
     mvs_n_root = 0U;
     mvs_score_g = nullptr;
     mvs_score_k = 0U;
+    mvs_ready = false;
     if (params.grow_policy == GrowPolicy::Symmetric && params.bagging_fraction >= 1.0 &&
         mvs_effective_rate(mvs_flags(), ds.n_rows(), 1.0, ds.n_features(), 1U) > 0.0) {
         const std::size_t nr = ds.n_rows();
         const std::size_t nb = (nr + kMvsBlock - 1U) / kMvsBlock;
         const auto nt = static_cast<std::size_t>(std::max(resolve_num_threads(params.n_jobs), 1));
         oob_rows.resize(nr);
-        mvs_w.resize(nr);
+        mvs_ready = true;
         mvs_wt.resize(nr);
         if (mvs_flags().rule_se) {
             mvs_qgg.resize(nr);
@@ -859,7 +860,6 @@ void TreeWorkspace::prepare(const Dataset& ds, const Params& params) {
         mvs_leaf_of.resize(nr);
         mvs_scratch.resize(nt * 2U * kMvsBlock);
         mvs_blk_cnt.resize(nb);
-        mvs_blk_off.resize(nb + 1U);
     }
     if (params.bagging_fraction < 1.0) {
         oob_rows.reserve(ds.n_rows());
@@ -948,8 +948,8 @@ namespace {
 double mvs_threshold(double* v, std::size_t m, double target) noexcept {
     std::size_t lo = 0U;
     std::size_t hi = m;
-    double s_small = 0.0;  // sum of values known to be below mu
-    double n_large = 0.0;  // count of values known to be >= mu (p = 1)
+    double s_small = 0.0; // sum of values known to be below mu
+    double n_large = 0.0; // count of values known to be >= mu (p = 1)
     while (lo < hi) {
         const double a = v[lo];
         const double b = v[lo + (hi - lo) / 2U];
@@ -1001,12 +1001,12 @@ double mvs_threshold(double* v, std::size_t m, double target) noexcept {
     return s_small / denom;
 }
 
-// One MVS sample for this tree: row_indices[0, n_s) ascending, g_ordered / h_ordered = w * g, w * h,
-// mvs_wt = w, oob_rows[0, n - n_s) the rest. mu is solved once on a fixed strided subsample of the
-// scores (any mu keeps the 1 / p weights unbiased; only the sample size varies a little), then one
-// branch-free pass per block of kMvsBlock rows (RNG keyed by (random_state, tree, block)) writes the
-// block's rows in place, and an in-order compaction moves them to their final offsets. The result
-// does not depend on the thread count. Returns n_s.
+// One MVS sample for this tree: row_indices[0, n_s) ascending, g_ordered / h_ordered = w * g, w *
+// h, mvs_wt = w, oob_rows[0, n - n_s) the rest. mu is solved once on a fixed strided subsample of
+// the scores (any mu keeps the 1 / p weights unbiased; only the sample size varies a little), then
+// one branch-free pass per block of kMvsBlock rows (RNG keyed by (random_state, tree, block))
+// writes the block's rows in place, and an in-order compaction moves them to their final offsets.
+// The result does not depend on the thread count. Returns n_s.
 std::size_t mvs_draw(const Dataset& ds, const Params& params, std::size_t tree_index, std::size_t n,
                      const float* g, const float* h, TreeWorkspace& ws) {
     const MvsFlags& f = mvs_flags();
@@ -1042,7 +1042,8 @@ std::size_t mvs_draw(const Dataset& ds, const Params& params, std::size_t tree_i
         m /= static_cast<double>(n);
         lambda = m * m;
     }
-    const std::size_t k_out = (ws.mvs_score_g != nullptr && ws.mvs_score_k > 0U) ? ws.mvs_score_k : 1U;
+    const std::size_t k_out =
+        (ws.mvs_score_g != nullptr && ws.mvs_score_k > 0U) ? ws.mvs_score_k : 1U;
     const double rate =
         mvs_effective_rate(f, n, ws.mvs_rate_mult * ws.mvs_try_mult, ds.n_features(), k_out);
     bool keep_all = rate >= 1.0;
@@ -1315,7 +1316,8 @@ void mvs_route_all_rows(const Dataset& ds, const Params& params, const Tree& tre
                     const bool miss = x0 == kQ16SignedNanCode || x1 == kQ16SignedNanCode ||
                                       x2 == kQ16SignedNanCode;
                     const std::int32_t p = w0 * x0 + w1 * x1 + w2 * x2;
-                    const std::uint8_t right = miss ? nan_right : static_cast<std::uint8_t>(p >= thr);
+                    const std::uint8_t right =
+                        miss ? nan_right : static_cast<std::uint8_t>(p >= thr);
                     leaf_of[i] = static_cast<std::uint8_t>((leaf_of[i] << 1U) | right);
                 }
             } else {
@@ -1330,7 +1332,8 @@ void mvs_route_all_rows(const Dataset& ds, const Params& params, const Tree& tre
                             miss = true;
                             break;
                         }
-                        acc += static_cast<std::int64_t>(ov.weights[q]) * static_cast<std::int64_t>(c);
+                        acc +=
+                            static_cast<std::int64_t>(ov.weights[q]) * static_cast<std::int64_t>(c);
                     }
                     const std::uint8_t right =
                         miss ? nan_right : static_cast<std::uint8_t>(acc >= ov.threshold_i64);
@@ -1400,7 +1403,7 @@ Tree grow_tree(const Dataset& ds, const float* g, const float* h, const Params& 
     const std::size_t k_out =
         (ws.mvs_score_g != nullptr && ws.mvs_score_k > 0U) ? ws.mvs_score_k : 1U;
     const bool mvs_on =
-        params.grow_policy == GrowPolicy::Symmetric && !bagging && !ws.mvs_w.empty() &&
+        params.grow_policy == GrowPolicy::Symmetric && !bagging && ws.mvs_ready &&
         mvs_effective_rate(mvs_flags(), n, ws.mvs_rate_mult, ds.n_features(), k_out) > 0.0;
     std::size_t n_root = n;
     if (bagging) {
@@ -1427,9 +1430,9 @@ Tree grow_tree(const Dataset& ds, const float* g, const float* h, const Params& 
                 const std::int16_t* src = ds.codes_col_major().data();
                 const std::uint32_t* rows = ws.row_indices.data();
                 const int nt = std::max(resolve_num_threads(params.n_jobs), 1);
-    #ifdef _OPENMP
-    #pragma omp parallel for schedule(static) num_threads(nt) if (nt > 1 && p_num > 1U)
-    #endif
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) num_threads(nt) if (nt > 1 && p_num > 1U)
+#endif
                 for (std::ptrdiff_t fs = 0; fs < static_cast<std::ptrdiff_t>(p_num); ++fs) {
                     const auto f = static_cast<std::size_t>(fs);
                     const std::int16_t* col = src + f * n;

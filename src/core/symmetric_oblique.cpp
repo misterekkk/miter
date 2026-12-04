@@ -1175,8 +1175,8 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     const double* parent_score, std::size_t tree_index, int level, const Params& params,
     ObliqueScratch& scratch, SymmetricWorkspace& sym, const std::int16_t* codes_override,
     std::size_t n_rows_override) {
-    // codes_override (MITER_EXP_MVS): a column-major code matrix of exactly the n_root rows searched
-    // (contiguous); the strided sample is then gathered from it on every call.
+    // codes_override (MITER_EXP_MVS): a column-major code matrix of exactly the n_root rows
+    // searched (contiguous); the strided sample is then gathered from it on every call.
     const bool ov = codes_override != nullptr;
     const auto target = static_cast<std::size_t>(params.oblique_sample_rows);
     const std::size_t stride = (n_root + target - 1U) / target;
@@ -1214,8 +1214,7 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     // codes are gathered once into a contiguous matrix (bounded at 64M codes) and searched in
     // place.
     const std::size_t n_all = ov ? n_rows_override : ds.n_rows();
-    const std::size_t n_num =
-        (ds.n_rows() > 0U) ? ds.codes_col_major().size() / ds.n_rows() : 0U;
+    const std::size_t n_num = (ds.n_rows() > 0U) ? ds.codes_col_major().size() / ds.n_rows() : 0U;
     constexpr std::size_t kMaxSampCodes = std::size_t{1} << 26U;
     const bool materialize = is_contiguous && n_root == n_all && n_num * n_s <= kMaxSampCodes;
     // With codes_override the builder resets samp_codes_stride once per tree (MITER_EXP_MVS).
@@ -1232,15 +1231,14 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
         sym.samp_codes_stride = stride;
     }
     const ObliqueSplitCandidate pick =
-        materialize
-            ? find_sym_oblique_split(ds, sym.samp_rows.data(), n_s, true, sym.samp_leaf.data(),
-                                     n_leaves, sym.samp_g.data(), sym.samp_h.data(), sg, sh, sc,
-                                     sps, tree_index, level, ps, scratch, sym,
-                                     sym.samp_codes.data(), n_s)
-            : find_sym_oblique_split(ds, sym.samp_rows.data(), n_s, false, sym.samp_leaf.data(),
-                                     n_leaves, sym.samp_g.data(), sym.samp_h.data(), sg, sh, sc,
-                                     sps, tree_index, level, ps, scratch, sym, codes_override,
-                                     n_rows_override);
+        materialize ? find_sym_oblique_split(ds, sym.samp_rows.data(), n_s, true,
+                                             sym.samp_leaf.data(), n_leaves, sym.samp_g.data(),
+                                             sym.samp_h.data(), sg, sh, sc, sps, tree_index, level,
+                                             ps, scratch, sym, sym.samp_codes.data(), n_s)
+                    : find_sym_oblique_split(ds, sym.samp_rows.data(), n_s, false,
+                                             sym.samp_leaf.data(), n_leaves, sym.samp_g.data(),
+                                             sym.samp_h.data(), sg, sh, sc, sps, tree_index, level,
+                                             ps, scratch, sym, codes_override, n_rows_override);
     ObliqueSplitCandidate best;
     if (!pick.valid) {
         return best;
