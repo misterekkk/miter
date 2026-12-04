@@ -37,6 +37,9 @@ DATASETS = {
     "pm10": ("openml:44068", "PM.sub.10..sub..particulate.matter..Hourly.measured.", "reg", "regression, 6 numeric features, noisy"),
 }
 
+# columns that contain the target (checked 2026-12-04): taxi's total_amount = fare + extras + tip_amount
+DROP = {"taxi": ["total_amount"]}
+
 
 def sha256(p):
     h = hashlib.sha256()
@@ -96,7 +99,8 @@ def freeze_frame(name, X, y, kind, out_root, n_test=N_TEST, cap=CAP, sizes=SIZES
 def freeze(name, out_root):
     src, target, kind, why = DATASETS[name]
     X, y, path = load_source(src, target)
-    return freeze_frame(name, X, y, kind, out_root, meta=dict(why=why, source=src, source_file=path, target=target or "target"))
+    X = X.drop(columns=DROP.get(name, []))
+    return freeze_frame(name, X, y, kind, out_root, meta=dict(dropped=DROP.get(name, []), why=why, source=src, source_file=path, target=target or "target"))
 
 
 def main(argv):
