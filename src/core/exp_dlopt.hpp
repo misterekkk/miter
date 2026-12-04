@@ -122,7 +122,8 @@ public:
             m *= std::min(1.0, static_cast<double>(t + 1) / static_cast<double>(c_.warm));
         }
         if (c_.step > 0) {
-            m *= std::pow(c_.fac, static_cast<double>(t / c_.step));
+            const int steps = t / c_.step; // whole steps taken so far
+            m *= std::pow(c_.fac, static_cast<double>(steps));
         }
         if (c_.cos > 0) {
             const double x = std::min(1.0, static_cast<double>(t) / static_cast<double>(c_.cos));
