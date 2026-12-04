@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/exp_e26.hpp"
 #include "core/histogram.hpp"
 #include "core/oblique.hpp"
 #include "data/dataset.hpp"
@@ -63,6 +64,7 @@ struct SymmetricWorkspace {
     std::vector<std::size_t> chunk_small_counts;
     std::vector<std::size_t> chunk_small_offs;
     bool unit_h = false;
+    ScoreNoise noise; // E26 split-score noise of the tree being grown (off: sd = 0)
     std::vector<double> chunk_leaf_g;
     std::vector<double> chunk_leaf_h;
     std::vector<std::int32_t> chunk_leaf_c;

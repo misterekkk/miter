@@ -1,0 +1,854 @@
+[
+{
+"name": "airfoil_self_noise",
+"n": 1503,
+"p": 5,
+"k": -1
+},
+{
+"name": "amazon_employee_access",
+"n": 32769,
+"p": 9,
+"k": 2
+},
+{
+"name": "aps_failure",
+"n": 76000,
+"p": 170,
+"k": 2
+},
+{
+"name": "bad_customer_detection",
+"n": 1723,
+"p": 13,
+"k": 2
+},
+{
+"name": "bank_customer_churn",
+"n": 10000,
+"p": 10,
+"k": 2
+},
+{
+"name": "bank_marketing",
+"n": 45211,
+"p": 13,
+"k": 2
+},
+{
+"name": "bioresponse",
+"n": 3751,
+"p": 1776,
+"k": 2
+},
+{
+"name": "blood_transfusion",
+"n": 748,
+"p": 4,
+"k": 2
+},
+{
+"name": "churn",
+"n": 5000,
+"p": 19,
+"k": 2
+},
+{
+"name": "coil_2000",
+"n": 9822,
+"p": 85,
+"k": 2
+},
+{
+"name": "concrete_compressive_strength",
+"n": 1030,
+"p": 8,
+"k": -1
+},
+{
+"name": "credit_card_clients_default",
+"n": 30000,
+"p": 23,
+"k": 2
+},
+{
+"name": "credit_g",
+"n": 1000,
+"p": 20,
+"k": 2
+},
+{
+"name": "customer_satisfaction_in_airline",
+"n": 129880,
+"p": 21,
+"k": 2
+},
+{
+"name": "diabetes_130_us",
+"n": 71518,
+"p": 44,
+"k": 2
+},
+{
+"name": "diamonds",
+"n": 53940,
+"p": 9,
+"k": -1
+},
+{
+"name": "ecommerce_shipping",
+"n": 10999,
+"p": 10,
+"k": 2
+},
+{
+"name": "fiat_500",
+"n": 1538,
+"p": 7,
+"k": -1
+},
+{
+"name": "fitness_club",
+"n": 1500,
+"p": 6,
+"k": 2
+},
+{
+"name": "food_delivery_time",
+"n": 45451,
+"p": 9,
+"k": -1
+},
+{
+"name": "give_me_some_credit",
+"n": 150000,
+"p": 10,
+"k": 2
+},
+{
+"name": "hazelnut_spread_contaminant_detection",
+"n": 2400,
+"p": 30,
+"k": 2
+},
+{
+"name": "healthcare_insurance_expenses",
+"n": 1338,
+"p": 6,
+"k": -1
+},
+{
+"name": "heloc",
+"n": 10459,
+"p": 23,
+"k": 2
+},
+{
+"name": "hiva_agnostic",
+"n": 3845,
+"p": 1518,
+"k": 2
+},
+{
+"name": "houses",
+"n": 19675,
+"p": 8,
+"k": -1
+},
+{
+"name": "hr_analytics",
+"n": 19158,
+"p": 12,
+"k": 2
+},
+{
+"name": "in_vehicle_coupon_recommendation",
+"n": 12684,
+"p": 24,
+"k": 2
+},
+{
+"name": "jm1",
+"n": 10885,
+"p": 21,
+"k": 2
+},
+{
+"name": "kdd_cup_09_appetency",
+"n": 50000,
+"p": 212,
+"k": 2
+},
+{
+"name": "marketing_campaign",
+"n": 2240,
+"p": 25,
+"k": 2
+},
+{
+"name": "maternal_health_risk",
+"n": 1014,
+"p": 6,
+"k": 3
+},
+{
+"name": "miami_housing",
+"n": 13776,
+"p": 15,
+"k": -1
+},
+{
+"name": "mic",
+"n": 1699,
+"p": 111,
+"k": 8
+},
+{
+"name": "naticusdroid_android_permissions_dataset",
+"n": 7491,
+"p": 85,
+"k": 2
+},
+{
+"name": "online_shoppers_purchasing_intention_dataset",
+"n": 12330,
+"p": 17,
+"k": 2
+},
+{
+"name": "physiochemical_protein",
+"n": 45730,
+"p": 9,
+"k": -1
+},
+{
+"name": "polish_companies_bankruptcy",
+"n": 5790,
+"p": 64,
+"k": 2
+},
+{
+"name": "predict_students_dropout_and_academic_success",
+"n": 4424,
+"p": 36,
+"k": 3
+},
+{
+"name": "qsar_biodeg",
+"n": 1054,
+"p": 41,
+"k": 2
+},
+{
+"name": "qsar_fish_toxicity",
+"n": 908,
+"p": 6,
+"k": -1
+},
+{
+"name": "qsar_tid_11",
+"n": 5741,
+"p": 1024,
+"k": -1
+},
+{
+"name": "sdss_17",
+"n": 78053,
+"p": 11,
+"k": 3
+},
+{
+"name": "seismic_bumps",
+"n": 2584,
+"p": 15,
+"k": 2
+},
+{
+"name": "splice",
+"n": 3190,
+"p": 60,
+"k": 3
+},
+{
+"name": "superconductivity",
+"n": 21263,
+"p": 81,
+"k": -1
+},
+{
+"name": "taiwanese_bankruptcy_prediction",
+"n": 6819,
+"p": 92,
+"k": 2
+},
+{
+"name": "website_phishing",
+"n": 1353,
+"p": 9,
+"k": 3
+},
+{
+"name": "wine_quality",
+"n": 6497,
+"p": 12,
+"k": -1
+},
+{
+"name": "allstate_claims_severity",
+"n": 188317,
+"p": 130,
+"k": -1
+},
+{
+"name": "audiology_diagnosis",
+"n": 199,
+"p": 68,
+"k": 3
+},
+{
+"name": "biomechanical_orthopaedic_prediction",
+"n": 310,
+"p": 6,
+"k": 3
+},
+{
+"name": "blood_tests_drink_prediction",
+"n": 345,
+"p": 5,
+"k": -1
+},
+{
+"name": "body_density_prediction",
+"n": 252,
+"p": 13,
+"k": -1
+},
+{
+"name": "cirrhosis_patient_survival_prediction",
+"n": 161,
+"p": 17,
+"k": -1
+},
+{
+"name": "credit_approval",
+"n": 690,
+"p": 15,
+"k": 2
+},
+{
+"name": "drug_induced_autoimmunity_prediction",
+"n": 597,
+"p": 177,
+"k": 2
+},
+{
+"name": "early_stage_diabetes_risk_prediction",
+"n": 251,
+"p": 16,
+"k": 2
+},
+{
+"name": "ecoli_proteins",
+"n": 327,
+"p": 6,
+"k": 5
+},
+{
+"name": "emscad",
+"n": 17460,
+"p": 17,
+"k": 2
+},
+{
+"name": "eryhemato_squamous_disease",
+"n": 366,
+"p": 34,
+"k": 6
+},
+{
+"name": "forensic_glass_identification",
+"n": 214,
+"p": 9,
+"k": 6
+},
+{
+"name": "forest_fires",
+"n": 517,
+"p": 12,
+"k": -1
+},
+{
+"name": "gallstone_disease",
+"n": 319,
+"p": 38,
+"k": 2
+},
+{
+"name": "heart_disease_cleveland",
+"n": 303,
+"p": 13,
+"k": 2
+},
+{
+"name": "heart_disease_hungary",
+"n": 294,
+"p": 13,
+"k": 2
+},
+{
+"name": "heart_disease_va_long_beach",
+"n": 200,
+"p": 13,
+"k": 2
+},
+{
+"name": "heart_failure_followup_survival",
+"n": 299,
+"p": 12,
+"k": 2
+},
+{
+"name": "hepatitis_c_prediction",
+"n": 608,
+"p": 12,
+"k": 4
+},
+{
+"name": "hepatitis_survival_prediction",
+"n": 155,
+"p": 19,
+"k": 2
+},
+{
+"name": "home_credit_default_risk",
+"n": 307507,
+"p": 504,
+"k": 2
+},
+{
+"name": "homesite_quote_conversion",
+"n": 260753,
+"p": 295,
+"k": 2
+},
+{
+"name": "horse_colic_survival",
+"n": 344,
+"p": 20,
+"k": 3
+},
+{
+"name": "indian_liver_patient_dataset",
+"n": 583,
+"p": 10,
+"k": 2
+},
+{
+"name": "labour_inspection_compliance",
+"n": 63634,
+"p": 376,
+"k": 2
+},
+{
+"name": "ljubljana_breast_cancer",
+"n": 286,
+"p": 9,
+"k": 2
+},
+{
+"name": "ljubljana_primary_tumor",
+"n": 302,
+"p": 17,
+"k": 11
+},
+{
+"name": "mercari_price_suggestion_1m",
+"n": 1250000,
+"p": 6,
+"k": -1
+},
+{
+"name": "mutual_funds_india",
+"n": 793,
+"p": 12,
+"k": -1
+},
+{
+"name": "otto_group_product_classification_challenge",
+"n": 61878,
+"p": 93,
+"k": 9
+},
+{
+"name": "porto_seguro",
+"n": 595206,
+"p": 37,
+"k": 2
+},
+{
+"name": "pva_revenue_prediction_kddcup98",
+"n": 144095,
+"p": 477,
+"k": 2
+},
+{
+"name": "qsar_aquatic_toxicity",
+"n": 546,
+"p": 8,
+"k": -1
+},
+{
+"name": "regensburg_pediatric_appendicitis",
+"n": 763,
+"p": 51,
+"k": 2
+},
+{
+"name": "santander_customer_satisfaction",
+"n": 71080,
+"p": 307,
+"k": 2
+},
+{
+"name": "santander_customer_transaction_prediction",
+"n": 200000,
+"p": 600,
+"k": 2
+},
+{
+"name": "santander_transaction_value",
+"n": 4447,
+"p": 540,
+"k": -1
+},
+{
+"name": "sepsis_survival_minimal_clinical_records",
+"n": 110204,
+"p": 3,
+"k": 2
+},
+{
+"name": "south_africa_coronary_heart_disease",
+"n": 462,
+"p": 9,
+"k": 2
+},
+{
+"name": "student_portuguese_performance",
+"n": 649,
+"p": 30,
+"k": -1
+},
+{
+"name": "thyroid_discordant",
+"n": 3711,
+"p": 26,
+"k": 2
+},
+{
+"name": "tour_travels_churn",
+"n": 954,
+"p": 6,
+"k": 2
+},
+{
+"name": "wids_diabetes_mellitus",
+"n": 127358,
+"p": 181,
+"k": 2
+},
+{
+"name": "wine_world_cost",
+"n": 1279,
+"p": 14,
+"k": -1
+},
+{
+"name": "iranian_churn",
+"n": 2850,
+"p": 13,
+"k": 2
+},
+{
+"name": "obesity_estimation",
+"n": 498,
+"p": 14,
+"k": -1
+},
+{
+"name": "immoscout_german_house_prices",
+"n": 10317,
+"p": 23,
+"k": -1
+},
+{
+"name": "biogeographical_ancestry_prediction",
+"n": 635,
+"p": 104,
+"k": 10
+},
+{
+"name": "homeq_default_prediction",
+"n": 5708,
+"p": 12,
+"k": 2
+},
+{
+"name": "lung_cancer",
+"n": 197,
+"p": 12600,
+"k": 4
+},
+{
+"name": "clock_protein_toxicity",
+"n": 171,
+"p": 1117,
+"k": 2
+},
+{
+"name": "prostate_cancer_detection",
+"n": 322,
+"p": 15154,
+"k": 2
+},
+{
+"name": "lung_cancer_epithelial_genexp",
+"n": 187,
+"p": 22215,
+"k": 2
+},
+{
+"name": "acquire_valued_shoppers_challenge",
+"n": 160057,
+"p": 111,
+"k": 2
+},
+{
+"name": "climate_model_weather_forecasting_1m",
+"n": 1250000,
+"p": 100,
+"k": -1
+},
+{
+"name": "cooking_time_1m",
+"n": 1250000,
+"p": 196,
+"k": -1
+},
+{
+"name": "delivery_eta_1m",
+"n": 1250000,
+"p": 225,
+"k": -1
+},
+{
+"name": "home_credit_default_stability_1m",
+"n": 1224927,
+"p": 711,
+"k": 2
+},
+{
+"name": "kick",
+"n": 72983,
+"p": 32,
+"k": 2
+},
+{
+"name": "mercedes_benz_greener_manufacturing",
+"n": 4204,
+"p": 371,
+"k": -1
+},
+{
+"name": "sberbank_housing_market_forecasting",
+"n": 27195,
+"p": 386,
+"k": -1
+},
+{
+"name": "maps_router_eta_1m",
+"n": 1250000,
+"p": 988,
+"k": -1
+},
+{
+"name": "hotel_booking_demand",
+"n": 81418,
+"p": 31,
+"k": 2
+},
+{
+"name": "ghanas_indigenous_intel",
+"n": 10928,
+"p": 10,
+"k": 4
+},
+{
+"name": "ieee_fraud_detection",
+"n": 590540,
+"p": 435,
+"k": 2
+},
+{
+"name": "anes_voting_2026",
+"n": 48587,
+"p": 318,
+"k": 2
+},
+{
+"name": "rossmann_store_sales",
+"n": 844392,
+"p": 15,
+"k": -1
+},
+{
+"name": "garments_worker_productivity",
+"n": 1197,
+"p": 15,
+"k": -1
+},
+{
+"name": "california_house_prices_2020",
+"n": 41528,
+"p": 41,
+"k": -1
+},
+{
+"name": "coffee_rating_prediction",
+"n": 2369,
+"p": 12,
+"k": -1
+},
+{
+"name": "consumer_complaints_1m",
+"n": 1226140,
+"p": 12,
+"k": 3
+},
+{
+"name": "lending_club_1m",
+"n": 1064751,
+"p": 96,
+"k": 2
+},
+{
+"name": "kickstarter",
+"n": 187118,
+"p": 15,
+"k": 2
+},
+{
+"name": "sf_permit_time",
+"n": 116954,
+"p": 37,
+"k": -1
+},
+{
+"name": "mice_protein_trisomy_discriminant",
+"n": 1080,
+"p": 77,
+"k": 8
+},
+{
+"name": "musk",
+"n": 6598,
+"p": 167,
+"k": 2
+},
+{
+"name": "micro_mass",
+"n": 571,
+"p": 1083,
+"k": 20
+},
+{
+"name": "parkinsons_biomedical_voice_measurements",
+"n": 195,
+"p": 24,
+"k": 2
+},
+{
+"name": "amex_non_iid_1m",
+"n": 1249605,
+"p": 190,
+"k": 2
+},
+{
+"name": "pancreatic_cancer_mouse_detection",
+"n": 181,
+"p": 6772,
+"k": 2
+},
+{
+"name": "early_learning_predictors",
+"n": 18874,
+"p": 744,
+"k": -1
+},
+{
+"name": "5g_energy_consumption",
+"n": 92629,
+"p": 21,
+"k": -1
+},
+{
+"name": "telemonitoring_parkinsons_biomedical_voice_measurements",
+"n": 502,
+"p": 20,
+"k": -1
+},
+{
+"name": "dementia_prediction",
+"n": 370,
+"p": 9,
+"k": 3
+},
+{
+"name": "covertype",
+"n": 512625,
+"p": 14,
+"k": 3
+},
+{
+"name": "sepsis_prediction_1m",
+"n": 1228686,
+"p": 43,
+"k": 2
+},
+{
+"name": "cardiotocography",
+"n": 2126,
+"p": 23,
+"k": 3
+},
+{
+"name": "sat11_hand_algo_runtime",
+"n": 2960,
+"p": 170,
+"k": -1
+},
+{
+"name": "asp_potassco_classification",
+"n": 1212,
+"p": 137,
+"k": 11
+},
+{
+"name": "video_transcoding_time_prediction",
+"n": 68784,
+"p": 19,
+"k": -1
+},
+{
+"name": "video_game_fps_prediction",
+"n": 12288,
+"p": 39,
+"k": -1
+},
+{
+"name": "electric_motor_temperature_prediction",
+"n": 1296316,
+"p": 110,
+"k": -1
+}
+]

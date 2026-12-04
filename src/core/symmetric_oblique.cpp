@@ -488,13 +488,77 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
                            const double* parent_score, double lam, double min_h, std::int32_t min_c,
                            double min_gain, std::int64_t pmin, std::int64_t range, bool check_nan,
                            double& best_gain, std::int64_t& best_thr, bool& best_nan_left,
-                           bool& found) noexcept {
+                           bool& found, const ScoreNoise* noise = nullptr,
+                           std::uint64_t noise_id = 0U) noexcept {
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
     constexpr std::size_t kT = static_cast<std::size_t>(kObliqueBins - 1);
     constexpr std::size_t kNanBin = static_cast<std::size_t>(kObliqueBins);
     SymScanAccum acc;
     acc.run(hist, kStride, n_leaves, kT, kNanBin, check_nan, leaf_g, leaf_h, leaf_c, parent_score,
             lam, min_h, min_c);
+
+    if (noise != nullptr && noise->on()) {
+        // E26: per-threshold draws (R), then a fresh draw on the exact gain, which is compared
+        // with best_gain (the noisy best so far) and returned in it.
+        double key_best = -std::numeric_limits<double>::infinity();
+        double raw = 0.0;
+        int bb = -1;
+        bool nl = false;
+        bool fin = false;
+        CounterRng zs = noise->bin_stream(noise_id);
+        const auto consider = [&](double r, int b, bool l, bool f) {
+            const double key = noise->on_bins() ? noise->with(r, zs.next_normal()) : r;
+            if (key > key_best) {
+                key_best = key;
+                raw = r;
+                bb = b;
+                nl = l;
+                fin = f;
+            }
+        };
+        for (int b = 0; b < kObliqueBins - 1; ++b) {
+            if (check_nan && !acc.badA[b] && acc.anyA[b] && acc.totA[b] > min_gain) {
+                consider(acc.totA[b], b, true, false);
+            }
+            if (!acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain) {
+                consider(acc.totB[b], b, false, false);
+            }
+        }
+        if (check_nan && !acc.badB[kT] && acc.anyB[kT] && acc.totB[kT] > min_gain) {
+            consider(acc.totB[kT], static_cast<int>(kT), false, true);
+        }
+        if (bb < 0) {
+            return;
+        }
+        const double key = noise->apply(raw, noise_id, kE26SecondDraw);
+        if (!(key > best_gain)) {
+            return;
+        }
+        best_gain = key;
+        best_thr = fin ? (pmin + range) : oblique_bin_threshold(pmin, range, bb);
+        found = true;
+        if (check_nan) {
+            best_nan_left = nl;
+        } else {
+            double total_h_all = 0.0;
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                total_h_all += leaf_h[l];
+            }
+            double cum_hl = 0.0;
+            for (int b = 0; b <= bb; ++b) {
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    if (leaf_c[l] > 0) {
+                        const double hv = hist[l * kStride + static_cast<std::size_t>(b)].h;
+                        if (hv != 0.0) {
+                            cum_hl += hv;
+                        }
+                    }
+                }
+            }
+            best_nan_left = (cum_hl >= (total_h_all - cum_hl));
+        }
+        return;
+    }
 
     if (!check_nan) {
         int best_b = -1;
@@ -772,7 +836,8 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                         bool found = false;
                         scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score,
                                               lam, min_h, min_c, min_gain, pmin, range,
-                                              c_nan_tot > 0, cg, thr, nl, found);
+                                              c_nan_tot > 0, cg, thr, nl, found,
+                                              sym.noise.on() ? &sym.noise : nullptr, ScoreNoise::id(kE26Oblique, j));
                         if (found) {
                             cand.gain = cg;
                             cand.k = k;
@@ -862,7 +927,8 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             bool nl = true;
             bool found = false;
             scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h,
-                                  min_c, min_gain, pmin, range, c_nan_tot > 0, cg, thr, nl, found);
+                                  min_c, min_gain, pmin, range, c_nan_tot > 0, cg, thr, nl, found,
+                                  sym.noise.on() ? &sym.noise : nullptr, ScoreNoise::id(kE26Oblique, j));
             if (found) {
                 best.gain = cg;
                 best.k = k;
@@ -1022,7 +1088,8 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam,
                                       min_h, min_c, min_gain,
                                       static_cast<std::int64_t>(scratch.cand_pmin[j]),
-                                      scratch.active_ranges[a], check_nan, cg, thr, nl, found);
+                                      scratch.active_ranges[a], check_nan, cg, thr, nl, found,
+                                      sym.noise.on() ? &sym.noise : nullptr, ScoreNoise::id(kE26Oblique, j));
                 if (found) {
                     cand.gain = cg;
                     cand.k = cm.k;
@@ -1145,7 +1212,8 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
         bool found = false;
         scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h,
                               min_c, min_gain, static_cast<std::int64_t>(scratch.cand_pmin[j]),
-                              scratch.active_ranges[a], check_nan, cg, thr, nl, found);
+                              scratch.active_ranges[a], check_nan, cg, thr, nl, found,
+                              sym.noise.on() ? &sym.noise : nullptr, ScoreNoise::id(kE26Oblique, j));
         if (found) {
             best.gain = cg;
             best.k = cm.k;
@@ -1225,6 +1293,10 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
         }
         sym.samp_codes_stride = stride;
     }
+    // E26: the direction is chosen on the sample without noise (the sample's scores are on another
+    // scale); the exact refit on all rows below carries the noise.
+    const ScoreNoise noise = sym.noise;
+    sym.noise.sd = 0.0;
     const ObliqueSplitCandidate pick =
         materialize
             ? find_sym_oblique_split(ds, sym.samp_rows.data(), n_s, true, sym.samp_leaf.data(),
@@ -1234,6 +1306,7 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
             : find_sym_oblique_split(ds, sym.samp_rows.data(), n_s, false, sym.samp_leaf.data(),
                                      n_leaves, sym.samp_g.data(), sym.samp_h.data(), sg, sh, sc,
                                      sps, tree_index, level, ps, scratch, sym);
+    sym.noise = noise;
     ObliqueSplitCandidate best;
     if (!pick.valid) {
         return best;
@@ -1389,7 +1462,8 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, params.lambda_l2,
                           params.min_sum_hessian_in_leaf, params.min_data_in_leaf,
                           params.min_gain_to_split, pmin, range, any_nan, best_gain, best_thr,
-                          best_nan_left, found);
+                          best_nan_left, found, noise.on() ? &noise : nullptr,
+                          ScoreNoise::id(kE26ObliqueRefit, 0U));
     if (!found) {
         return best;
     }

@@ -1,0 +1,465 @@
+{
+ "note": "E8's sets (dev, conf, held-out, ctr_conf; PART3 from bench_exp_scaling_defaults.py), which E10 used for random_strength: hard-excluded from E26's confirmation set",
+ "datasets": [
+  {
+   "kind": "mc",
+   "name": "letter",
+   "did": 6
+  },
+  {
+   "kind": "mc",
+   "name": "balance-scale",
+   "did": 11
+  },
+  {
+   "kind": "mc",
+   "name": "mfeat-factors",
+   "did": 12
+  },
+  {
+   "kind": "clf",
+   "name": "breast-w",
+   "did": 15
+  },
+  {
+   "kind": "mc",
+   "name": "optdigits",
+   "did": 28
+  },
+  {
+   "kind": "mc",
+   "name": "pendigits",
+   "did": 32
+  },
+  {
+   "kind": "mc",
+   "name": "vehicle",
+   "did": 54
+  },
+  {
+   "kind": "mc",
+   "name": "yeast",
+   "did": 181
+  },
+  {
+   "kind": "mc",
+   "name": "satimage",
+   "did": 182
+  },
+  {
+   "kind": "clf",
+   "name": "mammography",
+   "did": 310
+  },
+  {
+   "kind": "clf",
+   "name": "yeast_ml8",
+   "did": 316
+  },
+  {
+   "kind": "reg",
+   "name": "yprop_4_1",
+   "did": 416
+  },
+  {
+   "kind": "mc",
+   "name": "analcatdata_authorship",
+   "did": 458
+  },
+  {
+   "kind": "mc",
+   "name": "colleges_aaup",
+   "did": 488
+  },
+  {
+   "kind": "reg",
+   "name": "quake",
+   "did": 550
+  },
+  {
+   "kind": "clf",
+   "name": "sylva_prior",
+   "did": 1040
+  },
+  {
+   "kind": "clf",
+   "name": "mc1",
+   "did": 1056
+  },
+  {
+   "kind": "clf",
+   "name": "kc2",
+   "did": 1063
+  },
+  {
+   "kind": "clf",
+   "name": "kc1",
+   "did": 1067
+  },
+  {
+   "kind": "clf",
+   "name": "pc1",
+   "did": 1068
+  },
+  {
+   "kind": "clf",
+   "name": "pc2",
+   "did": 1069
+  },
+  {
+   "kind": "clf",
+   "name": "musk",
+   "did": 1116
+  },
+  {
+   "kind": "clf",
+   "name": "banknote-authentication",
+   "did": 1462
+  },
+  {
+   "kind": "clf",
+   "name": "nomao",
+   "did": 1486
+  },
+  {
+   "kind": "clf",
+   "name": "phoneme",
+   "did": 1489
+  },
+  {
+   "kind": "mc",
+   "name": "wall-robot-navigation",
+   "did": 1497
+  },
+  {
+   "kind": "mc",
+   "name": "semeion",
+   "did": 1501
+  },
+  {
+   "kind": "clf",
+   "name": "wdbc",
+   "did": 1510
+  },
+  {
+   "kind": "clf",
+   "name": "numerai28.6",
+   "did": 23517
+  },
+  {
+   "kind": "mc",
+   "name": "wine-quality-white",
+   "did": 40498
+  },
+  {
+   "kind": "mc",
+   "name": "texture",
+   "did": 40499
+  },
+  {
+   "kind": "mc",
+   "name": "connect-4",
+   "did": 40668
+  },
+  {
+   "kind": "mc",
+   "name": "shuttle",
+   "did": 40685
+  },
+  {
+   "kind": "clf",
+   "name": "Satellite",
+   "did": 40900
+  },
+  {
+   "kind": "clf",
+   "name": "Speech",
+   "did": 40910
+  },
+  {
+   "kind": "mc",
+   "name": "steel-plates-fault",
+   "did": 40982
+  },
+  {
+   "kind": "clf",
+   "name": "wilt",
+   "did": 40983
+  },
+  {
+   "kind": "clf",
+   "name": "climate-model-simulation-crashes",
+   "did": 40994
+  },
+  {
+   "kind": "mc",
+   "name": "jungle_chess_2pcs_raw_endgame_complete",
+   "did": 41027
+  },
+  {
+   "kind": "clf",
+   "name": "madeline",
+   "did": 41144
+  },
+  {
+   "kind": "clf",
+   "name": "philippine",
+   "did": 41145
+  },
+  {
+   "kind": "clf",
+   "name": "sylvine",
+   "did": 41146
+  },
+  {
+   "kind": "clf",
+   "name": "MiniBooNE",
+   "did": 41150
+  },
+  {
+   "kind": "mc",
+   "name": "volkert",
+   "did": 41166
+  },
+  {
+   "kind": "mc",
+   "name": "jannis",
+   "did": 41168
+  },
+  {
+   "kind": "reg",
+   "name": "rainfall_bangladesh",
+   "did": 41539
+  },
+  {
+   "kind": "reg",
+   "name": "medical_charges",
+   "did": 42130
+  },
+  {
+   "kind": "clf",
+   "name": "Asteroid_Dataset",
+   "did": 42252
+  },
+  {
+   "kind": "clf",
+   "name": "RelevantImagesDatasetTEST",
+   "did": 42680
+  },
+  {
+   "kind": "reg",
+   "name": "Yolanda",
+   "did": 42705
+  },
+  {
+   "kind": "reg",
+   "name": "OnlineNewsPopularity",
+   "did": 42724
+  },
+  {
+   "kind": "reg",
+   "name": "us_crime",
+   "did": 42730
+  },
+  {
+   "kind": "clf",
+   "name": "open_payments",
+   "did": 42738
+  },
+  {
+   "kind": "clf",
+   "name": "Employee-Turnover-at-TECHCO",
+   "did": 43551
+  },
+  {
+   "kind": "reg",
+   "name": "particulate-matter-ukair-2017",
+   "did": 44068
+  },
+  {
+   "kind": "reg",
+   "name": "SGEMM_GPU_kernel_performance",
+   "did": 44069
+  },
+  {
+   "kind": "reg",
+   "name": "wave_energy",
+   "did": 44975
+  },
+  {
+   "kind": "reg",
+   "name": "sarcos",
+   "did": 44976
+  },
+  {
+   "kind": "reg",
+   "name": "pumadyn32nh",
+   "did": 44981
+  },
+  {
+   "kind": "reg",
+   "name": "cps88wages",
+   "did": 44984
+  },
+  {
+   "kind": "reg",
+   "name": "kings_county",
+   "did": 44989
+  },
+  {
+   "kind": "clf",
+   "name": "Is_fraud",
+   "did": 46369
+  },
+  {
+   "kind": "clf",
+   "name": "Credit_Card_Fraud",
+   "did": 46568
+  },
+  {
+   "kind": "clf",
+   "name": "jigsaw_unintended_bias100K",
+   "did": 46654
+  },
+  {
+   "kind": "clf",
+   "name": "credit-approval",
+   "did": 29
+  },
+  {
+   "kind": "mc",
+   "name": "analcatdata_dmft",
+   "did": 469
+  },
+  {
+   "kind": "mc",
+   "name": "vowel",
+   "did": 307
+  },
+  {
+   "kind": "reg",
+   "name": "student_performance_por",
+   "did": 44967
+  },
+  {
+   "kind": "reg",
+   "name": "solar_flare",
+   "did": 44966
+  },
+  {
+   "kind": "clf",
+   "name": "cylinder-bands",
+   "did": 6332
+  },
+  {
+   "kind": "clf",
+   "name": "dresses-sales",
+   "did": 23381
+  },
+  {
+   "kind": "mc",
+   "name": "eucalyptus",
+   "did": 188
+  },
+  {
+   "kind": "reg",
+   "name": "Moneyball",
+   "did": 41021
+  },
+  {
+   "kind": "reg",
+   "name": "socmob",
+   "did": 44987
+  },
+  {
+   "kind": "mc",
+   "name": "car",
+   "did": 40975
+  },
+  {
+   "kind": "mc",
+   "name": "dna",
+   "did": 40670
+  },
+  {
+   "kind": "clf",
+   "name": "sick",
+   "did": 38
+  },
+  {
+   "kind": "reg",
+   "name": "fps_benchmark",
+   "did": 44992
+  },
+  {
+   "kind": "reg",
+   "name": "forest_fires",
+   "did": 44962
+  },
+  {
+   "kind": "reg",
+   "name": "energy_efficiency",
+   "did": 44960
+  },
+  {
+   "kind": "reg",
+   "name": "cars",
+   "did": 44994
+  },
+  {
+   "kind": "reg",
+   "name": "geographical_origin_of_music",
+   "did": 44965
+  },
+  {
+   "kind": "reg",
+   "name": "space_ga",
+   "did": 45402
+  },
+  {
+   "kind": "reg",
+   "name": "cpu_activity",
+   "did": 44978
+  },
+  {
+   "kind": "reg",
+   "name": "kin8nm",
+   "did": 44980
+  },
+  {
+   "kind": "reg",
+   "name": "grid_stability",
+   "did": 44973
+  },
+  {
+   "kind": "reg",
+   "name": "naval_propulsion_plant",
+   "did": 44969
+  },
+  {
+   "kind": "clf",
+   "name": "spambase",
+   "did": 44
+  },
+  {
+   "kind": "clf",
+   "name": "ozone-level-8hr",
+   "did": 1487
+  },
+  {
+   "kind": "mc",
+   "name": "segment",
+   "did": 40984
+  },
+  {
+   "kind": "mc",
+   "name": "first-order-theorem-proving",
+   "did": 1475
+  },
+  {
+   "kind": "mc",
+   "name": "GesturePhaseSegmentationProcessed",
+   "did": 4538
+  }
+ ]
+}

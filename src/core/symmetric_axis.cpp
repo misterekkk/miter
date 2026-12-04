@@ -264,7 +264,7 @@ AxisSplitCandidate scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std
                                          double total_h, double lam, double min_h,
                                          std::int32_t min_c, double min_gain, const Params& params,
                                          std::size_t tree_index, int level,
-                                         double gain_floor) noexcept {
+                                         double gain_floor, const ScoreNoise* noise) noexcept {
     AxisSplitCandidate cand;
     if (nb < 2U && !has_nan) {
         return cand;
@@ -341,6 +341,64 @@ AxisSplitCandidate scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std
         cand.threshold_u16 = chosen.final_nan ? kQ16NanCode : edges[chosen.bin];
         cand.nan_go_left = chosen.nan_left;
         cand.valid = true;
+        return cand;
+    }
+
+    if (noise != nullptr && noise->on()) {
+        // E26: thresholds chosen on noisy scores (R) or exactly (R1); the candidate then carries a
+        // fresh draw on its exact gain, which the level compares.
+        const std::uint64_t cid = ScoreNoise::id(kE26Axis, f);
+        double best_key = -std::numeric_limits<double>::infinity();
+        double best_raw = 0.0;
+        int best_b = -1;
+        bool best_nl = false;
+        bool best_final = false;
+        CounterRng zs = noise->bin_stream(cid);
+        const auto consider = [&](double raw, int b, bool nl, bool fin) {
+            const double key = noise->on_bins() ? noise->with(raw, zs.next_normal()) : raw;
+            if (key > best_key) {
+                best_key = key;
+                best_raw = raw;
+                best_b = b;
+                best_nl = nl;
+                best_final = fin;
+            }
+        };
+        for (std::uint16_t b = 0; b + 1U < nb; ++b) {
+            if (active_nan && !acc.badA[b] && acc.anyA[b] && acc.totA[b] > min_gain) {
+                consider(acc.totA[b], b, true, false);
+            }
+            if (!acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain) {
+                consider(acc.totB[b], b, false, false);
+            }
+        }
+        if (active_nan && nb >= 1U && !acc.badB[T] && acc.anyB[T] && acc.totB[T] > min_gain) {
+            consider(acc.totB[T], static_cast<int>(T), false, true);
+        }
+        if (best_b < 0) {
+            return cand;
+        }
+        cand.gain = noise->apply(best_raw, cid, kE26SecondDraw);
+        cand.feature = f;
+        cand.bin_idx = static_cast<std::uint8_t>(best_b);
+        cand.threshold_u16 = best_final ? kQ16NanCode : edges[static_cast<std::size_t>(best_b)];
+        cand.valid = true;
+        if (active_nan) {
+            cand.nan_go_left = best_nl;
+        } else {
+            double cum_hl = 0.0;
+            for (int b = 0; b <= best_b; ++b) {
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    if (leaf_c[l] > 0) {
+                        const double hv = fh[l * stride + static_cast<std::size_t>(b)].h;
+                        if (hv != 0.0) {
+                            cum_hl += hv;
+                        }
+                    }
+                }
+            }
+            cand.nan_go_left = (cum_hl >= (total_h - cum_hl));
+        }
         return cand;
     }
 

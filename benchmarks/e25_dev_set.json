@@ -1,0 +1,878 @@
+{
+ "chosen": [
+  {
+   "did": 451,
+   "name": "irish",
+   "kind": "clf",
+   "n": 500,
+   "src": "e16_set.json",
+   "stratum": "tiny",
+   "n_loaded": 500,
+   "p": 5
+  },
+  {
+   "did": 1498,
+   "name": "sa-heart",
+   "kind": "clf",
+   "n": 462,
+   "src": "e17_set.json",
+   "stratum": "tiny",
+   "n_loaded": 462,
+   "p": 9
+  },
+  {
+   "did": 15,
+   "name": "breast-w",
+   "kind": "clf",
+   "n": 699,
+   "src": "e13",
+   "stratum": "tiny",
+   "n_loaded": 699,
+   "p": 9
+  },
+  {
+   "did": 1071,
+   "name": "mw1",
+   "kind": "clf",
+   "n": 403,
+   "src": "e17_set.json",
+   "stratum": "tiny",
+   "n_loaded": 403,
+   "p": 37
+  },
+  {
+   "did": 1510,
+   "name": "wdbc",
+   "kind": "clf",
+   "n": 569,
+   "src": "e13",
+   "stratum": "tiny",
+   "n_loaded": 569,
+   "p": 30
+  },
+  {
+   "did": 470,
+   "name": "profb",
+   "kind": "clf",
+   "n": 672,
+   "src": "e13",
+   "stratum": "tiny",
+   "n_loaded": 672,
+   "p": 9
+  },
+  {
+   "did": 40994,
+   "name": "climate-model-simulation-crashes",
+   "kind": "clf",
+   "n": 540,
+   "src": "e13",
+   "stratum": "tiny",
+   "n_loaded": 540,
+   "p": 18
+  },
+  {
+   "did": 40665,
+   "name": "clean1",
+   "kind": "clf",
+   "n": 476,
+   "src": "e17_set.json",
+   "stratum": "tiny",
+   "n_loaded": 476,
+   "p": 168
+  },
+  {
+   "did": 45717,
+   "name": "bwin_amlb",
+   "kind": "clf",
+   "n": 530,
+   "src": "e16_set.json",
+   "stratum": "tiny",
+   "n_loaded": 530,
+   "p": 13
+  },
+  {
+   "did": 45711,
+   "name": "doa_bwin",
+   "kind": "clf",
+   "n": 530,
+   "src": "e15_set.json",
+   "stratum": "tiny",
+   "n_loaded": 530,
+   "p": 13
+  },
+  {
+   "did": 6332,
+   "name": "cylinder-bands",
+   "kind": "clf",
+   "n": 540,
+   "src": "e13",
+   "stratum": "tiny",
+   "n_loaded": 540,
+   "p": 37
+  },
+  {
+   "did": 40981,
+   "name": "Australian",
+   "kind": "clf",
+   "n": 690,
+   "src": "e13",
+   "stratum": "tiny",
+   "n_loaded": 690,
+   "p": 14
+  },
+  {
+   "did": 1443,
+   "name": "PizzaCutter1",
+   "kind": "clf",
+   "n": 661,
+   "src": "e16_set.json",
+   "stratum": "tiny",
+   "n_loaded": 661,
+   "p": 37
+  },
+  {
+   "did": 1063,
+   "name": "kc2",
+   "kind": "clf",
+   "n": 522,
+   "src": "e13",
+   "stratum": "tiny",
+   "n_loaded": 522,
+   "p": 21
+  },
+  {
+   "did": 1451,
+   "name": "PieChart1",
+   "kind": "clf",
+   "n": 705,
+   "src": "e16_set.json",
+   "stratum": "tiny",
+   "n_loaded": 705,
+   "p": 37
+  },
+  {
+   "did": 987,
+   "name": "collins",
+   "kind": "clf",
+   "n": 500,
+   "src": "e13c_set.json",
+   "stratum": "tiny",
+   "n_loaded": 500,
+   "p": 22
+  },
+  {
+   "did": 1480,
+   "name": "ilpd",
+   "kind": "clf",
+   "n": 583,
+   "src": "e13",
+   "stratum": "tiny",
+   "n_loaded": 583,
+   "p": 10
+  },
+  {
+   "did": 311,
+   "name": "oil_spill",
+   "kind": "clf",
+   "n": 937,
+   "src": "e15_set.json",
+   "stratum": "tiny",
+   "n_loaded": 937,
+   "p": 49
+  },
+  {
+   "did": 1547,
+   "name": "autoUniv-au1-1000",
+   "kind": "clf",
+   "n": 1000,
+   "src": "e16_set.json",
+   "stratum": "tiny",
+   "n_loaded": 1000,
+   "p": 20
+  },
+  {
+   "did": 46116,
+   "name": "German-Credit-Risk-with-Target",
+   "kind": "clf",
+   "n": 1000,
+   "src": "e13c_set.json",
+   "stratum": "tiny",
+   "n_loaded": 1000,
+   "p": 9
+  },
+  {
+   "did": 1436,
+   "name": "german.numer",
+   "kind": "reg",
+   "n": 1000,
+   "src": "e17_set.json",
+   "stratum": "tiny",
+   "n_loaded": 1000,
+   "p": 24
+  },
+  {
+   "did": 482,
+   "name": "arsenic-male-bladder",
+   "kind": "reg",
+   "n": 559,
+   "src": "e13",
+   "stratum": "tiny",
+   "n_loaded": 559,
+   "p": 4
+  },
+  {
+   "did": 666,
+   "name": "rmftsa_ladata",
+   "kind": "reg",
+   "n": 508,
+   "src": "e15_set.json",
+   "stratum": "tiny",
+   "n_loaded": 508,
+   "p": 10
+  },
+  {
+   "did": 44960,
+   "name": "energy_efficiency",
+   "kind": "reg",
+   "n": 768,
+   "src": "e13",
+   "stratum": "tiny",
+   "n_loaded": 768,
+   "p": 8
+  },
+  {
+   "did": 563,
+   "name": "kdd_el_nino-small",
+   "kind": "reg",
+   "n": 782,
+   "src": "e13",
+   "stratum": "tiny",
+   "n_loaded": 782,
+   "p": 8
+  },
+  {
+   "did": 531,
+   "name": "boston",
+   "kind": "reg",
+   "n": 506,
+   "src": "e13",
+   "stratum": "tiny",
+   "n_loaded": 506,
+   "p": 13
+  },
+  {
+   "did": 44994,
+   "name": "cars",
+   "kind": "reg",
+   "n": 804,
+   "src": "e13",
+   "stratum": "tiny",
+   "n_loaded": 804,
+   "p": 17
+  },
+  {
+   "did": 44962,
+   "name": "forest_fires",
+   "kind": "reg",
+   "n": 517,
+   "src": "e13",
+   "stratum": "tiny",
+   "n_loaded": 517,
+   "p": 12
+  },
+  {
+   "did": 46171,
+   "name": "tumor",
+   "kind": "reg",
+   "n": 776,
+   "src": "e17_set.json",
+   "stratum": "tiny",
+   "n_loaded": 776,
+   "p": 8
+  },
+  {
+   "did": 46155,
+   "name": "kidtran",
+   "kind": "reg",
+   "n": 863,
+   "src": "e20_set.json",
+   "stratum": "tiny",
+   "n_loaded": 863,
+   "p": 4
+  },
+  {
+   "did": 43440,
+   "name": "Forest-Fire-Area",
+   "kind": "reg",
+   "n": 517,
+   "src": "e16_set.json",
+   "stratum": "tiny",
+   "n_loaded": 517,
+   "p": 12
+  },
+  {
+   "did": 44968,
+   "name": "synchronous_machine",
+   "kind": "reg",
+   "n": 557,
+   "src": "e20_set.json",
+   "stratum": "tiny",
+   "n_loaded": 557,
+   "p": 4
+  },
+  {
+   "did": 676,
+   "name": "disclosure_x_tampered",
+   "kind": "reg",
+   "n": 662,
+   "src": "e17_set.json",
+   "stratum": "tiny",
+   "n_loaded": 662,
+   "p": 3
+  },
+  {
+   "did": 581,
+   "name": "fri_c3_500_25",
+   "kind": "reg",
+   "n": 500,
+   "src": "e17_set.json",
+   "stratum": "tiny",
+   "n_loaded": 500,
+   "p": 25
+  },
+  {
+   "did": 703,
+   "name": "chscase_foot",
+   "kind": "reg",
+   "n": 526,
+   "src": "e15_set.json",
+   "stratum": "tiny",
+   "n_loaded": 526,
+   "p": 5
+  },
+  {
+   "did": 565,
+   "name": "water-treatment",
+   "kind": "reg",
+   "n": 527,
+   "src": "e13",
+   "stratum": "tiny",
+   "n_loaded": 527,
+   "p": 36
+  },
+  {
+   "did": 1028,
+   "name": "SWD",
+   "kind": "reg",
+   "n": 1000,
+   "src": "e17_set.json",
+   "stratum": "tiny",
+   "n_loaded": 1000,
+   "p": 10
+  },
+  {
+   "did": 534,
+   "name": "cps_85_wages",
+   "kind": "reg",
+   "n": 534,
+   "src": "e13c_set.json",
+   "stratum": "tiny",
+   "n_loaded": 534,
+   "p": 10
+  },
+  {
+   "did": 42352,
+   "name": "UCI-student-performance-mat",
+   "kind": "reg",
+   "n": 395,
+   "src": "e17_set.json",
+   "stratum": "tiny",
+   "n_loaded": 395,
+   "p": 32
+  },
+  {
+   "did": 46604,
+   "name": "glioma_grading_clinical_and_mutation_features",
+   "kind": "reg",
+   "n": 839,
+   "src": "e23_set.json",
+   "stratum": "tiny",
+   "n_loaded": 839,
+   "p": 23
+  },
+  {
+   "did": 1068,
+   "name": "pc1",
+   "kind": "clf",
+   "n": 1109,
+   "src": "e13",
+   "stratum": "small",
+   "n_loaded": 1109,
+   "p": 21
+  },
+  {
+   "did": 1037,
+   "name": "ada_prior",
+   "kind": "clf",
+   "n": 4562,
+   "src": "e13",
+   "stratum": "small",
+   "n_loaded": 4562,
+   "p": 14
+  },
+  {
+   "did": 1444,
+   "name": "PizzaCutter3",
+   "kind": "clf",
+   "n": 1043,
+   "src": "e15_set.json",
+   "stratum": "small",
+   "n_loaded": 1043,
+   "p": 37
+  },
+  {
+   "did": 44488,
+   "name": "wilt_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True",
+   "kind": "clf",
+   "n": 2000,
+   "src": "e16_set.json",
+   "stratum": "small",
+   "n_loaded": 2000,
+   "p": 5
+  },
+  {
+   "did": 40978,
+   "name": "Internet-Advertisements",
+   "kind": "clf",
+   "n": 3279,
+   "src": "e17_set.json",
+   "stratum": "small",
+   "n_loaded": 3279,
+   "p": 1558
+  },
+  {
+   "did": 1038,
+   "name": "gina_agnostic",
+   "kind": "clf",
+   "n": 3468,
+   "src": "e20_set.json",
+   "stratum": "small",
+   "n_loaded": 3468,
+   "p": 970
+  },
+  {
+   "did": 46630,
+   "name": "Skin_Cancer_PAD-UFES-20",
+   "kind": "clf",
+   "n": 2298,
+   "src": "e16_set.json",
+   "stratum": "small",
+   "n_loaded": 2298,
+   "p": 25
+  },
+  {
+   "did": 41143,
+   "name": "jasmine",
+   "kind": "clf",
+   "n": 2984,
+   "src": "e13",
+   "stratum": "small",
+   "n_loaded": 2984,
+   "p": 144
+  },
+  {
+   "did": 41144,
+   "name": "madeline",
+   "kind": "clf",
+   "n": 3140,
+   "src": "e13",
+   "stratum": "small",
+   "n_loaded": 3140,
+   "p": 259
+  },
+  {
+   "did": 44683,
+   "name": "christine_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True",
+   "kind": "clf",
+   "n": 2000,
+   "src": "e16_set.json",
+   "stratum": "small",
+   "n_loaded": 2000,
+   "p": 100
+  },
+  {
+   "did": 43071,
+   "name": "MIP-2016-regression",
+   "kind": "reg",
+   "n": 1090,
+   "src": "e13",
+   "stratum": "small",
+   "n_loaded": 1090,
+   "p": 144
+  },
+  {
+   "did": 23516,
+   "name": "debutanizer",
+   "kind": "reg",
+   "n": 2394,
+   "src": "e17_set.json",
+   "stratum": "small",
+   "n_loaded": 2394,
+   "p": 7
+  },
+  {
+   "did": 41980,
+   "name": "SAT11-HAND-runtime-regression",
+   "kind": "reg",
+   "n": 4440,
+   "src": "e13",
+   "stratum": "small",
+   "n_loaded": 4440,
+   "p": 116
+  },
+  {
+   "did": 1589,
+   "name": "svmguide3",
+   "kind": "reg",
+   "n": 1243,
+   "src": "e16_set.json",
+   "stratum": "small",
+   "n_loaded": 1243,
+   "p": 22
+  },
+  {
+   "did": 42362,
+   "name": "ELE-2",
+   "kind": "reg",
+   "n": 1056,
+   "src": "e23_set.json",
+   "stratum": "small",
+   "n_loaded": 1056,
+   "p": 4
+  },
+  {
+   "did": 45536,
+   "name": "Contaminant-detection-in-packaged-cocoa-hazelnut-spread-jars-using-Microwaves-Sensing-and-Machine-Learning-9.0GHz(Urbinati)",
+   "kind": "reg",
+   "n": 2400,
+   "src": "e20_set.json",
+   "stratum": "small",
+   "n_loaded": 2400,
+   "p": 30
+  },
+  {
+   "did": 43747,
+   "name": "Minneapolis-Air-Quality-Survey",
+   "kind": "reg",
+   "n": 4790,
+   "src": "hpob_set.json",
+   "stratum": "small",
+   "n_loaded": 4790,
+   "p": 17
+  },
+  {
+   "did": 46357,
+   "name": "Fraud_Detection_Dataset",
+   "kind": "reg",
+   "n": 4156,
+   "src": "e23_set.json",
+   "stratum": "small",
+   "n_loaded": 4156,
+   "p": 28
+  },
+  {
+   "did": 46142,
+   "name": "metabric",
+   "kind": "reg",
+   "n": 1903,
+   "src": "e16_set.json",
+   "stratum": "small",
+   "n_loaded": 1903,
+   "p": 10
+  },
+  {
+   "did": 45402,
+   "name": "space_ga",
+   "kind": "reg",
+   "n": 3107,
+   "src": "e13",
+   "stratum": "small",
+   "n_loaded": 3107,
+   "p": 6
+  },
+  {
+   "did": 1069,
+   "name": "pc2",
+   "kind": "clf",
+   "n": 5589,
+   "src": "e13",
+   "stratum": "large",
+   "n_loaded": 5589,
+   "p": 36
+  },
+  {
+   "did": 993,
+   "name": "kdd_ipums_la_97-small",
+   "kind": "clf",
+   "n": 7019,
+   "src": "e13",
+   "stratum": "large",
+   "n_loaded": 7019,
+   "p": 60
+  },
+  {
+   "did": 1114,
+   "name": "KDDCup09_upselling",
+   "kind": "clf",
+   "n": 25000,
+   "src": "e13",
+   "stratum": "large",
+   "n_loaded": 25000,
+   "p": 230
+  },
+  {
+   "did": 1496,
+   "name": "ringnorm",
+   "kind": "clf",
+   "n": 7400,
+   "src": "e15_set.json",
+   "stratum": "large",
+   "n_loaded": 7400,
+   "p": 20
+  },
+  {
+   "did": 1507,
+   "name": "twonorm",
+   "kind": "clf",
+   "n": 7400,
+   "src": "e15_set.json",
+   "stratum": "large",
+   "n_loaded": 7400,
+   "p": 20
+  },
+  {
+   "did": 45038,
+   "name": "road-safety",
+   "kind": "clf",
+   "n": 25000,
+   "src": "e13",
+   "stratum": "large",
+   "n_loaded": 25000,
+   "p": 32
+  },
+  {
+   "did": 45547,
+   "name": "Cardiovascular-Disease-dataset",
+   "kind": "clf",
+   "n": 25000,
+   "src": "e16_set.json",
+   "stratum": "large",
+   "n_loaded": 25000,
+   "p": 11
+  },
+  {
+   "did": 42680,
+   "name": "RelevantImagesDatasetTEST",
+   "kind": "clf",
+   "n": 25000,
+   "src": "e13",
+   "stratum": "large",
+   "n_loaded": 25000,
+   "p": 30
+  },
+  {
+   "did": 45549,
+   "name": "ATLAS-Higgs-Boson-Machine-Learning-Challenge-2014",
+   "kind": "clf",
+   "n": 25000,
+   "src": "e16_set.json",
+   "stratum": "large",
+   "n_loaded": 25000,
+   "p": 30
+  },
+  {
+   "did": 1235,
+   "name": "Agrawal1",
+   "kind": "clf",
+   "n": 25000,
+   "src": "e13",
+   "stratum": "large",
+   "n_loaded": 25000,
+   "p": 9
+  },
+  {
+   "did": 1584,
+   "name": "w4a",
+   "kind": "reg",
+   "n": 25000,
+   "src": "e16_set.json",
+   "stratum": "large",
+   "n_loaded": 25000,
+   "p": 300
+  },
+  {
+   "did": 46730,
+   "name": "reddit_opinion_climate_change",
+   "kind": "reg",
+   "n": 25000,
+   "src": "e13c_set.json",
+   "stratum": "large",
+   "n_loaded": 25000,
+   "p": 23
+  },
+  {
+   "did": 47287,
+   "name": "medicaid-dental-paid-by-state-2018-2024",
+   "kind": "reg",
+   "n": 20487,
+   "src": "e13c_set.json",
+   "stratum": "large",
+   "n_loaded": 20487,
+   "p": 13
+  },
+  {
+   "did": 558,
+   "name": "bank32nh",
+   "kind": "reg",
+   "n": 8192,
+   "src": "e16_set.json",
+   "stratum": "large",
+   "n_loaded": 8192,
+   "p": 32
+  },
+  {
+   "did": 564,
+   "name": "fried",
+   "kind": "reg",
+   "n": 25000,
+   "src": "e23_set.json",
+   "stratum": "large",
+   "n_loaded": 25000,
+   "p": 10
+  },
+  {
+   "did": 46283,
+   "name": "appliances_energy_prediction",
+   "kind": "reg",
+   "n": 19735,
+   "src": "e16_set.json",
+   "stratum": "large",
+   "n_loaded": 19735,
+   "p": 27
+  },
+  {
+   "did": 45041,
+   "name": "topo_2_1",
+   "kind": "reg",
+   "n": 8885,
+   "src": "e13",
+   "stratum": "large",
+   "n_loaded": 8885,
+   "p": 255
+  },
+  {
+   "did": 46695,
+   "name": "convai2_inferred",
+   "kind": "reg",
+   "n": 25000,
+   "src": "e16_set.json",
+   "stratum": "large",
+   "n_loaded": 25000,
+   "p": 4
+  },
+  {
+   "did": 308,
+   "name": "puma32H",
+   "kind": "reg",
+   "n": 8192,
+   "src": "e15_set.json",
+   "stratum": "large",
+   "n_loaded": 8192,
+   "p": 32
+  },
+  {
+   "did": 43471,
+   "name": "Candy-crush",
+   "kind": "reg",
+   "n": 16865,
+   "src": "e17_set.json",
+   "stratum": "large",
+   "n_loaded": 16865,
+   "p": 4
+  }
+ ],
+ "rejected": [
+  {
+   "did": 23381,
+   "name": "dresses-sales",
+   "kind": "clf",
+   "n": 500,
+   "src": "e13",
+   "why": "< 2 numeric features"
+  },
+  {
+   "did": 50,
+   "name": "tic-tac-toe",
+   "kind": "clf",
+   "n": 958,
+   "src": "e13",
+   "why": "< 2 numeric features"
+  },
+  {
+   "did": 546,
+   "name": "sensory",
+   "kind": "reg",
+   "n": 576,
+   "src": "e13",
+   "why": "< 2 numeric features"
+  },
+  {
+   "did": 40601,
+   "name": "RAM_price",
+   "kind": "reg",
+   "n": 333,
+   "src": "e17_set.json",
+   "why": "< 2 numeric features"
+  },
+  {
+   "did": 40706,
+   "name": "parity5_plus_5",
+   "kind": "clf",
+   "n": 1124,
+   "src": "e19_set.json",
+   "why": "< 2 numeric features"
+  },
+  {
+   "did": 42206,
+   "name": "porto-seguro",
+   "kind": "clf",
+   "n": 25000,
+   "src": "e13",
+   "why": "Exception: File: /private/tmp/claude-501/-Users-kacperpiotrowski-Studia-Projekt-miter/1f6c6a51-2d6a-4aff-a079-e"
+  },
+  {
+   "did": 981,
+   "name": "kdd_internet_usage",
+   "kind": "clf",
+   "n": 10108,
+   "src": "e13",
+   "why": "< 2 numeric features"
+  },
+  {
+   "did": 42344,
+   "name": "sf-police-incidents",
+   "kind": "clf",
+   "n": 25000,
+   "src": "e15_set.json",
+   "why": "< 2 numeric features"
+  },
+  {
+   "did": 46284,
+   "name": "bengaluru_real_estate_price",
+   "kind": "reg",
+   "n": 13320,
+   "src": "e17_set.json",
+   "why": "OpenMLServerError: Unexpected server error when calling https://openml.org/data/v1/download/22120795/bengaluru_real_est"
+  }
+ ]
+}
