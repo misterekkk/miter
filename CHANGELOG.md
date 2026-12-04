@@ -119,9 +119,9 @@ All notable changes to miter. The format follows
 - **Shared multiclass rounds are stored once.** A shared round (`multiclass_trees="shared"`, and
   `"auto"` from 4 classes on) has one tree structure with K leaf values per leaf. It used to be
   stored as K copies of the tree, one per class; it is now one tree with vector leaves.
-  - **Size:** models, saved files and pickles of shared fits are about K times smaller (26
-    classes, 400 rounds: pickle 141 MB → 19 MB, peak memory 531 MB → 229 MB). A bagged ensemble
-    of such models (AutoGluon / TabArena) shrinks the same way.
+  - **Size:** models, saved files and pickles of shared fits shrink substantially (measured:
+    K = 26, 400 rounds: pickle 141 MB → 19 MB, peak RSS 531 MB → 229 MB; K = 6: JSON 5.1 MB →
+    1.2 MB). A bagged ensemble of such models (AutoGluon / TabArena) shrinks the same way.
   - **Prediction is unchanged bit for bit:** the evaluator walks a round once and adds each
     class's value; each class still sums its rounds in order. Feature importances count a round
     as its K class trees, as before.
@@ -138,8 +138,9 @@ All notable changes to miter. The format follows
 - **Multiclass with 4 or more classes grows one shared symmetric structure per round** (new
   parameter `multiclass_trees`, default `"auto"`).
   - **What changes:** each round grows one symmetric tree on a random projection of the K class
-    gradients, then fits every class's leaf values on it. The model still stores K trees per
-    round, so model files, prediction and lignum are unchanged in form.
+    gradients, then fits every class's leaf values on it. Each shared round is stored once as a
+    vector tree with K leaf values (format 2 in JSON; see "Shared multiclass rounds are stored
+    once" above).
   - **Scope of `"auto"`:** symmetric trees, `bagging_fraction=1`, 4 to 64 classes. Binary,
     regression, 3 classes, leaf-wise trees and bagging are unchanged: all 62 reference models and
     predictions are identical, bit for bit.
