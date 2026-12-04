@@ -1051,7 +1051,7 @@ std::size_t mvs_draw(const Dataset& ds, const Params& params, std::size_t tree_i
     bool mu_zero = false;
     if (!uniform && !keep_all) {
         constexpr std::size_t kSub = 16384U;
-        const std::size_t stride = (n + kSub - 1U) / kSub;
+        const std::size_t stride = std::max<std::size_t>((n + kSub - 1U) / kSub, 1U);
         const std::size_t m = (n + stride - 1U) / stride;
         double* v = ws.mvs_scratch.data();
         for (std::size_t j = 0U; j < m; ++j) {
@@ -1370,7 +1370,7 @@ void mvs_route_all_rows(const Dataset& ds, const Params& params, const Tree& tre
 }
 
 void mvs_update_eff(TreeWorkspace& ws, std::size_t L, const double* G_all, const double* H_all,
-                    double lam) noexcept {
+                    double lam) {
     const MvsFlags& mf = mvs_flags();
     double num = 0.0;
     double den = 0.0;
@@ -1429,7 +1429,7 @@ Tree grow_tree(const Dataset& ds, const float* g, const float* h, const Params& 
                 ws.mvs_codes.resize(p_num * n_root);
                 const std::int16_t* src = ds.codes_col_major().data();
                 const std::uint32_t* rows = ws.row_indices.data();
-                const int nt = std::max(resolve_num_threads(params.n_jobs), 1);
+                [[maybe_unused]] const int nt = std::max(resolve_num_threads(params.n_jobs), 1);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static) num_threads(nt) if (nt > 1 && p_num > 1U)
 #endif

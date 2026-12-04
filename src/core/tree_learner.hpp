@@ -96,7 +96,7 @@ void mvs_route_all_rows(const Dataset& ds, const Params& params, const Tree& tre
 
 /// MITER_EXP_MVS rule=eff: update Newton efficiency EMA and double rate if below threshold.
 void mvs_update_eff(TreeWorkspace& ws, std::size_t L, const double* G_all, const double* H_all,
-                    double lam) noexcept;
+                    double lam);
 
 Tree grow_axis_tree(const Dataset& ds, const float* g, const float* h, const Params& params,
                     TreeWorkspace& ws, double* train_scores);

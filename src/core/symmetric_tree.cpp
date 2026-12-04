@@ -190,8 +190,9 @@ bool mvs_rule_level_ok(const Dataset& ds, TreeWorkspace& ws, std::size_t n_root,
     auto run_all = [&](auto pred) noexcept {
         if (par) {
             double* base = ws.sym.mvs_rule_acc.data();
+            [[maybe_unused]] const int nt = n_threads; // a local: MSVC's OpenMP cannot see captures
 #ifdef _OPENMP
-#pragma omp parallel for schedule(dynamic, 1) num_threads(n_threads)
+#pragma omp parallel for schedule(dynamic, 1) num_threads(nt)
 #endif
             for (std::ptrdiff_t c = 0; c < static_cast<std::ptrdiff_t>(n_chunks); ++c) {
                 const auto cu = static_cast<std::size_t>(c);

@@ -453,10 +453,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     if (mvs_samp) {
                         const std::uint8_t* lid = ws.sym.leaf_ids.data();
                         const std::uint32_t* in_rows = ws.row_indices.data();
-                        for (std::size_t t = 0U; t < ws.mvs_n_root; ++t) {
-                            const std::size_t i = in_rows[t];
-                            const std::size_t l = lid[t];
-                            const double w = ws.mvs_wt[t];
+                        for (std::size_t pos = 0U; pos < ws.mvs_n_root; ++pos) {
+                            const std::size_t i = in_rows[pos];
+                            const std::size_t l = lid[pos];
+                            const double w = ws.mvs_wt[pos];
                             G[l] += w * static_cast<double>(g[k * n + i]);
                             H[l] += w * static_cast<double>(h[k * n + i]);
                             ++C[l];
