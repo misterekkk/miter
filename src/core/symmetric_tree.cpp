@@ -419,7 +419,7 @@ void mvs_with_row_pred(const Dataset& ds, NodeKind kind, const SymSplitChoice& c
         const std::uint8_t* win_bins = ctr_ctx->state->win_ctr_bins.data();
         const std::uint8_t win_b = c.ctr.bin_idx;
         f([win_bins, win_b](std::size_t i) noexcept { return win_bins[i] <= win_b; });
-    } else {
+    } else if (codes_base != nullptr) { // oblique (numeric features only)
         const auto& ob = c.oblique;
         const std::int64_t thr = ob.threshold;
         const bool nan_left = ob.nan_go_left;
