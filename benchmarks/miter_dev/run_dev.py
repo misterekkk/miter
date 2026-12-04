@@ -33,10 +33,31 @@ ARMS = json.loads((HERE / "arms.json").read_text())
 LR, MAX_ROUNDS, PATIENCE_OTHERS = 0.05, 10000, 300
 
 
-def _load(entry):
+CACHE = RAW / "_data_cache"
+
+
+def _cache_path(entry):
+    import hashlib
+    return CACHE / (hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()[:16] + ".pkl")
+
+
+def _load_source(entry):
+    """The loader's (X, y, kind), from a pickle written by `run_dev.py cache` when there is one.
+    2026-12-04: some loaders read the whole source (chen_10_null: 5.1M rows) and peak at ~4.6 GB for a
+    few seconds before subsampling to 25k rows, above the 3.5 GB cap of a problem's process. The data
+    are the same either way (the pickle is the loader's own output)."""
+    import pickle
+    f = _cache_path(entry)
+    if f.exists():
+        with f.open("rb") as fh:
+            return pickle.load(fh)
     sys.path.insert(0, os.environ["BENCH"])
     import bench_exp_e26 as b
-    X, y, kind = b._load(entry)
+    return b._load(entry)
+
+
+def _load(entry):
+    X, y, kind = _load_source(entry)
     X = pd.DataFrame(X).reset_index(drop=True)
     y = np.asarray(y)
     if kind != "reg":
@@ -83,7 +104,14 @@ def _children(pool, y, kind, seed):
     if yy is not None and np.bincount(yy).min() < sk.get_n_splits() // (5 if len(pool) <= 500 else 1):
         sk = KFold(8 if len(pool) > 500 else 5, shuffle=True, random_state=seed)  # a class too rare to stratify
         yy = None
-    return [(pool[a], pool[b]) for a, b in sk.split(np.zeros(len(pool)), yy)]
+    kids = [(pool[a], pool[b]) for a, b in sk.split(np.zeros(len(pool)), yy)]
+    if kind != "reg":  # 2026-12-04: a class whose only rows fall in the held-out fold (kr-vs-k: 1 row
+        out = []       # in the pool) stops CatBoost and miter; those rows move to that child's training.
+        for tr, va in kids:  # Children without such a class are unchanged.
+            only = np.isin(y[va], np.setdiff1d(y[va], y[tr]))
+            out.append((np.sort(np.concatenate([tr, va[only]])), va[~only]) if only.any() else (tr, va))
+        kids = out
+    return kids
 
 
 def _cats(X):
@@ -275,6 +303,34 @@ def cmd_one(arm_name, role, pid):
             print(f"FAIL {arm_name} {prob['pid']} {prob['name']} s{s}: {type(e).__name__}: {e}", flush=True)
 
 
+def cmd_cache(role):
+    """Write each source of the role's problems once, each in its own process (no memory cap here;
+    run it alone)."""
+    import subprocess
+    seen = set()
+    for prob in [p for p in SUITE["problems"] if p["role"] == role]:
+        f = _cache_path(prob["entry"])
+        if f in seen or f.exists():
+            seen.add(f)
+            continue
+        seen.add(f)
+        subprocess.run([sys.executable, "-W", "ignore", __file__, "cache-one", "--role", role,
+                        "--pid", str(prob["pid"])], check=True)
+        print(f"cached {prob['pid']} {prob['name']} -> {f.name}", flush=True)
+
+
+def cmd_cache_one(role, pid):
+    import pickle
+    prob = next(p for p in SUITE["problems"] if p["role"] == role and p["pid"] == pid)
+    data = _load_source(prob["entry"])
+    f = _cache_path(prob["entry"])
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".tmp")
+    with tmp.open("wb") as fh:
+        pickle.dump(data, fh, protocol=pickle.HIGHEST_PROTOCOL)
+    tmp.replace(f)
+
+
 def cmd_summarize(role):
     df = pd.concat([pd.read_csv(p) for p in (RAW / role).glob("*/*.csv")], ignore_index=True)
     e = df.groupby(["pid", "arm"]).err.mean().unstack()
@@ -297,5 +353,9 @@ if __name__ == "__main__":
         cmd_run(a[2], role, int(a[a.index("--shard") + 1]), int(a[a.index("--nshards") + 1]))
     elif a[1] == "one":
         cmd_one(a[2], role, int(a[a.index("--pid") + 1]))
+    elif a[1] == "cache":
+        cmd_cache(role)
+    elif a[1] == "cache-one":
+        cmd_cache_one(role, int(a[a.index("--pid") + 1]))
     else:
         cmd_summarize(role)
