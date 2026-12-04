@@ -1518,6 +1518,29 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
         const std::size_t c0 = static_cast<std::size_t>(ci) * kRefitChunk;
         const std::size_t c1 = std::min(n_root, c0 + kRefitChunk);
         HistBin* h = chunk_hists + static_cast<std::size_t>(ci) * hist_size;
+        if (narrow && fast_div) {
+            // The same bins through pass 2's binning (32-bit multiply-shift division, NEON; the
+            // missing sentinel is the same INT32_MIN and maps to the same bin kObliqueBins).
+            ObliqueCandMeta cm;
+            cm.k = static_cast<std::uint8_t>(k);
+            cm.has_nan = 1U;
+            ObliqueFastBin bdiv;
+            bdiv.init(div);
+            std::uint8_t bins[kObliqueMicroBlock];
+            for (std::size_t mb0 = c0; mb0 < c1; mb0 += kObliqueMicroBlock) {
+                const std::size_t len = std::min(kObliqueMicroBlock, c1 - mb0);
+                sym_oblique_pass2_bins(nullptr, 0U, nullptr, true, mb0, len, cm,
+                                       static_cast<std::int32_t>(pmin), bdiv, true, projv32, bins);
+                for (std::size_t i = 0; i < len; ++i) {
+                    const std::size_t t = mb0 + i;
+                    HistBin& hb = h[static_cast<std::size_t>(leaf_ids[t]) * kStride + bins[i]];
+                    hb.g += static_cast<double>(g_seq[t]);
+                    hb.h += static_cast<double>(h_seq[t]);
+                    hb.c += 1;
+                }
+            }
+            continue;
+        }
         for (std::size_t i = c0; i < c1; ++i) {
             const std::int64_t p =
                 narrow ? (projv32[i] == kNanProj32 ? kNanProj : projv32[i]) : projv[i];
