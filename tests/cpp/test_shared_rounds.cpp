@@ -349,15 +349,15 @@ TEST(SharedRoundsTest, Format1PreservesK3AutoDifferentGainsAndCompactsGenuineSha
         const miter::Model ex = expand(m);
         const std::vector<std::uint64_t> splits_before = ex.feature_importances_split();
         const std::vector<double> gains_before = ex.feature_importances_gain();
-        const std::string json1 = miter::model_to_json(ex);
+        const std::string json1_shared = miter::model_to_json(ex);
+        EXPECT_NE(json1_shared.find("\"multiclass_trees\": \"shared\""), std::string::npos);
 
-        std::string legacy_json1 = json1;
-        const std::string mt_key = ", \"multiclass_trees\": \"auto\"";
-        const auto pos = legacy_json1.find(mt_key);
-        ASSERT_NE(pos, std::string::npos);
-        legacy_json1.erase(pos, mt_key.size());
+        miter::Model ex_auto = ex;
+        ex_auto.params.multiclass_trees = miter::MulticlassTrees::Auto;
+        const std::string json1_no_mt = miter::model_to_json(ex_auto);
+        EXPECT_EQ(json1_no_mt.find("\"multiclass_trees\""), std::string::npos);
 
-        for (const std::string* s : {&json1, &legacy_json1}) {
+        for (const std::string* s : std::initializer_list<const std::string*>{&json1_shared, &json1_no_mt}) {
             const miter::Model loaded = miter::model_from_json(*s);
             ASSERT_TRUE(loaded.shared_rounds());
             EXPECT_EQ(loaded.trees.size(), m.trees.size());
