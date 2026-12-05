@@ -117,6 +117,13 @@ All notable changes to miter. The format follows
     "off" as for `early_stopping_rounds` and `time_limit`.
   - Models trained with valid parameters do not change.
 
+- **Formal undefined behaviour removed from the histogram subtraction of symmetric trees.**
+  `reconstruct_sym_hist_from_small` declared the large child's histogram `__restrict` although, for
+  the first pair with the small child on the right, it is the same memory as the small child's
+  histogram being read. The code worked (each element is read before it is written), but a
+  compiler was allowed to break it. The qualifier is gone; the built library is byte-identical
+  on Apple clang (arm64), so there is no speed change there.
+
 - **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
   `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was
   silently capped, so it returned the best-iteration prediction. CatBoost (which also keeps only

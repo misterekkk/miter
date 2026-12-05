@@ -468,3 +468,41 @@ TEST(SymmetricTreeTest, ObliqueFastBinExactness) {
 }
 
 } // namespace
+
+TEST(SymmetricTree, ReconstructFromSmallChildInPlaceOnPairZero) {
+    // Pair 0 with the small child on the right: the large child's slot (hist_f + 0) is the slot
+    // the small child's histogram is read from. The loop reads each element before writing it;
+    // dst_large must not be declared __restrict there (audit 2026-12-05, SPLIT#4).
+    constexpr std::size_t kStride = 5U;
+    constexpr std::size_t kPairs = 2U;
+    std::vector<miter::HistBin> prev(kPairs * kStride);
+    std::vector<miter::HistBin> small(kPairs * kStride);
+    for (std::size_t i = 0; i < prev.size(); ++i) {
+        small[i] = miter::HistBin{0.25 * static_cast<double>(i), 0.5 + static_cast<double>(i),
+                                  static_cast<std::int32_t>(i + 1U)};
+        prev[i] = miter::HistBin{small[i].g + 3.0, small[i].h + 2.0 * static_cast<double>(i),
+                                 small[i].c + 7};
+    }
+    // Before reconstruction, the small children's histograms sit in slots 0..n_pairs-1.
+    std::vector<miter::HistBin> hist(2U * kPairs * kStride);
+    std::copy(small.begin(), small.end(), hist.begin());
+    const std::uint8_t small_bit[kPairs] = {1U, 0U};
+    miter::sym_detail::reconstruct_sym_hist_from_small(hist.data(), prev.data(), small_bit, kPairs,
+                                                       kStride, nullptr);
+    for (std::size_t pp = 0; pp < kPairs; ++pp) {
+        const std::size_t small_l = 2U * pp + small_bit[pp];
+        const std::size_t large_l = 2U * pp + (1U - small_bit[pp]);
+        for (std::size_t b = 0; b < kStride; ++b) {
+            const auto& s = small[pp * kStride + b];
+            const auto& p = prev[pp * kStride + b];
+            const auto& hs = hist[small_l * kStride + b];
+            const auto& hl = hist[large_l * kStride + b];
+            EXPECT_EQ(hs.g, s.g);
+            EXPECT_EQ(hs.h, s.h);
+            EXPECT_EQ(hs.c, s.c);
+            EXPECT_EQ(hl.g, p.g - s.g);
+            EXPECT_EQ(hl.h, p.h - s.h);
+            EXPECT_EQ(hl.c, p.c - s.c);
+        }
+    }
+}
