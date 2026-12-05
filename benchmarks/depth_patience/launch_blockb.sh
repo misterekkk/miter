@@ -12,7 +12,8 @@
 # Amendment-1 order: (i) dev + s: OBL_CONT,OBL_TREEFEAT,OBL_HONEST,H3_ALL (no pilot kill);
 # (ii) p BASE,OBL_DEB -> kill OBL_DEB -> if kept, dev + s OBL_DEB; (iii) B2/B3 as frozen (not in this build);
 # B5 OBL_RIDGEGATE only on C (cdev / cs, with BASE), with TAU=<tau* from stage 1b> in the environment.
-# BASE of stage 1a (D and S) is reused when the hash gate holds (62/62 vs main 5c69511: it does, REPORT_blockB_code).
+# BASE must be run on this build too: stage 1a's build (07d49c7) predates main's honest_min_depth="auto" (H3 on
+# binary fits <= 1,000 rows), so its BASE differs on those fits; elsewhere it is identical (62/62 hash gate vs 5c69511).
 # Resumable (a finished problem / fit is skipped); every problem / fit in its own process, 3.5 GB cap;
 # each worker waits for the compute-budget gate (1-min load <= 12, memory free >= 25%).
 S=${S:?set S to the scratchpad}

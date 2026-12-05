@@ -5,7 +5,7 @@
    "": "adaptive",
    "_P300": "p300"
   },
-  "note": "reference (= stage-1a BASE; rerun only if the 62/62 hash gate fails)"
+  "note": "reference on this build (main 5c69511 defaults, incl. honest_min_depth auto); differs from stage-1a BASE on binary fits <= 1,000 rows"
  },
  "OBL_DEB": {
   "params": {},
