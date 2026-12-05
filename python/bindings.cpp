@@ -644,6 +644,8 @@ NB_MODULE(_core, m) {
         .def_prop_ro("n_rounds", [](const miter::Model& m) { return m.n_rounds(); })
         .def_ro("params", &miter::Model::params)
         .def_ro("feature_names", &miter::Model::feature_names)
+        .def_rw("class_labels", &miter::Model::class_labels)
+        .def_rw("class_label_type", &miter::Model::class_label_type)
         .def_prop_ro("is_categorical",
                      [](const miter::Model& model) {
                          std::vector<bool> flags;

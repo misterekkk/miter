@@ -102,6 +102,9 @@ class Model:
     def n_rounds(self) -> int: ...
     params: Params
     feature_names: list[str]
+    # A classifier's labels as text and their numpy dtype string; empty for the labels 0..K-1.
+    class_labels: list[str]
+    class_label_type: str
     @property
     def is_categorical(self) -> list[bool]: ...
     def feature_importances_split(self) -> NDArray[np.uint64]: ...

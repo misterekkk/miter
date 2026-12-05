@@ -321,6 +321,38 @@ def _resolve_honest_min_depth(value: Any) -> int:
     return int(value)
 
 
+def _class_labels_to_text(classes: NDArray[Any]) -> tuple[str, list[str]] | None:
+    """(numpy dtype string, labels as text) that the model file keeps for `load_model`.
+
+    ("", []) for the labels 0..K-1 as integers, which a model file without labels means; None
+    for labels whose type cannot be written back exactly (they load as 0..K-1).
+    """
+    kind = classes.dtype.kind
+    if kind in "iu" and np.array_equal(classes, np.arange(len(classes))):
+        return "", []
+    if kind == "b":
+        return classes.dtype.str, ["True" if bool(v) else "False" for v in classes]
+    if kind in "iu":
+        return classes.dtype.str, [str(int(v)) for v in classes]
+    if kind == "f" and classes.dtype.itemsize <= 8:
+        return classes.dtype.str, [repr(float(v)) for v in classes]
+    if kind == "U":
+        return classes.dtype.str, [str(v) for v in classes]
+    if kind == "O" and all(isinstance(v, str) for v in classes):
+        return "object", [str(v) for v in classes]
+    return None
+
+
+def _class_labels_from_text(type_str: str, values: list[str]) -> NDArray[Any]:
+    """Inverse of _class_labels_to_text."""
+    if type_str == "object":
+        return np.array(values, dtype=object)
+    dtype = np.dtype(type_str)
+    if dtype.kind == "b":
+        return np.array([v == "True" for v in values], dtype=dtype)
+    return np.array(values).astype(dtype)
+
+
 class _BaseMiterEstimator(_SklearnBase):
     """Shared training, prediction, parameter, and JSON I/O logic."""
 
@@ -988,7 +1020,30 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
             eval_set=eval_set,
             categorical_feature=categorical_feature,
         )
+        # The class labels go into the model file, so that load_model restores classes_.
+        labels = _class_labels_to_text(np.asarray(self.classes_))
+        if labels is not None:
+            self._model.class_label_type, self._model.class_labels = labels
         return self
+
+    def save_model(self, path: str, format_version: int | None = None) -> None:
+        model = self._check_fitted()
+        classes = getattr(self, "classes_", None)
+        if (
+            classes is not None
+            and not model.class_labels
+            and not np.array_equal(classes, np.arange(len(classes)))
+        ):
+            warnings.warn(
+                f"The class labels {classes!r} cannot be stored in the model file (labels of dtype "
+                f"{np.asarray(classes).dtype}); load_model gives the labels 0..{len(classes) - 1} "
+                "in their place. Pickle keeps them.",
+                UserWarning,
+                stacklevel=2,
+            )
+        super().save_model(path, format_version)
+
+    save_model.__doc__ = _BaseMiterEstimator.save_model.__doc__
 
     def predict_proba(self, X: Any, num_iteration: int | None = None) -> NDArray[np.float64]:
         # Raw scores through lignum; transformed via miter sigmoid or softmax.
@@ -1011,5 +1066,7 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
         est: MiterClassifier = cls._from_core_model(model)
         est._objective = model.objective
         k = int(model.n_classes) if model.objective == _core.Objective.Multiclass else 2
-        est.classes_ = np.arange(k)
+        # Files written before the labels were stored, or for the labels 0..K-1, hold none.
+        labels = list(model.class_labels)
+        est.classes_ = _class_labels_from_text(model.class_label_type, labels) if labels else np.arange(k)
         return est

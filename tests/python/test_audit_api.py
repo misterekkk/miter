@@ -1,0 +1,90 @@
+"""Regression tests for the Python/API fixes of the 2026-12-05 audit (models do not change)."""
+
+from __future__ import annotations
+
+import json
+import pickle
+
+import numpy as np
+import pytest
+from miter import MiterClassifier, _core
+
+
+def _xy(n: int = 200, p: int = 3, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    rng = np.random.default_rng(seed)
+    X = rng.normal(size=(n, p))
+    return X, X[:, 0] + 0.5 * X[:, 1]
+
+
+# --- save_model / load_model keep the class labels (BUGS B1) ---------------------------------
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        np.array(["cat", "dog", "emu"]),
+        np.array([-1, 1]),
+        np.array([1, 2]),
+        np.array([False, True]),
+        np.array([1.0, 3.0]),
+        np.array(["a", "b"], dtype=object),
+        np.array([3, 7, 10]),
+        np.array([2**40, 2**41], dtype=np.uint64),
+    ],
+)
+def test_load_model_restores_class_labels(tmp_path, labels: np.ndarray) -> None:
+    X, z = _xy()
+    y = labels[np.digitize(z, np.quantile(z, np.linspace(0, 1, len(labels) + 1)[1:-1]))]
+    est = MiterClassifier(n_estimators=8, n_jobs=1).fit(X, y)
+    path = tmp_path / "m.json"
+    est.save_model(str(path))
+    loaded = MiterClassifier.load_model(str(path))
+    np.testing.assert_array_equal(loaded.classes_, est.classes_)
+    assert loaded.classes_.dtype == est.classes_.dtype
+    np.testing.assert_array_equal(loaded.predict(X), est.predict(X))
+    np.testing.assert_array_equal(loaded.predict_proba(X), est.predict_proba(X))
+    # The JSON round trip stays exact with the labels in it.
+    text = _core.model_to_json(est._model)
+    assert _core.model_to_json(_core.model_from_json(text)) == text
+
+
+def test_default_labels_leave_the_model_file_unchanged(tmp_path) -> None:
+    X, z = _xy()
+    est = MiterClassifier(n_estimators=5, n_jobs=1).fit(X, (z > 0).astype(int))
+    path = tmp_path / "m.json"
+    est.save_model(str(path))
+    assert "class_labels" not in json.loads(path.read_text())
+    np.testing.assert_array_equal(MiterClassifier.load_model(str(path)).classes_, [0, 1])
+
+
+def test_file_without_labels_loads_as_codes(tmp_path) -> None:
+    # A file written before the labels were stored (same as removing them) still loads: 0..K-1.
+    X, z = _xy()
+    y = np.array(["lo", "mid", "hi"])[np.digitize(z, [-0.5, 0.5])]
+    est = MiterClassifier(n_estimators=5, n_jobs=1).fit(X, y)
+    doc = json.loads(_core.model_to_json(est._model))
+    del doc["class_labels"]
+    path = tmp_path / "old.json"
+    path.write_text(json.dumps(doc))
+    loaded = MiterClassifier.load_model(str(path))
+    np.testing.assert_array_equal(loaded.classes_, [0, 1, 2])
+    np.testing.assert_array_equal(loaded.predict_proba(X), est.predict_proba(X))
+
+
+def test_class_labels_json_is_validated() -> None:
+    X, z = _xy()
+    est = MiterClassifier(n_estimators=3, n_jobs=1).fit(X, np.where(z > 0, "a", "b"))
+    doc = json.loads(_core.model_to_json(est._model))
+    doc["class_labels"]["values"] = ["a"]
+    with pytest.raises(RuntimeError, match="class_labels"):
+        _core.model_from_json(json.dumps(doc))
+
+
+def test_unstorable_labels_warn_on_save(tmp_path) -> None:
+    X, z = _xy()
+    y = np.array([3 if v > 0 else 5 for v in z], dtype=object)  # Python ints in an object array
+    est = MiterClassifier(n_estimators=3, n_jobs=1).fit(X, y)
+    with pytest.warns(UserWarning, match="cannot be stored"):
+        est.save_model(str(tmp_path / "m.json"))
+    # Pickle keeps them.
+    np.testing.assert_array_equal(pickle.loads(pickle.dumps(est)).predict(X), est.predict(X))

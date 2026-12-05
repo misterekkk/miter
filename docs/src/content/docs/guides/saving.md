@@ -32,7 +32,9 @@ clf.save_model("old.json", format_version=1)  # a file older miter can read (ful
 - **Opt-out (one release):** the environment variable `MITER_EXP_COMPACT_TREES=0`, set before a
   fit or a load, keeps full trees in memory and saves formats 1 and 2 as before.
 - **Exactness:** predictions after loading equal the original bit for bit.
-- **Labels:** `load_model` restores the model and its parameters but not a classifier's original
-  labels. Labels come back as `0..K-1`. Use pickle if you need them.
+- **Labels:** a classifier's labels (`classes_`: strings, integers, floats or booleans) are stored
+  in the file and restored by `load_model`. Files written before they were stored, and labels of
+  other types (an object array of non-strings; `save_model` warns), load as `0..K-1`; pickle keeps
+  any labels.
 - **Security:** as with any pickle, unpickle only data you trust. A JSON file is data and safe to
   read.

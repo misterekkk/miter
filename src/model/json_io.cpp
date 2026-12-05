@@ -809,6 +809,20 @@ std::string write_model_json(const Model& model, int format_version) {
     }
     os << "],\n";
 
+    // Written only when set (labels other than 0..K-1), so other models keep byte-identical JSON.
+    if (!model.class_labels.empty()) {
+        os << "  \"class_labels\": {\"type\": ";
+        write_escaped_string(os, model.class_label_type);
+        os << ", \"values\": [";
+        for (std::size_t i = 0; i < model.class_labels.size(); ++i) {
+            if (i > 0U) {
+                os << ", ";
+            }
+            write_escaped_string(os, model.class_labels[i]);
+        }
+        os << "]},\n";
+    }
+
     os << "  \"feature_kinds\": [";
     for (std::size_t i = 0; i < model.feature_kinds.size(); ++i) {
         if (i > 0U) {
@@ -1484,6 +1498,22 @@ Model model_from_json(std::string_view json_text) {
         model.quantizers.size() != model.n_features ||
         model.cat_features.size() != model.n_features) {
         throw std::runtime_error("Feature metadata size mismatch in model JSON");
+    }
+
+    if (const auto cl_it = root.find("class_labels"); cl_it != root.end()) {
+        const auto& clo = cl_it->second.as_object();
+        model.class_label_type = require_field(clo, "type").as_string();
+        for (const auto& lv : require_field(clo, "values").as_array()) {
+            model.class_labels.push_back(lv.as_string());
+        }
+        const std::size_t k_labels = (model.objective == Objective::Multiclass)
+                                         ? static_cast<std::size_t>(model.n_classes)
+                                         : std::size_t{2};
+        if (model.objective == Objective::Regression || model.class_labels.size() != k_labels ||
+            model.class_label_type.empty()) {
+            throw std::runtime_error(
+                "class_labels in model JSON must hold one label per class and a type");
+        }
     }
 
     if (const auto cp_it = root.find("ctr_projections"); cp_it != root.end()) {

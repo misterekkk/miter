@@ -39,6 +39,15 @@ All notable changes to miter. The format follows
 
 ### Fixed
 
+- **`load_model` restores a classifier's class labels.** The model file kept only the number of
+  classes, so after `save_model` / `load_model` a classifier trained on labels other than 0..K-1
+  predicted the codes instead: `'cat'`, `'dog'` came back as 0, 1, and `{-1, 1}` or `{1, 2}` as
+  `{0, 1}` (`predict_proba` was right; pickle was not affected). Model files now hold the labels
+  and their dtype (`"class_labels"`, written only for labels other than the integers 0..K-1, so
+  other model files are byte-identical); files without them load as before. Labels of a type that
+  cannot be written back exactly (an object array of non-strings) still load as 0..K-1, and
+  `save_model` warns. C++ `Model::class_labels` / `class_label_type`.
+
 - **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
   `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was
   silently capped, so it returned the best-iteration prediction. CatBoost (which also keeps only
