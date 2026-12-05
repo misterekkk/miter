@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -159,6 +161,108 @@ SymmetricWorkspace::QHistConfig qhist_config_from_env() {
         throw std::invalid_argument("MITER_EXP_QHIST: bits must be in [2, 15]");
     }
     return cfg;
+}
+
+// MITER_EXP_MAXT: "kappa=K[,floor=F][,reps=R][,h3=stack|replace]" or just "K". Unset / "0" = off.
+// MITER_EXP_PSEL: "1" = on. Both are read once per fit (SymmetricWorkspace::prepare).
+SymmetricWorkspace::MaxtConfig maxt_config_from_env() {
+    SymmetricWorkspace::MaxtConfig cfg;
+    const char* ps = std::getenv("MITER_EXP_PSEL"); // NOLINT(concurrency-mt-unsafe)
+    if (ps != nullptr && *ps != '\0' && std::string(ps) != "0") {
+        if (std::string(ps) != "1") {
+            throw std::invalid_argument("MITER_EXP_PSEL: expected 0 or 1");
+        }
+        cfg.psel = true;
+    }
+    const char* v = std::getenv("MITER_EXP_MAXT"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
+        return cfg;
+    }
+    cfg.on = true;
+    const std::string s(v);
+    std::size_t pos = 0U;
+    while (pos <= s.size()) {
+        const std::size_t end = std::min(s.find(',', pos), s.size());
+        const std::string tok = s.substr(pos, end - pos);
+        const std::size_t eq = tok.find('=');
+        const std::string key = (eq == std::string::npos) ? "kappa" : tok.substr(0U, eq);
+        const std::string val = (eq == std::string::npos) ? tok : tok.substr(eq + 1U);
+        if (!tok.empty()) {
+            char* stop = nullptr;
+            if (key == "kappa") {
+                cfg.kappa = std::strtod(val.c_str(), &stop);
+            } else if (key == "floor") {
+                cfg.floor = static_cast<int>(std::strtol(val.c_str(), &stop, 10));
+            } else if (key == "reps") {
+                cfg.reps = static_cast<int>(std::strtol(val.c_str(), &stop, 10));
+            } else if (key == "h3") {
+                if (val != "stack" && val != "replace") {
+                    throw std::invalid_argument("MITER_EXP_MAXT: h3 must be stack or replace");
+                }
+                cfg.replace_h3 = (val == "replace");
+            } else {
+                throw std::invalid_argument("MITER_EXP_MAXT: unknown key " + key);
+            }
+            if (stop != nullptr && (stop == val.c_str() || *stop != '\0')) {
+                throw std::invalid_argument("MITER_EXP_MAXT: bad value for " + key);
+            }
+        }
+        pos = end + 1U;
+    }
+    if (!(cfg.kappa >= 0.0) || !std::isfinite(cfg.kappa) || cfg.floor < 0 || cfg.floor > 8 ||
+        cfg.reps < 1 || cfg.reps > 256) {
+        throw std::invalid_argument(
+            "MITER_EXP_MAXT: need kappa >= 0, floor in [0, 8], reps in [1, 256]");
+    }
+    return cfg;
+}
+
+// SFLIP: row `row` of shadow `rep` has its gradient negated. A hash of (seed, rep, original row
+// index) only: no draw of the fit's own streams is consumed, and a row gets the same sign in
+// every class's gradient (multiclass: the row, not the class, is the resampling unit).
+inline bool sflip_negative(std::uint64_t seed, std::uint64_t rep, std::uint64_t row) noexcept {
+    std::uint64_t z = (seed * 0xD1B54A32D192ED03ULL) ^
+                      ((rep + 0x5F11BULL) * 0xBF58476D1CE4E5B9ULL) ^ (row * 0x94D049BB133111EBULL);
+    z ^= z >> 30U;
+    z *= 0xBF58476D1CE4E5B9ULL;
+    z ^= z >> 27U;
+    z *= 0x94D049BB133111EBULL;
+    z ^= z >> 31U;
+    return (z & 1U) != 0U;
+}
+
+// PSEL penalty tables, in units of the level's null scale nu_d, by level width L = 2^d (rows:
+// L = 1, 2, 4, 8, 16, 32; wider levels use the last row). Fitted once on a null simulation
+// (notes/maxt/scripts/meff_sim.py + fit_meff.py, lambda 3, n 150-1,000) and frozen:
+// ordered families (axis feature, oblique direction, CTR column, one-hot categorical):
+//   pen = 2 ln m_eff, m_eff = 1 + a_L ln k, k = cutpoints tried;
+// grouped categoricals (more than max_cat_to_onehot categories, sorted-ratio partitions):
+//   pen = max(0, b_L (C - 1) - c_L), C = categories.
+constexpr std::array<double, 6> kPselA = {0.65, 0.97, 1.60, 2.51, 5.37, 14.17};
+constexpr std::array<double, 6> kPselB = {0.50, 0.43, 0.35, 0.28, 0.23, 0.07};
+constexpr std::array<double, 6> kPselC = {0.60, 0.65, 1.15, 2.60, 5.85, 2.75};
+
+inline std::size_t psel_row(std::size_t n_leaves) noexcept {
+    std::size_t r = 0U;
+    while (r + 1U < kPselA.size() && (std::size_t{1} << (r + 1U)) <= n_leaves) {
+        ++r;
+    }
+    return r;
+}
+
+inline double psel_pen_ordered(double k, std::size_t n_leaves) noexcept {
+    if (!(k > 1.0)) {
+        return 0.0;
+    }
+    return 2.0 * std::log(1.0 + kPselA[psel_row(n_leaves)] * std::log(k));
+}
+
+inline double psel_pen_cat(std::size_t n_cats, int max_onehot, std::size_t n_leaves) noexcept {
+    if (n_cats <= static_cast<std::size_t>(std::max(max_onehot, 0))) {
+        return psel_pen_ordered(static_cast<double>(n_cats), n_leaves);
+    }
+    const std::size_t r = psel_row(n_leaves);
+    return std::max(0.0, kPselB[r] * static_cast<double>(n_cats - 1U) - kPselC[r]);
 }
 
 // Uniform in [0, 1) from (seed, tree, row): the stochastic rounding of row `row` in tree `tree`.
@@ -339,6 +443,13 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
 
     qcfg = qhist_config_from_env();
     q_int = false;
+    maxt = maxt_config_from_env();
+    maxt_in_cal = false;
+    maxt_calibrated = false;
+    maxt_tau.fill(0.0);
+    maxt_raw.fill(0.0);
+    maxt_nu.fill(0.0);
+    maxt_cnt.fill(0);
     if (qcfg.bits > 0) {
         q_axis.resize(axis_multi_hists.size());
         q_prev.resize(prev_axis_hists.size());
@@ -362,6 +473,67 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     const std::uint32_t* rows = ws.row_indices.data();
     const bool is_contiguous = !bagging;
 
+    // MITER_EXP_MAXT, SFLIP: before the fit's first tree, `reps` shadow growths of it on
+    // sign-flipped gradients (same rows, features, oblique directions, CTR candidates, lambda and
+    // min-data limits; nothing recorded in the model or the CTR state), giving tau_d.
+    if (sym.maxt.on && !sym.maxt_calibrated && !sym.maxt_in_cal) {
+        const auto t0 = std::chrono::steady_clock::now();
+        sym.maxt_in_cal = true;
+        sym.maxt_gflip.resize(n);
+        std::array<double, 8> sum_tau{};
+        std::array<double, 8> sum_raw{};
+        std::array<double, 8> sum_nu{};
+        sym.maxt_cnt.fill(0);
+        const auto seed = static_cast<std::uint64_t>(params.random_state);
+        for (int r = 0; r < sym.maxt.reps; ++r) {
+            for (std::size_t i = 0; i < n; ++i) {
+                sym.maxt_gflip[i] =
+                    sflip_negative(seed, static_cast<std::uint64_t>(r), i) ? -g[i] : g[i];
+            }
+            sym.maxt_raw.fill(std::numeric_limits<double>::quiet_NaN());
+            (void)grow_symmetric_tree(ds, sym.maxt_gflip.data(), h, params, tree_index, ws, n_root,
+                                      bagging, nullptr, ctr_ctx);
+            for (std::size_t d = 0; d < sym.maxt_tau.size(); ++d) {
+                if (!std::isnan(sym.maxt_raw[d])) {
+                    sum_raw[d] += sym.maxt_raw[d];
+                    sum_nu[d] += sym.maxt_nu[d];
+                    sum_tau[d] += sym.maxt_tau[d];
+                    ++sym.maxt_cnt[d];
+                }
+            }
+        }
+        for (std::size_t d = 0; d < sym.maxt_tau.size(); ++d) {
+            const int c = sym.maxt_cnt[d];
+            sym.maxt_tau[d] = (c > 0) ? sum_tau[d] / c : 0.0;
+            sym.maxt_raw[d] = (c > 0) ? sum_raw[d] / c : 0.0;
+            sym.maxt_nu[d] = (c > 0) ? sum_nu[d] / c : 0.0;
+        }
+        sym.maxt_in_cal = false;
+        sym.maxt_calibrated = true;
+        const double secs =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        const char* log_path = std::getenv("MITER_EXP_MAXT_LOG"); // NOLINT(concurrency-mt-unsafe)
+        if (log_path != nullptr && *log_path != '\0') {
+            // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
+            std::FILE* fh = std::fopen(log_path, "a");
+            if (fh != nullptr) {
+                (void)std::fprintf(fh, "maxt n_root=%zu reps=%d kappa=%g floor=%d secs=%.6f",
+                                   n_root, sym.maxt.reps, sym.maxt.kappa, sym.maxt.floor, secs);
+                for (std::size_t d = 0; d < depth_limit; ++d) {
+                    (void)std::fprintf(fh, " d%zu:tau=%.6g,raw=%.6g,nu=%.6g,cnt=%d", d,
+                                       sym.maxt_tau[d], sym.maxt_raw[d], sym.maxt_nu[d],
+                                       sym.maxt_cnt[d]);
+                }
+                (void)std::fprintf(fh, "\n");
+                (void)std::fclose(fh); // NOLINT(cppcoreguidelines-owning-memory)
+            }
+        }
+    }
+    const bool in_cal = sym.maxt_in_cal;
+    const bool maxt_stop = sym.maxt.on && !in_cal;
+    const bool psel = sym.maxt.psel;
+    const bool need_nu = sym.maxt.on || psel;
+
     const float* g_seq = g;
     const float* h_seq = h;
     if (bagging) {
@@ -378,7 +550,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // honest_min_depth: the split search sees only half A (B rows' g and h zeroed); g_exact and
     // h_exact keep every row for the honest gain and the leaf values. MITER_EXP_QHIST does not
     // quantize honest trees.
-    const bool honest = ws.honest_min_depth >= 0;
+    const bool honest = ws.honest_min_depth >= 0 && !(sym.maxt.on && sym.maxt.replace_h3);
     const auto honest_from = static_cast<std::size_t>(honest ? ws.honest_min_depth : 0);
     const std::uint8_t* in_b = nullptr;
     if (honest) {
@@ -494,6 +666,40 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     if (honest) {
         honest_leaf_stats(1U);
     }
+    // MAXT / PSEL: the level's null scale nu = s^2 * rho over its n_lv leaves. s^2 = sum_l (Q_l -
+    // G_l^2 / n_l) / sum_l H_l over the rows the search sees (Q = sum g^2), the gain units of a
+    // signal-free split (1 for a calibrated log-loss); rho = mean over leaves of
+    // (H_l / 2) / (H_l / 2 + lambda), the shrink of a typical child.
+    auto level_nu = [&](std::size_t n_lv) {
+        double q[kSymMaxLeaves] = {};
+        double cnt[kSymMaxLeaves] = {};
+        for (std::size_t t = 0; t < n_root; ++t) {
+            if (in_b != nullptr && in_b[t] != 0U) {
+                continue;
+            }
+            const std::uint8_t l = leaf_ids[t];
+            const double gv = static_cast<double>(g_seq[t]);
+            q[l] += gv * gv;
+            cnt[l] += 1.0;
+        }
+        double num = 0.0;
+        double den = 0.0;
+        double rho = 0.0;
+        double n_used = 0.0;
+        for (std::size_t l = 0; l < n_lv; ++l) {
+            if (cnt[l] > 0.0) {
+                num += q[l] - (leaf_g[l] * leaf_g[l]) / cnt[l];
+                den += leaf_h[l];
+                const double hh = 0.5 * leaf_h[l];
+                rho += (hh + params.lambda_l2 > 0.0) ? hh / (hh + params.lambda_l2) : 0.0;
+                n_used += 1.0;
+            }
+        }
+        if (!(den > 0.0) || !(n_used > 0.0)) {
+            return 0.0;
+        }
+        return std::max(num, 0.0) / den * (rho / n_used);
+    };
 
     const std::uint8_t* bins_base = ds.bins_col_major().data();
     const std::size_t p_num = ds.n_num_features();
@@ -527,6 +733,21 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
 
         SymSplitChoice choice;
+        // PSEL: families are ranked by gain - pen_nu * pen(family); 0 when off (rank = gain).
+        const double nu = need_nu ? level_nu(n_leaves) : 0.0;
+        const double pen_nu = psel ? nu : 0.0;
+        double best_score = -std::numeric_limits<double>::infinity();
+        const auto axis_pen = [&](std::uint32_t f) {
+            return psel ? pen_nu * psel_pen_ordered(
+                                       static_cast<double>(ws.layout.num_regular_bins[f]) - 1.0,
+                                       n_leaves)
+                        : 0.0;
+        };
+        const auto cat_pen = [&](std::uint32_t f) {
+            return psel ? pen_nu * psel_pen_cat(ws.layout.num_regular_bins[f],
+                                                params.max_cat_to_onehot, n_leaves)
+                        : 0.0;
+        };
         const auto& active_num = ws.layout.active_num_features;
         const std::size_t n_num_act = active_num.size();
         const auto& active_cat = ws.layout.active_cat_features;
@@ -561,6 +782,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                        prev_b);
             }
         }
+        double axis_score = choice.axis.gain;
         if (n_num_act == 1U) {
             HistBin* hist_f = sym.axis_multi_hists.data();
             const bool allow_wave = (n_num_act == 1U);
@@ -583,9 +805,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 const AxisSplitCandidate c = scan_sym_axis_feature(
                     ds, f, nb, has_nan, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, parent_score,
                     total_h, lam, min_h, min_c, min_gain, params, tree_index, static_cast<int>(d),
-                    choice.axis.gain);
-                if (c.valid && c.gain > choice.axis.gain) {
+                    psel ? -std::numeric_limits<double>::infinity() : choice.axis.gain);
+                if (c.valid && c.gain - axis_pen(f) > axis_score) {
                     choice.axis = c;
+                    axis_score = c.gain - axis_pen(f);
                 }
             }
         } else if (n_num_act > 1U) {
@@ -653,7 +876,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         hist_fs[gi], leaf_g, leaf_h, leaf_c, parent_score, total_h, lam, min_h,
                         min_c, min_gain, params, tree_index, static_cast<int>(d), floor_gain);
                     cand_res[i0 + gi] = c;
-                    if (!par && c.valid && c.gain > floor_gain) {
+                    if (!par && !psel && c.valid && c.gain > floor_gain) {
                         floor_gain = c.gain;
                     }
                 }
@@ -680,8 +903,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 }
             }
             for (const AxisSplitCandidate& c : cand_res) {
-                if (c.valid && c.gain > choice.axis.gain) {
+                if (c.valid && c.gain - axis_pen(c.feature) > axis_score) {
                     choice.axis = c;
+                    axis_score = c.gain - axis_pen(c.feature);
                 }
             }
         }
@@ -690,11 +914,13 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 choice.kind = NodeKind::Axis;
                 choice.gain = choice.axis.gain;
                 choice.valid = true;
+                best_score = axis_score;
             }
         }
 
         // 2. Categorical K1 splits.
         if (n_cat_act > 0U) {
+            double cat_score = choice.cat.gain;
             if (n_threads > 1 && n_cat_act >= 2U && n_root * n_cat_act >= 20000U) {
                 std::vector<CatSplitCandidate> cand_res(n_cat_act);
 #ifdef _OPENMP
@@ -725,8 +951,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                              total_h, lam, min_h, min_c, min_gain, params);
                 }
                 for (const CatSplitCandidate& c : cand_res) {
-                    if (c.valid && c.gain > choice.cat.gain) {
+                    if (c.valid && c.gain - cat_pen(c.feature) > cat_score) {
                         choice.cat = c;
+                        cat_score = c.gain - cat_pen(c.feature);
                     }
                 }
             } else {
@@ -745,15 +972,17 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     const CatSplitCandidate c =
                         scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c,
                                              total_h, lam, min_h, min_c, min_gain, params);
-                    if (c.valid && c.gain > choice.cat.gain) {
+                    if (c.valid && c.gain - cat_pen(f) > cat_score) {
                         choice.cat = c;
+                        cat_score = c.gain - cat_pen(f);
                     }
                 }
             }
-            if (choice.cat.valid && (!choice.valid || choice.cat.gain > choice.gain)) {
+            if (choice.cat.valid && (!choice.valid || cat_score > best_score)) {
                 choice.kind = NodeKind::Categorical;
                 choice.gain = choice.cat.gain;
                 choice.valid = true;
+                best_score = cat_score;
             }
         }
 
@@ -775,10 +1004,14 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                              g_seq, h_seq, leaf_g, leaf_h, leaf_c, parent_score,
                                              tree_index, static_cast<int>(d), params, ws.oblique,
                                              sym);
-            if (choice.oblique.valid && (!choice.valid || choice.oblique.gain > choice.gain)) {
+            const double ob_score =
+                choice.oblique.gain -
+                (psel ? pen_nu * psel_pen_ordered(kObliqueBins - 1.0, n_leaves) : 0.0);
+            if (choice.oblique.valid && (!choice.valid || ob_score > best_score)) {
                 choice.kind = NodeKind::Oblique;
                 choice.gain = choice.oblique.gain;
                 choice.valid = true;
+                best_score = ob_score;
             }
         }
 
@@ -789,17 +1022,35 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 h_seq, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h, min_c, min_gain, params,
                 tree_index, d, depth_limit, n_small,
                 (d >= 1U && sym.use_axis_sub) ? small_bit : nullptr, n_threads, sym, *ctr_ctx);
-            if (choice.ctr.valid && (!choice.valid || choice.ctr.gain > choice.gain)) {
+            const double ctr_score =
+                choice.ctr.gain -
+                (psel ? pen_nu *
+                            psel_pen_ordered(static_cast<double>(params.ctr_max_borders), n_leaves)
+                      : 0.0);
+            if (choice.ctr.valid && (!choice.valid || ctr_score > best_score)) {
                 choice.kind = NodeKind::Ctr;
                 choice.gain = choice.ctr.gain;
                 choice.valid = true;
+                best_score = ctr_score;
             }
         }
 
         if (!choice.valid) {
             break;
         }
-        if (allow_ctr && (choice.kind == NodeKind::Categorical || choice.kind == NodeKind::Ctr)) {
+        if (in_cal) {
+            // SFLIP shadow: record the level's best gain and null scale; the shadow never stops.
+            sym.maxt_raw[d] = choice.gain;
+            sym.maxt_nu[d] = nu;
+            sym.maxt_tau[d] = (nu > 0.0) ? choice.gain / nu : 0.0;
+        } else if (maxt_stop && d >= static_cast<std::size_t>(sym.maxt.floor) &&
+                   !(choice.gain > sym.maxt.kappa * sym.maxt_tau[d] * nu)) {
+            // MAXT: the level does not beat kappa times the expected null winner; the tree stops
+            // at depth d (nothing of the level is recorded).
+            break;
+        }
+        if (!in_cal && allow_ctr &&
+            (choice.kind == NodeKind::Categorical || choice.kind == NodeKind::Ctr)) {
             auto& gain = ctr_ctx->state->cat_split_gain;
             if (choice.kind == NodeKind::Categorical) {
                 if (choice.cat.feature < gain.size()) {
@@ -816,11 +1067,13 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
         if (choice.kind == NodeKind::Categorical) {
             add_unique_ctr_proj(used_projs, CtrProjection{{choice.cat.feature}});
-        } else if (choice.kind == NodeKind::Ctr) {
+        } else if (choice.kind == NodeKind::Ctr && !in_cal) {
             choice.ctr_id = ctr_ctx->state->register_ctr(choice.ctr.proj, choice.ctr.kind,
                                                          ctr_ctx->target_id, choice.ctr.prior_id,
                                                          choice.ctr.prior_value, *ctr_ctx->model);
             add_unique_ctr_proj(used_projs, choice.ctr.proj);
+        } else if (choice.kind == NodeKind::Ctr) {
+            add_unique_ctr_proj(used_projs, choice.ctr.proj); // SFLIP shadow: not registered
         }
         level_splits[d] = choice;
         actual_depth = d + 1U;
@@ -927,7 +1180,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
         if (honest) {
             honest_leaf_stats(next_leaves);
-            if (d >= honest_from &&
+            if (!in_cal && d >= honest_from &&
                 honest_score(next_leaves, leaf_g, leaf_c) - honest_parent <= 0.0) {
                 // Not kept: undo the level (leaf id = parent << 1 | side). As in the stage-4
                 // switch, what choosing it recorded (a registered CTR, the categorical gain

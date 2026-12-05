@@ -122,6 +122,31 @@ struct SymmetricWorkspace {
     std::vector<float> honest_h;
     std::vector<std::uint8_t> honest_b;
 
+    // MITER_EXP_MAXT / MITER_EXP_PSEL (research switches, off by default; exp/maxt,
+    // notes/maxt/PREREG.md). MAXT keeps a level at depth d >= floor only if its best gain is
+    // > kappa * tau_d * nu_d, where nu_d = s^2 * rho is the level's null scale (pooled within-leaf
+    // gradient variance per unit hessian, times the mean lambda shrink of a child) and tau_d is
+    // calibrated once per fit by SFLIP: `reps` shadow growths of the fit's first tree on
+    // sign-flipped gradients (a separate hash stream, so the fit's own random draws are
+    // untouched), tau_d = mean over the shadows of (best gain at depth d) / nu_d. PSEL ranks the
+    // split families (an axis feature, a categorical feature, the oblique winner, the CTR winner)
+    // by gain - nu_d * pen(family), pen = 2 ln m_eff from a frozen table (notes/maxt).
+    struct MaxtConfig {
+        bool on = false;         // MITER_EXP_MAXT set
+        double kappa = 1.0;      // keep iff best gain > kappa * tau_d * nu_d
+        int floor = 3;           // levels d < floor are never stopped by MAXT
+        int reps = 16;           // SFLIP shadow growths
+        bool replace_h3 = false; // h3=replace: honest_min_depth is ignored while MAXT is on
+        bool psel = false;       // MITER_EXP_PSEL set
+    } maxt;
+    bool maxt_in_cal = false;     // a SFLIP shadow growth is running
+    bool maxt_calibrated = false; // tau_d known for this fit
+    std::array<double, 8> maxt_tau{};
+    std::array<double, 8> maxt_raw{}; // mean best gain of the shadows (diagnostic)
+    std::array<double, 8> maxt_nu{};  // mean nu_d of the shadows (diagnostic)
+    std::array<int, 8> maxt_cnt{};    // shadows that reached depth d with a valid split
+    std::vector<float> maxt_gflip;
+
     void prepare(const Dataset& ds, const Params& params);
 };
 
