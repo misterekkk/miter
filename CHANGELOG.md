@@ -39,6 +39,11 @@ All notable changes to miter. The format follows
 
 ### Fixed
 
+- **`max_ctr_complexity="auto"` follows `ctr_min_cardinality`.** Its small-sample guard (under
+  1,500 rows or 300 rows per class) turned CTRs on only for a feature with more than 16 categories,
+  a constant from before `ctr_min_cardinality`; it now uses the CTR candidate bound,
+  max(`max_cat_to_onehot`, `ctr_min_cardinality`) (default 4). Only the non-default "auto" mode
+  changes. (audit 2026-12-05, CTR#6)
 - **A category is the same category whatever dtype it arrives in.** Categories are matched by
   their text, and the text depended on the dtype: 0.1 fitted as float64 and predicted as float32
   (or a Categorical of float32 values) became "0.10000000149011612", so every row was an unseen

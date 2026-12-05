@@ -508,6 +508,7 @@ TEST(CtrTest, ResolveEffectiveCtrComplexity) {
         miter::Params prm{};
         prm.max_ctr_complexity = miter::kCtrComplexityAuto;
         prm.max_cat_to_onehot = 4;
+        prm.ctr_min_cardinality = 16; // the small-sample guard follows ctr_min_cardinality (CTR#6)
 
         EXPECT_EQ(miter::resolve_effective_ctr_complexity(ds_small, {3U, 3U}, prm), 0);
         EXPECT_EQ(miter::resolve_effective_ctr_complexity(ds_small, {10U, 3U}, prm), 0);
@@ -516,11 +517,21 @@ TEST(CtrTest, ResolveEffectiveCtrComplexity) {
         EXPECT_EQ(miter::resolve_effective_ctr_complexity(ds_large2, {10U, 10U}, prm), 2);
         EXPECT_EQ(miter::resolve_effective_ctr_complexity(ds_large3, {10U, 10U, 10U}, prm), 3);
 
-        // 4. Multiclass sample-per-class guard (n < 300 * n_classes requires card > 16).
+        // 4. Multiclass sample-per-class guard (n < 300 * n_classes requires card >
+        // ctr_min_cardinality).
         const auto ds_mc_2k = make_multi(2000U, 2U);
         EXPECT_EQ(miter::resolve_effective_ctr_complexity(ds_mc_2k, {10U, 10U}, prm, 10U), 0);
         EXPECT_EQ(miter::resolve_effective_ctr_complexity(ds_mc_2k, {20U, 10U}, prm, 10U), 1);
         EXPECT_EQ(miter::resolve_effective_ctr_complexity(ds_mid, {10U, 10U}, prm, 10U), 2);
+        // With the default ctr_min_cardinality (4) a 5+ category feature is enough, as for the
+        // CTR candidates themselves (was a fixed 16 before).
+        prm.ctr_min_cardinality = 4;
+        EXPECT_EQ(miter::resolve_effective_ctr_complexity(ds_small, {4U, 3U}, prm), 0);
+        EXPECT_EQ(miter::resolve_effective_ctr_complexity(ds_small, {10U, 3U}, prm), 1);
+        EXPECT_EQ(miter::resolve_effective_ctr_complexity(ds_mc_2k, {10U, 10U}, prm, 10U), 1);
+        prm.max_cat_to_onehot = 12; // max_cat_to_onehot above ctr_min_cardinality still bounds it
+        EXPECT_EQ(miter::resolve_effective_ctr_complexity(ds_small, {10U, 3U}, prm), 0);
+        prm.max_cat_to_onehot = 4;
         prm.max_ctr_complexity = 1;
         EXPECT_EQ(miter::resolve_effective_ctr_complexity(ds_small, {3U, 3U}, prm, 5U), 1);
     }

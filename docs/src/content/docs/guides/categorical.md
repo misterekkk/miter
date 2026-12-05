@@ -48,7 +48,7 @@ target statistics (CTRs):
   features only. `ctr_model_size_reg` penalises larger combinations.
 - **`max_ctr_complexity="auto"`.** Picks the complexity from the data:
   - with a small sample (under 1500 rows, or under 300 rows per class), CTRs are on only if some
-    feature has more than 16 categories;
+    feature is a CTR candidate (more categories than `max_cat_to_onehot` and `ctr_min_cardinality`);
   - with one categorical feature, single CTRs only;
   - otherwise 2, or 3 with at least 3 categorical features and 8000+ rows.
 

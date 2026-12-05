@@ -277,7 +277,11 @@ int resolve_effective_ctr_complexity(const Dataset& ds,
         return 0;
     }
     const auto onehot_max = static_cast<std::size_t>(params.max_cat_to_onehot);
-    const std::size_t high_card_guard = std::max<std::size_t>(onehot_max, 16U);
+    // Small samples: CTRs only on features that are CTR candidates at all (more categories than
+    // both max_cat_to_onehot and ctr_min_cardinality, as in the candidate filter of
+    // symmetric_ctr.cpp). Was a fixed 16 from before ctr_min_cardinality (audit 2026-12-05 CTR#6).
+    const std::size_t high_card_guard = std::max<std::size_t>(
+        onehot_max, static_cast<std::size_t>(std::max(params.ctr_min_cardinality, 0)));
     std::size_t n_high_card = 0U;
     std::size_t n_very_high_card = 0U;
     for (const std::size_t card : cat_cardinalities) {
