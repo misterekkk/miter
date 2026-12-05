@@ -61,6 +61,7 @@ def holm(pvals: dict) -> dict:
 def main() -> None:
     raw, aa_dir = Path(sys.argv[1]) / "sbsm", Path(sys.argv[2])
     df = load(raw)
+    df = df[~df.pid.isin([39, 71])]  # AMENDMENT_1: darwin, movement_libras excluded (round cap, ES bug)
     e, t, meta = per_problem(df)
     meta["stratum"] = np.where(meta.n_train <= 500, "<=500", "501-1000")  # n_train = outer pool rows
 

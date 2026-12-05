@@ -318,6 +318,11 @@ def _fit_plain(arm, kind, X, y, pool, te, seed, k):
 MEM_LIMIT_KB = int(os.environ.get("MITER_DEV_MEM_LIMIT_MB", 3500)) * 1000
 
 
+# AMENDMENT_1 (2026-12-05, owner OK): darwin (39) and movement_libras (71) run to the ~10,000-round cap
+# (early stopping never fires: audit BOOST B1) and cost ~70% of the run; excluded before any summary.
+EXCLUDED_PIDS = {39, 71}
+
+
 def cmd_run(arm_name, role, shard, nshards):
     """Each problem runs in its own process; above the memory limit it is killed and marked
     `<pid>.failmem` (2026-12-03: letter, 26 classes, grew past 6 GB at predict time)."""
@@ -328,6 +333,8 @@ def cmd_run(arm_name, role, shard, nshards):
     out_dir.mkdir(parents=True, exist_ok=True)
     for i, prob in enumerate(probs):
         if i % nshards != shard:
+            continue
+        if prob["pid"] in EXCLUDED_PIDS:  # AMENDMENT_1: round-cap problems (ES tolerance bug), not run
             continue
         n_s = prob.get("outer_folds", prob.get("draws", 3))
         mark = out_dir / f"{prob['pid']}.failmem"
