@@ -321,6 +321,11 @@ def _resolve_honest_min_depth(value: Any) -> int:
     return int(value)
 
 
+def _default_feature_names(n_features: int) -> list[str]:
+    """The names a model fitted on an array gets (a DataFrame's are its column names)."""
+    return [f"f{j}" for j in range(n_features)]
+
+
 def _class_labels_to_text(classes: NDArray[Any]) -> tuple[str, list[str]] | None:
     """(numpy dtype string, labels as text) that the model file keeps for `load_model`.
 
@@ -351,6 +356,26 @@ def _class_labels_from_text(type_str: str, values: list[str]) -> NDArray[Any]:
     if dtype.kind == "b":
         return np.array([v == "True" for v in values], dtype=dtype)
     return np.array(values).astype(dtype)
+
+
+def _warn_feature_names(est: Any, X: Any) -> None:
+    """scikit-learn's warnings when fit and predict disagree on DataFrame versus array input
+    (column names are checked only when both are DataFrames)."""
+    is_df = _is_pandas_dataframe(X)
+    fitted_on_df = getattr(est, "_fitted_on_dataframe", False)
+    if fitted_on_df and not is_df:
+        warnings.warn(
+            f"X does not have valid feature names, but {type(est).__name__} was fitted with "
+            "feature names",
+            UserWarning,
+            stacklevel=4,
+        )
+    elif is_df and not fitted_on_df:
+        warnings.warn(
+            f"X has feature names, but {type(est).__name__} was fitted without feature names",
+            UserWarning,
+            stacklevel=4,
+        )
 
 
 class _BaseMiterEstimator(_SklearnBase):
@@ -610,6 +635,13 @@ class _BaseMiterEstimator(_SklearnBase):
         y = _check_target(y, n_rows, name=name)
         sw_arr = _check_sample_weight(sample_weight, n_rows)
         self._fitted_on_dataframe = _is_pandas_dataframe(X)
+        if self._fitted_on_dataframe:
+            cols = [str(c) for c in X.columns]
+            if len(set(cols)) != len(cols):
+                dup = sorted({c for c in cols if cols.count(c) > 1})
+                # Columns are matched by name at predict: duplicates would let two of them swap
+                # places unnoticed.
+                raise ValueError(f"Feature names must be unique, got duplicates {dup}")
         if sw_arr is not None and not np.all(sw_arr > 0.0):
             # A row with weight 0 is the same as no row: it must not shape the bins, the
             # categories kept, the CTR statistics, the row counts of min_data_in_leaf or the
@@ -731,6 +763,7 @@ class _BaseMiterEstimator(_SklearnBase):
                 f"the rounds up to the best iteration); use a value <= {model.n_rounds}, or "
                 "num_iteration=None for the best iteration"
             )
+        _warn_feature_names(self, X)
         parts = _lignum_parts(model, n_iter)
         fitted_on_df = getattr(self, "_fitted_on_dataframe", False)
         if parts is not None:
@@ -880,7 +913,12 @@ class _BaseMiterEstimator(_SklearnBase):
         est._model = model
         est._lignum_cache = {}
         est._lignum_lock = threading.Lock()
-        est._fitted_on_dataframe = False
+        # A model fitted on a DataFrame keeps its column names; one fitted on an array has the
+        # names f0, f1, ... (a DataFrame with exactly those column names loads as array-fitted).
+        names = list(model.feature_names)
+        est._fitted_on_dataframe = names != _default_feature_names(len(names))
+        if est._fitted_on_dataframe:
+            est.feature_names_in_ = np.array(names, dtype=object)
         est.best_iteration_ = model.best_iteration
         est.n_features_in_ = model.n_features
         est.feature_importances_ = model.feature_importances_split()

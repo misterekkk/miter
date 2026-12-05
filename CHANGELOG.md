@@ -48,6 +48,20 @@ All notable changes to miter. The format follows
   cannot be written back exactly (an object array of non-strings) still load as 0..K-1, and
   `save_model` warns. C++ `Model::class_labels` / `class_label_type`.
 
+- **Column names are checked after `load_model`, and DataFrame versus array input warns.**
+  - **After loading:** a model fitted on a DataFrame and reloaded with `load_model` accepted a
+    DataFrame with its columns in another order and predicted wrong values; the fitted estimator
+    and a pickle raise "Feature names mismatch". `load_model` now restores `feature_names_in_` and
+    the check from the names in the file. A model fitted on an array (names `f0`, `f1`, ...) loads
+    without them, as before.
+  - **Mixed input:** predicting on an array with a model fitted on a DataFrame, or the reverse,
+    now gives scikit-learn's `UserWarning`s ("X does not have valid feature names, but ... was
+    fitted with feature names" / "X has feature names, but ... was fitted without feature names").
+    Column names are still compared only when both are DataFrames.
+  - **Duplicate column names** are rejected at `fit` (`ValueError`): with them, two columns of the
+    same name could swap places at predict unnoticed.
+  - Models and predictions do not change.
+
 - **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
   `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was
   silently capped, so it returned the best-iteration prediction. CatBoost (which also keeps only

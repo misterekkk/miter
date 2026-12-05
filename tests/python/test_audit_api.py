@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import pickle
+import warnings
 
 import numpy as np
+import pandas as pd
 import pytest
-from miter import MiterClassifier, _core
+from miter import MiterClassifier, MiterRegressor, _core
 
 
 def _xy(n: int = 200, p: int = 3, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
@@ -88,3 +90,52 @@ def test_unstorable_labels_warn_on_save(tmp_path) -> None:
         est.save_model(str(tmp_path / "m.json"))
     # Pickle keeps them.
     np.testing.assert_array_equal(pickle.loads(pickle.dumps(est)).predict(X), est.predict(X))
+
+
+# --- column names after load_model, DataFrame vs array warnings, duplicates (DATA#3/#4, B4/B5) --
+
+
+def test_loaded_model_checks_dataframe_column_names(tmp_path) -> None:
+    X, y = _xy()
+    df = pd.DataFrame(X, columns=["a", "b", "c"])
+    est = MiterRegressor(n_estimators=10, n_jobs=1).fit(df, y)
+    path = tmp_path / "m.json"
+    est.save_model(str(path))
+    loaded = MiterRegressor.load_model(str(path))
+    np.testing.assert_array_equal(loaded.feature_names_in_, ["a", "b", "c"])
+    np.testing.assert_array_equal(loaded.predict(df), est.predict(df))
+    with pytest.raises(ValueError, match="Feature names mismatch"):
+        loaded.predict(df[["b", "a", "c"]])
+
+
+def test_loaded_array_model_has_no_feature_names(tmp_path) -> None:
+    X, y = _xy()
+    est = MiterRegressor(n_estimators=5, n_jobs=1).fit(X, y)
+    path = tmp_path / "m.json"
+    est.save_model(str(path))
+    loaded = MiterRegressor.load_model(str(path))
+    assert not hasattr(loaded, "feature_names_in_")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        np.testing.assert_array_equal(loaded.predict(X), est.predict(X))
+
+
+def test_dataframe_versus_array_warnings() -> None:
+    X, y = _xy()
+    df = pd.DataFrame(X, columns=["a", "b", "c"])
+    on_df = MiterRegressor(n_estimators=5, n_jobs=1).fit(df, y)
+    on_arr = MiterRegressor(n_estimators=5, n_jobs=1).fit(X, y)
+    with pytest.warns(UserWarning, match="X does not have valid feature names"):
+        on_df.predict(X)
+    with pytest.warns(UserWarning, match="X has feature names, but MiterRegressor was fitted without"):
+        on_arr.predict(df)
+    with warnings.catch_warnings():  # matching input types: silent
+        warnings.simplefilter("error")
+        on_df.predict(df)
+        on_arr.predict(X)
+
+
+def test_duplicate_column_names_rejected() -> None:
+    X, y = _xy()
+    with pytest.raises(ValueError, match="unique"):
+        MiterRegressor(n_estimators=3, n_jobs=1).fit(pd.DataFrame(X, columns=["a", "a", "b"]), y)
