@@ -307,3 +307,18 @@ def test_tabarena_warns_when_no_validation_row_is_usable(miter_model) -> None:
     with pytest.warns(UserWarning, match="without early stopping"):
         mm._fit(X[keep], y[keep], X_val=Xv[only3], y_val=yv[only3])
     assert mm.model.val_loss_ == []
+
+
+# --- Model.init_scores (ORACLE#1) ---------------------------------------------------------------
+
+
+def test_model_init_scores_property() -> None:
+    X, z = _xy()
+    y = np.digitize(z, [-0.5, 0.5])
+    model = MiterClassifier(n_estimators=3, n_jobs=1).fit(X, y)._model
+    scores = model.init_scores
+    np.testing.assert_array_equal(scores, json.loads(_core.model_to_json(model))["init_scores"])
+    scores[0] = 123.0  # a copy: the model is not changed
+    assert model.init_scores[0] != 123.0
+    reg = MiterRegressor(n_estimators=3, n_jobs=1).fit(X, z)._model
+    assert reg.init_scores.shape == (0,)

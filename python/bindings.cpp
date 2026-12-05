@@ -640,8 +640,12 @@ NB_MODULE(_core, m) {
                          }
                          return count;
                      })
-        .def_prop_ro("init_scores",
-                     [](const miter::Model& model) { return vec_to_ndarray_1d(model.init_scores); })
+        // A new array that owns its copy: the property's default policy (reference_internal)
+        // refuses an ndarray that already has an owner, so every access raised.
+        .def_prop_ro(
+            "init_scores",
+            [](const miter::Model& model) { return vec_to_ndarray_1d(model.init_scores); },
+            nb::rv_policy::move)
         .def_ro("learning_rate", &miter::Model::learning_rate)
         .def_ro("n_features", &miter::Model::n_features)
         .def_ro("best_iteration", &miter::Model::best_iteration)

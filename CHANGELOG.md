@@ -94,6 +94,10 @@ All notable changes to miter. The format follows
     or the time limit); it now warns.
   - Other fits are unchanged.
 
+- **`_core.Model.init_scores` works.** The property always raised `RuntimeError`
+  ("reference_internal policy cannot be applied (ndarray already has an owner)"); it now returns
+  a copy of the multiclass initial scores (empty for other objectives).
+
 - **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
   `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was
   silently capped, so it returned the best-iteration prediction. CatBoost (which also keeps only
