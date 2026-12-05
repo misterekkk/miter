@@ -793,6 +793,11 @@ std::string write_model_json(const Model& model, int format_version) {
     } else if (model.params.multiclass_trees == MulticlassTrees::Shared) {
         os << ", \"multiclass_trees\": \"shared\"";
     }
+    // Written only when on (the value this fit resolved; "auto" never reaches the file): it
+    // changes training, never prediction, and models trained without it keep byte-identical JSON.
+    if (model.params.honest_min_depth >= 0) {
+        os << ", \"honest_min_depth\": " << model.params.honest_min_depth;
+    }
     os << "},\n";
 
     os << "  \"feature_names\": [";
@@ -1396,6 +1401,13 @@ Model model_from_json(std::string_view json_text) {
             } else {
                 throw std::runtime_error("Unknown multiclass_trees in model JSON");
             }
+        }
+        if (const auto hmd = p.find("honest_min_depth"); hmd != p.end()) {
+            const std::int64_t v = hmd->second.as_i64();
+            if (v < 0 || v > 8) {
+                throw std::runtime_error("honest_min_depth in model JSON must be in [0, 8]");
+            }
+            model.params.honest_min_depth = static_cast<int>(v);
         }
     }
 

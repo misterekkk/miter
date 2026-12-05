@@ -46,6 +46,20 @@ using sym_detail::SymSplitChoice;
 
 namespace {
 
+// honest_min_depth: row r of tree t is in half B (a hash of seed, tree and original row index).
+// The same hash as the stage-4 switch MITER_EXP_E27 (exp/small-binary), so that H3 reproduces.
+inline bool honest_in_b(std::uint64_t seed, std::uint64_t tree, std::uint64_t row) noexcept {
+    std::uint64_t z = (seed * 0x9E3779B97F4A7C15ULL) ^
+                      ((tree + 0xE27E27ULL) * 0xBF58476D1CE4E5B9ULL) ^
+                      (row * 0x94D049BB133111EBULL);
+    z ^= z >> 30U;
+    z *= 0xBF58476D1CE4E5B9ULL;
+    z ^= z >> 27U;
+    z *= 0x94D049BB133111EBULL;
+    z ^= z >> 31U;
+    return (z & 1U) != 0U;
+}
+
 template <typename Pred>
 void advance_sym_leaves(const SymSplitChoice& /*unused*/, std::uint8_t* leaf_ids,
                         std::size_t n_root, std::size_t new_n_leaves, int n_jobs,
@@ -361,8 +375,30 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     }
     const float* g_exact = g_seq;
     const float* h_exact = h_seq;
+    // honest_min_depth: the split search sees only half A (B rows' g and h zeroed); g_exact and
+    // h_exact keep every row for the honest gain and the leaf values. MITER_EXP_QHIST does not
+    // quantize honest trees.
+    const bool honest = ws.honest_min_depth >= 0;
+    const auto honest_from = static_cast<std::size_t>(honest ? ws.honest_min_depth : 0);
+    const std::uint8_t* in_b = nullptr;
+    if (honest) {
+        sym.honest_g.resize(n_root);
+        sym.honest_h.resize(n_root);
+        sym.honest_b.resize(n_root);
+        const auto seed = static_cast<std::uint64_t>(params.random_state);
+        for (std::size_t t = 0; t < n_root; ++t) {
+            const std::uint64_t r = bagging ? rows[t] : t;
+            const bool b = honest_in_b(seed, tree_index, r);
+            sym.honest_b[t] = b ? 1U : 0U;
+            sym.honest_g[t] = b ? 0.0F : g_seq[t];
+            sym.honest_h[t] = b ? 0.0F : h_seq[t];
+        }
+        g_seq = sym.honest_g.data();
+        h_seq = sym.honest_h.data();
+        in_b = sym.honest_b.data();
+    }
     sym.q_int = false;
-    if (sym.qcfg.bits > 0 && n_root > 0U) {
+    if (sym.qcfg.bits > 0 && n_root > 0U && !honest) {
         qhist_quantize(
             sym, g_seq, h_seq, rows, is_contiguous, n_root, params, tree_index,
             std::min(resolve_num_threads(params.n_jobs), static_cast<int>(sym.max_threads)));
@@ -430,6 +466,33 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
         }
         sym.unit_h = all_one;
+    }
+    // honest_min_depth: per leaf, G on B and H on all rows (the terms of the honest gain
+    // sum_l G_A G_B / (H + lambda), children minus parents).
+    double honest_gb[kSymMaxLeaves] = {};
+    double honest_hf[kSymMaxLeaves] = {};
+    auto honest_leaf_stats = [&](std::size_t n_lv) {
+        std::fill(honest_gb, honest_gb + n_lv, 0.0);
+        std::fill(honest_hf, honest_hf + n_lv, 0.0);
+        for (std::size_t t = 0; t < n_root; ++t) {
+            const std::uint8_t l = leaf_ids[t];
+            if (in_b[t] != 0U) {
+                honest_gb[l] += static_cast<double>(g_exact[t]);
+            }
+            honest_hf[l] += static_cast<double>(h_exact[t]);
+        }
+    };
+    auto honest_score = [&](std::size_t n_lv, const double* ga, const std::int32_t* c) {
+        double sc = 0.0;
+        for (std::size_t l = 0; l < n_lv; ++l) {
+            if (c[l] > 0 && honest_hf[l] + params.lambda_l2 > 0.0) {
+                sc += ga[l] * honest_gb[l] / (honest_hf[l] + params.lambda_l2);
+            }
+        }
+        return sc;
+    };
+    if (honest) {
+        honest_leaf_stats(1U);
     }
 
     const std::uint8_t* bins_base = ds.bins_col_major().data();
@@ -761,6 +824,16 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
         level_splits[d] = choice;
         actual_depth = d + 1U;
+        double honest_parent = 0.0;
+        double honest_pg[kSymMaxLeaves / 2U] = {};
+        double honest_ph[kSymMaxLeaves / 2U] = {};
+        std::int32_t honest_pc[kSymMaxLeaves / 2U] = {};
+        if (honest) {
+            honest_parent = honest_score(n_leaves, leaf_g, leaf_c);
+            std::copy(leaf_g, leaf_g + n_leaves, honest_pg);
+            std::copy(leaf_h, leaf_h + n_leaves, honest_ph);
+            std::copy(leaf_c, leaf_c + n_leaves, honest_pc);
+        }
 
         const std::size_t next_leaves = n_leaves * 2U;
         if (choice.kind == NodeKind::Axis) {
@@ -852,6 +925,37 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     });
             }
         }
+        if (honest) {
+            honest_leaf_stats(next_leaves);
+            if (d >= honest_from &&
+                honest_score(next_leaves, leaf_g, leaf_c) - honest_parent <= 0.0) {
+                // Not kept: undo the level (leaf id = parent << 1 | side). As in the stage-4
+                // switch, what choosing it recorded (a registered CTR, the categorical gain
+                // tally) stays.
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    leaf_ids[t] = static_cast<std::uint8_t>(leaf_ids[t] >> 1U);
+                }
+                std::copy(honest_pg, honest_pg + n_leaves, leaf_g);
+                std::copy(honest_ph, honest_ph + n_leaves, leaf_h);
+                std::copy(honest_pc, honest_pc + n_leaves, leaf_c);
+                actual_depth = d;
+                break;
+            }
+        }
+    }
+
+    // honest_min_depth: leaf values on all rows.
+    if (honest) {
+        const std::size_t n_lv = std::size_t{1} << actual_depth;
+        std::fill(leaf_g, leaf_g + n_lv, 0.0);
+        std::fill(leaf_h, leaf_h + n_lv, 0.0);
+        std::fill(leaf_c, leaf_c + n_lv, 0);
+        for (std::size_t t = 0; t < n_root; ++t) {
+            const std::uint8_t l = leaf_ids[t];
+            leaf_g[l] += static_cast<double>(g_exact[t]);
+            leaf_h[l] += static_cast<double>(h_exact[t]);
+            leaf_c[l] += 1;
+        }
     }
 
     // The tree: one split per level (the oblivious form), or the complete binary tree of depth
@@ -917,7 +1021,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
     }
 
-    if (sym.qcfg.bits > 0 && sym.qcfg.renew && n_root > 0U) {
+    if (sym.qcfg.bits > 0 && sym.qcfg.renew && n_root > 0U && !honest) {
         // Leaf values from the exact gradients (the split search saw the quantized ones): per
         // chunk sums reduced in chunk order, as advance_sym_leaves does.
         const std::size_t n_chunks = (n_root + kDetChunkRows - 1U) / kDetChunkRows;

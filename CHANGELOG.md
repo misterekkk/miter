@@ -6,6 +6,15 @@ All notable changes to miter. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`honest_min_depth`** (experimental; default off, so nothing changes): honest split selection for
+  symmetric trees (choose each level on half of the rows, keep a level deeper than this value only
+  if its gain on the other half is positive). `"auto"` turns it on with 3 for binary fits with at
+  most 1,000 training rows; the environment variable `MITER_EXP_H3_AUTO=1` makes `"auto"` the
+  default while it is under test. C++ `Params::honest_min_depth` (-1 off, -2 auto). Saved in
+  model files only when on; prediction does not use it.
+
 ### Changed
 
 - **`train_loss_` is empty unless `record_train_loss=True`.** Computing the training-set loss

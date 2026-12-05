@@ -239,3 +239,93 @@ TEST(OptionsTest, OptionsSurviveJsonRoundTrip) {
     EXPECT_EQ(loaded.params.bagging_fraction, 0.7);
     EXPECT_TRUE(loaded.params.extra_trees);
 }
+
+namespace {
+
+miter::Params honest_params(int threads = 1) {
+    miter::Params prm{};
+    prm.n_estimators = 25;
+    prm.grow_policy = miter::GrowPolicy::Symmetric;
+    prm.min_data_in_leaf = 1;
+    prm.early_stopping_rounds = 0;
+    prm.n_jobs = threads;
+    prm.random_state = 5;
+    return prm;
+}
+
+std::vector<double> binary_target(const Data& d) {
+    std::vector<double> yb(d.n);
+    for (std::size_t i = 0; i < d.n; ++i) {
+        yb[i] = d.y[i] > 0.0 ? 1.0 : 0.0;
+    }
+    return yb;
+}
+
+std::string fit_json(const miter::Dataset& ds, miter::Objective obj, const std::vector<double>& y,
+                     const miter::Params& prm) {
+    return json_of(miter::fit_booster(ds, obj, y, {}, nullptr, {}, {}, prm));
+}
+
+} // namespace
+
+TEST(OptionsTest, HonestMinDepthAutoIsThreeOnSmallBinaryOnly) {
+    for (const std::size_t n : {std::size_t{400}, std::size_t{1000}, std::size_t{1001}}) {
+        const Data d = make_data(n, 6, 11);
+        const auto ds = miter::Dataset::fit_numeric(d.X.data(), d.n, d.p, false);
+        const auto yb = binary_target(d);
+        auto off = honest_params();
+        auto autop = honest_params();
+        autop.honest_min_depth = miter::kHonestAuto;
+        auto three = honest_params();
+        three.honest_min_depth = 3;
+        const std::string j_off = fit_json(ds, miter::Objective::Binary, yb, off);
+        const std::string j_auto = fit_json(ds, miter::Objective::Binary, yb, autop);
+        const std::string j_three = fit_json(ds, miter::Objective::Binary, yb, three);
+        EXPECT_EQ(j_off.find("honest_min_depth"), std::string::npos);
+        if (n <= 1000U) {
+            EXPECT_EQ(j_auto, j_three) << n;
+            EXPECT_NE(j_auto, j_off) << n;
+            EXPECT_NE(j_auto.find("\"honest_min_depth\": 3"), std::string::npos) << n;
+        } else {
+            EXPECT_EQ(j_auto, j_off) << n;
+        }
+        // Regression is never in the auto scope.
+        EXPECT_EQ(fit_json(ds, miter::Objective::Regression, d.y, autop),
+                  fit_json(ds, miter::Objective::Regression, d.y, off));
+    }
+}
+
+TEST(OptionsTest, HonestMinDepthDeterministicAndRoundTrips) {
+    const Data d = make_data(600, 8, 12);
+    const auto ds = miter::Dataset::fit_numeric(d.X.data(), d.n, d.p, false);
+    const auto yb = binary_target(d);
+    auto p1 = honest_params(1);
+    p1.honest_min_depth = 2;
+    auto p4 = honest_params(4);
+    p4.honest_min_depth = 2;
+    const auto r1 = miter::fit_booster(ds, miter::Objective::Binary, yb, {}, nullptr, {}, {}, p1);
+    EXPECT_EQ(json_of(r1), fit_json(ds, miter::Objective::Binary, yb, p4));
+    // Honest trees can stop before max_depth; leaf-wise ignores the parameter.
+    bool shallower = false;
+    for (const auto& t : r1.model.trees) {
+        shallower = shallower || t.n_leaves < 64U;
+    }
+    EXPECT_TRUE(shallower);
+    const auto loaded = miter::model_from_json(miter::model_to_json(r1.model));
+    EXPECT_EQ(loaded.params.honest_min_depth, 2);
+    auto lw = base_params();
+    auto lw_h = base_params();
+    lw_h.honest_min_depth = 2;
+    EXPECT_EQ(fit_json(ds, miter::Objective::Binary, yb, lw),
+              fit_json(ds, miter::Objective::Binary, yb, lw_h));
+}
+
+TEST(OptionsTest, HonestMinDepthRejectsInvalid) {
+    const Data d = make_data(300, 4, 13);
+    const auto ds = miter::Dataset::fit_numeric(d.X.data(), d.n, d.p, false);
+    for (const int v : {-3, 9, 100}) {
+        auto prm = honest_params();
+        prm.honest_min_depth = v;
+        EXPECT_THROW(fit(ds, d, prm), std::invalid_argument) << v;
+    }
+}

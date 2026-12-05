@@ -75,6 +75,7 @@ class Params:
     ctr_combo_min_rows: int
     quantizer_mode: QuantizerMode
     multiclass_trees: MulticlassTrees
+    honest_min_depth: int
     def __init__(self) -> None: ...
 
 class Model:

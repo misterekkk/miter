@@ -35,6 +35,7 @@ leaf-wise trees take 20, 1.0 and 2.
 | `min_gain_to_split` | 0.0 | minimum gain to split |
 | `max_bin` | 255 | axis bins per numeric feature |
 | `multiclass_trees` | `"auto"` | multiclass: `"per_class"` (one tree per class per round), `"shared"` (one symmetric structure per round, grown on a random projection of the class gradients, with per-class leaf values; symmetric trees without bagging, up to 64 classes) or `"auto"` (`"shared"` from 4 classes when allowed, else `"per_class"`) |
+| `honest_min_depth` | `None` | symmetric trees: honest split selection. Each tree splits its rows into two halves; levels are chosen on one half, and a level deeper than this value is kept only if its gain measured on the other half is positive (leaf values use all rows). `None` = off (or `"auto"` when the environment variable `MITER_EXP_H3_AUTO=1`), `"off"`, `"auto"` (3 for binary fits with at most 1,000 training rows, else off) or an int in [0, 8]. Experimental. |
 
 ## Oblique splits
 
