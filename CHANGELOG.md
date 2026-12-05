@@ -39,6 +39,15 @@ All notable changes to miter. The format follows
 
 ### Fixed
 
+- **Rare values of low-cardinality numeric features get their own bin.** Axis bins sit at
+  quantiles of the codes, so a value held by fewer than about 1/255 of the rows had no border: a
+  0/1 flag on 0.3% of the rows got one bin and no axis split could use it (a regressor on such a
+  flag predicted the same value for 0 and 1). Features with at most `max_bin` distinct codes now
+  also get a border at each distinct code the quantiles skipped, when both sides keep at least 3
+  rows (LightGBM's `min_data_in_bin`). Existing borders are kept, so features whose values were
+  already apart, and features with more than `max_bin` distinct codes, are unchanged. (audit
+  2026-12-05, DATA#2)
+
 - **Multiclass CTR splits now use every CTR permutation.** The permutation was
   `tree_index % ctr_n_permutations` with multiclass tree index `t * K (+ k)`: shared rounds with `K`
   a multiple of 4 (the default from 4 classes up) always used permutation 0, so

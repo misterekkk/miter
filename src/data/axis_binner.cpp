@@ -37,6 +37,67 @@ double quantile_numpy_linear(std::size_t n, double q, const SortedAt& sorted_at)
     return (gamma >= 0.5) ? (b - d * (1.0 - gamma)) : (a + d * gamma);
 }
 
+/// LightGBM's `min_data_in_bin` default: a distinct value gets its own bin only if the bin and
+/// the rest of the bin it is cut from keep at least this many rows.
+constexpr std::size_t kMinRowsPerValueBin = 3U;
+
+/**
+ * Columns with at most max_bin distinct codes: give each distinct code its own bin, as LightGBM
+ * does (bin.cpp, GreedyFindBin with num_distinct_values <= max_bin; min_data_in_bin = 3). The
+ * quantile edges place a border only where a value holds about 1/max_bin of the rows, so a 0/1
+ * flag on 0.3% of the rows had a single bin and no axis split could use it (audit 2026-12-05,
+ * DATA#2). Existing edges are kept as they are (columns whose values are already apart keep
+ * identical edges); a border is added at a distinct code that has none when both sides of the cut
+ * keep at least kMinRowsPerValueBin rows. `run_end[j]` is the cumulative row count up to and
+ * including the j-th distinct code `run_code[j]`.
+ */
+void add_rare_value_edges(const std::vector<std::size_t>& run_end,
+                          const std::vector<std::uint16_t>& run_code,
+                          std::vector<std::uint16_t>& edges) {
+    const std::size_t m = run_code.size();
+    // has_edge[j]: some edge e has run_code[j-1] < e <= run_code[j] (a border between j-1 and j).
+    std::vector<std::uint8_t> has_edge(m, 0U);
+    {
+        std::size_t j = 1U;
+        for (const std::uint16_t e : edges) {
+            while (j < m && run_code[j] < e) {
+                ++j;
+            }
+            if (j < m && run_code[j - 1U] < e) {
+                has_edge[j] = 1U;
+            }
+        }
+    }
+    const auto rows_before = [&](std::size_t j) {
+        return j == 0U ? std::size_t{0} : run_end[j - 1U];
+    };
+    std::vector<std::uint16_t> added;
+    std::size_t bin_start = 0U; // rows before the current bin
+    std::size_t next_edge = 1U; // first j >= current with has_edge[j], or m
+    for (std::size_t j = 1U; j < m; ++j) {
+        if (has_edge[j] != 0U) {
+            bin_start = rows_before(j);
+            continue;
+        }
+        if (next_edge <= j) {
+            next_edge = j + 1U;
+            while (next_edge < m && has_edge[next_edge] == 0U) {
+                ++next_edge;
+            }
+        }
+        const std::size_t left = rows_before(j) - bin_start;
+        const std::size_t right = rows_before(next_edge) - rows_before(j);
+        if (left >= kMinRowsPerValueBin && right >= kMinRowsPerValueBin) {
+            added.push_back(run_code[j]);
+            bin_start = rows_before(j);
+        }
+    }
+    if (!added.empty()) {
+        edges.insert(edges.end(), added.begin(), added.end());
+        std::sort(edges.begin(), edges.end());
+    }
+}
+
 } // namespace
 
 AxisBinner AxisBinner::fit(std::span<const std::uint16_t> codes, int max_bin) {
@@ -103,6 +164,9 @@ AxisBinner AxisBinner::fit(std::span<const std::uint16_t> codes, int max_bin) {
         if (binner.edges.empty() || t > binner.edges.back()) {
             binner.edges.push_back(t);
         }
+    }
+    if (n_distinct <= static_cast<std::size_t>(max_bin)) {
+        add_rare_value_edges(run_end, run_code, binner.edges);
     }
     binner.num_bins = static_cast<std::uint16_t>(binner.edges.size() + 1U);
     return binner;

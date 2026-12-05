@@ -31,6 +31,24 @@ TEST(AxisBinnerTest, FewDistinctCodesFollowNumpyQuantiles) {
     EXPECT_EQ(binner.bin(miter::kQ16NanCode), 3);
 }
 
+TEST(AxisBinnerTest, RareValuesGetTheirOwnBinWithAtLeastThreeRows) {
+    // 997 x code 0 and 3 x code 100: no quantile of 255 reaches 100, the rare-value rule adds it
+    // (edge 0 is the quantile rule's leading empty bin).
+    std::vector<std::uint16_t> codes(1000, 0);
+    codes[1] = codes[500] = codes[999] = 100;
+    EXPECT_EQ(miter::AxisBinner::fit(codes).edges, (std::vector<std::uint16_t>{0, 100}));
+    // Only 2 rows: below LightGBM's min_data_in_bin (3), kept merged.
+    codes[999] = 0;
+    EXPECT_EQ(miter::AxisBinner::fit(codes).edges, (std::vector<std::uint16_t>{0}));
+    // Levels 0/1/2 (330 rows each) + 3 (3 rows) + 4 (3 rows): every level apart.
+    std::vector<std::uint16_t> lv;
+    for (std::uint16_t v = 0; v < 3; ++v) {
+        lv.insert(lv.end(), 330, v);
+    }
+    lv.insert(lv.end(), {3, 3, 3, 4, 4, 4});
+    EXPECT_EQ(miter::AxisBinner::fit(lv).edges, (std::vector<std::uint16_t>{0, 1, 2, 3, 4}));
+}
+
 TEST(AxisBinnerTest, InterpolatedEdgesBetweenTwoValues) {
     // {0, 100}, q = .25/.5/.75 -> 25, 50, 75 (linear interpolation, not one bin per value).
     const std::vector<std::uint16_t> codes{100, 0};

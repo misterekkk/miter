@@ -59,7 +59,9 @@ All candidates of a node are scored with the usual second-order gain
 
 ### Axis (src/data/axis_binner.*, src/core/histogram.*)
 
-Up to `max_bin = 255` quantile bins per feature, built on the codes, plus a NaN bin. Histograms hold
+Up to `max_bin = 255` quantile bins per feature, built on the codes, plus a NaN bin. A feature with at most `max_bin`
+distinct codes also gets a border at each distinct code that the quantiles skipped, when both sides
+keep at least 3 rows (LightGBM's rule), so rare values such as a 0.3% flag keep their own bin. Histograms hold
 `(G, H, count)` per bin. The smaller child's histogram is built and the larger one is obtained by
 subtraction from the parent. NaN is tried on both sides and the better side is stored as the
 default direction.
