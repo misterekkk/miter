@@ -13,6 +13,7 @@
 #include "core/ctr.hpp"
 #include "core/objective.hpp"
 #include "core/rng.hpp"
+#include "core/shared_multiclass_exp.hpp"
 #include "core/symmetric_tree.hpp"
 #include "core/tree_learner.hpp"
 #include "model/evaluator.hpp"
@@ -23,7 +24,8 @@ namespace miter {
 namespace {
 
 constexpr std::uint64_t kPurposeSharedSketch = 0x5E12U;
-constexpr std::size_t kMaxSymLeaves = 256U; // symmetric trees: max_depth <= 8
+constexpr std::uint64_t kPurposeSharedSketchOrtho = 0x5E13U; // MITER_EXP_SH_ORTHO
+constexpr std::size_t kMaxSymLeaves = 256U;                  // symmetric trees: max_depth <= 8
 /// Shared multiclass trees: largest K (one random projection coefficient per class on the stack).
 constexpr std::size_t kSharedMaxClasses = 64U;
 /// `MulticlassTrees::Auto` uses shared trees from this many classes on (E24a: k0 = 4).
@@ -47,6 +49,76 @@ bool use_shared_multiclass(const Params& params, std::size_t K) {
         return eligible && K >= kSharedAutoMinClasses;
     }
     return false;
+}
+
+/// MITER_EXP_SH_FH: full-Hessian Newton leaf values of a shared round, lv[l * K + k] =
+/// -lr (S_l + lambda I)^-1 G_l with S_l = sum_{i in l} w_i (diag p_i - p_i p_i^T) and p_i the
+/// softmax of the round's scores. Sums run over the rows in order (thread-count invariant). A
+/// leaf whose system is not SPD (lambda <= 0) falls back to the diagonal step of shared trees.
+void full_hessian_leaves(const double* scores, const float* g, const float* h, const double* w,
+                         std::size_t n, std::size_t K, const std::uint8_t* leaf_of, std::size_t L,
+                         const std::int64_t* counts, double lam, double lr, double* S, double* G,
+                         double* Hd, double* lv) {
+    std::fill(S, S + L * K * K, 0.0);
+    std::fill(G, G + L * K, 0.0);
+    std::fill(Hd, Hd + L * K, 0.0);
+    double p[kFullHessianMaxClasses];
+    for (std::size_t i = 0U; i < n; ++i) {
+        const std::size_t l = leaf_of[i];
+        double max_z = scores[i];
+        for (std::size_t k = 1U; k < K; ++k) {
+            max_z = std::max(max_z, scores[k * n + i]);
+        }
+        double sum_exp = 0.0;
+        for (std::size_t k = 0U; k < K; ++k) {
+            p[k] = std::exp(scores[k * n + i] - max_z);
+            sum_exp += p[k];
+        }
+        const double inv_sum = 1.0 / sum_exp;
+        const double wi = (w == nullptr) ? 1.0 : w[i];
+        double* Sl = S + l * K * K;
+        double* Gl = G + l * K;
+        double* Hl = Hd + l * K;
+        for (std::size_t a = 0U; a < K; ++a) {
+            p[a] *= inv_sum;
+        }
+        for (std::size_t a = 0U; a < K; ++a) {
+            Gl[a] += static_cast<double>(g[a * n + i]);
+            Hl[a] += static_cast<double>(h[a * n + i]);
+            const double wpa = wi * p[a];
+            Sl[a * K + a] += wpa;
+            for (std::size_t b = 0U; b <= a; ++b) {
+                Sl[a * K + b] -= wpa * p[b];
+            }
+        }
+    }
+    std::vector<double> work(K * K);
+    double x[kFullHessianMaxClasses];
+    for (std::size_t l = 0U; l < L; ++l) {
+        double* Sl = S + l * K * K;
+        const double* Gl = G + l * K;
+        if (counts[l] <= 0) {
+            for (std::size_t k = 0U; k < K; ++k) {
+                lv[l * K + k] = 0.0;
+            }
+            continue;
+        }
+        for (std::size_t a = 0U; a < K; ++a) {
+            for (std::size_t b = a + 1U; b < K; ++b) {
+                Sl[a * K + b] = Sl[b * K + a];
+            }
+        }
+        if (full_hessian_newton_step(Sl, Gl, lam, K, work.data(), x)) {
+            for (std::size_t k = 0U; k < K; ++k) {
+                lv[l * K + k] = lr * x[k];
+            }
+        } else {
+            for (std::size_t k = 0U; k < K; ++k) {
+                const double denom = Hd[l * K + k] + lam;
+                lv[l * K + k] = (denom > 0.0) ? lr * (-Gl[k] / denom) : 0.0;
+            }
+        }
+    }
 }
 
 /// honest_min_depth for one fit: "auto" is 3 for binary fits of symmetric trees with at most
@@ -373,6 +445,25 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             sketch_g.resize(n);
             sketch_h.resize(n);
         }
+        // Experimental shared-tree variants (shared_multiclass_exp.hpp); all off = today's fit.
+        const SharedMulticlassExp sh_exp =
+            shared ? shared_multiclass_exp_from_env() : SharedMulticlassExp{};
+        const bool sh_fh = sh_exp.fh && K <= kFullHessianMaxClasses;
+        std::vector<double> ortho_basis(sh_exp.ortho ? K * (K - 1U) : 0U);
+        std::vector<double> fh_S(sh_fh ? kMaxSymLeaves * K * K : 0U);
+        std::vector<double> fh_G(sh_fh ? kMaxSymLeaves * K : 0U);
+        std::vector<double> fh_Hd(sh_fh ? kMaxSymLeaves * K : 0U);
+        // SH_TB: the round cap x min(K, tb) and the patience x K, so that a shared fit gets the
+        // tree budget of a per-class fit (one tree per round instead of K).
+        int round_cap = params.n_estimators;
+        long long patience_mult = 1;
+        if (shared && sh_exp.tb > 0) {
+            const long long mult = std::min<long long>(static_cast<long long>(K), sh_exp.tb);
+            round_cap = static_cast<int>(
+                std::min<long long>(static_cast<long long>(params.n_estimators) * mult,
+                                    static_cast<long long>(std::numeric_limits<int>::max())));
+            patience_mult = static_cast<long long>(K);
+        }
 
         TrainResult result;
         if (params.record_train_loss) {
@@ -387,7 +478,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         int since_best = 0;
         const auto start_clock = std::chrono::steady_clock::now();
 
-        for (int t = 0; t < params.n_estimators; ++t) {
+        for (int t = 0; t < round_cap; ++t) {
             if (params.time_limit > 0.0 && t > 0) {
                 const double elapsed =
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - start_clock)
@@ -404,11 +495,33 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 // gradients (fresh Gaussian coefficients each round, unit hessians); each class
                 // then gets its own Newton leaf values on that structure.
                 double v[kSharedMaxClasses] = {};
-                CounterRng rng(params.random_state, static_cast<std::uint64_t>(t), 0U, 0U,
-                               kPurposeSharedSketch);
-                for (std::size_t k = 0U; k < K; ++k) {
-                    v[k] = rng.next_normal();
+                if (sh_exp.ortho && K >= 2U) {
+                    const auto tu = static_cast<std::uint64_t>(t);
+                    const std::uint64_t m = K - 1U;
+                    ortho_sketch_direction(params.random_state, tu / m, kPurposeSharedSketchOrtho,
+                                           K, static_cast<std::size_t>(tu % m), ortho_basis.data(),
+                                           v);
+                } else {
+                    CounterRng rng(params.random_state, static_cast<std::uint64_t>(t), 0U, 0U,
+                                   kPurposeSharedSketch);
+                    for (std::size_t k = 0U; k < K; ++k) {
+                        v[k] = rng.next_normal();
+                    }
                 }
+                // SH_HW: the sketch's hessian is the projection of the class hessians.
+                const bool hw = sh_exp.hw;
+                double v2[kSharedMaxClasses] = {};
+                if (hw) {
+                    double v2_sum = 0.0;
+                    for (std::size_t k = 0U; k < K; ++k) {
+                        v2_sum += v[k] * v[k];
+                    }
+                    for (std::size_t k = 0U; k < K; ++k) {
+                        v2[k] =
+                            (v2_sum > 0.0) ? v[k] * v[k] / v2_sum : 1.0 / static_cast<double>(K);
+                    }
+                }
+                const float* hp_all = h.data();
                 // Per row, independent of the others: parallel without changing a bit.
                 const float* gp = g.data();
                 float* skg = sketch_g.data();
@@ -424,7 +537,15 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         acc += v[k] * static_cast<double>(gp[k * n + i]);
                     }
                     skg[i] = static_cast<float>(acc);
-                    skh[i] = (swp == nullptr) ? 1.0F : static_cast<float>(swp[i]);
+                    if (hw) {
+                        double hacc = 0.0;
+                        for (std::size_t k = 0U; k < K; ++k) {
+                            hacc += v2[k] * static_cast<double>(hp_all[k * n + i]);
+                        }
+                        skh[i] = static_cast<float>(hacc);
+                    } else {
+                        skh[i] = (swp == nullptr) ? 1.0F : static_cast<float>(swp[i]);
+                    }
                 }
                 // CTR tables of a shared round use one class's target, cycling over the classes.
                 CtrGrowContext shared_ctx;
@@ -465,30 +586,43 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 double* sc = scores.data();
                 const double lam = params.lambda_l2;
                 const double lr = params.learning_rate;
+                if (sh_fh) {
+                    full_hessian_leaves(scores.data(), gq, h_ptr,
+                                        sample_weight.empty() ? nullptr : sample_weight.data(), n,
+                                        K, leaf_of, L, C.data(), lam, lr, fh_S.data(), fh_G.data(),
+                                        fh_Hd.data(), lv);
+                    for (std::size_t k = 0U; k < K; ++k) {
+                        double* sk = sc + k * n;
+                        for (std::size_t i = 0U; i < n; ++i) {
+                            sk[i] += lv[static_cast<std::size_t>(leaf_of[i]) * K + k];
+                        }
+                    }
+                } else {
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1)                                                      \
     num_threads(n_threads) if (n_threads > 1 && n >= 8192U)
 #endif
-                for (std::ptrdiff_t ks = 0; ks < static_cast<std::ptrdiff_t>(K); ++ks) {
-                    const auto k = static_cast<std::size_t>(ks);
-                    double G[kMaxSymLeaves] = {};
-                    double H[kMaxSymLeaves] = {};
-                    double val[kMaxSymLeaves] = {};
-                    const float* gk = gq + k * n;
-                    const float* hk = h_ptr + k * n;
-                    for (std::size_t i = 0U; i < n; ++i) {
-                        const std::size_t l = leaf_of[i];
-                        G[l] += static_cast<double>(gk[i]);
-                        H[l] += static_cast<double>(hk[i]);
-                    }
-                    for (std::size_t l = 0U; l < L; ++l) {
-                        const double denom = H[l] + lam;
-                        val[l] = (C[l] > 0 && denom > 0.0) ? lr * (-G[l] / denom) : 0.0;
-                        lv[l * K + k] = val[l];
-                    }
-                    double* sk = sc + k * n;
-                    for (std::size_t i = 0U; i < n; ++i) {
-                        sk[i] += val[leaf_of[i]];
+                    for (std::ptrdiff_t ks = 0; ks < static_cast<std::ptrdiff_t>(K); ++ks) {
+                        const auto k = static_cast<std::size_t>(ks);
+                        double G[kMaxSymLeaves] = {};
+                        double H[kMaxSymLeaves] = {};
+                        double val[kMaxSymLeaves] = {};
+                        const float* gk = gq + k * n;
+                        const float* hk = h_ptr + k * n;
+                        for (std::size_t i = 0U; i < n; ++i) {
+                            const std::size_t l = leaf_of[i];
+                            G[l] += static_cast<double>(gk[i]);
+                            H[l] += static_cast<double>(hk[i]);
+                        }
+                        for (std::size_t l = 0U; l < L; ++l) {
+                            const double denom = H[l] + lam;
+                            val[l] = (C[l] > 0 && denom > 0.0) ? lr * (-G[l] / denom) : 0.0;
+                            lv[l * K + k] = val[l];
+                        }
+                        double* sk = sc + k * n;
+                        for (std::size_t i = 0U; i < n; ++i) {
+                            sk[i] += val[leaf_of[i]];
+                        }
                     }
                 }
                 if (!tree.oblivious) {
@@ -556,7 +690,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 } else {
                     ++since_best;
                     if (params.early_stopping_rounds > 0 &&
-                        since_best >= early_stopping_patience(params, best_iter)) {
+                        static_cast<long long>(since_best) >=
+                            static_cast<long long>(early_stopping_patience(params, best_iter)) *
+                                patience_mult) {
                         break;
                     }
                 }

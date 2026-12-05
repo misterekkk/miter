@@ -13,6 +13,7 @@ add_executable(miter_tests
     test_symmetric_tree.cpp
     test_multiclass.cpp
     test_shared_rounds.cpp
+    test_shared_multiclass_exp.cpp
     test_ctr.cpp
     test_lignum_export.cpp
     test_oblivious.cpp
