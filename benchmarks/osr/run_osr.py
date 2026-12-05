@@ -48,6 +48,8 @@ SETS = {
     "noharm": dict(sizes=[120000, 200000], seeds=[0, 1, 2], arms=["BASE", "BASE_AA", "S16K", "S8K"], threads=[1]),
     "timing": dict(sizes=[24000, 48000, 72000, 200000], seeds=[0], arms=["BASE", "S16K", "S8K"], threads=[1, 4]),
     "smoke": dict(sizes=[5000, 20000], seeds=[0], arms=["BASE", "S16K", "S8K"], threads=[1]),
+    "fresh": dict(sizes=[12000, 24000, 48000, 72000], seeds=[0, 1, 2], arms=["BASE", "BASE_AA", "S16K", "S8K"],
+                  threads=[1]),  # secondary, descriptive (the 12 fresh OpenML datasets; PREREG 3.3)
 }
 THREAD_ENV = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS",
               "NUMEXPR_NUM_THREADS", "OMP_THREAD_LIMIT")
@@ -76,10 +78,62 @@ def sample_plan(n_fit, target):
     return dict(sampled=True, stride=stride, n_sample=-(-n_fit // stride))
 
 
+DEV_TEST_CAP, CL_PID0 = 20_000, 10_000
+
+
+def dev_manifest(root):
+    """miter-dev mode (--data = dev_sources.py cache dir): one <name>.json per source; n_pool = rows - test cap."""
+    out = {}
+    for i, f in enumerate(sorted(Path(root).glob("*.json"))):
+        m = json.loads(f.read_text())
+        m["pid"] = m["pid"] if m.get("pid") is not None else CL_PID0 + i  # C_L sources: no miter-dev pid
+        out[f.stem] = dict(m, kind={"clf": "bin"}.get(m["kind"], m["kind"]), n_pool=m["n"] - DEV_TEST_CAP,
+                           classes=None if m["kind"] == "reg" else [str(c) for c in range(len(m["classes"]))])
+    return out
+
+
+def manifest(data):
+    root = Path(data)
+    if (root / "manifest.json").exists():
+        return json.loads((root / "manifest.json").read_text())["datasets"]
+    return dev_manifest(root)
+
+
+def load_dev(root, ds, size, seed):
+    """miter-dev's convention (run_dev.py _outer / _children): draw d = seed; outer split train_test_split(train_size =
+    size, random_state = 1000 pid + d, stratified), test = rest permuted with default_rng(1000 pid + d), capped at
+    20,000; then miter-dev's first inner child: (Stratified)KFold(8, shuffle, random_state = 1000 pid + d), fold 0 ->
+    fit rows (7/8) and early-stopping rows (1/8). One child instead of miter-dev's 8 (cost; PREREG 3.2)."""
+    import pickle
+
+    import numpy as np
+    from sklearn.model_selection import KFold, StratifiedKFold, train_test_split
+    ent = dev_manifest(root)[ds]
+    with (Path(root) / f"{ds}.pkl").open("rb") as fh:
+        X, y, kind = pickle.load(fh)
+    n, rs = len(y), 1000 * ent["pid"] + seed
+    strat = None if kind == "reg" else y
+    tr, rest = train_test_split(np.arange(n), train_size=int(size), random_state=rs, stratify=strat)
+    te = np.sort(np.random.default_rng(rs).permutation(rest)[:DEV_TEST_CAP])
+    tr = np.sort(tr)
+    sk = KFold(8, shuffle=True, random_state=rs) if kind == "reg" else StratifiedKFold(8, shuffle=True, random_state=rs)
+    yy = None if kind == "reg" else y[tr]
+    if yy is not None and np.bincount(yy).min() < 8:
+        sk, yy = KFold(8, shuffle=True, random_state=rs), None
+    a, b = next(iter(sk.split(np.zeros(len(tr)), yy)))
+    fit, va = tr[a], tr[b]
+    sha = hashlib.sha256(np.concatenate([fit, va, te]).astype(np.int64).tobytes()).hexdigest()
+    X = X.reset_index(drop=True)
+    return (X.iloc[fit].reset_index(drop=True), y[fit], X.iloc[va].reset_index(drop=True), y[va],
+            X.iloc[te].reset_index(drop=True), y[te], ent, sha)
+
+
 def load(data, ds, size, seed):
     import numpy as np
     import pyarrow.parquet as pq
     root = Path(data)
+    if not (root / "manifest.json").exists():
+        return load_dev(root, ds, size, seed)
     ent = json.loads((root / "manifest.json").read_text())["datasets"][ds]
     n = int(size)
     if n > ent["n_pool"]:
@@ -257,7 +311,7 @@ def group_rss_kb(pgids):
 
 
 def plan_jobs(a):
-    man = json.loads((Path(a.data) / "manifest.json").read_text())["datasets"]
+    man = manifest(a.data)
     spec = SETS[a.set]
     arms = a.arms or spec["arms"]
     jobs = []
@@ -440,7 +494,7 @@ def decide_scope(res, aa, band, scope):
                hl_ci90=(lo, hi), p_worse=p_worse, wins=int((rel < 0).sum()), losses=int((rel > 0).sum()), harm=int(harm),
                aaharm=int(aaharm), tail=tail, per_kind=kinds, bayes=bay)
     checks = {}
-    if scope == "main":
+    if scope in ("main", "fresh"):  # fresh: same rules, reported as descriptive (PREREG 3.3)
         checks["min_decided"] = len(dec) >= RULES["min_decided"]
         checks["M1_median"] = out["median"] <= RULES["med_main"]
         checks["M1_hl_upper"] = hi <= RULES["hl_upper"]
@@ -499,14 +553,17 @@ def summarize(a):
     if df.empty:
         print("no results")
         return
+    if a.exclude:  # PREREG 6.6 subsets (e.g. without the C pools, without the simulated sources)
+        df = df[~df.dataset.isin(a.exclude)]
     rep = dict(gates=gates(df), speed=speed(df), arms={})
-    aa = {s: per_problem(df, s, "BASE_AA") for s in ("main", "noharm")}
+    scopes = [s for s in ("main", "noharm", "fresh") if (df.set == s).any()]
+    aa = {s: per_problem(df, s, "BASE_AA") for s in scopes}
     band = bands(aa.values())
     rep["band"] = band
     for arm in ("BASE_AA", "S16K", "S8K"):
-        rep["arms"][arm] = {s: decide_scope(per_problem(df, s, arm), aa[s], band, s) for s in ("main", "noharm")}
+        rep["arms"][arm] = {s: decide_scope(per_problem(df, s, arm), aa[s], band, s) for s in scopes}
         rep["arms"][arm]["cpu_ratio_quality_runs"] = {
-            s: float(pd.Series([v["t_ratio_cpu"] for v in per_problem(df, s, arm).values()]).median()) for s in ("main", "noharm")}
+            s: float(pd.Series([v["t_ratio_cpu"] for v in per_problem(df, s, arm).values()]).median()) for s in scopes}
     sp = rep["speed"]
     for arm in ("S16K", "S8K"):
         s = rep["arms"][arm]
@@ -515,8 +572,8 @@ def summarize(a):
             "T2_main_4threads": sp.get(f"{arm}_t4_main", {}).get("ratio", math.inf) <= RULES["t4"]}
     def ok(arm):
         return (all(v for k, v in rep["gates"].items() if k.startswith("G") and isinstance(v, bool))
-                and rep["arms"][arm]["main"].get("verdict") == "PASS"
-                and rep["arms"][arm]["noharm"].get("verdict") == "PASS"
+                and rep["arms"][arm].get("main", {}).get("verdict") == "PASS"
+                and rep["arms"][arm].get("noharm", {}).get("verdict") == "PASS"
                 and all(rep["arms"][arm]["speed_checks"].values()))
     s16, s8 = ok("S16K"), ok("S8K")
     r8 = sp.get("S8K_t1_main", {}).get("ratio", math.inf) / max(1e-9, sp.get("S16K_t1_main", {}).get("ratio", math.inf))
@@ -580,6 +637,7 @@ def main(argv=None):
     s.add_argument("--data", required=True)
     s.add_argument("--out", required=True)
     s.add_argument("--md", default=None)
+    s.add_argument("--exclude", nargs="*", default=[], help="datasets left out (reported subsets, PREREG 6.6)")
     c = sub.add_parser("check-gate")
     c.add_argument("--out", required=True)
     c.add_argument("--set", default="gate")

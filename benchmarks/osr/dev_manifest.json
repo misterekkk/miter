@@ -1,0 +1,663 @@
+{
+ "bench": "$S/dpc/bench",
+ "cap": 1000000,
+ "sources": {
+  "albert": {
+   "classes": [
+    212620,
+    212620
+   ],
+   "kind": "clf",
+   "loader": "cl_parquet",
+   "n": 425240,
+   "n_meta": 425240,
+   "name": "albert",
+   "origin": "DP C_L",
+   "p": 78,
+   "p_num": 26,
+   "pid": null,
+   "pkl_sha256": "1f7253fa240bf572b6d70668e7c8d09b4fbc9ec09bd30916df326cc95e8d6902",
+   "roles": [
+    "C_L"
+   ],
+   "sizes": [
+    12000,
+    24000,
+    48000,
+    72000,
+    120000,
+    200000
+   ],
+   "y_sha256": "e7d181e4244985fa306c7c193827df5539920458df6623cbbf34230e91390c6a"
+  },
+  "baf_base": {
+   "classes": [
+    988971,
+    11029
+   ],
+   "kind": "clf",
+   "loader": "e26",
+   "n": 1000000,
+   "n_meta": 1000000,
+   "name": "BAF_base",
+   "origin": "miter-dev",
+   "p": 31,
+   "p_num": 26,
+   "pid": 0,
+   "pkl_sha256": "121f0f28b9bd8beed771dc9a6c21fe143a6f0ee36228fd1e141306e19a067735",
+   "roles": [
+    "pilot"
+   ],
+   "sizes": [
+    12000,
+    24000,
+    48000,
+    72000,
+    120000,
+    200000
+   ],
+   "y_sha256": "2ef2c3b3b1bb26cee0745c9cddca81b9ab8e2e1960b045719f978097c74be784"
+  },
+  "bates_classif_20": {
+   "classes": [
+    499917,
+    500083
+   ],
+   "kind": "clf",
+   "loader": "e26",
+   "n": 1000000,
+   "n_meta": 5100000,
+   "name": "bates_classif_20",
+   "origin": "miter-dev",
+   "p": 20,
+   "p_num": 20,
+   "pid": 63,
+   "pkl_sha256": "8fcf199327f0353d38fb52717faf22fe157cd0e4e90e206d190d065890779485",
+   "roles": [
+    "suite"
+   ],
+   "sizes": [
+    12000,
+    24000,
+    48000,
+    72000,
+    120000,
+    200000
+   ],
+   "y_sha256": "c8c0c7404c4823dff3fd54bb1c28bb7ebd9918f1f48a5c0f23a1f9a8cb8e3a3e"
+  },
+  "buzzinsocialmedia_twitter": {
+   "classes": null,
+   "kind": "reg",
+   "loader": "cl_parquet",
+   "n": 583250,
+   "n_meta": 583250,
+   "name": "buzzinsocialmedia_twitter",
+   "origin": "DP C_L",
+   "p": 77,
+   "p_num": 77,
+   "pid": null,
+   "pkl_sha256": "eea57bffd75dade7bc480f1c5aa7eeb929b147ebaa8023a4e68ff2ad08747a46",
+   "roles": [
+    "C_L"
+   ],
+   "sizes": [
+    12000,
+    24000,
+    48000,
+    72000,
+    120000,
+    200000
+   ],
+   "y_sha256": "f367cb7fbe5e32b3070b449cd8770120f6a2bc71e7a96671e36a8fe3b311aa05"
+  },
+  "cern_electron_collision_data": {
+   "classes": null,
+   "kind": "reg",
+   "loader": "e26",
+   "n": 99915,
+   "n_meta": 100000,
+   "name": "CERN-Electron-Collision-Data",
+   "origin": "miter-dev",
+   "p": 17,
+   "p_num": 17,
+   "pid": 23,
+   "pkl_sha256": "f471c040fa95ce4e129009edae56859dea32e7d264c8299cc5207ead4796f89d",
+   "roles": [
+    "pilot"
+   ],
+   "sizes": [
+    12000,
+    24000,
+    48000,
+    72000
+   ],
+   "y_sha256": "f78504ab69b59d0ff0e5c006eeae0c75e23255f982ca282c44317eda290ae888"
+  },
+  "chen_10_null": {
+   "classes": null,
+   "kind": "reg",
+   "loader": "e26",
+   "n": 1000000,
+   "n_meta": 5100000,
+   "name": "chen_10_null",
+   "origin": "miter-dev",
+   "p": 60,
+   "p_num": 60,
+   "pid": 93,
+   "pkl_sha256": "11d7dff69b408f1ec98b51ceeadb89ca25b34047bc49259b38688ea87741341b",
+   "roles": [
+    "suite"
+   ],
+   "sizes": [
+    12000,
+    24000,
+    48000,
+    72000,
+    120000,
+    200000
+   ],
+   "y_sha256": "63df7a41b2bf87893dcedfe1384cd3106cc818b5d7730f779a6781a5033d7bae"
+  },
+  "cybersecurity_attacks": {
+   "classes": null,
+   "kind": "reg",
+   "loader": "e26",
+   "n": 40000,
+   "n_meta": 40000,
+   "name": "cybersecurity_attacks",
+   "origin": "miter-dev",
+   "p": 24,
+   "p_num": 3,
+   "pid": 103,
+   "pkl_sha256": "6eb1035d99f3564b348ffdf330d45eac15d53775c39dbab79b649a4f89abab86",
+   "roles": [
+    "suite"
+   ],
+   "sizes": [
+    12000
+   ],
+   "y_sha256": "030232f8c54799794573bb59b32ca44bf75053ccccad5d89ab23cae2feb83b8f"
+  },
+  "hcdr_main": {
+   "classes": [
+    282686,
+    24825
+   ],
+   "kind": "clf",
+   "loader": "e26",
+   "n": 307511,
+   "n_meta": 307511,
+   "name": "hcdr_main",
+   "origin": "miter-dev",
+   "p": 120,
+   "p_num": 72,
+   "pid": 58,
+   "pkl_sha256": "45dba14830d397f7ed53602087030a111096387c5e313e7d533be528df50b058",
+   "roles": [
+    "suite"
+   ],
+   "sizes": [
+    12000,
+    24000,
+    48000,
+    72000,
+    120000,
+    200000
+   ],
+   "y_sha256": "485e56835c2c3dd13b12a0f19d7b991d224304b8ba478da33a357e38d05a365a"
+  },
+  "hls4ml_lhc_jets_hlf": {
+   "classes": [
+    167125,
+    161066,
+    167851,
+    167083,
+    166875
+   ],
+   "kind": "mc",
+   "loader": "cl_parquet",
+   "n": 830000,
+   "n_meta": 830000,
+   "name": "hls4ml_lhc_jets_hlf",
+   "origin": "DP C_L",
+   "p": 16,
+   "p_num": 16,
+   "pid": null,
+   "pkl_sha256": "8aac1d444dfce6fdd740a6883cd821495e7d22f28e67206eb799d547eb9ce55c",
+   "roles": [
+    "C_L"
+   ],
+   "sizes": [
+    12000,
+    24000,
+    48000,
+    72000,
+    120000,
+    200000
+   ],
+   "y_sha256": "3661b45e58b7fc39f2c92ad9057d0e221a61b46f17f80a3943aea5323bda08b5"
+  },
+  "interest_rate": {
+   "classes": [
+    6750,
+    14127,
+    11985
+   ],
+   "kind": "mc",
+   "loader": "e26",
+   "n": 32862,
+   "n_meta": 32862,
+   "name": "Interest_Rate",
+   "origin": "miter-dev",
+   "p": 12,
+   "p_num": 12,
+   "pid": 1199,
+   "pkl_sha256": "e11911ea85e52a125a86895605c998510583b22e9b2760a0cbb567439cc44894",
+   "roles": [
+    "conf"
+   ],
+   "sizes": [
+    12000
+   ],
+   "y_sha256": "3e2ec08f07a06a34b547992559e6526e79e58cd0616d609f887ca9e42b35cf9f"
+  },
+  "ldpa": {
+   "classes": [
+    2973,
+    18361,
+    1381,
+    2848,
+    32710,
+    54480,
+    6168,
+    5210,
+    27244,
+    1706,
+    11779
+   ],
+   "kind": "mc",
+   "loader": "e26",
+   "n": 164860,
+   "n_meta": 164860,
+   "name": "ldpa",
+   "origin": "miter-dev",
+   "p": 7,
+   "p_num": 5,
+   "pid": 17,
+   "pkl_sha256": "cb887001fc0009a9a9cb339014ca6e51cf39d50456f60059b1436dacbd41981b",
+   "roles": [
+    "suite"
+   ],
+   "sizes": [
+    12000,
+    24000,
+    48000,
+    72000,
+    120000
+   ],
+   "y_sha256": "2903876b756d0614136a19916b4d0fd3d0ae639f3bc0f3d3c142d2f686522297"
+  },
+  "methane_emissions_rice_crop": {
+   "classes": null,
+   "kind": "reg",
+   "loader": "e26",
+   "n": 138658,
+   "n_meta": 138658,
+   "name": "methane_emissions_rice_crop",
+   "origin": "miter-dev",
+   "p": 16,
+   "p_num": 6,
+   "pid": 102,
+   "pkl_sha256": "444fdc63adf77c592049a0b32b053327283ac584b4f56f47203815e69a8eec5d",
+   "roles": [
+    "suite"
+   ],
+   "sizes": [
+    12000,
+    24000,
+    48000,
+    72000
+   ],
+   "y_sha256": "e023187bd5aad427610250fac6be992a96e3a4a115c727d018b5f1643ec169e4"
+  },
+  "metro_interstate_traffic_volume": {
+   "classes": null,
+   "kind": "reg",
+   "loader": "e26",
+   "n": 48204,
+   "n_meta": 48204,
+   "name": "Metro Interstate Traffic Volume",
+   "origin": "miter-dev",
+   "p": 8,
+   "p_num": 4,
+   "pid": 33,
+   "pkl_sha256": "c01d7b484f16efdef31a8d916157132690dc865ea4ed45ef48d54742096b435d",
+   "roles": [
+    "suite"
+   ],
+   "sizes": [
+    12000,
+    24000
+   ],
+   "y_sha256": "04c2349446601334fe954576db1171626008ab3d53f7f438416e6f23e7862180"
+  },
+  "newfuelcar": {
+   "classes": null,
+   "kind": "reg",
+   "loader": "e26",
+   "n": 36203,
+   "n_meta": 36203,
+   "name": "NewFuelCar",
+   "origin": "miter-dev",
+   "p": 17,
+   "p_num": 17,
+   "pid": 24,
+   "pkl_sha256": "579eb887ec7918b0ffd6ddb55006d91913b1ac5ad478355d5d47ae0d5bf8fba2",
+   "roles": [
+    "suite"
+   ],
+   "sizes": [
+    12000
+   ],
+   "y_sha256": "f0edef28c882f4159019536695fe76d556487ed5bdedbe6942e43904a0aa6c58"
+  },
+  "opensubtitles_inferred": {
+   "classes": null,
+   "kind": "reg",
+   "loader": "e26",
+   "n": 442101,
+   "n_meta": 442101,
+   "name": "opensubtitles_inferred",
+   "origin": "miter-dev",
+   "p": 4,
+   "p_num": 3,
+   "pid": 96,
+   "pkl_sha256": "4dd2a1c83712b83ec1e76af7ba0d0aade3f4cd09456dc66611a7cc762cb5e6e6",
+   "roles": [
+    "suite"
+   ],
+   "sizes": [
+    12000,
+    24000,
+    48000,
+    72000,
+    120000,
+    200000
+   ],
+   "y_sha256": "9762668c94c84bf57defdcbc8dca3fe0cea8d6686f2983bb25b7d96db09a628f"
+  },
+  "phiusiil_phishing_url_website": {
+   "classes": [
+    100945,
+    134850
+   ],
+   "kind": "clf",
+   "loader": "e26",
+   "n": 235795,
+   "n_meta": 235795,
+   "name": "PhiUSIIL Phishing URL (Website)",
+   "origin": "miter-dev",
+   "p": 54,
+   "p_num": 50,
+   "pid": 4,
+   "pkl_sha256": "7756a3d0a2fc5045df2e384b3ef4bb72c30df1922e9f9b3e0d45e2cb667acf26",
+   "roles": [
+    "suite"
+   ],
+   "sizes": [
+    12000,
+    24000,
+    48000,
+    72000,
+    120000,
+    200000
+   ],
+   "y_sha256": "61c20250a6110f179d8d308e02fbdd6bbd296ba009b62369e58fb28cee2d5247"
+  },
+  "physionet_sepsis": {
+   "classes": [
+    982015,
+    17985
+   ],
+   "kind": "clf",
+   "loader": "e26",
+   "n": 1000000,
+   "n_meta": 1552210,
+   "name": "physionet_sepsis",
+   "origin": "miter-dev",
+   "p": 43,
+   "p_num": 43,
+   "pid": 1,
+   "pkl_sha256": "f7b1e801c961371303bf3548cc7bc279ad4396a1badc41171fc352bbf5e1bf4f",
+   "roles": [
+    "suite"
+   ],
+   "sizes": [
+    12000,
+    24000,
+    48000,
+    72000,
+    120000,
+    200000
+   ],
+   "y_sha256": "744c7c64f836630026764e0e81f5c3bd3c3a0dd5a6a17ae26182ea3a90e25ea6"
+  },
+  "reasoner": {
+   "classes": [
+    15840,
+    42657
+   ],
+   "kind": "clf",
+   "loader": "e26",
+   "n": 58497,
+   "n_meta": 58497,
+   "name": "REASONER",
+   "origin": "miter-dev",
+   "p": 34,
+   "p_num": 26,
+   "pid": 68,
+   "pkl_sha256": "24d77ba178e1a846bbf2a8105902fc131e46fcbdd058e8329a6ba49e0547310c",
+   "roles": [
+    "suite"
+   ],
+   "sizes": [
+    12000,
+    24000
+   ],
+   "y_sha256": "ee56eedc5d9b0937cefffcb5b11b92479b54e8d18c3b5730375315a6b8dc0828"
+  },
+  "relative_location_of_ct": {
+   "classes": null,
+   "kind": "reg",
+   "loader": "e26",
+   "n": 53500,
+   "n_meta": 53500,
+   "name": "relative_location_of_ct",
+   "origin": "miter-dev",
+   "p": 384,
+   "p_num": 384,
+   "pid": 94,
+   "pkl_sha256": "756ca1e149e0b1c86abeeceec74da882bd97db3e7f4d155db509194fd3c63c32",
+   "roles": [
+    "suite"
+   ],
+   "sizes": [
+    12000,
+    24000
+   ],
+   "y_sha256": "ebb104057c8b05fc19cc0c8456d6a534642f2a88684cffa2d69204404e9d9b28"
+  },
+  "rt_iot2022": {
+   "classes": [
+    7750,
+    534,
+    94659,
+    4146,
+    37,
+    28,
+    2000,
+    1002,
+    2590,
+    2010,
+    8108,
+    253
+   ],
+   "kind": "mc",
+   "loader": "e24a",
+   "n": 123117,
+   "n_meta": 123117,
+   "name": "RT-IoT2022",
+   "origin": "miter-dev",
+   "p": 83,
+   "p_num": 81,
+   "pid": 81,
+   "pkl_sha256": "e6eb072b20ce9e3038bb5bc8b7151c0904067945c16d138fbe0debc33166d238",
+   "roles": [
+    "suite"
+   ],
+   "sizes": [
+    12000,
+    24000,
+    48000,
+    72000
+   ],
+   "y_sha256": "1120507945a12313dc8ca9e69cd694a0aa8f46db1afeb1168cb30ce40e9d642b"
+  },
+  "run_or_walk_information": {
+   "classes": [
+    44223,
+    44365
+   ],
+   "kind": "clf",
+   "loader": "e26",
+   "n": 88588,
+   "n_meta": 88588,
+   "name": "Run_or_walk_information",
+   "origin": "miter-dev",
+   "p": 6,
+   "p_num": 6,
+   "pid": 59,
+   "pkl_sha256": "9f546e9413f2a26c17365b9e36cecb98dc3cfc0227dbd8ba598a33cd8e96daf2",
+   "roles": [
+    "suite"
+   ],
+   "sizes": [
+    12000,
+    24000,
+    48000
+   ],
+   "y_sha256": "4fc3346e4ec364829dbf47785ebcecd3884b485e9ad588b443706f8a7f9d1767"
+  },
+  "tamilnadu_electricity": {
+   "classes": [
+    1410,
+    2874,
+    2870,
+    1403,
+    2896,
+    1397,
+    1403,
+    1418,
+    1405,
+    1400,
+    1405,
+    2867,
+    2888,
+    2884,
+    2905,
+    2830,
+    2887,
+    2876,
+    2857,
+    2906
+   ],
+   "kind": "mc",
+   "loader": "e26",
+   "n": 45781,
+   "n_meta": 45781,
+   "name": "tamilnadu-electricity",
+   "origin": "miter-dev",
+   "p": 2,
+   "p_num": 2,
+   "pid": 1174,
+   "pkl_sha256": "32ca4973b1bde4a267853b03a325e0f7c9387a01392815c057456a49fcc3ef3f",
+   "roles": [
+    "conf"
+   ],
+   "sizes": [
+    12000,
+    24000
+   ],
+   "y_sha256": "32b1b2adb8c4a843efd5ed04e762ffe606e5fc2ec2820382788baf2fe6063a3a"
+  },
+  "wikipedia_talk_labels": {
+   "classes": [
+    22802,
+    3574,
+    303,
+    213,
+    38,
+    878,
+    1046,
+    274,
+    196,
+    81902,
+    1995,
+    6028,
+    582,
+    19624,
+    924
+   ],
+   "kind": "mc",
+   "loader": "e24a",
+   "n": 140379,
+   "n_meta": 855514,
+   "name": "Wikipedia_Talk_Labels",
+   "origin": "miter-dev",
+   "p": 12,
+   "p_num": 4,
+   "pid": 1118,
+   "pkl_sha256": "b3acc1c776043713bfec11bd63e3e8a104985bd72d60bb11471ce6119b05ad7a",
+   "roles": [
+    "conf"
+   ],
+   "sizes": [
+    12000,
+    24000,
+    48000,
+    72000,
+    120000
+   ],
+   "y_sha256": "06d94d47da7834540b7453c8d15a8fe145e6d8d7767a0c1ee65d44edc5cafd0d"
+  },
+  "yolanda": {
+   "classes": null,
+   "kind": "reg",
+   "loader": "cl_parquet",
+   "n": 400000,
+   "n_meta": 400000,
+   "name": "yolanda",
+   "origin": "DP C_L",
+   "p": 100,
+   "p_num": 100,
+   "pid": null,
+   "pkl_sha256": "1edc5088f6c211e834437f3b11002a662bdf80ff483b55de5776368f3e07f94c",
+   "roles": [
+    "C_L"
+   ],
+   "sizes": [
+    12000,
+    24000,
+    48000,
+    72000,
+    120000,
+    200000
+   ],
+   "y_sha256": "3ccb6b5b1700d497bc4806755d4540eac0bca85aeecc0dff7f38a930d5685197"
+  }
+ },
+ "suite": "$S/dpc/dp_suite.json",
+ "test_cap": 20000,
+ "version": "OSR-DEV1"
+}
