@@ -405,3 +405,40 @@ def test_tabarena_fits_with_num_cpus_and_predicts_with_all_cores(miter_model) ->
     ref = mm.model.predict_proba(X)
     mm.model.set_params(n_jobs=1)
     np.testing.assert_array_equal(mm.model.predict_proba(X), ref)
+
+
+# --- lambda_l2 = 0 with min_sum_hessian_in_leaf = 0: a zero-hessian side is empty (SPLIT#1) ----
+
+
+def _honest_unregularized_levels(seed: int, **kw: object) -> list[float]:
+    rng = np.random.default_rng(seed)
+    X = rng.integers(0, 10, size=(60, 3)).astype(float)
+    y = (X[:, 0] + X[:, 1] + 2 * rng.normal(size=60) > 9).astype(int)
+    params = dict(n_estimators=1, max_depth=6, m_mult=0, learning_rate=1.0, early_stopping_rounds=None,
+                  lambda_l2=0.0, min_sum_hessian_in_leaf=0.0, honest_min_depth=8, n_jobs=1,
+                  max_ctr_complexity=0, efb=False, random_state=0)
+    params.update(kw)
+    m = MiterClassifier(**params).fit(X, y)
+    return [lv["split_gain"] for lv in json.loads(_core.model_to_json(m._model))["trees"][0]["levels"]]
+
+
+def test_zero_hessian_side_is_empty_without_regularization() -> None:
+    # Honest-B rows have g = h = 0: a side holding only them gave 0/0 = NaN and dropped the whole
+    # level candidate, so a worse split won (seed 0, level 3: gain 0.976 instead of 3.333).
+    gains = _honest_unregularized_levels(0)
+    assert np.all(np.isfinite(gains))
+    assert gains[3] == pytest.approx(3.3333, abs=1e-3)
+    gains = _honest_unregularized_levels(2)
+    assert gains[2] == pytest.approx(3.7743, abs=1e-3)
+
+
+def test_zero_hessian_rule_leaves_regularized_fits_alone() -> None:
+    # With lambda_l2 > 0 or a hessian floor the rule does not apply: the values of main 0c0bab6.
+    np.testing.assert_allclose(
+        _honest_unregularized_levels(0, lambda_l2=1e-3)[:3], [13.191718486315699, 4.863471447213236, 2.7996408878964356], rtol=1e-12
+    )
+    np.testing.assert_allclose(
+        _honest_unregularized_levels(0, min_sum_hessian_in_leaf=1e-3),
+        [13.195511445680182, 4.873775415061316, 2.8049727779522953, 3.333333301223087, 3.0303030011118977, 2.020202000741265],
+        rtol=1e-12,
+    )

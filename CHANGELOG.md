@@ -39,6 +39,14 @@ All notable changes to miter. The format follows
 
 ### Fixed
 
+- **`lambda_l2=0` together with `min_sum_hessian_in_leaf=0`: models with this (non-default)
+  combination change.** A leaf side holding rows but no hessian (rows of the honest half B only,
+  with `honest_min_depth`) gave 0/0 = NaN in the level gain, which dropped the whole candidate,
+  so a worse split won (example: 0.976 chosen where 3.333 was available). Such a side now counts
+  as empty, as it already did with a positive hessian floor. Every other setting, including the
+  defaults and all `lambda_l2 > 0` or `min_sum_hessian_in_leaf > 0` fits, gives the same models
+  (all 62 `model_hashes` configurations unchanged).
+
 - **`load_model` restores a classifier's class labels.** The model file kept only the number of
   classes, so after `save_model` / `load_model` a classifier trained on labels other than 0..K-1
   predicted the codes instead: `'cat'`, `'dog'` came back as 0, 1, and `{-1, 1}` or `{1, 2}` as

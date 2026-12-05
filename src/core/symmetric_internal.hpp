@@ -101,6 +101,15 @@ struct SymSplitChoice {
     std::uint32_t ctr_id = 0;
 };
 
+// With lambda_l2 = 0 and min_sum_hessian_in_leaf = 0 nothing keeps a side of zero hessian (rows
+// of the honest half B only, g = h = 0) out of the gain, where it gives 0 / 0 = NaN and drops the
+// whole level candidate. In that setting such a side is empty, as with a hessian floor. Other
+// settings are untouched (with a floor, the floor test below handles it).
+inline bool sym_unregularized_empty_side(double hl, double hr, double hz, double lam,
+                                         double min_h) noexcept {
+    return lam <= 0.0 && min_h <= 0.0 && (hl <= 0.0 || hr <= hz);
+}
+
 inline bool eval_multi_leaf_gain(const double* gl_arr, const double* hl_arr,
                                  const std::int32_t* cl_arr, const double* leaf_g,
                                  const double* leaf_h, const std::int32_t* leaf_c,
@@ -127,6 +136,9 @@ inline bool eval_multi_leaf_gain(const double* gl_arr, const double* hl_arr,
                 continue;
             }
             return false;
+        }
+        if (sym_unregularized_empty_side(hl, hr, 1e-12 * leaf_h[l], lam, min_h)) {
+            continue;
         }
         const double gl = gl_arr[l];
         const double gr = leaf_g[l] - gl;
@@ -252,8 +264,10 @@ inline void sym_accum_leaf_hybrid_no_nan(const HistBin* __restrict hp, std::size
                 return;
             }
             const std::int32_t req_c = min_c > 1 ? min_c : 1;
+            // H is non-decreasing, so no side in [b0, b1) is empty when the ends are not.
             if (C[b0] >= req_c && (lc - C[b1 - 1U]) >= req_c && H[b0] >= min_h &&
-                (lh - H[b1 - 1U]) >= min_h) {
+                (lh - H[b1 - 1U]) >= min_h &&
+                !sym_unregularized_empty_side(H[b0], lh - H[b1 - 1U], hz, lam, min_h)) {
                 const std::size_t b1A = Dual ? (b1 < T ? b1 : T) : b1;
                 std::size_t b = b0;
 #if defined(__aarch64__) && !defined(MITER_NO_NEON)
@@ -334,6 +348,8 @@ inline void sym_accum_leaf_hybrid_no_nan(const HistBin* __restrict hp, std::size
                 const double hr = lh - h;
                 if (h < min_h || hr < min_h) {
                     cur_state = (h <= 0.0 || hr <= hz) ? 0U : 2U;
+                } else if (sym_unregularized_empty_side(h, hr, hz, lam, min_h)) {
+                    cur_state = 0U;
                 } else {
                     const double gr = lg - g;
                     cur_term = sym_leaf_split_term(g, h, gr, hr, ps, lam);
@@ -396,6 +412,9 @@ inline void sym_accum_leaf_dual_with_nan(const HistBin* __restrict hp, const His
         const double hr = lh - hv;
         if (hv < min_h || hr < min_h) {
             return (hv <= 0.0 || hr <= hz) ? 0U : 2U;
+        }
+        if (sym_unregularized_empty_side(hv, hr, hz, lam, min_h)) {
+            return 0U;
         }
         const double gr = lg - gv;
         term_out = sym_leaf_split_term(gv, hv, gr, hr, ps, lam);
