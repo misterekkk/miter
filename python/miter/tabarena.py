@@ -3,7 +3,10 @@
 Requires ``autogluon.tabular`` (and ``tabarena`` plus ``ConfigSpace`` for the config generators);
 neither is a dependency of miter. Usage inside a TabArena experiment::
 
-    from miter.tabarena import MiterModel, generate_configs_miter_v12
+    from miter.tabarena import MiterModel, config_generator_v14
+
+The current tuning space is ``generate_configs_miter_v14`` (``miter.tuning_space``, numpy only);
+``generate_configs_miter`` and ``generate_configs_miter_v12`` are kept unchanged for past results.
 
 The wrapper adds nothing to miter's own behaviour: categorical columns (pandas ``category``, as
 AutoGluon produces them; ``object`` columns are cast to ``category``) go to miter's native K1
@@ -25,6 +28,18 @@ import numpy as np
 from autogluon.common.features.types import R_CATEGORY, R_FLOAT, R_INT, R_OBJECT
 from autogluon.core.constants import BINARY, MULTICLASS, REGRESSION
 from autogluon.core.models import AbstractModel
+
+from miter.tuning_space import generate_configs_miter_v14, named_configs_miter_v14
+
+__all__ = [
+    "MiterModel",
+    "config_generator",
+    "config_generator_v14",
+    "generate_configs_miter",
+    "generate_configs_miter_v12",
+    "generate_configs_miter_v14",
+    "named_configs_miter_v14",
+]
 
 _DEFAULTS: dict[str, Any] = {
     "n_estimators": 10000,
@@ -341,5 +356,17 @@ def config_generator(num_random_configs: int = 200) -> Any:
     return CustomAGConfigGenerator(
         model_cls=MiterModel,
         search_space_func=lambda num_random_configs=num_random_configs: generate_configs_miter(num_random_configs),
+        manual_configs=[{}],
+    )
+
+
+def config_generator_v14(num_random_configs: int = 200) -> Any:
+    """TabArena config generator for space v14: the default configuration plus
+    ``num_random_configs`` random ones (``miter.tuning_space``; 1/3 leaf-wise)."""
+    from tabarena.utils.config_utils import CustomAGConfigGenerator
+
+    return CustomAGConfigGenerator(
+        model_cls=MiterModel,
+        search_space_func=lambda num_random_configs=num_random_configs: generate_configs_miter_v14(num_random_configs),
         manual_configs=[{}],
     )
