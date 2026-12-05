@@ -21,7 +21,7 @@ predictor = TabularPredictor(label="target").fit(
   stopping works. It uses AutoGluon's categorical columns, and its time limit becomes miter's
   `time_limit`.
 - **`generate_configs_miter_v14(n, seed)` / `config_generator_v14(n)`.** The current search space
-  (`miter.tuning_space`, numpy only): 2/3 symmetric, 1/3 leaf-wise configurations, deterministic in
+  (`miter.tuning_space`, numpy only): 4/5 symmetric, 1/5 leaf-wise configurations, deterministic in
   the seed, and the first k of n configurations are the same as a draw of k. It leaves out settings
   that are known to misbehave: symmetric `min_data_in_leaf` above 16 (in symmetric trees it vetoes
   whole levels), `min_data_per_group` above 1, symmetric `max_cat_to_onehot` above 8 (it would

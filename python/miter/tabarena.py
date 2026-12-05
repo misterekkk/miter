@@ -362,7 +362,7 @@ def config_generator(num_random_configs: int = 200) -> Any:
 
 def config_generator_v14(num_random_configs: int = 200) -> Any:
     """TabArena config generator for space v14: the default configuration plus
-    ``num_random_configs`` random ones (``miter.tuning_space``; 1/3 leaf-wise)."""
+    ``num_random_configs`` random ones (``miter.tuning_space``; 1/5 leaf-wise)."""
     from tabarena.utils.config_utils import CustomAGConfigGenerator
 
     return CustomAGConfigGenerator(

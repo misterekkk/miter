@@ -39,7 +39,7 @@ import numpy as np
 
 SPACE_VERSION = "v14"
 DEFAULT_SEED = 1414
-DEFAULT_LEAFWISE_SHARE = Fraction(1, 3)
+DEFAULT_LEAFWISE_SHARE = Fraction(1, 5)  # until leaf-wise speed work (LW2); v13 used 1/3
 
 # name -> (kind, args). Kinds: "float" uniform, "float_log", "int" uniform, "int_log", "choice".
 # The order is the draw order; changing it changes every configuration.
@@ -170,7 +170,8 @@ def generate_configs_miter_v14(
 
     Deterministic in ``seed``, and prefix-stable: the first k of n configurations are the k
     configurations drawn with the same seed and share, so results can be subsampled by count.
-    ``leafwise_share`` (default 1/3, as in v13's 18 + 9) of the positions are leaf-wise.
+    ``leafwise_share`` (default 1/5: 200 -> 160 symmetric + 40 leaf-wise; v13 used 1/3) of the
+    positions are leaf-wise.
     """
     return [_one(gp, idx, seed) for gp, idx in _plan(num_random_configs, leafwise_share)]
 

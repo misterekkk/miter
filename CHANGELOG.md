@@ -10,7 +10,7 @@ All notable changes to miter. The format follows
 
 - **Tuning space v14 (`miter.tuning_space`, `miter.tabarena.config_generator_v14`): no model
   changes.** A numpy-only random-configuration generator (deterministic in the seed, prefix-stable,
-  1/3 leaf-wise) that leaves out regions known to be broken or to undo current defaults: symmetric
+  1/5 leaf-wise) that leaves out regions known to be broken or to undo current defaults: symmetric
   `min_data_in_leaf` capped at 16 (it vetoes whole levels), `min_data_per_group` not drawn (the
   categorical dead zone), symmetric `max_cat_to_onehot` 2..8 (larger values override
   `ctr_min_cardinality=4`), `quantizer` without `"auto"`, `max_ctr_complexity` only 1 or 2 (never

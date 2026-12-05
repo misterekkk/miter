@@ -16,9 +16,9 @@ from miter.tuning_space import (
     named_configs_miter_v14,
 )
 
-N = 2000
+N = 5000  # 1,000 leaf-wise at share 1/5: enough to hit every integer end point
 # sha256 of the first 30 configurations of the default seed (json, sorted keys), first 16 hex digits.
-GOLDEN = "67e7af4ad9afa4c7"
+GOLDEN = "9eb9efe9024c0a4e"
 
 
 @pytest.fixture(scope="module")
@@ -49,13 +49,13 @@ def test_golden_digest() -> None:
 def test_leafwise_share_and_names() -> None:
     cfgs = generate_configs_miter_v14(200)
     kinds = [c["grow_policy"] for c in cfgs]
-    assert kinds.count("leafwise") == 66
-    assert kinds[:3] == ["symmetric", "symmetric", "leafwise"]
+    assert kinds.count("leafwise") == 40
+    assert kinds[:5] == ["symmetric"] * 4 + ["leafwise"]
     assert all(c["grow_policy"] == "symmetric" for c in generate_configs_miter_v14(20, leafwise_share=0))
     assert all(c["grow_policy"] == "leafwise" for c in generate_configs_miter_v14(20, leafwise_share=1))
-    named = named_configs_miter_v14(27)
+    named = named_configs_miter_v14(25)
     assert named["_c1"] == {}
-    assert len(named) == 28 and sum(k.startswith("_s") for k in named) == 18 and "_l009" in named
+    assert len(named) == 26 and sum(k.startswith("_s") for k in named) == 20 and "_l005" in named
     assert all(v["grow_policy"] == "leafwise" for k, v in named.items() if k.startswith("_l"))
     with pytest.raises(ValueError):
         generate_configs_miter_v14(3, leafwise_share=1.5)
