@@ -366,6 +366,7 @@ class _BaseMiterEstimator(_SklearnBase):
         early_stopping_rounds: int | str | None = 50,
         early_stopping_rate: float = 0.0,
         early_stopping_offset: int = 0,
+        early_stopping_tolerance: float = 1e-3,
         time_limit: float | None = None,
         record_train_loss: bool = False,
         n_jobs: int = -1,
@@ -408,6 +409,7 @@ class _BaseMiterEstimator(_SklearnBase):
         self.early_stopping_rounds = early_stopping_rounds
         self.early_stopping_rate = early_stopping_rate
         self.early_stopping_offset = early_stopping_offset
+        self.early_stopping_tolerance = early_stopping_tolerance
         self.time_limit = time_limit
         self.record_train_loss = record_train_loss
         self.n_jobs = n_jobs
@@ -462,6 +464,10 @@ class _BaseMiterEstimator(_SklearnBase):
             raise ValueError(f"early_stopping_offset must be an int >= 0, got {self.early_stopping_offset!r}")
         p.early_stopping_rate = float(self.early_stopping_rate)
         p.early_stopping_offset = int(self.early_stopping_offset)
+        tol = self.early_stopping_tolerance
+        if isinstance(tol, bool) or not (np.isfinite(float(tol)) and float(tol) >= 0.0):
+            raise ValueError(f"early_stopping_tolerance must be finite and >= 0, got {tol!r}")
+        p.early_stopping_tolerance = float(tol)
         p.time_limit = 0.0 if self.time_limit is None else float(self.time_limit)
         if not isinstance(self.record_train_loss, (bool, np.bool_)):
             raise ValueError(f"record_train_loss must be a bool, got {self.record_train_loss!r}")
@@ -818,6 +824,7 @@ class _BaseMiterEstimator(_SklearnBase):
             early_stopping_rounds=None if p.early_stopping_rounds == 0 else p.early_stopping_rounds,
             early_stopping_rate=p.early_stopping_rate,
             early_stopping_offset=p.early_stopping_offset,
+            early_stopping_tolerance=p.early_stopping_tolerance,
             time_limit=None if p.time_limit <= 0.0 else p.time_limit,
             n_jobs=p.n_jobs,
             random_state=p.random_state,
