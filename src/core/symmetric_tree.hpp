@@ -135,6 +135,7 @@ struct SymmetricWorkspace {
     std::vector<float> ug_g2;          // g^2 per row, in the order of g_seq
     std::vector<HistBin> ug_qhist;     // Q histograms (.g = sum of g^2), mirrors axis_multi_hists
     std::vector<HistBin> ug_qobl;      // Q histograms, mirrors oblique_thread_hists
+    std::vector<std::int64_t> ug_proj; // oblique projections, n rows per thread
     const double* ug_leaf_q = nullptr; // Q per leaf of the current level (during the search)
 
     void prepare(const Dataset& ds, const Params& params);

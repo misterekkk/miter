@@ -384,10 +384,12 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
         }
         ug_qhist.resize(axis_multi_hists.size());
         ug_qobl.resize(oblique_thread_hists.size());
+        ug_proj.resize(max_threads * n);
         ug_g2.resize(n);
     } else {
         ug_qhist.clear();
         ug_qobl.clear();
+        ug_proj.clear();
         ug_g2.clear();
     }
     ug_leaf_q = nullptr;
