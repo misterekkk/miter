@@ -136,6 +136,15 @@ def main(argv) -> None:
                   f"hill-valley QB {tab.QB.get(49, np.nan):+.1f}% (<= -50%: {tab.QB.get(49, 0) <= -50})")
             tt = t.loc[ok, "QB"].sum() / t.loc[ok, "BASE"].sum()
             print(f" 4 time QB/BASE {tt:.2f}x <= 1.35: {tt <= 1.35}")
+            if "OBL_QBINS" in e:  # AMENDMENT_1: the same four rules, over all problems (it changes every oblique fit)
+                ok2 = full.OBL_QBINS & full.BASE & full.QUANT
+                o = tab[ok2].OBL_QBINS.dropna()
+                w2 = tab[ok2 & (tab.QUANT < -bd)]
+                t2 = t.loc[ok2, "OBL_QBINS"].sum() / t.loc[ok2, "BASE"].sum()
+                print(f" OBL_QBINS (AMENDMENT_1): n {len(o)} median {o.median():+.3f}% (<=0: {o.median() <= 0}); "
+                      f"worst {o.max():+.2f}% (<= {bd + 1:.2f}: {bool((o <= bd + 1).all())}); QUANT winners median "
+                      f"{w2.OBL_QBINS.median():+.2f}% vs QUANT {w2.QUANT.median():+.2f}%; hill-valley "
+                      f"{tab.OBL_QBINS.get(49, np.nan):+.1f}%; time {t2:.2f}x")
             for key, g in tab[ok].groupby(["kind", "bin", "form"]):
                 print(f"   bucket {key}: n {len(g)} QUANT med {g.QUANT.median():+.2f}% QB med {g.QB.median():+.2f}% "
                       f"QB changed {int((g.QB_copied.fillna(0) == 0).sum())}")

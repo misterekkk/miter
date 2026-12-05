@@ -1,10 +1,74 @@
 {
- "BASE": {"lib": "miter", "env": {}, "params": {}},
- "BASE_AA": {"lib": "miter", "env": {}, "params": {}, "note": "A/A: the same model with other seeds", "seed_offset": 7},
- "QUANT": {"lib": "miter", "env": {}, "params": {"quantizer": "quantile"}},
- "QB": {"lib": "miter", "env": {"MITER_EXP_QB": "1"}, "params": {}, "same_as": "BASE", "probe": true},
- "QB_AA": {"lib": "miter", "env": {"MITER_EXP_QB": "1"}, "params": {}, "seed_offset": 7, "same_as": "BASE_AA", "probe": true},
- "AXIS": {"lib": "miter", "env": {}, "params": {"m_mult": 0}},
- "QUANT_AXIS": {"lib": "miter", "env": {}, "params": {"quantizer": "quantile", "m_mult": 0}},
- "QB_AXIS": {"lib": "miter", "env": {"MITER_EXP_QB": "1"}, "params": {"m_mult": 0}, "same_as": "AXIS", "probe": true}
+ "BASE": {
+  "lib": "miter",
+  "env": {},
+  "params": {}
+ },
+ "BASE_AA": {
+  "lib": "miter",
+  "env": {},
+  "params": {},
+  "note": "A/A: the same model with other seeds",
+  "seed_offset": 7
+ },
+ "QUANT": {
+  "lib": "miter",
+  "env": {},
+  "params": {
+   "quantizer": "quantile"
+  }
+ },
+ "QB": {
+  "lib": "miter",
+  "env": {
+   "MITER_EXP_QB": "1"
+  },
+  "params": {},
+  "same_as": "BASE",
+  "probe": true
+ },
+ "QB_AA": {
+  "lib": "miter",
+  "env": {
+   "MITER_EXP_QB": "1"
+  },
+  "params": {},
+  "seed_offset": 7,
+  "same_as": "BASE_AA",
+  "probe": true
+ },
+ "AXIS": {
+  "lib": "miter",
+  "env": {},
+  "params": {
+   "m_mult": 0
+  }
+ },
+ "QUANT_AXIS": {
+  "lib": "miter",
+  "env": {},
+  "params": {
+   "quantizer": "quantile",
+   "m_mult": 0
+  }
+ },
+ "QB_AXIS": {
+  "lib": "miter",
+  "env": {
+   "MITER_EXP_QB": "1"
+  },
+  "params": {
+   "m_mult": 0
+  },
+  "same_as": "AXIS",
+  "probe": true
+ },
+ "OBL_QBINS": {
+  "lib": "miter",
+  "env": {
+   "MITER_EXP_OBL_QBINS": "1"
+  },
+  "params": {},
+  "note": "AMENDMENT_1: equal-count oblique bins; linear codes untouched"
+ }
 }

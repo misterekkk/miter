@@ -346,3 +346,34 @@ TEST(ObliqueTest, PresetsDepthLimitAndZeroMult) {
 }
 
 } // namespace
+
+TEST(ObliqueTest, EqualCountEdgesForQbins) {
+    // MITER_EXP_OBL_QBINS: 64 equal-count bins on heavy-tailed distinct projections.
+    std::vector<std::int64_t> v(6400);
+    for (std::size_t i = 0; i < v.size(); ++i) {
+        const double x = static_cast<double>(i) / 6400.0;
+        v[i] = static_cast<std::int64_t>(std::exp(18.0 * x)) + static_cast<std::int64_t>(i);
+    }
+    std::sort(v.begin(), v.end());
+    std::int64_t edges[miter::kObliqueBins - 1];
+    miter::oblique_equal_count_edges(v.data(), v.size(), v.back() + 1, edges);
+    std::vector<int> counts(miter::kObliqueBins, 0);
+    for (const std::int64_t p : v) {
+        ++counts[miter::oblique_qbin_index(edges, p)];
+    }
+    for (const int c : counts) {
+        EXPECT_EQ(c, 100);
+    }
+    // Ties collapse; unused edges are the pad, above every value.
+    std::vector<std::int64_t> t(640, 5);
+    for (std::size_t i = 320; i < t.size(); ++i) {
+        t[i] = 9;
+    }
+    miter::oblique_equal_count_edges(t.data(), t.size(), 10, edges);
+    EXPECT_EQ(edges[0], 9);
+    for (int i = 1; i < miter::kObliqueBins - 1; ++i) {
+        EXPECT_EQ(edges[i], 10);
+    }
+    EXPECT_EQ(miter::oblique_qbin_index(edges, 5), 0);
+    EXPECT_EQ(miter::oblique_qbin_index(edges, 9), 1);
+}

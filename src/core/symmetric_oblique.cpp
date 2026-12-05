@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -630,7 +631,7 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
                            const double* parent_score, double lam, double min_h, std::int32_t min_c,
                            double min_gain, std::int64_t pmin, std::int64_t range, bool check_nan,
                            double& best_gain, std::int64_t& best_thr, bool& best_nan_left,
-                           bool& found) noexcept {
+                           bool& found, const std::int64_t* qedges = nullptr) noexcept {
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
     constexpr std::size_t kT = static_cast<std::size_t>(kObliqueBins - 1);
     constexpr std::size_t kNanBin = static_cast<std::size_t>(kObliqueBins);
@@ -643,7 +644,7 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
         for (int b = 0; b < kObliqueBins - 1; ++b) {
             if (!acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain && acc.totB[b] > best_gain) {
                 best_gain = acc.totB[b];
-                best_thr = oblique_bin_threshold(pmin, range, b);
+                best_thr = (qedges != nullptr) ? qedges[b] : oblique_bin_threshold(pmin, range, b);
                 best_b = b;
                 found = true;
             }
@@ -670,13 +671,13 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
         for (int b = 0; b < kObliqueBins - 1; ++b) {
             if (!acc.badA[b] && acc.anyA[b] && acc.totA[b] > min_gain && acc.totA[b] > best_gain) {
                 best_gain = acc.totA[b];
-                best_thr = oblique_bin_threshold(pmin, range, b);
+                best_thr = (qedges != nullptr) ? qedges[b] : oblique_bin_threshold(pmin, range, b);
                 best_nan_left = true;
                 found = true;
             }
             if (!acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain && acc.totB[b] > best_gain) {
                 best_gain = acc.totB[b];
-                best_thr = oblique_bin_threshold(pmin, range, b);
+                best_thr = (qedges != nullptr) ? qedges[b] : oblique_bin_threshold(pmin, range, b);
                 best_nan_left = false;
                 found = true;
             }
@@ -688,6 +689,39 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
             found = true;
         }
     }
+}
+
+// MITER_EXP_OBL_QBINS: unset / "0" = off. Read at each search (cheap next to the search itself).
+bool obl_qbins_enabled() noexcept {
+    const char* v = std::getenv("MITER_EXP_OBL_QBINS"); // NOLINT(concurrency-mt-unsafe)
+    return v != nullptr && v[0] != '\0' && !(v[0] == '0' && v[1] == '\0');
+}
+
+// Equal-count edges (oblique_equal_count_edges) of one candidate's projections over the level's
+// rows; pad = pmax + 1. `vals` is caller scratch.
+void sym_qbin_edges(const std::int16_t* codes, std::size_t n_rows, const std::uint32_t* leaf_rows,
+                    std::size_t n_root, bool is_contiguous, std::uint8_t k, const std::uint32_t* fn,
+                    const std::int16_t* w, std::int64_t pmax, std::vector<std::int64_t>& vals,
+                    std::int64_t* edges) {
+    vals.clear();
+    for (std::size_t t = 0; t < n_root; ++t) {
+        const std::size_t idx = is_contiguous ? t : leaf_rows[t];
+        bool miss = false;
+        std::int64_t acc = 0;
+        for (std::uint8_t q = 0; q < k; ++q) {
+            const std::int16_t c = codes[static_cast<std::size_t>(fn[q]) * n_rows + idx];
+            if (c == kQ16SignedNanCode) {
+                miss = true;
+                break;
+            }
+            acc += static_cast<std::int64_t>(w[q]) * static_cast<std::int64_t>(c);
+        }
+        if (!miss) {
+            vals.push_back(acc);
+        }
+    }
+    std::sort(vals.begin(), vals.end());
+    oblique_equal_count_edges(vals.data(), vals.size(), pmax + 1, edges);
 }
 
 // Projections w0*x0 + w1*x1 + w2*x2 of rows [c0, c1) into out (INT32_MIN where a code is missing),
@@ -833,8 +867,9 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
     const std::size_t hist_elems = n_leaves * kStride;
 
-    if (!all_k_le3) {
-        // Fallback exact int64 projection path for k_proj > 3.
+    const bool qbins = obl_qbins_enabled();
+    if (!all_k_le3 || qbins) {
+        // Fallback exact int64 projection path for k_proj > 3 (and MITER_EXP_OBL_QBINS).
         const bool use_omp = (n_threads > 1) && (m >= 2U) && (n_root * m >= 32768U);
         if (use_omp) {
 #ifdef _OPENMP
@@ -882,6 +917,12 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
 #endif
                         HistBin* hist =
                             sym.oblique_thread_hists.data() + tid * sym.max_level_leaves * kStride;
+                        std::int64_t qe[kObliqueBins - 1] = {};
+                        std::vector<std::int64_t> qvals;
+                        if (qbins) {
+                            sym_qbin_edges(codes, n_rows, leaf_rows, n_root, is_contiguous, k, fn,
+                                           w, pmax, qvals, qe);
+                        }
                         std::memset(static_cast<void*>(hist), 0, hist_elems * sizeof(HistBin));
                         for (std::size_t t = 0; t < n_root; ++t) {
                             const std::size_t idx = is_contiguous ? t : leaf_rows[t];
@@ -898,10 +939,11 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                                     static_cast<std::int64_t>(w[q]) * static_cast<std::int64_t>(c);
                             }
                             const std::uint8_t b =
-                                miss ? kMissingBinSentinel
-                                     : static_cast<std::uint8_t>(
-                                           div.div(static_cast<std::uint64_t>(acc - pmin) *
-                                                   static_cast<std::uint64_t>(kObliqueBins)));
+                                miss    ? kMissingBinSentinel
+                                : qbins ? oblique_qbin_index(qe, acc)
+                                        : static_cast<std::uint8_t>(
+                                              div.div(static_cast<std::uint64_t>(acc - pmin) *
+                                                      static_cast<std::uint64_t>(kObliqueBins)));
                             HistBin& dst =
                                 hist[static_cast<std::size_t>(leaf_ids[t]) * kStride + b];
                             dst.g += static_cast<double>(g_seq[t]);
@@ -914,7 +956,8 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                         bool found = false;
                         scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score,
                                               lam, min_h, min_c, min_gain, pmin, range,
-                                              c_nan_tot > 0, cg, thr, nl, found);
+                                              c_nan_tot > 0, cg, thr, nl, found,
+                                              qbins ? qe : nullptr);
                         if (found) {
                             cand.gain = cg;
                             cand.k = k;
@@ -941,6 +984,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
         }
 
         HistBin* hist = sym.oblique_thread_hists.data();
+        std::vector<std::int64_t> scratch_qvals;
         for (std::size_t j = 0; j < m; ++j) {
             const std::uint8_t k = scratch.cand_k[j];
             if (k < 2U) {
@@ -978,6 +1022,11 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             FastDiv64 div;
             div.prepare(static_cast<std::uint64_t>(range));
             std::memset(static_cast<void*>(hist), 0, hist_elems * sizeof(HistBin));
+            std::int64_t qe[kObliqueBins - 1] = {};
+            if (qbins) {
+                sym_qbin_edges(codes, n_rows, leaf_rows, n_root, is_contiguous, k, fn, w, pmax,
+                               scratch_qvals, qe);
+            }
             for (std::size_t t = 0; t < n_root; ++t) {
                 const std::size_t idx = is_contiguous ? t : leaf_rows[t];
                 bool miss = false;
@@ -990,10 +1039,11 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                     }
                     acc += static_cast<std::int64_t>(w[q]) * static_cast<std::int64_t>(c);
                 }
-                const std::uint8_t b = miss ? kMissingBinSentinel
-                                            : static_cast<std::uint8_t>(div.div(
-                                                  static_cast<std::uint64_t>(acc - pmin) *
-                                                  static_cast<std::uint64_t>(kObliqueBins)));
+                const std::uint8_t b = miss    ? kMissingBinSentinel
+                                       : qbins ? oblique_qbin_index(qe, acc)
+                                               : static_cast<std::uint8_t>(div.div(
+                                                     static_cast<std::uint64_t>(acc - pmin) *
+                                                     static_cast<std::uint64_t>(kObliqueBins)));
                 HistBin& dst = hist[static_cast<std::size_t>(leaf_ids[t]) * kStride + b];
                 dst.g += static_cast<double>(g_seq[t]);
                 dst.h += static_cast<double>(h_seq[t]);
@@ -1004,7 +1054,8 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             bool nl = true;
             bool found = false;
             scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h,
-                                  min_c, min_gain, pmin, range, c_nan_tot > 0, cg, thr, nl, found);
+                                  min_c, min_gain, pmin, range, c_nan_tot > 0, cg, thr, nl, found,
+                                  qbins ? qe : nullptr);
             if (found) {
                 best.gain = cg;
                 best.k = k;

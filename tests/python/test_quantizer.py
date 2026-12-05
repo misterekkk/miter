@@ -168,3 +168,33 @@ def test_exp_qb_options(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MITER_EXP_QB", "bogus=1")
     with pytest.raises(ValueError, match="MITER_EXP_QB"):
         _qb_fit(X, y)
+
+
+def _raw_evaluator(m, X) -> np.ndarray:
+    return np.asarray(_core.predict_raw_f64(m._model, np.ascontiguousarray(X, dtype=np.float64), 0))
+
+
+def test_exp_obl_qbins(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """MITER_EXP_OBL_QBINS: equal-count oblique bins in training only; the model format is unchanged."""
+    X, y = _qb_data(seed=3)
+    X = np.nan_to_num(X, nan=1.0)
+    monkeypatch.delenv("MITER_EXP_QB", raising=False)
+    monkeypatch.delenv("MITER_EXP_OBL_QBINS", raising=False)
+    base = _qb_fit(X, y)
+    monkeypatch.setenv("MITER_EXP_OBL_QBINS", "0")
+    assert _core.model_to_json(_qb_fit(X, y)._model) == _core.model_to_json(base._model)
+    monkeypatch.setenv("MITER_EXP_OBL_QBINS", "1")
+    m = _qb_fit(X, y)
+    assert m._model.n_quantile_features == 0  # axis/codes untouched
+    p = m.predict_proba(X)
+    assert not np.array_equal(p, base.predict_proba(X))
+    np.testing.assert_array_equal(m._predict_raw(X), _raw_evaluator(m, X))  # lignum == evaluator
+    Xl, yl = _qb_data(seed=4, n=8000)
+    Xl = np.nan_to_num(Xl, nan=1.0)
+    pl = _qb_fit(Xl, yl).predict_proba(Xl)
+    np.testing.assert_array_equal(_qb_fit(Xl, yl, n_jobs=4).predict_proba(Xl), pl)
+    path = tmp_path / "obl.json"
+    m.save_model(str(path))
+    monkeypatch.delenv("MITER_EXP_OBL_QBINS")
+    np.testing.assert_array_equal(MiterClassifier.load_model(str(path)).predict_proba(X), p)
+    np.testing.assert_array_equal(pickle.loads(pickle.dumps(m)).predict_proba(X), p)

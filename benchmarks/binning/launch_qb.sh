@@ -1,9 +1,9 @@
 #!/bin/zsh
 # Task QB (PREREG notes/binning/PREREG.md = benchmarks/binning/PREREG.md). Prepared by agent QB; launched by the
 # coordinator. Usage: launch_qb.sh dev|hv|diag [NSHARDS]
-#   dev:  miter-dev v1 suite (100 problems): BASE, then QUANT, then QB (QB copies BASE's split where no feature
+#   dev:  miter-dev v1 suite (100 problems): BASE, then QUANT, then QB, then OBL_QBINS (AMENDMENT_1) (QB copies BASE's split where no feature
 #         switches, so BASE must come first).
-#   hv:   hill-valley-like set (hv_set.json, role hv): BASE BASE_AA QUANT QB QB_AA AXIS QUANT_AXIS QB_AXIS.
+#   hv:   hill-valley-like set (hv_set.json, role hv): BASE BASE_AA QUANT QB QB_AA AXIS QUANT_AXIS QB_AXIS OBL_QBINS.
 #   diag: hill-valley (miter-dev pid 49) only: BASE QUANT AXIS QUANT_AXIS (light, one process); add arms with
 #         QB_DIAG_EXTRA="QB QB_AXIS" (all 100 columns switch there, so they equal QUANT / QUANT_AXIS).
 # NSHARDS single-thread workers (default 1), one problem per process, 3.5 GB cap, resumable (one CSV per split).
@@ -31,8 +31,8 @@ run_arms() {  # role, arms...
   done
 }
 case $1 in
-dev)  run_arms suite BASE QUANT QB; echo QB_DEV_DONE $(date) >> $S/qb/done.txt ;;
-hv)   run_arms hv BASE BASE_AA AXIS QUANT QB QB_AA QUANT_AXIS QB_AXIS; echo QB_HV_DONE $(date) >> $S/qb/done.txt ;;
+dev)  run_arms suite BASE QUANT QB OBL_QBINS; echo QB_DEV_DONE $(date) >> $S/qb/done.txt ;;
+hv)   run_arms hv BASE BASE_AA AXIS QUANT QB QB_AA QUANT_AXIS QB_AXIS OBL_QBINS; echo QB_HV_DONE $(date) >> $S/qb/done.txt ;;
 diag)
   for A in BASE QUANT AXIS QUANT_AXIS ${=QB_DIAG_EXTRA:-}; do
     gate
