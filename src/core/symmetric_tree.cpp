@@ -232,29 +232,42 @@ void obl_honest_level(const Dataset& ds, const std::uint32_t* rows, std::size_t 
     if (n_num_act > 0U) {
         std::vector<AxisSplitCandidate> res(n_num_act);
         const std::size_t hist_cap = sym.max_level_leaves * 256U;
+        // Fixed groups of 4 consecutive features (one sweep each), so the sums do not depend on
+        // the thread count; parallel over groups.
+        constexpr std::size_t kGrp = 4U;
+        const std::size_t n_groups = (n_num_act + kGrp - 1U) / kGrp;
 #ifdef _OPENMP
-        const bool par = n_threads > 1 && n_num_act >= 2U && n_root * n_num_act >= 20000U;
+        const bool par = n_threads > 1 && n_groups >= 2U && n_root * n_num_act >= 20000U;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(n_threads) if (par)
 #endif
-        for (std::ptrdiff_t is = 0; is < static_cast<std::ptrdiff_t>(n_num_act); ++is) {
+        for (std::ptrdiff_t gs = 0; gs < static_cast<std::ptrdiff_t>(n_groups); ++gs) {
 #ifdef _OPENMP
             const auto tid = static_cast<std::size_t>(omp_get_thread_num());
 #else
             const std::size_t tid = 0U;
 #endif
-            const auto i = static_cast<std::size_t>(is);
-            const std::uint32_t f = active_num[i];
-            const std::uint16_t nb = ws.layout.num_regular_bins[f];
-            const bool has_nan = ws.layout.has_nan[f] != 0U;
-            const std::size_t stride = static_cast<std::size_t>(nb) + (has_nan ? 1U : 0U);
-            HistBin* hb = sym.axis_multi_hists.data() + tid * 4U * hist_cap;
-            build_sym_feature_hist_plain(bins_base + static_cast<std::size_t>(f) * n, rows, n_root,
-                                         is_contiguous, leaf_ids, ga, ha, n_leaves, stride, leaf_c,
-                                         hb);
-            res[i] = scan_sym_axis_feature(ds, f, nb, has_nan, n_leaves, hb, lga, lha, leaf_c, psa,
-                                           total_ha, lam, params.min_sum_hessian_in_leaf,
-                                           params.min_data_in_leaf, params.min_gain_to_split,
-                                           params, tree_index, level);
+            const std::size_t i0 = static_cast<std::size_t>(gs) * kGrp;
+            const std::size_t len = std::min(kGrp, n_num_act - i0);
+            const std::uint8_t* cols[kGrp] = {};
+            std::size_t strides[kGrp] = {};
+            HistBin* hists[kGrp] = {};
+            for (std::size_t gi = 0; gi < len; ++gi) {
+                const std::uint32_t f = active_num[i0 + gi];
+                const bool has_nan = ws.layout.has_nan[f] != 0U;
+                cols[gi] = bins_base + static_cast<std::size_t>(f) * n;
+                strides[gi] =
+                    static_cast<std::size_t>(ws.layout.num_regular_bins[f]) + (has_nan ? 1U : 0U);
+                hists[gi] = sym.axis_multi_hists.data() + (tid * 4U + gi) * hist_cap;
+            }
+            build_sym_feature_hist_plain(len, cols, strides, hists, rows, n_root, is_contiguous,
+                                         leaf_ids, ga, ha, n_leaves, leaf_c);
+            for (std::size_t gi = 0; gi < len; ++gi) {
+                const std::uint32_t f = active_num[i0 + gi];
+                res[i0 + gi] = scan_sym_axis_feature(
+                    ds, f, ws.layout.num_regular_bins[f], ws.layout.has_nan[f] != 0U, n_leaves,
+                    hists[gi], lga, lha, leaf_c, psa, total_ha, lam, params.min_sum_hessian_in_leaf,
+                    params.min_data_in_leaf, params.min_gain_to_split, params, tree_index, level);
+            }
         }
         for (const AxisSplitCandidate& c : res) {
             if (c.valid && c.gain > axa.gain) {

@@ -808,14 +808,33 @@ std::size_t collect_small_pair_rows(const std::uint8_t* leaf_ids, const std::uin
     return n_small;
 }
 
-void build_sym_feature_hist_plain(const std::uint8_t* col, const std::uint32_t* rows,
-                                  std::size_t n_root, bool is_contiguous,
+void build_sym_feature_hist_plain(std::size_t n_feat, const std::uint8_t* const* cols,
+                                  const std::size_t* strides, HistBin* const* hist_fs,
+                                  const std::uint32_t* rows, std::size_t n_root, bool is_contiguous,
                                   const std::uint8_t* leaf_ids, const float* g_seq,
-                                  const float* h_seq, std::size_t n_leaves, std::size_t stride,
-                                  const std::int32_t* leaf_c, HistBin* hist_f) noexcept {
-    zero_active_leaves(hist_f, n_leaves, stride, leaf_c);
-    build_axis_hist_feat(col, rows, 0U, n_root, is_contiguous, leaf_ids, stride, g_seq, h_seq,
-                         hist_f);
+                                  const float* h_seq, std::size_t n_leaves,
+                                  const std::int32_t* leaf_c) noexcept {
+    for (std::size_t gi = 0; gi < n_feat; ++gi) {
+        zero_active_leaves(hist_fs[gi], n_leaves, strides[gi], leaf_c);
+    }
+    switch (n_feat) {
+    case 4U:
+        build_axis_hist_multi<4U, false>(cols, rows, n_root, is_contiguous, leaf_ids, strides,
+                                         g_seq, h_seq, n_leaves, hist_fs);
+        break;
+    case 3U:
+        build_axis_hist_multi<3U, false>(cols, rows, n_root, is_contiguous, leaf_ids, strides,
+                                         g_seq, h_seq, n_leaves, hist_fs);
+        break;
+    case 2U:
+        build_axis_hist_multi<2U, false>(cols, rows, n_root, is_contiguous, leaf_ids, strides,
+                                         g_seq, h_seq, n_leaves, hist_fs);
+        break;
+    default:
+        build_axis_hist_multi<1U, false>(cols, rows, n_root, is_contiguous, leaf_ids, strides,
+                                         g_seq, h_seq, n_leaves, hist_fs);
+        break;
+    }
 }
 
 void build_sym_feature_hist(const std::uint8_t* col, const std::uint32_t* rows, std::size_t n_root,

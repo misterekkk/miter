@@ -565,13 +565,14 @@ void build_sym_feature_hist(const std::uint8_t* col, const std::uint32_t* rows, 
                             SymmetricWorkspace& sym, HistBin* hist_f, HistBin* prev_f,
                             const std::int32_t* leaf_c = nullptr) noexcept;
 
-/// MITER_EXP_OBL_HONEST: the level histogram of one feature built from all rows in row order
-/// (no subtraction, no shared state; hist_f holds n_leaves * stride bins).
-void build_sym_feature_hist_plain(const std::uint8_t* col, const std::uint32_t* rows,
-                                  std::size_t n_root, bool is_contiguous,
+/// MITER_EXP_OBL_HONEST: the level histograms of up to 4 features built from all rows in one sweep
+/// (no subtraction, no shared state; hist_fs[i] holds n_leaves * strides[i] bins).
+void build_sym_feature_hist_plain(std::size_t n_feat, const std::uint8_t* const* cols,
+                                  const std::size_t* strides, HistBin* const* hist_fs,
+                                  const std::uint32_t* rows, std::size_t n_root, bool is_contiguous,
                                   const std::uint8_t* leaf_ids, const float* g_seq,
-                                  const float* h_seq, std::size_t n_leaves, std::size_t stride,
-                                  const std::int32_t* leaf_c, HistBin* hist_f) noexcept;
+                                  const float* h_seq, std::size_t n_leaves,
+                                  const std::int32_t* leaf_c) noexcept;
 
 ObliqueSplitCandidate find_sym_oblique_split(
     const Dataset& ds, const std::uint32_t* leaf_rows, std::size_t n_root, bool is_contiguous,
