@@ -170,6 +170,12 @@ struct Model {
     }
     /// Complete boosting rounds stored.
     [[nodiscard]] std::size_t n_rounds() const noexcept { return trees.size() / trees_per_round(); }
+    /// Rounds a prediction uses: num_iteration = 0 means best_iteration (capped at the stored
+    /// rounds), otherwise the first num_iteration rounds.
+    /// @throws std::invalid_argument when num_iteration > n_rounds(). After early stopping only
+    /// the rounds up to best_iteration are kept, so asking for more is an error (as in CatBoost
+    /// and XGBoost), not a silent fall back to the best iteration.
+    [[nodiscard]] std::size_t rounds_to_predict(std::size_t num_iteration) const;
 
     std::vector<std::uint64_t> feature_importances_split() const;
     std::vector<double> feature_importances_gain() const;

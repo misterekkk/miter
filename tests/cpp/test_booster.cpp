@@ -176,6 +176,25 @@ TEST(BoosterTest, EarlyStoppingAndSampleWeightsAndJsonValidation) {
     EXPECT_EQ(res.model.trees.size(), res.model.best_iteration);
     EXPECT_GE(res.model.best_iteration, 1U);
 
+    // Early stopping kept best_iteration rounds: asking for more is an error, not the best model
+    // again; 0 and any count up to the rounds held still predict.
+    const std::size_t kept = res.model.n_rounds();
+    EXPECT_EQ(res.model.rounds_to_predict(0), kept);
+    EXPECT_EQ(res.model.rounds_to_predict(kept), kept);
+    EXPECT_EQ(res.model.rounds_to_predict(1), 1U);
+    EXPECT_THROW((void)res.model.rounds_to_predict(kept + 1), std::invalid_argument);
+    std::vector<double> best(n_va);
+    std::vector<double> at_kept(n_va);
+    miter::Evaluator::predict_raw(res.model, x_va.data(), n_va, 2, false, best.data());
+    miter::Evaluator::predict_raw(res.model, x_va.data(), n_va, 2, false, at_kept.data(), kept);
+    for (std::size_t i = 0; i < n_va; ++i) {
+        EXPECT_EQ(std::bit_cast<std::uint64_t>(best[i]), std::bit_cast<std::uint64_t>(at_kept[i]));
+    }
+    std::vector<double> past(n_va);
+    EXPECT_THROW(miter::Evaluator::predict_raw(res.model, x_va.data(), n_va, 2, false, past.data(),
+                                               kept + 1),
+                 std::invalid_argument);
+
     // Corrupted JSON rejected cleanly
     EXPECT_THROW(miter::model_from_json("{invalid"), std::runtime_error);
     EXPECT_THROW(miter::model_from_json(R"({"format_version": 999})"), std::runtime_error);

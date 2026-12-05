@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -216,6 +217,22 @@ bool is_symmetric_tree_layout(const Tree& tree) noexcept {
 
 } // namespace
 
+std::size_t Model::rounds_to_predict(std::size_t num_iteration) const {
+    const std::size_t stored = n_rounds();
+    if (num_iteration == 0U) {
+        return std::min(best_iteration, stored);
+    }
+    if (num_iteration > stored) {
+        throw std::invalid_argument(
+            "num_iteration=" + std::to_string(num_iteration) + " is more than the " +
+            std::to_string(stored) +
+            " boosting rounds the model holds (best_iteration=" + std::to_string(best_iteration) +
+            "; early stopping keeps only the rounds up to the best iteration); use a value <= " +
+            std::to_string(stored) + ", or the default for the best iteration");
+    }
+    return num_iteration;
+}
+
 std::vector<std::uint64_t> Model::feature_importances_split() const {
     std::vector<std::uint64_t> counts(n_features, 0U);
     const std::size_t n_trees = std::min(best_iteration, n_rounds()) * trees_per_round();
@@ -383,10 +400,7 @@ void Evaluator::predict_raw_views(const Model& model, std::size_t n_rows,
     if (K > 1U && model.init_scores.size() != K) {
         throw std::invalid_argument("Multiclass model init_scores size mismatch");
     }
-    const std::size_t max_rounds_avail = model.n_rounds();
-    const std::size_t n_rounds = (num_iteration == 0U)
-                                     ? std::min(model.best_iteration, max_rounds_avail)
-                                     : std::min(num_iteration, max_rounds_avail);
+    const std::size_t n_rounds = model.rounds_to_predict(num_iteration);
 
     std::vector<Q16Quantizer> quantizers(p);
     for (std::size_t f = 0; f < p; ++f) {
@@ -554,10 +568,7 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
     if (K > 1U && model.init_scores.size() != K) {
         throw std::invalid_argument("Multiclass model init_scores size mismatch");
     }
-    const std::size_t max_rounds_avail = model.n_rounds();
-    const std::size_t n_rounds = (num_iteration == 0U)
-                                     ? std::min(model.best_iteration, max_rounds_avail)
-                                     : std::min(num_iteration, max_rounds_avail);
+    const std::size_t n_rounds = model.rounds_to_predict(num_iteration);
 
     const std::size_t n_blocks = (n_rows + kEvalBlockRows - 1U) / kEvalBlockRows;
     const int n_threads = resolve_num_threads(n_jobs);

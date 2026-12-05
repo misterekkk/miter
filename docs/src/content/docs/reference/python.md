@@ -79,12 +79,12 @@ Train the model. `eval_set=[(X_val, y_val)]` enables early stopping (`early_stop
 MiterRegressor.predict(X: Any, num_iteration: int | None = None) -> NDArray[np.float64]
 ```
 
-Predictions (regression: values; classification: class labels). `num_iteration` uses the first trees only (default: the best iteration).
+Predictions (regression: values; classification: class labels). `num_iteration` uses the first `num_iteration` boosting rounds only (default `None`: the best iteration). More rounds than the model holds raise `ValueError`: early stopping keeps only the rounds up to `best_iteration_`.
 
 ### `MiterRegressor.save_model`
 
 ```python
-MiterRegressor.save_model(path: str) -> None
+MiterRegressor.save_model(path: str, format_version: int | None = None) -> None
 ```
 
 Write the model as miter JSON. Loading it gives bit-identical predictions.
@@ -207,7 +207,7 @@ Train the model. `eval_set=[(X_val, y_val)]` enables early stopping (`early_stop
 MiterClassifier.predict(X: Any, num_iteration: int | None = None) -> NDArray[Any]
 ```
 
-Predictions (regression: values; classification: class labels). `num_iteration` uses the first trees only (default: the best iteration).
+Predictions (regression: values; classification: class labels). `num_iteration` uses the first `num_iteration` boosting rounds only (default `None`: the best iteration). More rounds than the model holds raise `ValueError`: early stopping keeps only the rounds up to `best_iteration_`.
 
 ### `MiterClassifier.predict_proba`
 
@@ -215,12 +215,12 @@ Predictions (regression: values; classification: class labels). `num_iteration` 
 MiterClassifier.predict_proba(X: Any, num_iteration: int | None = None) -> NDArray[np.float64]
 ```
 
-Class probabilities, shape `(n, n_classes)`.
+Class probabilities, shape `(n, n_classes)`. `num_iteration` as in `predict`.
 
 ### `MiterClassifier.save_model`
 
 ```python
-MiterClassifier.save_model(path: str) -> None
+MiterClassifier.save_model(path: str, format_version: int | None = None) -> None
 ```
 
 Write the model as miter JSON. Loading it gives bit-identical predictions.

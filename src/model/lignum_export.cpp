@@ -173,10 +173,7 @@ RawForest export_raw_forest(const Model& model, std::size_t num_iteration, std::
     out.objective = model.objective;
     out.quantizers = model.quantizers;
     const std::size_t per_round = model.trees_per_round();
-    const std::size_t max_rounds_avail = model.n_rounds();
-    const std::size_t n_rounds = (num_iteration == 0U)
-                                     ? std::min(model.best_iteration, max_rounds_avail)
-                                     : std::min(num_iteration, max_rounds_avail);
+    const std::size_t n_rounds = model.rounds_to_predict(num_iteration);
     if (first_round > n_rounds) {
         throw std::invalid_argument("export_raw_forest: first_round beyond the model's rounds");
     }

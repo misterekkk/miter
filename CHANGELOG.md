@@ -39,6 +39,14 @@ All notable changes to miter. The format follows
 
 ### Fixed
 
+- **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
+  `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was
+  silently capped, so it returned the best-iteration prediction. CatBoost (which also keeps only
+  the best model) and XGBoost raise in this case; miter now does too, in `predict`,
+  `predict_proba`, the `_core` functions and C++ (`Evaluator::predict_raw*`, `to_lignum`,
+  `export_raw_forest`; new `Model::rounds_to_predict`). Default predictions and any `k` up to
+  the rounds held are unchanged.
+
 - **Categories with fewer than 100 training rows were invisible on small data. Models with such
   categories change.**
   - **The encoder:** the estimators passed `min_data_per_group` (then 100) to the categorical

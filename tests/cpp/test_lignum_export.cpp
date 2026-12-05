@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 #include <limits>
 #include <random>
+#include <stdexcept>
 #include <vector>
 
 #include "core/booster.hpp"
@@ -360,6 +361,11 @@ TEST(LignumBridgeTest, QuantileObliqueAndMulticlassEqualEvaluatorBitwise) {
         const auto res =
             miter::fit_booster(ds, miter::Objective::Multiclass, y_mc, {}, nullptr, {}, {}, prm);
         constexpr std::size_t K = 3U;
+        // More rounds than the model holds is rejected, as in the evaluator.
+        EXPECT_THROW((void)miter::export_raw_forest(res.model, res.model.n_rounds() + 1),
+                     std::invalid_argument);
+        EXPECT_THROW((void)miter::to_lignum(res.model, res.model.n_rounds() + 1, true),
+                     std::invalid_argument);
         for (const std::size_t n_iter : {std::size_t{0}, std::size_t{5}}) {
             std::vector<double> ref(m * K);
             miter::Evaluator::predict_raw(res.model, test_rows.data(), m, p, false, ref.data(),
