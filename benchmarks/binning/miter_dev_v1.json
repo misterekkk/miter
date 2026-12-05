@@ -1,0 +1,3589 @@
+{
+ "problems": [
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "BAF_base",
+    "row": {
+     "did": 46793,
+     "fp": [
+      1000000,
+      31,
+      2
+     ],
+     "idx": 32,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 25000,
+     "n_meta": 1000000,
+     "name": "BAF_base",
+     "old_alias": false,
+     "p": 31,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "fraud_bool",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "sub",
+   "kind": "clf",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 1000,
+   "name": "BAF_base",
+   "pid": 0,
+   "role": "pilot"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "physionet_sepsis",
+    "row": {
+     "did": 46817,
+     "fp": [
+      1552210,
+      43,
+      2
+     ],
+     "idx": 31,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 25000,
+     "n_meta": 1552210,
+     "name": "physionet_sepsis",
+     "old_alias": false,
+     "p": 43,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "SepsisLabel",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "sub",
+   "kind": "clf",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 500,
+   "name": "physionet_sepsis",
+   "pid": 1,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "physionet_sepsis",
+    "row": {
+     "did": 46817,
+     "fp": [
+      1552210,
+      43,
+      2
+     ],
+     "idx": 31,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 25000,
+     "n_meta": 1552210,
+     "name": "physionet_sepsis",
+     "old_alias": false,
+     "p": 43,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "SepsisLabel",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "sub",
+   "kind": "clf",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 1000,
+   "name": "physionet_sepsis",
+   "pid": 2,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "physionet_sepsis",
+    "row": {
+     "did": 46817,
+     "fp": [
+      1552210,
+      43,
+      2
+     ],
+     "idx": 31,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 25000,
+     "n_meta": 1552210,
+     "name": "physionet_sepsis",
+     "old_alias": false,
+     "p": 43,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "SepsisLabel",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "sub",
+   "kind": "clf",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 3000,
+   "name": "physionet_sepsis",
+   "pid": 3,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "PhiUSIIL Phishing URL (Website)",
+    "row": {
+     "fp": [
+      235795,
+      54,
+      2
+     ],
+     "idx": 5,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": null,
+     "n": 25000,
+     "n_meta": 235795,
+     "name": "PhiUSIIL Phishing URL (Website)",
+     "old_alias": false,
+     "p": 54,
+     "source": "uci",
+     "stratum": ">10k",
+     "tier": 1,
+     "tier_used": 1,
+     "uci_id": 967,
+     "want": "cls"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "sub",
+   "kind": "clf",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 500,
+   "name": "PhiUSIIL Phishing URL (Website)",
+   "pid": 4,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "PhiUSIIL Phishing URL (Website)",
+    "row": {
+     "fp": [
+      235795,
+      54,
+      2
+     ],
+     "idx": 5,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": null,
+     "n": 25000,
+     "n_meta": 235795,
+     "name": "PhiUSIIL Phishing URL (Website)",
+     "old_alias": false,
+     "p": 54,
+     "source": "uci",
+     "stratum": ">10k",
+     "tier": 1,
+     "tier_used": 1,
+     "uci_id": 967,
+     "want": "cls"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "sub",
+   "kind": "clf",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 1000,
+   "name": "PhiUSIIL Phishing URL (Website)",
+   "pid": 5,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "PhiUSIIL Phishing URL (Website)",
+    "row": {
+     "fp": [
+      235795,
+      54,
+      2
+     ],
+     "idx": 5,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": null,
+     "n": 25000,
+     "n_meta": 235795,
+     "name": "PhiUSIIL Phishing URL (Website)",
+     "old_alias": false,
+     "p": 54,
+     "source": "uci",
+     "stratum": ">10k",
+     "tier": 1,
+     "tier_used": 1,
+     "uci_id": 967,
+     "want": "cls"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "sub",
+   "kind": "clf",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 3000,
+   "name": "PhiUSIIL Phishing URL (Website)",
+   "pid": 6,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "road-safety",
+    "row": {
+     "did": 45038,
+     "kind": "clf",
+     "n": 25000,
+     "n_loaded": 25000,
+     "name": "road-safety",
+     "p": 32,
+     "src": "e13",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "sub",
+   "kind": "clf",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 500,
+   "name": "road-safety",
+   "pid": 7,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "road-safety",
+    "row": {
+     "did": 45038,
+     "kind": "clf",
+     "n": 25000,
+     "n_loaded": 25000,
+     "name": "road-safety",
+     "p": 32,
+     "src": "e13",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "sub",
+   "kind": "clf",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 1000,
+   "name": "road-safety",
+   "pid": 8,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "road-safety",
+    "row": {
+     "did": 45038,
+     "kind": "clf",
+     "n": 25000,
+     "n_loaded": 25000,
+     "name": "road-safety",
+     "p": 32,
+     "src": "e13",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "sub",
+   "kind": "clf",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 3000,
+   "name": "road-safety",
+   "pid": 9,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "BitcoinHeist_Ransomware",
+    "row": {
+     "did": 45037,
+     "fp": [
+      24780,
+      7,
+      2
+     ],
+     "idx": 27,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 24780,
+     "n_meta": 24780,
+     "name": "BitcoinHeist_Ransomware",
+     "old_alias": true,
+     "p": 7,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "label",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "sub",
+   "kind": "clf",
+   "n_src": 24780,
+   "n_test_cap": 20000,
+   "n_train": 500,
+   "name": "BitcoinHeist_Ransomware",
+   "pid": 10,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "BitcoinHeist_Ransomware",
+    "row": {
+     "did": 45037,
+     "fp": [
+      24780,
+      7,
+      2
+     ],
+     "idx": 27,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 24780,
+     "n_meta": 24780,
+     "name": "BitcoinHeist_Ransomware",
+     "old_alias": true,
+     "p": 7,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "label",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "sub",
+   "kind": "clf",
+   "n_src": 24780,
+   "n_test_cap": 20000,
+   "n_train": 1000,
+   "name": "BitcoinHeist_Ransomware",
+   "pid": 11,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "BitcoinHeist_Ransomware",
+    "row": {
+     "did": 45037,
+     "fp": [
+      24780,
+      7,
+      2
+     ],
+     "idx": 27,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 24780,
+     "n_meta": 24780,
+     "name": "BitcoinHeist_Ransomware",
+     "old_alias": true,
+     "p": 7,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "label",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "sub",
+   "kind": "clf",
+   "n_src": 24780,
+   "n_test_cap": 20000,
+   "n_train": 3000,
+   "name": "BitcoinHeist_Ransomware",
+   "pid": 12,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "mc",
+    "loader": "e26",
+    "name": "letter",
+    "row": {
+     "did": 6,
+     "fp": [
+      20000,
+      16,
+      26
+     ],
+     "idx": 3,
+     "k": 26,
+     "kind": "mc",
+     "kind_meta": "mc",
+     "n": 20000,
+     "n_meta": 20000,
+     "name": "letter",
+     "old_alias": true,
+     "p": 16,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "class",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e26b_set.json"
+   },
+   "form": "sub",
+   "kind": "mc",
+   "n_src": 20000,
+   "n_test_cap": 20000,
+   "n_train": 1000,
+   "name": "letter",
+   "note": "replaced tamilnadu-electricity before first use (2026-12-03): every model was near chance (log loss 2.94); rule: first unused mc source in the seeded order with BASE log loss <= 0.9 x prior (letter 0.19)",
+   "pid": 13,
+   "role": "pilot"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "mc",
+    "loader": "e26",
+    "name": "kr-vs-k",
+    "row": {
+     "did": 1481,
+     "fp": [
+      28056,
+      6,
+      18
+     ],
+     "idx": 37,
+     "k": 18,
+     "kind": "mc",
+     "kind_meta": "mc",
+     "n": 25000,
+     "n_meta": 28056,
+     "name": "kr-vs-k",
+     "old_alias": true,
+     "p": 6,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "Class",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "sub",
+   "kind": "mc",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 500,
+   "name": "kr-vs-k",
+   "pid": 14,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "mc",
+    "loader": "e26",
+    "name": "kr-vs-k",
+    "row": {
+     "did": 1481,
+     "fp": [
+      28056,
+      6,
+      18
+     ],
+     "idx": 37,
+     "k": 18,
+     "kind": "mc",
+     "kind_meta": "mc",
+     "n": 25000,
+     "n_meta": 28056,
+     "name": "kr-vs-k",
+     "old_alias": true,
+     "p": 6,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "Class",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "sub",
+   "kind": "mc",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 1000,
+   "name": "kr-vs-k",
+   "pid": 15,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "mc",
+    "loader": "e26",
+    "name": "kr-vs-k",
+    "row": {
+     "did": 1481,
+     "fp": [
+      28056,
+      6,
+      18
+     ],
+     "idx": 37,
+     "k": 18,
+     "kind": "mc",
+     "kind_meta": "mc",
+     "n": 25000,
+     "n_meta": 28056,
+     "name": "kr-vs-k",
+     "old_alias": true,
+     "p": 6,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "Class",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "sub",
+   "kind": "mc",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 3000,
+   "name": "kr-vs-k",
+   "pid": 16,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "mc",
+    "loader": "e26",
+    "name": "ldpa",
+    "row": {
+     "did": 1483,
+     "fp": [
+      164860,
+      7,
+      11
+     ],
+     "idx": 36,
+     "k": 11,
+     "kind": "mc",
+     "kind_meta": "mc",
+     "n": 25000,
+     "n_meta": 164860,
+     "name": "ldpa",
+     "old_alias": true,
+     "p": 7,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "Class",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "sub",
+   "kind": "mc",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 500,
+   "name": "ldpa",
+   "pid": 17,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "mc",
+    "loader": "e26",
+    "name": "ldpa",
+    "row": {
+     "did": 1483,
+     "fp": [
+      164860,
+      7,
+      11
+     ],
+     "idx": 36,
+     "k": 11,
+     "kind": "mc",
+     "kind_meta": "mc",
+     "n": 25000,
+     "n_meta": 164860,
+     "name": "ldpa",
+     "old_alias": true,
+     "p": 7,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "Class",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "sub",
+   "kind": "mc",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 1000,
+   "name": "ldpa",
+   "pid": 18,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "mc",
+    "loader": "e26",
+    "name": "ldpa",
+    "row": {
+     "did": 1483,
+     "fp": [
+      164860,
+      7,
+      11
+     ],
+     "idx": 36,
+     "k": 11,
+     "kind": "mc",
+     "kind_meta": "mc",
+     "n": 25000,
+     "n_meta": 164860,
+     "name": "ldpa",
+     "old_alias": true,
+     "p": 7,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "Class",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "sub",
+   "kind": "mc",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 3000,
+   "name": "ldpa",
+   "pid": 19,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "mc",
+    "loader": "e24a",
+    "name": "Dry Bean",
+    "row": {
+     "k": 7,
+     "k_band": "6-9",
+     "k_meta": null,
+     "min_class": 522,
+     "n": 13611,
+     "n_meta": 13611,
+     "name": "Dry Bean",
+     "p": 16,
+     "p_cat": 0,
+     "source": "uci",
+     "stratum": "large",
+     "uci_id": 602
+    },
+    "src": "e24a_set.json"
+   },
+   "form": "sub",
+   "kind": "mc",
+   "n_src": 13611,
+   "n_test_cap": 20000,
+   "n_train": 500,
+   "name": "Dry Bean",
+   "pid": 20,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "mc",
+    "loader": "e24a",
+    "name": "Dry Bean",
+    "row": {
+     "k": 7,
+     "k_band": "6-9",
+     "k_meta": null,
+     "min_class": 522,
+     "n": 13611,
+     "n_meta": 13611,
+     "name": "Dry Bean",
+     "p": 16,
+     "p_cat": 0,
+     "source": "uci",
+     "stratum": "large",
+     "uci_id": 602
+    },
+    "src": "e24a_set.json"
+   },
+   "form": "sub",
+   "kind": "mc",
+   "n_src": 13611,
+   "n_test_cap": 20000,
+   "n_train": 1000,
+   "name": "Dry Bean",
+   "pid": 21,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "mc",
+    "loader": "e24a",
+    "name": "Dry Bean",
+    "row": {
+     "k": 7,
+     "k_band": "6-9",
+     "k_meta": null,
+     "min_class": 522,
+     "n": 13611,
+     "n_meta": 13611,
+     "name": "Dry Bean",
+     "p": 16,
+     "p_cat": 0,
+     "source": "uci",
+     "stratum": "large",
+     "uci_id": 602
+    },
+    "src": "e24a_set.json"
+   },
+   "form": "sub",
+   "kind": "mc",
+   "n_src": 13611,
+   "n_test_cap": 20000,
+   "n_train": 3000,
+   "name": "Dry Bean",
+   "pid": 22,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "reg",
+    "loader": "e26",
+    "name": "CERN-Electron-Collision-Data",
+    "row": {
+     "did": 43429,
+     "fp": [
+      100000,
+      17,
+      -1
+     ],
+     "idx": 2,
+     "k": -1,
+     "kind": "reg",
+     "kind_meta": "reg",
+     "n": 25000,
+     "n_meta": 100000,
+     "name": "CERN-Electron-Collision-Data",
+     "old_alias": false,
+     "p": 17,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "M",
+     "tier": 1,
+     "tier_used": 1,
+     "want": "reg"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "sub",
+   "kind": "reg",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 1000,
+   "name": "CERN-Electron-Collision-Data",
+   "pid": 23,
+   "role": "pilot"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "reg",
+    "loader": "e26",
+    "name": "NewFuelCar",
+    "row": {
+     "did": 41506,
+     "fp": [
+      36203,
+      17,
+      -1
+     ],
+     "idx": 14,
+     "k": -1,
+     "kind": "reg",
+     "kind_meta": "reg",
+     "n": 25000,
+     "n_meta": 36203,
+     "name": "NewFuelCar",
+     "old_alias": true,
+     "p": 17,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "Tmax",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "reg"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "sub",
+   "kind": "reg",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 500,
+   "name": "NewFuelCar",
+   "pid": 24,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "reg",
+    "loader": "e26",
+    "name": "NewFuelCar",
+    "row": {
+     "did": 41506,
+     "fp": [
+      36203,
+      17,
+      -1
+     ],
+     "idx": 14,
+     "k": -1,
+     "kind": "reg",
+     "kind_meta": "reg",
+     "n": 25000,
+     "n_meta": 36203,
+     "name": "NewFuelCar",
+     "old_alias": true,
+     "p": 17,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "Tmax",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "reg"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "sub",
+   "kind": "reg",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 1000,
+   "name": "NewFuelCar",
+   "pid": 25,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "reg",
+    "loader": "e26",
+    "name": "NewFuelCar",
+    "row": {
+     "did": 41506,
+     "fp": [
+      36203,
+      17,
+      -1
+     ],
+     "idx": 14,
+     "k": -1,
+     "kind": "reg",
+     "kind_meta": "reg",
+     "n": 25000,
+     "n_meta": 36203,
+     "name": "NewFuelCar",
+     "old_alias": true,
+     "p": 17,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "Tmax",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "reg"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "sub",
+   "kind": "reg",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 3000,
+   "name": "NewFuelCar",
+   "pid": 26,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "medicaid-dental-paid-by-state-2018-2024",
+    "row": {
+     "did": 47287,
+     "kind": "reg",
+     "n": 20487,
+     "n_loaded": 20487,
+     "name": "medicaid-dental-paid-by-state-2018-2024",
+     "p": 13,
+     "src": "e13c_set.json",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "sub",
+   "kind": "reg",
+   "n_src": 20487,
+   "n_test_cap": 20000,
+   "n_train": 500,
+   "name": "medicaid-dental-paid-by-state-2018-2024",
+   "pid": 27,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "medicaid-dental-paid-by-state-2018-2024",
+    "row": {
+     "did": 47287,
+     "kind": "reg",
+     "n": 20487,
+     "n_loaded": 20487,
+     "name": "medicaid-dental-paid-by-state-2018-2024",
+     "p": 13,
+     "src": "e13c_set.json",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "sub",
+   "kind": "reg",
+   "n_src": 20487,
+   "n_test_cap": 20000,
+   "n_train": 1000,
+   "name": "medicaid-dental-paid-by-state-2018-2024",
+   "pid": 28,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "medicaid-dental-paid-by-state-2018-2024",
+    "row": {
+     "did": 47287,
+     "kind": "reg",
+     "n": 20487,
+     "n_loaded": 20487,
+     "name": "medicaid-dental-paid-by-state-2018-2024",
+     "p": 13,
+     "src": "e13c_set.json",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "sub",
+   "kind": "reg",
+   "n_src": 20487,
+   "n_test_cap": 20000,
+   "n_train": 3000,
+   "name": "medicaid-dental-paid-by-state-2018-2024",
+   "pid": 29,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "reddit_opinion_climate_change",
+    "row": {
+     "did": 46730,
+     "kind": "reg",
+     "n": 25000,
+     "n_loaded": 25000,
+     "name": "reddit_opinion_climate_change",
+     "p": 23,
+     "src": "e13c_set.json",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "sub",
+   "kind": "reg",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 500,
+   "name": "reddit_opinion_climate_change",
+   "pid": 30,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "reddit_opinion_climate_change",
+    "row": {
+     "did": 46730,
+     "kind": "reg",
+     "n": 25000,
+     "n_loaded": 25000,
+     "name": "reddit_opinion_climate_change",
+     "p": 23,
+     "src": "e13c_set.json",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "sub",
+   "kind": "reg",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 1000,
+   "name": "reddit_opinion_climate_change",
+   "pid": 31,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "reddit_opinion_climate_change",
+    "row": {
+     "did": 46730,
+     "kind": "reg",
+     "n": 25000,
+     "n_loaded": 25000,
+     "name": "reddit_opinion_climate_change",
+     "p": 23,
+     "src": "e13c_set.json",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "sub",
+   "kind": "reg",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 3000,
+   "name": "reddit_opinion_climate_change",
+   "pid": 32,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "reg",
+    "loader": "e26",
+    "name": "Metro Interstate Traffic Volume",
+    "row": {
+     "fp": [
+      48204,
+      8,
+      -1
+     ],
+     "idx": 20,
+     "k": -1,
+     "kind": "reg",
+     "kind_meta": "reg",
+     "n": 25000,
+     "n_meta": 48204,
+     "name": "Metro Interstate Traffic Volume",
+     "old_alias": false,
+     "p": 8,
+     "source": "uci",
+     "stratum": ">10k",
+     "tier": 1,
+     "tier_used": 1,
+     "uci_id": 492,
+     "want": "reg"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "sub",
+   "kind": "reg",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 500,
+   "name": "Metro Interstate Traffic Volume",
+   "pid": 33,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "reg",
+    "loader": "e26",
+    "name": "Metro Interstate Traffic Volume",
+    "row": {
+     "fp": [
+      48204,
+      8,
+      -1
+     ],
+     "idx": 20,
+     "k": -1,
+     "kind": "reg",
+     "kind_meta": "reg",
+     "n": 25000,
+     "n_meta": 48204,
+     "name": "Metro Interstate Traffic Volume",
+     "old_alias": false,
+     "p": 8,
+     "source": "uci",
+     "stratum": ">10k",
+     "tier": 1,
+     "tier_used": 1,
+     "uci_id": 492,
+     "want": "reg"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "sub",
+   "kind": "reg",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 1000,
+   "name": "Metro Interstate Traffic Volume",
+   "pid": 34,
+   "role": "suite"
+  },
+  {
+   "draws": 3,
+   "entry": {
+    "kind": "reg",
+    "loader": "e26",
+    "name": "Metro Interstate Traffic Volume",
+    "row": {
+     "fp": [
+      48204,
+      8,
+      -1
+     ],
+     "idx": 20,
+     "k": -1,
+     "kind": "reg",
+     "kind_meta": "reg",
+     "n": 25000,
+     "n_meta": 48204,
+     "name": "Metro Interstate Traffic Volume",
+     "old_alias": false,
+     "p": 8,
+     "source": "uci",
+     "stratum": ">10k",
+     "tier": 1,
+     "tier_used": 1,
+     "uci_id": 492,
+     "want": "reg"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "sub",
+   "kind": "reg",
+   "n_src": 25000,
+   "n_test_cap": 20000,
+   "n_train": 3000,
+   "name": "Metro Interstate Traffic Volume",
+   "pid": 35,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "sylva_prior",
+    "row": {
+     "did": 1040,
+     "fp": [
+      14395,
+      108,
+      2
+     ],
+     "idx": 14,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 14395,
+     "n_meta": 14395,
+     "name": "sylva_prior",
+     "old_alias": true,
+     "p": 108,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "label",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e28_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 14395,
+   "name": "sylva_prior",
+   "outer_folds": 1,
+   "pid": 36,
+   "role": "pilot"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "SPECTF",
+    "row": {
+     "did": 337,
+     "fp": [
+      349,
+      44,
+      2
+     ],
+     "idx": 14,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 349,
+     "n_meta": 349,
+     "name": "SPECTF",
+     "old_alias": false,
+     "p": 44,
+     "source": "openml",
+     "stratum": "150-500",
+     "target": "OVERALL_DIAGNOSIS",
+     "tier": 1,
+     "tier_used": 1,
+     "want": "cls"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 349,
+   "name": "SPECTF",
+   "outer_folds": 3,
+   "pid": 37,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "profb",
+    "row": {
+     "did": 470,
+     "kind": "clf",
+     "n": 672,
+     "n_loaded": 672,
+     "name": "profb",
+     "p": 9,
+     "src": "e13",
+     "stratum": "tiny"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 672,
+   "name": "profb",
+   "outer_folds": 3,
+   "pid": 38,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "darwin",
+    "row": {
+     "did": 46606,
+     "fp": [
+      174,
+      451,
+      2
+     ],
+     "idx": 13,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 174,
+     "n_meta": 174,
+     "name": "darwin",
+     "old_alias": false,
+     "p": 451,
+     "source": "openml",
+     "stratum": "150-500",
+     "target": "class",
+     "tier": 1,
+     "tier_used": 1,
+     "want": "cls"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 174,
+   "name": "darwin",
+   "outer_folds": 3,
+   "pid": 39,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "haberman",
+    "row": {
+     "did": 43,
+     "fp": [
+      306,
+      3,
+      2
+     ],
+     "idx": 6,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 306,
+     "n_meta": 306,
+     "name": "haberman",
+     "old_alias": false,
+     "p": 3,
+     "source": "openml",
+     "stratum": "150-500",
+     "target": "Survival_status",
+     "tier": 1,
+     "tier_used": 1,
+     "want": "cls"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 306,
+   "name": "haberman",
+   "outer_folds": 3,
+   "pid": 40,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "mw1",
+    "row": {
+     "did": 1071,
+     "kind": "clf",
+     "n": 403,
+     "n_loaded": 403,
+     "name": "mw1",
+     "p": 37,
+     "src": "e17_set.json",
+     "stratum": "tiny"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 403,
+   "name": "mw1",
+   "outer_folds": 3,
+   "pid": 41,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "regime_alimentaire",
+    "row": {
+     "did": 42172,
+     "fp": [
+      202,
+      19,
+      2
+     ],
+     "idx": 1,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 202,
+     "n_meta": 202,
+     "name": "regime_alimentaire",
+     "old_alias": false,
+     "p": 19,
+     "source": "openml",
+     "stratum": "150-500",
+     "target": "Surpoids",
+     "tier": 1,
+     "tier_used": 1,
+     "want": "cls"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 202,
+   "name": "regime_alimentaire",
+   "outer_folds": 3,
+   "pid": 42,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "Risk Factor Prediction of Chronic Kidney Disease",
+    "row": {
+     "fp": [
+      200,
+      28,
+      2
+     ],
+     "idx": 11,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": null,
+     "n": 200,
+     "n_meta": 200,
+     "name": "Risk Factor Prediction of Chronic Kidney Disease",
+     "old_alias": false,
+     "p": 28,
+     "source": "uci",
+     "stratum": "150-500",
+     "tier": 1,
+     "tier_used": 1,
+     "uci_id": 857,
+     "want": "cls"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 200,
+   "name": "Risk Factor Prediction of Chronic Kidney Disease",
+   "outer_folds": 3,
+   "pid": 43,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "planning-relax",
+    "row": {
+     "did": 1490,
+     "fp": [
+      182,
+      12,
+      2
+     ],
+     "idx": 0,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 182,
+     "n_meta": 182,
+     "name": "planning-relax",
+     "old_alias": false,
+     "p": 12,
+     "source": "openml",
+     "stratum": "150-500",
+     "target": "Class",
+     "tier": 1,
+     "tier_used": 1,
+     "want": "cls"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 182,
+   "name": "planning-relax",
+   "outer_folds": 3,
+   "pid": 44,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "mc2",
+    "row": {
+     "did": 1054,
+     "fp": [
+      161,
+      39,
+      2
+     ],
+     "idx": 27,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 161,
+     "n_meta": 161,
+     "name": "mc2",
+     "old_alias": false,
+     "p": 39,
+     "source": "openml",
+     "stratum": "150-500",
+     "target": "c",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e28_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 161,
+   "name": "mc2",
+   "outer_folds": 3,
+   "pid": 45,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "cylinder-bands",
+    "row": {
+     "did": 6332,
+     "kind": "clf",
+     "n": 540,
+     "n_loaded": 540,
+     "name": "cylinder-bands",
+     "p": 37,
+     "src": "e13",
+     "stratum": "tiny"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 540,
+   "name": "cylinder-bands",
+   "outer_folds": 3,
+   "pid": 46,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "breast-w",
+    "row": {
+     "did": 15,
+     "kind": "clf",
+     "n": 699,
+     "n_loaded": 699,
+     "name": "breast-w",
+     "p": 9,
+     "src": "e13",
+     "stratum": "tiny"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 699,
+   "name": "breast-w",
+   "outer_folds": 3,
+   "pid": 47,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "kdd_ipums_la_97-small",
+    "row": {
+     "did": 993,
+     "kind": "clf",
+     "n": 7019,
+     "n_loaded": 7019,
+     "name": "kdd_ipums_la_97-small",
+     "p": 60,
+     "src": "e13",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 7019,
+   "name": "kdd_ipums_la_97-small",
+   "outer_folds": 3,
+   "pid": 48,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "hill-valley",
+    "row": {
+     "did": 1479,
+     "fp": [
+      1212,
+      100,
+      2
+     ],
+     "idx": 25,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 1212,
+     "n_meta": 1212,
+     "name": "hill-valley",
+     "old_alias": true,
+     "p": 100,
+     "source": "openml",
+     "stratum": "1001-10k",
+     "target": "Class",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 1212,
+   "name": "hill-valley",
+   "outer_folds": 3,
+   "pid": 49,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "twonorm",
+    "row": {
+     "did": 1507,
+     "kind": "clf",
+     "n": 7400,
+     "n_loaded": 7400,
+     "name": "twonorm",
+     "p": 20,
+     "src": "e15_set.json",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 7400,
+   "name": "twonorm",
+   "outer_folds": 3,
+   "pid": 50,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "Internet-Advertisements",
+    "row": {
+     "did": 40978,
+     "kind": "clf",
+     "n": 3279,
+     "n_loaded": 3279,
+     "name": "Internet-Advertisements",
+     "p": 1558,
+     "src": "e17_set.json",
+     "stratum": "small"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 3279,
+   "name": "Internet-Advertisements",
+   "outer_folds": 3,
+   "pid": 51,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "pc2",
+    "row": {
+     "did": 1069,
+     "kind": "clf",
+     "n": 5589,
+     "n_loaded": 5589,
+     "name": "pc2",
+     "p": 36,
+     "src": "e13",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 5589,
+   "name": "pc2",
+   "outer_folds": 3,
+   "pid": 52,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "Higgs_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True",
+    "row": {
+     "did": 44417,
+     "fp": [
+      2000,
+      24,
+      2
+     ],
+     "idx": 21,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 2000,
+     "n_meta": 2000,
+     "name": "Higgs_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True",
+     "old_alias": true,
+     "p": 24,
+     "source": "openml",
+     "stratum": "1001-10k",
+     "target": "target",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 2000,
+   "name": "Higgs_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True",
+   "outer_folds": 3,
+   "pid": 53,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "Skin_Cancer_PAD-UFES-20",
+    "row": {
+     "did": 46630,
+     "kind": "clf",
+     "n": 2298,
+     "n_loaded": 2298,
+     "name": "Skin_Cancer_PAD-UFES-20",
+     "p": 25,
+     "src": "e16_set.json",
+     "stratum": "small"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 2298,
+   "name": "Skin_Cancer_PAD-UFES-20",
+   "outer_folds": 3,
+   "pid": 54,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "compas-two-years",
+    "row": {
+     "did": 42192,
+     "fp": [
+      5278,
+      13,
+      2
+     ],
+     "idx": 22,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 5278,
+     "n_meta": 5278,
+     "name": "compas-two-years",
+     "old_alias": false,
+     "p": 13,
+     "source": "openml",
+     "stratum": "1001-10k",
+     "target": "two_year_recid",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e28_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 5278,
+   "name": "compas-two-years",
+   "outer_folds": 3,
+   "pid": 55,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "Diabetic Retinopathy Debrecen",
+    "row": {
+     "fp": [
+      1151,
+      19,
+      2
+     ],
+     "idx": 18,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": null,
+     "n": 1151,
+     "n_meta": 1151,
+     "name": "Diabetic Retinopathy Debrecen",
+     "old_alias": false,
+     "p": 19,
+     "source": "uci",
+     "stratum": "1001-10k",
+     "tier": 1,
+     "tier_used": 1,
+     "uci_id": 329,
+     "want": "cls"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 1151,
+   "name": "Diabetic Retinopathy Debrecen",
+   "outer_folds": 3,
+   "pid": 56,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "BNP_Paribas_Cardif_Claims_Management",
+    "row": {
+     "did": 46633,
+     "family": "bnp",
+     "kind": "clf",
+     "loader": "e22",
+     "minority": 0.2388,
+     "n": 25000,
+     "n_openml": 114321,
+     "n_train": 16000,
+     "name": "BNP_Paribas_Cardif_Claims_Management",
+     "p": 132,
+     "p_cat": 19,
+     "p_num": 113,
+     "stratum": "large",
+     "target": "target",
+     "task_kind": "clf_or_mc",
+     "tid": 363419
+    },
+    "src": "e25_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 25000,
+   "name": "BNP_Paribas_Cardif_Claims_Management",
+   "outer_folds": 3,
+   "pid": 57,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "hcdr_main",
+    "row": {
+     "did": 45567,
+     "fp": [
+      307511,
+      120,
+      2
+     ],
+     "idx": 15,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 25000,
+     "n_meta": 307511,
+     "name": "hcdr_main",
+     "old_alias": false,
+     "p": 120,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "TARGET",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e28_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 25000,
+   "name": "hcdr_main",
+   "outer_folds": 3,
+   "pid": 58,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "Run_or_walk_information",
+    "row": {
+     "did": 40922,
+     "fp": [
+      88588,
+      6,
+      2
+     ],
+     "idx": 28,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 25000,
+     "n_meta": 88588,
+     "name": "Run_or_walk_information",
+     "old_alias": true,
+     "p": 6,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "activity",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 25000,
+   "name": "Run_or_walk_information",
+   "outer_folds": 3,
+   "pid": 59,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "sylva_prior",
+    "row": {
+     "did": 1040,
+     "fp": [
+      14395,
+      108,
+      2
+     ],
+     "idx": 14,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 14395,
+     "n_meta": 14395,
+     "name": "sylva_prior",
+     "old_alias": true,
+     "p": 108,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "label",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e28_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 14395,
+   "name": "sylva_prior",
+   "outer_folds": 3,
+   "pid": 60,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "RelevantImagesDatasetTEST",
+    "row": {
+     "did": 42680,
+     "kind": "clf",
+     "n": 25000,
+     "n_loaded": 25000,
+     "name": "RelevantImagesDatasetTEST",
+     "p": 30,
+     "src": "e13",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 25000,
+   "name": "RelevantImagesDatasetTEST",
+   "outer_folds": 3,
+   "pid": 61,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "Cardiovascular-Disease-dataset",
+    "row": {
+     "did": 45547,
+     "kind": "clf",
+     "n": 25000,
+     "n_loaded": 25000,
+     "name": "Cardiovascular-Disease-dataset",
+     "p": 11,
+     "src": "e16_set.json",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 25000,
+   "name": "Cardiovascular-Disease-dataset",
+   "outer_folds": 3,
+   "pid": 62,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "bates_classif_20",
+    "row": {
+     "did": 45654,
+     "fp": [
+      5100000,
+      20,
+      2
+     ],
+     "idx": 29,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 25000,
+     "n_meta": 5100000,
+     "name": "bates_classif_20",
+     "old_alias": false,
+     "p": 20,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "y",
+     "tier": 1,
+     "tier_used": 1,
+     "want": "cls"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 25000,
+   "name": "bates_classif_20",
+   "outer_folds": 3,
+   "pid": 63,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "Agrawal1",
+    "row": {
+     "did": 1235,
+     "kind": "clf",
+     "n": 25000,
+     "n_loaded": 25000,
+     "name": "Agrawal1",
+     "p": 9,
+     "src": "e13",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 25000,
+   "name": "Agrawal1",
+   "outer_folds": 3,
+   "pid": 64,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "ATLAS-Higgs-Boson-Machine-Learning-Challenge-2014",
+    "row": {
+     "did": 45549,
+     "kind": "clf",
+     "n": 25000,
+     "n_loaded": 25000,
+     "name": "ATLAS-Higgs-Boson-Machine-Learning-Challenge-2014",
+     "p": 30,
+     "src": "e16_set.json",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 25000,
+   "name": "ATLAS-Higgs-Boson-Machine-Learning-Challenge-2014",
+   "outer_folds": 3,
+   "pid": 65,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "KDDCup09_upselling",
+    "row": {
+     "did": 1114,
+     "kind": "clf",
+     "n": 25000,
+     "n_loaded": 25000,
+     "name": "KDDCup09_upselling",
+     "p": 230,
+     "src": "e13",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 25000,
+   "name": "KDDCup09_upselling",
+   "outer_folds": 3,
+   "pid": 66,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e25",
+    "name": "MembershipWoes",
+    "row": {
+     "did": 44224,
+     "family": "membershipwoes",
+     "kind": "clf",
+     "loader": "e22",
+     "minority": 0.3033198224281027,
+     "n": 10362,
+     "n_openml": 10362,
+     "n_train": 6631,
+     "name": "MembershipWoes",
+     "p": 14,
+     "p_cat": 6,
+     "p_num": 8,
+     "stratum": "large",
+     "target": "MEMBERSHIP_STATUS",
+     "task_kind": "clf_or_mc",
+     "tid": 362565
+    },
+    "src": "e25_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 10362,
+   "name": "MembershipWoes",
+   "outer_folds": 3,
+   "pid": 67,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "clf",
+    "loader": "e26",
+    "name": "REASONER",
+    "row": {
+     "did": 46820,
+     "fp": [
+      58497,
+      34,
+      2
+     ],
+     "idx": 13,
+     "k": 2,
+     "kind": "clf",
+     "kind_meta": "clf",
+     "n": 25000,
+     "n_meta": 58497,
+     "name": "REASONER",
+     "old_alias": false,
+     "p": 34,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "like",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e28_set.json"
+   },
+   "form": "natural",
+   "kind": "clf",
+   "n_src": 25000,
+   "name": "REASONER",
+   "outer_folds": 3,
+   "pid": 68,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "mc",
+    "loader": "e26",
+    "name": "user-knowledge",
+    "row": {
+     "did": 1508,
+     "fp": [
+      403,
+      5,
+      5
+     ],
+     "idx": 42,
+     "k": 5,
+     "kind": "mc",
+     "kind_meta": "mc",
+     "n": 403,
+     "n_meta": 403,
+     "name": "user-knowledge",
+     "old_alias": true,
+     "p": 5,
+     "source": "openml",
+     "stratum": "150-500",
+     "target": "Class",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "natural",
+   "kind": "mc",
+   "n_src": 403,
+   "name": "user-knowledge",
+   "outer_folds": 3,
+   "pid": 69,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "mc",
+    "loader": "e26",
+    "name": "balance-scale",
+    "row": {
+     "did": 11,
+     "fp": [
+      625,
+      4,
+      3
+     ],
+     "idx": 6,
+     "k": 3,
+     "kind": "mc",
+     "kind_meta": "mc",
+     "n": 625,
+     "n_meta": 625,
+     "name": "balance-scale",
+     "old_alias": true,
+     "p": 4,
+     "source": "openml",
+     "stratum": "501-1000",
+     "target": "class",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e26b_set.json"
+   },
+   "form": "natural",
+   "kind": "mc",
+   "n_src": 625,
+   "name": "balance-scale",
+   "outer_folds": 3,
+   "pid": 70,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "mc",
+    "loader": "e24a",
+    "name": "movement_libras",
+    "row": {
+     "k": 15,
+     "k_band": "10+",
+     "k_meta": 15,
+     "min_class": 24,
+     "n": 360,
+     "n_meta": 360,
+     "name": "movement_libras",
+     "p": 90,
+     "p_cat": 0,
+     "source": "pmlb",
+     "stratum": "very_small"
+    },
+    "src": "e24a_set.json"
+   },
+   "form": "natural",
+   "kind": "mc",
+   "n_src": 360,
+   "name": "movement_libras",
+   "outer_folds": 3,
+   "pid": 71,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "mc",
+    "loader": "e26",
+    "name": "seeds",
+    "row": {
+     "did": 1499,
+     "fp": [
+      210,
+      7,
+      3
+     ],
+     "idx": 32,
+     "k": 3,
+     "kind": "mc",
+     "kind_meta": "mc",
+     "n": 210,
+     "n_meta": 210,
+     "name": "seeds",
+     "old_alias": false,
+     "p": 7,
+     "source": "openml",
+     "stratum": "150-500",
+     "target": "Class",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "natural",
+   "kind": "mc",
+   "n_src": 210,
+   "name": "seeds",
+   "outer_folds": 3,
+   "pid": 72,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "mc",
+    "loader": "e26",
+    "name": "eucalyptus",
+    "row": {
+     "did": 188,
+     "fp": [
+      736,
+      19,
+      5
+     ],
+     "idx": 9,
+     "k": 5,
+     "kind": "mc",
+     "kind_meta": "mc",
+     "n": 736,
+     "n_meta": 736,
+     "name": "eucalyptus",
+     "old_alias": true,
+     "p": 19,
+     "source": "openml",
+     "stratum": "501-1000",
+     "target": "Utility",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e26b_set.json"
+   },
+   "form": "natural",
+   "kind": "mc",
+   "n_src": 736,
+   "name": "eucalyptus",
+   "outer_folds": 3,
+   "pid": 73,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "mc",
+    "loader": "e26",
+    "name": "company_quality_and_valuation_finance",
+    "row": {
+     "did": 46382,
+     "fp": [
+      719,
+      10,
+      6
+     ],
+     "idx": 39,
+     "k": 6,
+     "kind": "mc",
+     "kind_meta": "mc",
+     "n": 719,
+     "n_meta": 719,
+     "name": "company_quality_and_valuation_finance",
+     "old_alias": true,
+     "p": 10,
+     "source": "openml",
+     "stratum": "501-1000",
+     "target": "total_score",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "natural",
+   "kind": "mc",
+   "n_src": 719,
+   "name": "company_quality_and_valuation_finance",
+   "outer_folds": 3,
+   "pid": 74,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "mc",
+    "loader": "e24a",
+    "name": "ann_thyroid",
+    "row": {
+     "k": 3,
+     "k_band": "3",
+     "k_meta": 3,
+     "min_class": 166,
+     "n": 7200,
+     "n_meta": 7200,
+     "name": "ann_thyroid",
+     "p": 21,
+     "p_cat": 0,
+     "source": "pmlb",
+     "stratum": "mid"
+    },
+    "src": "e24a_set.json"
+   },
+   "form": "natural",
+   "kind": "mc",
+   "n_src": 7200,
+   "name": "ann_thyroid",
+   "outer_folds": 3,
+   "pid": 75,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "mc",
+    "loader": "e26",
+    "name": "JapaneseVowels",
+    "row": {
+     "did": 375,
+     "fp": [
+      9961,
+      14,
+      9
+     ],
+     "idx": 2,
+     "k": 9,
+     "kind": "mc",
+     "kind_meta": "mc",
+     "n": 9961,
+     "n_meta": 9961,
+     "name": "JapaneseVowels",
+     "old_alias": false,
+     "p": 14,
+     "source": "openml",
+     "stratum": "1001-10k",
+     "target": "speaker",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e26b_set.json"
+   },
+   "form": "natural",
+   "kind": "mc",
+   "n_src": 9961,
+   "name": "JapaneseVowels",
+   "outer_folds": 3,
+   "pid": 76,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "mc",
+    "loader": "e26",
+    "name": "fabert_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True",
+    "row": {
+     "did": 44518,
+     "fp": [
+      2000,
+      100,
+      7
+     ],
+     "idx": 0,
+     "k": 7,
+     "kind": "mc",
+     "kind_meta": "mc",
+     "n": 2000,
+     "n_meta": 2000,
+     "name": "fabert_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True",
+     "old_alias": false,
+     "p": 100,
+     "source": "openml",
+     "stratum": "1001-10k",
+     "target": "class",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e26b_set.json"
+   },
+   "form": "natural",
+   "kind": "mc",
+   "n_src": 2000,
+   "name": "fabert_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True",
+   "outer_folds": 3,
+   "pid": 77,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "mc",
+    "loader": "e26",
+    "name": "Mobile_Price",
+    "row": {
+     "did": 46944,
+     "fp": [
+      2000,
+      20,
+      4
+     ],
+     "idx": 20,
+     "k": 4,
+     "kind": "mc",
+     "kind_meta": "mc",
+     "n": 2000,
+     "n_meta": 2000,
+     "name": "Mobile_Price",
+     "old_alias": true,
+     "p": 20,
+     "source": "openml",
+     "stratum": "1001-10k",
+     "target": "price_range",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "cls"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "natural",
+   "kind": "mc",
+   "n_src": 2000,
+   "name": "Mobile_Price",
+   "outer_folds": 3,
+   "pid": 78,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "mc",
+    "loader": "e24a",
+    "name": "nursery",
+    "row": {
+     "k": 4,
+     "k_band": "4-5",
+     "k_meta": 4,
+     "min_class": 328,
+     "n": 12958,
+     "n_meta": 12958,
+     "name": "nursery",
+     "p": 8,
+     "p_cat": 0,
+     "source": "pmlb",
+     "stratum": "large"
+    },
+    "src": "e24a_set.json"
+   },
+   "form": "natural",
+   "kind": "mc",
+   "n_src": 12958,
+   "name": "nursery",
+   "outer_folds": 3,
+   "pid": 79,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "mc",
+    "loader": "e24a",
+    "name": "Room Occupancy Estimation",
+    "row": {
+     "k": 4,
+     "k_band": "4-5",
+     "k_meta": null,
+     "min_class": 459,
+     "n": 10129,
+     "n_meta": 10129,
+     "name": "Room Occupancy Estimation",
+     "p": 18,
+     "p_cat": 3,
+     "source": "uci",
+     "stratum": "large",
+     "uci_id": 864
+    },
+    "src": "e24a_set.json"
+   },
+   "form": "natural",
+   "kind": "mc",
+   "n_src": 10129,
+   "name": "Room Occupancy Estimation",
+   "outer_folds": 3,
+   "pid": 80,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "mc",
+    "loader": "e24a",
+    "name": "RT-IoT2022",
+    "row": {
+     "k": 12,
+     "k_band": "10+",
+     "k_meta": null,
+     "min_class": 6,
+     "n": 25000,
+     "n_meta": 123117,
+     "name": "RT-IoT2022 ",
+     "p": 83,
+     "p_cat": 2,
+     "source": "uci",
+     "stratum": "large",
+     "uci_id": 942
+    },
+    "src": "e24a_set.json"
+   },
+   "form": "natural",
+   "kind": "mc",
+   "n_src": 25000,
+   "name": "RT-IoT2022",
+   "outer_folds": 3,
+   "pid": 81,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e26",
+    "name": "residential_building",
+    "row": {
+     "did": 42366,
+     "fp": [
+      372,
+      108,
+      -1
+     ],
+     "idx": 8,
+     "k": -1,
+     "kind": "reg",
+     "kind_meta": "reg",
+     "n": 372,
+     "n_meta": 372,
+     "name": "residential_building",
+     "old_alias": false,
+     "p": 108,
+     "source": "openml",
+     "stratum": "150-500",
+     "target": "Output_V.9",
+     "tier": 1,
+     "tier_used": 1,
+     "want": "reg"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 372,
+   "name": "residential_building",
+   "outer_folds": 3,
+   "pid": 82,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "SWD",
+    "row": {
+     "did": 1028,
+     "kind": "reg",
+     "n": 1000,
+     "n_loaded": 1000,
+     "name": "SWD",
+     "p": 10,
+     "src": "e17_set.json",
+     "stratum": "tiny"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 1000,
+   "name": "SWD",
+   "outer_folds": 3,
+   "pid": 83,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e26",
+    "name": "Lisbon-House-Prices",
+    "row": {
+     "did": 43660,
+     "fp": [
+      246,
+      16,
+      -1
+     ],
+     "idx": 5,
+     "k": -1,
+     "kind": "reg",
+     "kind_meta": "reg",
+     "n": 246,
+     "n_meta": 246,
+     "name": "Lisbon-House-Prices",
+     "old_alias": false,
+     "p": 16,
+     "source": "openml",
+     "stratum": "150-500",
+     "target": "Price",
+     "tier": 1,
+     "tier_used": 1,
+     "want": "reg"
+    },
+    "src": "e28_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 246,
+   "name": "Lisbon-House-Prices",
+   "outer_folds": 3,
+   "pid": 84,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "arsenic-male-bladder",
+    "row": {
+     "did": 482,
+     "kind": "reg",
+     "n": 559,
+     "n_loaded": 559,
+     "name": "arsenic-male-bladder",
+     "p": 4,
+     "src": "e13",
+     "stratum": "tiny"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 559,
+   "name": "arsenic-male-bladder",
+   "outer_folds": 3,
+   "pid": 85,
+   "role": "suite"
+  },
+  {
+   "bin": "<=1k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "glioma_grading_clinical_and_mutation_features",
+    "row": {
+     "did": 46604,
+     "kind": "reg",
+     "n": 839,
+     "n_loaded": 839,
+     "name": "glioma_grading_clinical_and_mutation_features",
+     "p": 23,
+     "src": "e23_set.json",
+     "stratum": "tiny"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 839,
+   "name": "glioma_grading_clinical_and_mutation_features",
+   "outer_folds": 3,
+   "pid": 86,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "Fraud_Detection_Dataset",
+    "row": {
+     "did": 46357,
+     "kind": "reg",
+     "n": 4156,
+     "n_loaded": 4156,
+     "name": "Fraud_Detection_Dataset",
+     "p": 28,
+     "src": "e23_set.json",
+     "stratum": "small"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 4156,
+   "name": "Fraud_Detection_Dataset",
+   "outer_folds": 3,
+   "pid": 87,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e26",
+    "name": "CPMP-2015-regression",
+    "row": {
+     "did": 41700,
+     "fp": [
+      2108,
+      26,
+      -1
+     ],
+     "idx": 29,
+     "k": -1,
+     "kind": "reg",
+     "kind_meta": "reg",
+     "n": 2108,
+     "n_meta": 2108,
+     "name": "CPMP-2015-regression",
+     "old_alias": true,
+     "p": 26,
+     "source": "openml",
+     "stratum": "1001-10k",
+     "target": "runtime",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "reg"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 2108,
+   "name": "CPMP-2015-regression",
+   "outer_folds": 3,
+   "pid": 88,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "google_qa_answer_type_reason_explanation",
+    "row": {
+     "did": 46657,
+     "family": "google",
+     "kind": "reg",
+     "loader": "e22",
+     "minority": NaN,
+     "n": 4863,
+     "n_openml": 4863,
+     "n_train": 3112,
+     "name": "google_qa_answer_type_reason_explanation",
+     "p": 40,
+     "p_cat": 10,
+     "p_num": 30,
+     "stratum": "small",
+     "target": "answer_type_reason_explanation",
+     "task_kind": "reg",
+     "tid": 363370
+    },
+    "src": "e25_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 4863,
+   "name": "google_qa_answer_type_reason_explanation",
+   "outer_folds": 3,
+   "pid": 89,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "Performance-Prediction",
+    "row": {
+     "did": 43812,
+     "family": "performance",
+     "kind": "reg",
+     "loader": "e22",
+     "minority": NaN,
+     "n": 1340,
+     "n_openml": 1340,
+     "n_train": 857,
+     "name": "Performance-Prediction",
+     "p": 20,
+     "p_cat": 1,
+     "p_num": 19,
+     "stratum": "small",
+     "target": "Target",
+     "task_kind": "reg",
+     "tid": 362393
+    },
+    "src": "e25_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 1340,
+   "name": "Performance-Prediction",
+   "outer_folds": 3,
+   "pid": 90,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e26",
+    "name": "flchain",
+    "row": {
+     "did": 46161,
+     "fp": [
+      4000,
+      8,
+      -1
+     ],
+     "idx": 20,
+     "k": -1,
+     "kind": "reg",
+     "kind_meta": "reg",
+     "n": 4000,
+     "n_meta": 4000,
+     "name": "flchain",
+     "old_alias": true,
+     "p": 8,
+     "source": "openml",
+     "stratum": "1001-10k",
+     "target": "time",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "reg"
+    },
+    "src": "e28_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 4000,
+   "name": "flchain",
+   "outer_folds": 3,
+   "pid": 91,
+   "role": "suite"
+  },
+  {
+   "bin": "1k-10k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "Goodreads-Computer-Books",
+    "row": {
+     "did": 43785,
+     "family": "goodreads",
+     "kind": "reg",
+     "loader": "e22",
+     "minority": NaN,
+     "n": 1234,
+     "n_openml": 1234,
+     "n_train": 789,
+     "name": "Goodreads-Computer-Books",
+     "p": 8,
+     "p_cat": 3,
+     "p_num": 5,
+     "stratum": "small",
+     "target": "Avg_Rating",
+     "task_kind": "reg",
+     "tid": 362390
+    },
+    "src": "e25_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 1234,
+   "name": "Goodreads-Computer-Books",
+   "outer_folds": 3,
+   "pid": 92,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e26",
+    "name": "chen_10_null",
+    "row": {
+     "did": 45670,
+     "fp": [
+      5100000,
+      60,
+      -1
+     ],
+     "idx": 17,
+     "k": -1,
+     "kind": "reg",
+     "kind_meta": "reg",
+     "n": 25000,
+     "n_meta": 5100000,
+     "name": "chen_10_null",
+     "old_alias": false,
+     "p": 60,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "y",
+     "tier": 1,
+     "tier_used": 1,
+     "want": "reg"
+    },
+    "src": "e26_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 25000,
+   "name": "chen_10_null",
+   "outer_folds": 3,
+   "pid": 93,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e26",
+    "name": "relative_location_of_ct",
+    "row": {
+     "did": 46300,
+     "fp": [
+      53500,
+      384,
+      -1
+     ],
+     "idx": 3,
+     "k": -1,
+     "kind": "reg",
+     "kind_meta": "reg",
+     "n": 25000,
+     "n_meta": 53500,
+     "name": "relative_location_of_ct",
+     "old_alias": false,
+     "p": 384,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "reference",
+     "tier": 1,
+     "tier_used": 1,
+     "want": "reg"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 25000,
+   "name": "relative_location_of_ct",
+   "outer_folds": 3,
+   "pid": 94,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "Candy-crush",
+    "row": {
+     "did": 43471,
+     "kind": "reg",
+     "n": 16865,
+     "n_loaded": 16865,
+     "name": "Candy-crush",
+     "p": 4,
+     "src": "e17_set.json",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 16865,
+   "name": "Candy-crush",
+   "outer_folds": 3,
+   "pid": 95,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e26",
+    "name": "opensubtitles_inferred",
+    "row": {
+     "did": 46697,
+     "fp": [
+      442101,
+      4,
+      -1
+     ],
+     "idx": 12,
+     "k": -1,
+     "kind": "reg",
+     "kind_meta": "reg",
+     "n": 25000,
+     "n_meta": 442101,
+     "name": "opensubtitles_inferred",
+     "old_alias": true,
+     "p": 4,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "ternary_score",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "reg"
+    },
+    "src": "e28_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 25000,
+   "name": "opensubtitles_inferred",
+   "outer_folds": 3,
+   "pid": 96,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e26",
+    "name": "ae_price_prediction",
+    "row": {
+     "did": 46656,
+     "fp": [
+      22662,
+      13,
+      -1
+     ],
+     "idx": 11,
+     "k": -1,
+     "kind": "reg",
+     "kind_meta": "reg",
+     "n": 22662,
+     "n_meta": 22662,
+     "name": "ae_price_prediction",
+     "old_alias": true,
+     "p": 13,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "price",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "reg"
+    },
+    "src": "e28_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 22662,
+   "name": "ae_price_prediction",
+   "outer_folds": 3,
+   "pid": 97,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "all-natural-disasters-19002021-eosdis",
+    "row": {
+     "did": 46727,
+     "family": "all",
+     "kind": "reg",
+     "loader": "e22",
+     "minority": NaN,
+     "n": 11617,
+     "n_openml": 11617,
+     "n_train": 7434,
+     "name": "all-natural-disasters-19002021-eosdis",
+     "p": 44,
+     "p_cat": 27,
+     "p_num": 17,
+     "stratum": "large",
+     "target": "Total_Affected",
+     "task_kind": "reg",
+     "tid": 363435
+    },
+    "src": "e25_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 11617,
+   "name": "all-natural-disasters-19002021-eosdis",
+   "outer_folds": 3,
+   "pid": 98,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "w4a",
+    "row": {
+     "did": 1584,
+     "kind": "reg",
+     "n": 25000,
+     "n_loaded": 25000,
+     "name": "w4a",
+     "p": 300,
+     "src": "e16_set.json",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 25000,
+   "name": "w4a",
+   "outer_folds": 3,
+   "pid": 99,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "convai2_inferred",
+    "row": {
+     "did": 46695,
+     "kind": "reg",
+     "n": 25000,
+     "n_loaded": 25000,
+     "name": "convai2_inferred",
+     "p": 4,
+     "src": "e16_set.json",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 25000,
+   "name": "convai2_inferred",
+   "outer_folds": 3,
+   "pid": 100,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e25",
+    "name": "appliances_energy_prediction",
+    "row": {
+     "did": 46283,
+     "kind": "reg",
+     "n": 19735,
+     "n_loaded": 19735,
+     "name": "appliances_energy_prediction",
+     "p": 27,
+     "src": "e16_set.json",
+     "stratum": "large"
+    },
+    "src": "e25_dev_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 19735,
+   "name": "appliances_energy_prediction",
+   "outer_folds": 3,
+   "pid": 101,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e26",
+    "name": "methane_emissions_rice_crop",
+    "row": {
+     "did": 46736,
+     "fp": [
+      138658,
+      16,
+      -1
+     ],
+     "idx": 10,
+     "k": -1,
+     "kind": "reg",
+     "kind_meta": "reg",
+     "n": 25000,
+     "n_meta": 138658,
+     "name": "methane_emissions_rice_crop",
+     "old_alias": true,
+     "p": 16,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "Value",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "reg"
+    },
+    "src": "e28_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 25000,
+   "name": "methane_emissions_rice_crop",
+   "outer_folds": 3,
+   "pid": 102,
+   "role": "suite"
+  },
+  {
+   "bin": ">10k",
+   "entry": {
+    "kind": "reg",
+    "loader": "e26",
+    "name": "cybersecurity_attacks",
+    "row": {
+     "did": 46724,
+     "fp": [
+      40000,
+      24,
+      -1
+     ],
+     "idx": 23,
+     "k": -1,
+     "kind": "reg",
+     "kind_meta": "reg",
+     "n": 25000,
+     "n_meta": 40000,
+     "name": "cybersecurity_attacks",
+     "old_alias": true,
+     "p": 24,
+     "source": "openml",
+     "stratum": ">10k",
+     "target": "Anomaly_Scores",
+     "tier": 2,
+     "tier_used": 2,
+     "want": "reg"
+    },
+    "src": "e27_set.json"
+   },
+   "form": "natural",
+   "kind": "reg",
+   "n_src": 25000,
+   "name": "cybersecurity_attacks",
+   "outer_folds": 3,
+   "pid": 103,
+   "role": "suite"
+  }
+ ],
+ "seed": 20261203,
+ "sizes": [
+  500,
+  1000,
+  3000
+ ],
+ "test_cap": 20000,
+ "version": "miter-dev v1"
+}
