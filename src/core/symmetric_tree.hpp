@@ -121,6 +121,11 @@ struct SymmetricWorkspace {
     std::vector<float> honest_g;
     std::vector<float> honest_h;
     std::vector<std::uint8_t> honest_b;
+    // MITER_EXP_OBL_HONEST: the oblique search's view (half-B rows' g and h zeroed) and each row's
+    // half (1 = B, the held-out half), in the order of g_seq.
+    std::vector<float> obl_hg;
+    std::vector<float> obl_hh;
+    std::vector<std::uint8_t> obl_hb;
 
     void prepare(const Dataset& ds, const Params& params);
 };

@@ -55,7 +55,32 @@ struct ObliqueCandMeta {
     std::uint8_t has_nan = 0;
 };
 
+/// Research switches of task DP Block B (environment, read once per fit in
+/// ObliqueScratch::prepare; all off when unset, so default training is unchanged):
+/// - MITER_EXP_OBL_GUARD=deb: oblique gains debiased by the within-leaf gradient variance
+///   (symmetric trees);
+/// - MITER_EXP_OBL_CONT=T: oblique candidates only from numeric features with > T distinct
+///   non-missing codes in the training rows (every grow policy);
+/// - MITER_EXP_OBL_TREEFEAT=1: each candidate = 1 new feature + 1-2 features already used by the
+///   earlier levels of the tree (symmetric trees);
+/// - MITER_EXP_OBL_HONEST=1: oblique chosen on half A of the rows and kept only if its held-out
+///   (half B) gain beats the best half-A axis split's (symmetric trees).
+struct ObliqueExpConfig {
+    bool deb = false;
+    int cont_threshold = 0; // 0 = off
+    bool treefeat = false;
+    bool honest = false;
+};
+
+/// Reads the MITER_EXP_OBL_* variables (throws std::invalid_argument on a malformed value).
+ObliqueExpConfig oblique_exp_config_from_env();
+
 struct ObliqueScratch {
+    ObliqueExpConfig exp;
+    // MITER_EXP_OBL_TREEFEAT: per level, the eligible indices (into eligible_features) of the
+    // features used by the earlier levels of the tree (sorted, distinct), and the other ones.
+    std::vector<std::uint32_t> tree_pool;
+    std::vector<std::uint32_t> tree_nonpool;
     std::vector<std::uint32_t> eligible_features;
     std::vector<std::uint32_t> eligible_num_indices;
     std::vector<std::uint8_t> num_has_nan;

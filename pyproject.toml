@@ -67,6 +67,10 @@ extend-exclude = ["extern", "build", "build-*", ".venv"]
 select = ["E", "F", "W", "B", "I"]
 ignore = ["E501"]
 
+[tool.ruff.lint.per-file-ignores]
+# Frozen by the DP prereg (sha256 in its section 11): not reformatted.
+"benchmarks/depth_patience/run_dp.py" = ["I001"]
+
 [tool.mypy]
 files = ["python/miter"]
 python_version = "3.10"

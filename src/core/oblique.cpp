@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <stdexcept>
+#include <string>
 
 #include "core/rng.hpp"
 #include "data/quantizer.hpp"
@@ -573,17 +576,83 @@ bool quantize_oblique_weights(const double* w, int k, std::int16_t* wq) noexcept
     return true;
 }
 
+ObliqueExpConfig oblique_exp_config_from_env() {
+    ObliqueExpConfig cfg;
+    const auto get = [](const char* name) -> std::string {
+        const char* v = std::getenv(name); // NOLINT(concurrency-mt-unsafe)
+        return (v == nullptr) ? std::string() : std::string(v);
+    };
+    const auto flag = [](const std::string& v, const char* name) {
+        if (v.empty() || v == "0") {
+            return false;
+        }
+        if (v == "1") {
+            return true;
+        }
+        throw std::invalid_argument(std::string(name) + " must be 0 or 1");
+    };
+    const std::string guard = get("MITER_EXP_OBL_GUARD");
+    if (guard == "deb") {
+        cfg.deb = true;
+    } else if (!guard.empty() && guard != "0") {
+        throw std::invalid_argument("MITER_EXP_OBL_GUARD must be deb or 0");
+    }
+    const std::string cont = get("MITER_EXP_OBL_CONT");
+    if (!cont.empty()) {
+        char* end = nullptr;
+        const long t = std::strtol(cont.c_str(), &end, 10);
+        if (end == cont.c_str() || *end != '\0' || t < 0 || t > 65535) {
+            throw std::invalid_argument("MITER_EXP_OBL_CONT must be an integer in [0, 65535]");
+        }
+        cfg.cont_threshold = static_cast<int>(t);
+    }
+    cfg.treefeat = flag(get("MITER_EXP_OBL_TREEFEAT"), "MITER_EXP_OBL_TREEFEAT");
+    cfg.honest = flag(get("MITER_EXP_OBL_HONEST"), "MITER_EXP_OBL_HONEST");
+    return cfg;
+}
+
+namespace {
+
+// MITER_EXP_OBL_CONT: whether numeric column j has more than `threshold` distinct non-missing
+// codes in the training rows (stops counting as soon as it has).
+bool has_more_distinct_codes(const Dataset& ds, std::size_t j, int threshold) {
+    const std::size_t n = ds.n_rows();
+    const std::int16_t* col = ds.codes_col_major().data() + j * n;
+    std::vector<std::uint8_t> seen(65536U, 0U);
+    int count = 0;
+    for (std::size_t t = 0; t < n; ++t) {
+        const std::int16_t c = col[t];
+        if (c == kQ16SignedNanCode) {
+            continue;
+        }
+        const auto u = static_cast<std::uint16_t>(c);
+        if (seen[u] == 0U) {
+            seen[u] = 1U;
+            if (++count > threshold) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
 void ObliqueScratch::prepare(const Dataset& ds, const Params& params) {
     eligible_features.clear();
     eligible_num_indices.clear();
     num_has_nan.assign(ds.n_num_features(), 0U);
+    exp = oblique_exp_config_from_env();
+    tree_pool.clear();
+    tree_nonpool.clear();
 
     const auto& num_indices = ds.num_feature_indices();
     for (std::size_t j = 0; j < num_indices.size(); ++j) {
         const std::size_t f = num_indices[j];
         const auto& binner = ds.binner(f);
         num_has_nan[j] = binner.has_nan ? 1U : 0U;
-        if (!ds.quantizer(j).is_constant) {
+        if (!ds.quantizer(j).is_constant && (exp.cont_threshold <= 0 || params.m_mult <= 0 ||
+                                             has_more_distinct_codes(ds, j, exp.cont_threshold))) {
             eligible_features.push_back(static_cast<std::uint32_t>(f));
             eligible_num_indices.push_back(static_cast<std::uint32_t>(j));
         }

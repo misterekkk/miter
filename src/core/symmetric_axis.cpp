@@ -808,6 +808,16 @@ std::size_t collect_small_pair_rows(const std::uint8_t* leaf_ids, const std::uin
     return n_small;
 }
 
+void build_sym_feature_hist_plain(const std::uint8_t* col, const std::uint32_t* rows,
+                                  std::size_t n_root, bool is_contiguous,
+                                  const std::uint8_t* leaf_ids, const float* g_seq,
+                                  const float* h_seq, std::size_t n_leaves, std::size_t stride,
+                                  const std::int32_t* leaf_c, HistBin* hist_f) noexcept {
+    zero_active_leaves(hist_f, n_leaves, stride, leaf_c);
+    build_axis_hist_feat(col, rows, 0U, n_root, is_contiguous, leaf_ids, stride, g_seq, h_seq,
+                         hist_f);
+}
+
 void build_sym_feature_hist(const std::uint8_t* col, const std::uint32_t* rows, std::size_t n_root,
                             bool is_contiguous, const std::uint8_t* leaf_ids, const float* g_seq,
                             const float* h_seq, std::size_t d, std::size_t depth_limit,

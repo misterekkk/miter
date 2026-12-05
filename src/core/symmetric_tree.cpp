@@ -32,6 +32,7 @@ using sym_detail::add_unique_ctr_proj;
 using sym_detail::build_efb_bundles;
 using sym_detail::build_sym_feature_hist;
 using sym_detail::build_sym_feature_hist_group;
+using sym_detail::build_sym_feature_hist_plain;
 using sym_detail::collect_small_pair_rows;
 using sym_detail::expand_efb_member;
 using sym_detail::find_sym_ctr_split;
@@ -123,6 +124,210 @@ void advance_sym_leaves(const SymSplitChoice& /*unused*/, std::uint8_t* leaf_ids
             leaf_h[l] += ch[l];
             leaf_c[l] += cc[l];
         }
+    }
+}
+
+// MITER_EXP_OBL_TREEFEAT: the pool = the oblique-eligible features (as indices into
+// eligible_features) used by levels [0, d) of the tree: axis features and the components of
+// oblique directions, each once; tree_nonpool = the other eligible features.
+void collect_tree_pool(ObliqueScratch& osc, const SymSplitChoice* level_splits, std::size_t d) {
+    const std::size_t p_elig = osc.eligible_features.size();
+    std::vector<std::uint8_t> in_pool(p_elig, 0U);
+    const auto mark = [&](std::uint32_t f) {
+        for (std::size_t e = 0; e < p_elig; ++e) {
+            if (osc.eligible_features[e] == f) {
+                in_pool[e] = 1U;
+                return;
+            }
+        }
+    };
+    for (std::size_t e = 0; e < d; ++e) {
+        const SymSplitChoice& sp = level_splits[e];
+        if (sp.kind == NodeKind::Axis) {
+            mark(sp.axis.feature);
+        } else if (sp.kind == NodeKind::Oblique) {
+            for (std::uint8_t q = 0; q < sp.oblique.k; ++q) {
+                mark(sp.oblique.features[q]);
+            }
+        }
+    }
+    osc.tree_pool.clear();
+    osc.tree_nonpool.clear();
+    for (std::size_t e = 0; e < p_elig; ++e) {
+        (in_pool[e] != 0U ? osc.tree_pool : osc.tree_nonpool)
+            .push_back(static_cast<std::uint32_t>(e));
+    }
+}
+
+inline double obl_sq(double g, double h, double lam) noexcept {
+    return (h + lam > 0.0) ? (g * g) / (h + lam) : 0.0;
+}
+
+// Gain of a level split from per-child sums (index 2 l + side, side 0 = left).
+double obl_children_gain(const double* g2, const double* h2, std::size_t n_leaves,
+                         double lam) noexcept {
+    double s = 0.0;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        const double gl = g2[2U * l];
+        const double gr = g2[2U * l + 1U];
+        const double hl = h2[2U * l];
+        const double hr = h2[2U * l + 1U];
+        s += obl_sq(gl, hl, lam) + obl_sq(gr, hr, lam) - obl_sq(gl + gr, hl + hr, lam);
+    }
+    return s;
+}
+
+// MITER_EXP_OBL_HONEST at one level (PREREG DP amendment 1, B7): the oblique direction and its
+// threshold are chosen on half A (sym.obl_hg / obl_hh: half-B rows zeroed, as honest_min_depth
+// does), and so is the best axis split (a plain histogram pass over the active numeric features
+// on the same view). Both are scored on the held-out half B (exact gradients):
+// sum_l [G_L^2 / (H_L + lam) + G_R^2 / (H_R + lam) - G_l^2 / (H_l + lam)]. The oblique split is
+// kept only if its held-out gain beats the axis split's (0 when there is none); it then enters
+// with its all-row gain (on g_seq, as every other candidate) and replaces an axis choice, or
+// competes by that gain with a categorical one. Else the level keeps today's non-oblique choice.
+void obl_honest_level(const Dataset& ds, const std::uint32_t* rows, std::size_t n_root,
+                      bool is_contiguous, const std::uint8_t* leaf_ids, std::size_t n_leaves,
+                      const float* g_seq, const float* h_seq, const float* g_exact,
+                      const float* h_exact, const std::int32_t* leaf_c, const double* parent_score,
+                      std::size_t tree_index, std::size_t d, const Params& params,
+                      TreeWorkspace& ws, bool sampled, int n_threads, SymSplitChoice& choice) {
+    SymmetricWorkspace& sym = ws.sym;
+    const double lam = params.lambda_l2;
+    const float* ga = sym.obl_hg.data();
+    const float* ha = sym.obl_hh.data();
+    const std::uint8_t* in_b = sym.obl_hb.data();
+    double lga[kSymMaxLeaves] = {};
+    double lha[kSymMaxLeaves] = {};
+    double psa[kSymMaxLeaves] = {};
+    for (std::size_t t = 0; t < n_root; ++t) {
+        lga[leaf_ids[t]] += static_cast<double>(ga[t]);
+        lha[leaf_ids[t]] += static_cast<double>(ha[t]);
+    }
+    double total_ha = 0.0;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        total_ha += lha[l];
+        if (leaf_c[l] > 0 && lha[l] + lam > 0.0) {
+            psa[l] = (lga[l] * lga[l]) / (lha[l] + lam);
+        }
+    }
+    const int level = static_cast<int>(d);
+    ObliqueSplitCandidate ob =
+        sampled ? find_sym_oblique_split_sampled(ds, rows, n_root, is_contiguous, leaf_ids,
+                                                 n_leaves, ga, ha, lga, lha, leaf_c, psa,
+                                                 tree_index, level, params, ws.oblique, sym)
+                : find_sym_oblique_split(ds, rows, n_root, is_contiguous, leaf_ids, n_leaves, ga,
+                                         ha, lga, lha, leaf_c, psa, tree_index, level, params,
+                                         ws.oblique, sym);
+    if (!ob.valid) {
+        return;
+    }
+
+    // Best axis split on half A.
+    const std::size_t n = ds.n_rows();
+    const std::uint8_t* bins_base = ds.bins_col_major().data();
+    const auto& active_num = ws.layout.active_num_features;
+    const std::size_t n_num_act = active_num.size();
+    AxisSplitCandidate axa;
+    if (n_num_act > 0U) {
+        std::vector<AxisSplitCandidate> res(n_num_act);
+        const std::size_t hist_cap = sym.max_level_leaves * 256U;
+        const bool par = n_threads > 1 && n_num_act >= 2U && n_root * n_num_act >= 20000U;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 1) num_threads(n_threads) if (par)
+#endif
+        for (std::ptrdiff_t is = 0; is < static_cast<std::ptrdiff_t>(n_num_act); ++is) {
+#ifdef _OPENMP
+            const auto tid = static_cast<std::size_t>(omp_get_thread_num());
+#else
+            const std::size_t tid = 0U;
+#endif
+            const auto i = static_cast<std::size_t>(is);
+            const std::uint32_t f = active_num[i];
+            const std::uint16_t nb = ws.layout.num_regular_bins[f];
+            const bool has_nan = ws.layout.has_nan[f] != 0U;
+            const std::size_t stride = static_cast<std::size_t>(nb) + (has_nan ? 1U : 0U);
+            HistBin* hb = sym.axis_multi_hists.data() + tid * 4U * hist_cap;
+            build_sym_feature_hist_plain(bins_base + static_cast<std::size_t>(f) * n, rows, n_root,
+                                         is_contiguous, leaf_ids, ga, ha, n_leaves, stride, leaf_c,
+                                         hb);
+            res[i] = scan_sym_axis_feature(ds, f, nb, has_nan, n_leaves, hb, lga, lha, leaf_c, psa,
+                                           total_ha, lam, params.min_sum_hessian_in_leaf,
+                                           params.min_data_in_leaf, params.min_gain_to_split,
+                                           params, tree_index, level);
+        }
+        for (const AxisSplitCandidate& c : res) {
+            if (c.valid && c.gain > axa.gain) {
+                axa = c;
+            }
+        }
+    }
+
+    // Held-out (half B) sums of both splits, and the oblique split's all-row sums.
+    const std::int16_t* codes = ds.codes_col_major().data();
+    const auto obl_left = [&](std::size_t idx) noexcept {
+        std::int64_t acc = 0;
+        for (std::uint8_t q = 0; q < ob.k; ++q) {
+            const std::int16_t x = codes[static_cast<std::size_t>(ob.num_indices[q]) * n + idx];
+            if (x == kQ16SignedNanCode) {
+                return ob.nan_go_left;
+            }
+            acc += static_cast<std::int64_t>(ob.weights[q]) * static_cast<std::int64_t>(x);
+        }
+        return acc < ob.threshold;
+    };
+    const std::uint8_t* acol =
+        axa.valid ? bins_base + static_cast<std::size_t>(axa.feature) * n : nullptr;
+    const bool ax_has_nan = axa.valid && ds.binner(axa.feature).has_nan;
+    const std::uint8_t ax_nan_bin = ax_has_nan ? ds.binner(axa.feature).nan_bin() : 0U;
+    double bo_g[2U * kSymMaxLeaves] = {};
+    double bo_h[2U * kSymMaxLeaves] = {};
+    double ba_g[2U * kSymMaxLeaves] = {};
+    double ba_h[2U * kSymMaxLeaves] = {};
+    double ao_g[2U * kSymMaxLeaves] = {};
+    double ao_h[2U * kSymMaxLeaves] = {};
+    std::int32_t ao_c[2U * kSymMaxLeaves] = {};
+    for (std::size_t t = 0; t < n_root; ++t) {
+        const std::size_t idx = is_contiguous ? t : rows[t];
+        const std::size_t base = 2U * static_cast<std::size_t>(leaf_ids[t]);
+        const std::size_t so = base + (obl_left(idx) ? 0U : 1U);
+        ao_g[so] += static_cast<double>(g_seq[t]);
+        ao_h[so] += static_cast<double>(h_seq[t]);
+        ao_c[so] += 1;
+        if (in_b[t] == 0U) {
+            continue;
+        }
+        bo_g[so] += static_cast<double>(g_exact[t]);
+        bo_h[so] += static_cast<double>(h_exact[t]);
+        if (acol != nullptr) {
+            const std::uint8_t b = acol[idx];
+            const bool left =
+                (ax_has_nan && b == ax_nan_bin) ? axa.nan_go_left : (b <= axa.bin_idx);
+            const std::size_t sa = base + (left ? 0U : 1U);
+            ba_g[sa] += static_cast<double>(g_exact[t]);
+            ba_h[sa] += static_cast<double>(h_exact[t]);
+        }
+    }
+    const double held_obl = obl_children_gain(bo_g, bo_h, n_leaves, lam);
+    const double held_axis = axa.valid ? obl_children_gain(ba_g, ba_h, n_leaves, lam) : 0.0;
+    if (!(held_obl > held_axis)) {
+        return;
+    }
+    double all_gain = 0.0;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        if (leaf_c[l] > 0 && ao_c[2U * l] > 0 && ao_c[2U * l + 1U] > 0) {
+            all_gain += obl_sq(ao_g[2U * l], ao_h[2U * l], lam) +
+                        obl_sq(ao_g[2U * l + 1U], ao_h[2U * l + 1U], lam) - parent_score[l];
+        }
+    }
+    if (!(all_gain > params.min_gain_to_split)) {
+        return;
+    }
+    ob.gain = all_gain;
+    choice.oblique = ob;
+    if (!choice.valid || choice.kind == NodeKind::Axis || all_gain > choice.gain) {
+        choice.kind = NodeKind::Oblique;
+        choice.gain = all_gain;
+        choice.valid = true;
     }
 }
 
@@ -404,6 +609,23 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             std::min(resolve_num_threads(params.n_jobs), static_cast<int>(sym.max_threads)));
         g_seq = sym.q_g.data();
         h_seq = sym.q_h.data();
+    }
+    // MITER_EXP_OBL_HONEST: rows split into halves A / B by the honest_min_depth hash; the oblique
+    // search sees half A only.
+    const bool obl_honest =
+        ws.oblique.exp.honest && params.m_mult > 0 && ws.oblique.cur_m > 0U && n_root > 0U;
+    if (obl_honest) {
+        sym.obl_hg.resize(n_root);
+        sym.obl_hh.resize(n_root);
+        sym.obl_hb.resize(n_root);
+        const auto seed = static_cast<std::uint64_t>(params.random_state);
+        for (std::size_t t = 0; t < n_root; ++t) {
+            const std::uint64_t r = bagging ? rows[t] : t;
+            const bool b = honest_in_b(seed, tree_index, r);
+            sym.obl_hb[t] = b ? 1U : 0U;
+            sym.obl_hg[t] = b ? 0.0F : g_seq[t];
+            sym.obl_hh[t] = b ? 0.0F : h_seq[t];
+        }
     }
 
     std::uint8_t* leaf_ids = sym.leaf_ids.data();
@@ -758,11 +980,21 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
 
         // 3. Oblique R_uni splits.
-        const bool allow_oblique =
+        bool allow_oblique =
             (params.m_mult > 0) &&
             (params.oblique_max_depth < 0 || static_cast<int>(d) <= params.oblique_max_depth) &&
             (ws.oblique.cur_m > 0U);
-        if (allow_oblique) {
+        if (allow_oblique && ws.oblique.exp.treefeat) {
+            collect_tree_pool(ws.oblique, level_splits.data(), d);
+            allow_oblique = !ws.oblique.tree_pool.empty();
+        }
+        if (allow_oblique && obl_honest) {
+            const bool sampled = params.oblique_sample_rows > 0 &&
+                                 n_root > static_cast<std::size_t>(params.oblique_sample_rows);
+            obl_honest_level(ds, rows, n_root, is_contiguous, leaf_ids, n_leaves, g_seq, h_seq,
+                             g_exact, h_exact, leaf_c, parent_score, tree_index, d, params, ws,
+                             sampled, n_threads, choice);
+        } else if (allow_oblique) {
             const bool sampled = params.oblique_sample_rows > 0 &&
                                  n_root > static_cast<std::size_t>(params.oblique_sample_rows);
             choice.oblique =

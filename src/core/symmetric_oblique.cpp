@@ -625,18 +625,125 @@ void qsym_oblique_pass2_group(std::size_t G, const std::int16_t* codes, std::siz
     }
 }
 
+// MITER_EXP_OBL_GUARD=deb: per parent leaf, the sample variance s2 of the gradients of its rows
+// (row t in leaf leaf_ids[t], gradient g[t]); 0 for leaves with fewer than 2 rows. Sequential sums
+// in row order, so the result does not depend on the thread count.
+void sym_leaf_grad_var(const std::uint8_t* leaf_ids, const float* g, std::size_t n_rows,
+                       std::size_t n_leaves, double* s2) noexcept {
+    double sg[kSymMaxLeaves] = {};
+    double sg2[kSymMaxLeaves] = {};
+    std::int64_t cnt[kSymMaxLeaves] = {};
+    for (std::size_t t = 0; t < n_rows; ++t) {
+        const std::uint8_t l = leaf_ids[t];
+        const auto v = static_cast<double>(g[t]);
+        sg[l] += v;
+        sg2[l] += v * v;
+        cnt[l] += 1;
+    }
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        s2[l] = 0.0;
+        if (cnt[l] >= 2) {
+            const auto c = static_cast<double>(cnt[l]);
+            s2[l] = std::max(0.0, (sg2[l] - sg[l] * sg[l] / c) / (c - 1.0));
+        }
+    }
+}
+
+// MITER_EXP_OBL_GUARD=deb: the accumulation of SymScanAccum::run (the same thresholds, minimum
+// row / hessian checks and missing-value options; scalar) with each child's score
+// (G_c^2 - n_c s2_l) / (H_c + lam) and the parent's (G_l^2 - n_l s2_l) / (H_l + lam): the split's
+// gain minus the gain it would have from gradient noise alone (PREREG DP 5.2).
+void sym_deb_accum(SymScanAccum& acc, const HistBin* fh, std::size_t stride, std::size_t n_leaves,
+                   std::size_t T, std::size_t nan_bin, bool check_nan, const double* leaf_g,
+                   const double* leaf_h, const std::int32_t* leaf_c, double lam, double min_h,
+                   std::int32_t min_c, const double* s2) noexcept {
+    const std::size_t nB = check_nan ? (T + 1U) : T;
+    std::memset(static_cast<void*>(acc.totB), 0, nB * sizeof(double));
+    std::memset(static_cast<void*>(acc.badB), 0, nB);
+    std::memset(static_cast<void*>(acc.anyB), 0, nB);
+    if (check_nan) {
+        std::memset(static_cast<void*>(acc.totA), 0, T * sizeof(double));
+        std::memset(static_cast<void*>(acc.badA), 0, T);
+        std::memset(static_cast<void*>(acc.anyA), 0, T);
+    }
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        const std::int32_t lc = leaf_c[l];
+        if (lc <= 1) {
+            continue;
+        }
+        const HistBin* hp = fh + l * stride;
+        const HistBin nb = check_nan ? hp[nan_bin] : HistBin{};
+        const double lg = leaf_g[l];
+        const double lh = leaf_h[l];
+        const double hz = 1e-12 * lh;
+        const double v = s2[l];
+        const double parent = (lg * lg - static_cast<double>(lc) * v) / (lh + lam);
+        const auto eval = [&](double gv, double hv, std::int32_t cv, double& term) noexcept {
+            const std::int32_t cr = lc - cv;
+            if (cv <= 0 || cr <= 0) {
+                return 0;
+            }
+            if (cv < min_c || cr < min_c) {
+                return 2;
+            }
+            const double hr = lh - hv;
+            if (hv < min_h || hr < min_h) {
+                return (hv <= 0.0 || hr <= hz) ? 0 : 2;
+            }
+            const double gr = lg - gv;
+            term = (gv * gv - static_cast<double>(cv) * v) / (hv + lam) +
+                   (gr * gr - static_cast<double>(cr) * v) / (hr + lam) - parent;
+            return 1;
+        };
+        double g = 0.0;
+        double h = 0.0;
+        std::int32_t c = 0;
+        for (std::size_t b = 0; b < nB; ++b) {
+            g += hp[b].g;
+            h += hp[b].h;
+            c += hp[b].c;
+            if (lc - c <= 0) {
+                break;
+            }
+            double term = 0.0;
+            const int sb = eval(g, h, c, term);
+            if (sb == 1) {
+                acc.totB[b] += term;
+                acc.anyB[b] = 1U;
+            } else if (sb == 2) {
+                acc.badB[b] = 1U;
+            }
+            if (check_nan && b < T) {
+                double term_a = 0.0;
+                const int sa = eval(g + nb.g, h + nb.h, c + nb.c, term_a);
+                if (sa == 1) {
+                    acc.totA[b] += term_a;
+                    acc.anyA[b] = 1U;
+                } else if (sa == 2) {
+                    acc.badA[b] = 1U;
+                }
+            }
+        }
+    }
+}
+
 void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const double* leaf_g,
                            const double* leaf_h, const std::int32_t* leaf_c,
                            const double* parent_score, double lam, double min_h, std::int32_t min_c,
                            double min_gain, std::int64_t pmin, std::int64_t range, bool check_nan,
                            double& best_gain, std::int64_t& best_thr, bool& best_nan_left,
-                           bool& found) noexcept {
+                           bool& found, const double* deb_s2 = nullptr) noexcept {
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
     constexpr std::size_t kT = static_cast<std::size_t>(kObliqueBins - 1);
     constexpr std::size_t kNanBin = static_cast<std::size_t>(kObliqueBins);
     SymScanAccum acc;
-    acc.run(hist, kStride, n_leaves, kT, kNanBin, check_nan, leaf_g, leaf_h, leaf_c, parent_score,
-            lam, min_h, min_c);
+    if (deb_s2 == nullptr) {
+        acc.run(hist, kStride, n_leaves, kT, kNanBin, check_nan, leaf_g, leaf_h, leaf_c,
+                parent_score, lam, min_h, min_c);
+    } else {
+        sym_deb_accum(acc, hist, kStride, n_leaves, kT, kNanBin, check_nan, leaf_g, leaf_h, leaf_c,
+                      lam, min_h, min_c, deb_s2);
+    }
 
     if (!check_nan) {
         int best_b = -1;
@@ -715,6 +822,39 @@ void project3_i32(const std::int16_t* x0, const std::int16_t* x1, const std::int
     hi_out = hi;
 }
 
+// MITER_EXP_OBL_TREEFEAT: k - 1 distinct features of the pool (scratch.tree_pool) and one new
+// feature: uniform over the eligible features outside the pool, or, when the pool holds them all,
+// over the eligible features not drawn yet. Writes k distinct eligible indices to picked.
+void draw_treefeat_candidate(CounterRng& rng, const ObliqueScratch& scratch, std::size_t p_elig,
+                             int k, std::uint32_t* picked) noexcept {
+    const auto n_pool = static_cast<std::size_t>(k - 1);
+    std::uint32_t pos[kObliqueMaxK] = {};
+    rng.sample_k_distinct(scratch.tree_pool.size(), n_pool, pos);
+    for (std::size_t q = 0; q < n_pool; ++q) {
+        picked[q] = scratch.tree_pool[pos[q]];
+    }
+    if (!scratch.tree_nonpool.empty()) {
+        picked[n_pool] = scratch.tree_nonpool[rng.next_u64() % scratch.tree_nonpool.size()];
+        return;
+    }
+    // Every eligible feature is in the pool: the r-th eligible index not among the pool picks.
+    std::uint64_t r = rng.next_u64() % static_cast<std::uint64_t>(p_elig - n_pool);
+    for (std::uint32_t e = 0; e < static_cast<std::uint32_t>(p_elig); ++e) {
+        bool used = false;
+        for (std::size_t q = 0; q < n_pool; ++q) {
+            used = used || (picked[q] == e);
+        }
+        if (used) {
+            continue;
+        }
+        if (r == 0U) {
+            picked[n_pool] = e;
+            return;
+        }
+        --r;
+    }
+}
+
 // Row of the t-th sample: one row from each block of stride rows, at a fixed pseudo-random offset
 // (a hash of the block number), so the sample cannot follow a period of the row order (E19b).
 inline std::size_t sample_row_index(std::size_t t, std::size_t stride, std::size_t n) noexcept {
@@ -750,6 +890,20 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
     const std::int16_t* codes =
         (codes_override != nullptr) ? codes_override : ds.codes_col_major().data();
 
+    // MITER_EXP_OBL_GUARD=deb: within-leaf gradient variance of the searched rows.
+    double deb_s2[kSymMaxLeaves] = {};
+    const double* deb = nullptr;
+    if (scratch.exp.deb) {
+        sym_leaf_grad_var(leaf_ids, g_seq, n_root, n_leaves, deb_s2);
+        deb = deb_s2;
+    }
+    // MITER_EXP_OBL_TREEFEAT: candidates combine the features of the earlier levels (the pool)
+    // with one new feature; no pool, no candidates.
+    const bool treefeat = scratch.exp.treefeat;
+    if (treefeat && scratch.tree_pool.empty()) {
+        return best;
+    }
+
     std::uint32_t picked[kObliqueMaxK] = {};
     double raw_w[kObliqueMaxK] = {};
     std::int16_t wq[kObliqueMaxK] = {};
@@ -762,6 +916,11 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                        static_cast<std::uint64_t>(level), static_cast<std::uint64_t>(j), 0ULL);
         int k =
             (params.k_proj > 0) ? params.k_proj : static_cast<int>(2U + (rng.next_u64() & 1ULL));
+        if (treefeat) {
+            // Direction size 2-3: 1-2 pool features + 1 new one.
+            k = std::clamp(k, 2, 3);
+            k = std::min(k, static_cast<int>(scratch.tree_pool.size()) + 1);
+        }
         k = std::min(k, static_cast<int>(p_elig));
         k = std::min(k, kObliqueMaxK);
         if (k < 2) {
@@ -772,7 +931,11 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
         if (k > 3) {
             all_k_le3 = false;
         }
-        rng.sample_k_distinct(p_elig, static_cast<std::size_t>(k), picked);
+        if (treefeat) {
+            draw_treefeat_candidate(rng, scratch, p_elig, k, picked);
+        } else {
+            rng.sample_k_distinct(p_elig, static_cast<std::size_t>(k), picked);
+        }
         for (int q = 0; q < k; ++q) {
             raw_w[q] = rng.next_normal();
         }
@@ -914,7 +1077,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                         bool found = false;
                         scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score,
                                               lam, min_h, min_c, min_gain, pmin, range,
-                                              c_nan_tot > 0, cg, thr, nl, found);
+                                              c_nan_tot > 0, cg, thr, nl, found, deb);
                         if (found) {
                             cand.gain = cg;
                             cand.k = k;
@@ -1004,7 +1167,8 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             bool nl = true;
             bool found = false;
             scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h,
-                                  min_c, min_gain, pmin, range, c_nan_tot > 0, cg, thr, nl, found);
+                                  min_c, min_gain, pmin, range, c_nan_tot > 0, cg, thr, nl, found,
+                                  deb);
             if (found) {
                 best.gain = cg;
                 best.k = k;
@@ -1169,7 +1333,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam,
                                       min_h, min_c, min_gain,
                                       static_cast<std::int64_t>(scratch.cand_pmin[j]),
-                                      scratch.active_ranges[a], check_nan, cg, thr, nl, found);
+                                      scratch.active_ranges[a], check_nan, cg, thr, nl, found, deb);
                 if (found) {
                     cand.gain = cg;
                     cand.k = cm.k;
@@ -1318,7 +1482,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
         bool found = false;
         scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h,
                               min_c, min_gain, static_cast<std::int64_t>(scratch.cand_pmin[j]),
-                              scratch.active_ranges[a], check_nan, cg, thr, nl, found);
+                              scratch.active_ranges[a], check_nan, cg, thr, nl, found, deb);
         if (found) {
             best.gain = cg;
             best.k = cm.k;
@@ -1588,10 +1752,15 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     std::int64_t best_thr = 0;
     bool best_nan_left = true;
     bool found = false;
+    // MITER_EXP_OBL_GUARD=deb: the exact pass is debiased with the variance of all the rows.
+    double deb_full[kSymMaxLeaves] = {};
+    if (scratch.exp.deb) {
+        sym_leaf_grad_var(leaf_ids, g_seq, n_root, n_leaves, deb_full);
+    }
     scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, params.lambda_l2,
                           params.min_sum_hessian_in_leaf, params.min_data_in_leaf,
                           params.min_gain_to_split, pmin, range, any_nan, best_gain, best_thr,
-                          best_nan_left, found);
+                          best_nan_left, found, scratch.exp.deb ? deb_full : nullptr);
     if (!found) {
         return best;
     }

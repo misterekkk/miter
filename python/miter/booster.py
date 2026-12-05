@@ -11,7 +11,7 @@ from typing import Any, cast
 import numpy as np
 from numpy.typing import NDArray
 
-from miter import _core
+from miter import _core, _exp_cs
 
 try:  # scikit-learn is optional: with it the estimators are real sklearn estimators
     from sklearn.base import BaseEstimator as _SklearnBase
@@ -616,6 +616,21 @@ class _BaseMiterEstimator(_SklearnBase):
             y_val = _check_target(y_val, n_val, name=name)
             valid_ds_inner = ds.transform(X_val)._inner
             y_val_arr = self._encode_targets(y_val, is_fit=False)
+
+        # MITER_EXP_OBL_RIDGEGATE (research switch, task DP B5; off when unset): oblique splits
+        # only when the combination signal CS50 of the training rows exceeds the given tau.
+        tau = _exp_cs.gate_tau()
+        if tau is not None and params.m_mult > 0:
+            task = (
+                "regression"
+                if self._objective == _core.Objective.Regression
+                else "binary"
+                if self._objective == _core.Objective.Binary
+                else "multiclass"
+            )
+            self.exp_cs_ = _exp_cs.combination_signal(X, y_arr, task, ds=ds, n_jobs=int(self.n_jobs))
+            if not self.exp_cs_["CS50"] > tau:
+                params.m_mult = 0
 
         result = _core.fit_booster(
             ds._inner,
