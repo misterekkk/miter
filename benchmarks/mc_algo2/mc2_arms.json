@@ -1,0 +1,88 @@
+{
+ "BASE": {
+  "lib": "miter",
+  "env": {},
+  "params": {
+   "multiclass_trees": "shared"
+  },
+  "note": "main 524cad7, shared trees for every K (forced at K=3; K>=4 = today's auto)"
+ },
+ "BASE_AA": {
+  "lib": "miter",
+  "env": {},
+  "params": {
+   "multiclass_trees": "shared"
+  },
+  "seed_offset": 7,
+  "note": "A/A: BASE with other seeds"
+ },
+ "BASE_PC": {
+  "lib": "miter",
+  "env": {},
+  "params": {},
+  "note": "today's default (per-class at K=3); K=3 only, reported + K=3 adoption check"
+ },
+ "SH_HW": {
+  "lib": "miter",
+  "env": {
+   "MITER_EXP_SH_HW": "1"
+  },
+  "params": {
+   "multiclass_trees": "shared"
+  },
+  "note": "hessian-weighted sketch"
+ },
+ "SH_ORTHO": {
+  "lib": "miter",
+  "env": {
+   "MITER_EXP_SH_ORTHO": "1"
+  },
+  "params": {
+   "multiclass_trees": "shared"
+  },
+  "note": "cycled orthonormal zero-sum directions"
+ },
+ "SH_FH": {
+  "lib": "miter",
+  "env": {
+   "MITER_EXP_SH_FH": "1"
+  },
+  "params": {
+   "multiclass_trees": "shared"
+  },
+  "note": "full-Hessian Newton leaves (K<=16)"
+ },
+ "SH_TB": {
+  "lib": "miter",
+  "env": {
+   "MITER_EXP_SH_TB": "3"
+  },
+  "params": {
+   "multiclass_trees": "shared"
+  },
+  "cap_rounds": 30000,
+  "note": "patience x K, round cap x min(K,3) = 30,000"
+ },
+ "SH_FH_HW": {
+  "lib": "miter",
+  "env": {
+   "MITER_EXP_SH_FH": "1",
+   "MITER_EXP_SH_HW": "1"
+  },
+  "params": {
+   "multiclass_trees": "shared"
+  },
+  "note": "stage 2 candidate"
+ },
+ "SH_FH_ORTHO": {
+  "lib": "miter",
+  "env": {
+   "MITER_EXP_SH_FH": "1",
+   "MITER_EXP_SH_ORTHO": "1"
+  },
+  "params": {
+   "multiclass_trees": "shared"
+  },
+  "note": "stage 2 candidate"
+ }
+}
