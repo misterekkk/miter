@@ -19,6 +19,7 @@ Multiclass uses miter's native C++20 softmax objective (vector leaves).
 
 from __future__ import annotations
 
+import os
 import warnings
 from typing import Any
 
@@ -243,14 +244,34 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
             return self.model.predict(X)
         return self.model.predict_proba(X)[:, 1]  # AutoGluon expects P(class 1) for binary
 
+    # AutoGluon >= 1.5 reads this; older versions call _get_default_resources below.
+    default_resources_physical_cores_only = True
+
     def _get_default_resources(self) -> tuple[int, int]:
-        return 1, 0
+        # As AutoGluon's LightGBM, CatBoost and XGBoost models: all physical cores, no GPU. It is
+        # the default when nothing else is set (for example sequential fold fitting); folds fitted
+        # in parallel get their share of the cores from AutoGluon. It was 1, so miter fitted
+        # single-threaded where the other GBDTs used every core. Models do not depend on it.
+        return _physical_cpu_count(), 0
 
     def get_minimum_resources(self, is_gpu_available: bool = False) -> dict[str, int]:
         return {"num_cpus": 1, "num_gpus": 0}
 
     def _more_tags(self) -> dict[str, Any]:
         return {"valid_oof": True, "can_refit_full": True}
+
+
+def _physical_cpu_count() -> int:
+    """Physical CPU cores, as AutoGluon counts them for its GBDTs (at least 1)."""
+    try:
+        from autogluon.common.utils.resource_utils import ResourceManager
+    except ImportError:
+        return max(1, os.cpu_count() or 1)
+    try:
+        n = ResourceManager.get_cpu_count(only_physical_cores=True)
+    except TypeError:  # older AutoGluon: no only_physical_cores argument
+        n = ResourceManager.get_cpu_count_psutil(logical=False)  # None if psutil cannot tell
+    return max(1, int(n or os.cpu_count() or 1))
 
 
 def generate_configs_miter(num_random_configs: int = 200, seed: int = 1234) -> list[dict[str, Any]]:

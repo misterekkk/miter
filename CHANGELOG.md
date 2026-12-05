@@ -158,6 +158,12 @@ All notable changes to miter. The format follows
     or the time limit); it now warns.
   - Other fits are unchanged.
 
+- **AutoGluon / TabArena adapter: fits use all physical cores by default,** as AutoGluon's
+  LightGBM, CatBoost and XGBoost models do. `_get_default_resources` returned 1 CPU, so when
+  nothing else set the resources (for example sequential fold fitting) miter trained
+  single-threaded while the other GBDTs used every core. Folds fitted in parallel still get their
+  share from AutoGluon. Only time changes, not models. Audit PIPE#11.
+
 - **`_core.Model.init_scores` works.** The property always raised `RuntimeError`
   ("reference_internal policy cannot be applied (ndarray already has an owner)"); it now returns
   a copy of the multiclass initial scores (empty for other objectives).

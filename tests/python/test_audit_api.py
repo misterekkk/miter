@@ -442,3 +442,27 @@ def test_zero_hessian_rule_leaves_regularized_fits_alone() -> None:
         [13.195511445680182, 4.873775415061316, 2.8049727779522953, 3.333333301223087, 3.0303030011118977, 2.020202000741265],
         rtol=1e-12,
     )
+
+
+def test_tabarena_default_resources_use_physical_cores(miter_model, monkeypatch) -> None:
+    # Audit PIPE#11: (1, 0) made miter fit single-threaded where AutoGluon's GBDTs use every
+    # physical core by default.
+    import os
+
+    mm = miter_model(4)
+    assert mm._get_default_resources() == (max(1, os.cpu_count() or 1), 0)  # no ResourceManager
+    calls = []
+
+    class _RM:
+        @staticmethod
+        def get_cpu_count(only_physical_cores: bool = False) -> int:
+            calls.append(only_physical_cores)
+            return 6
+
+    mod = types.ModuleType("autogluon.common.utils.resource_utils")
+    mod.ResourceManager = _RM
+    monkeypatch.setitem(sys.modules, "autogluon.common.utils", types.ModuleType("autogluon.common.utils"))
+    monkeypatch.setitem(sys.modules, "autogluon.common.utils.resource_utils", mod)
+    assert mm._get_default_resources() == (6, 0)
+    assert calls == [True]
+    assert type(mm).default_resources_physical_cores_only is True
