@@ -59,7 +59,11 @@ def test_save_load_and_value(tmp_path) -> None:  # type: ignore[no-untyped-def]
     assert '"honest_min_depth": 3' in f.read_text()
     m2 = MiterClassifier.load_model(str(f))
     np.testing.assert_array_equal(m.predict_proba(X), m2.predict_proba(X))
-    assert m2.get_params()["honest_min_depth"] == 3
+    # load_model gives back the setting (audit MODEL#4): "auto", and an explicit 3 stays 3.
+    assert m2.get_params()["honest_min_depth"] == "auto"
+    m3 = _clf(honest_min_depth=3).fit(X, y)
+    m3.save_model(str(f))
+    assert MiterClassifier.load_model(str(f)).get_params()["honest_min_depth"] == 3
 
 
 @pytest.mark.parametrize("bad", [-1, 9, "yes", 2.5, True])

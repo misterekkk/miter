@@ -326,4 +326,39 @@ TEST(QuantizerTest, ExtremeSpansAreNotConstant) {
     EXPECT_TRUE(std::isfinite(miter::quantile_type7_sorted(sorted, 0.5)));
 }
 
+TEST(QuantizerTest, LoadedModelWithoutHonestKeyIsOff) {
+    // Audit MODEL#4: a file without honest_min_depth (honest selection was off) loaded as
+    // kHonestAuto; it now loads as kHonestOff, and a value that was on stays.
+    std::vector<double> X(200);
+    std::vector<double> y(200);
+    for (std::size_t i = 0; i < 200U; ++i) {
+        X[i] = static_cast<double>(i);
+        y[i] = (i % 3U == 0U) ? 1.0 : 0.0;
+    }
+    const auto ds = miter::Dataset::fit_numeric(X.data(), 200U, 1U, false, {}, {"x"});
+    miter::Params p{};
+    p.n_estimators = 3;
+    p.m_mult = 0;
+    p.early_stopping_rounds = 0;
+    p.n_jobs = 1;
+    p.grow_policy = miter::GrowPolicy::Symmetric;
+    for (const int honest : {miter::kHonestOff, 2}) {
+        p.honest_min_depth = honest;
+        const auto r = miter::fit_booster(ds, miter::Objective::Binary, y, {}, nullptr, {}, {}, p);
+        const std::string j = miter::model_to_json(r.model);
+        const miter::Model loaded = miter::model_from_json(j);
+        EXPECT_EQ(loaded.params.honest_min_depth, honest);
+        EXPECT_EQ(miter::model_to_json(loaded), j);
+        EXPECT_EQ(j.find("estimator_params"), std::string::npos);
+    }
+    // estimator_params: opaque text, written only when set, read back unchanged.
+    auto r = miter::fit_booster(ds, miter::Objective::Binary, y, {}, nullptr, {}, {}, p);
+    r.model.estimator_params = R"({"honest_min_depth": "off", "note": "a \"quoted\" value"})";
+    const std::string j = miter::model_to_json(r.model);
+    EXPECT_NE(j.find("\"estimator_params\": "), std::string::npos);
+    const miter::Model loaded = miter::model_from_json(j);
+    EXPECT_EQ(loaded.estimator_params, r.model.estimator_params);
+    EXPECT_EQ(miter::model_to_json(loaded), j);
+}
+
 } // namespace

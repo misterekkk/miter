@@ -160,3 +160,69 @@ def test_early_stopping_without_eval_set_warns() -> None:
         MiterRegressor(n_estimators=3, n_jobs=1, early_stopping_rounds=None).fit(X, y)
         MiterRegressor(n_estimators=3, n_jobs=1, early_stopping_rounds=0).fit(X, y)
         MiterRegressor(n_estimators=3, n_jobs=1).fit(X[:60], y[:60], eval_set=[(X[60:], y[60:])])
+
+
+# --- load_model gives back the parameters the user set (MODEL#4) ------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kw", "stored"),
+    [
+        ({}, False),
+        ({"honest_min_depth": "off"}, True),
+        ({"honest_min_depth": 3}, True),
+        ({"honest_min_depth": 2}, False),
+        ({"early_stopping_rounds": "adaptive"}, True),
+        ({"min_data_in_leaf": 1, "lambda_l2": 3.0, "m_mult": 4}, True),
+        ({"min_data_in_leaf": 5, "lambda_l2": None}, False),
+        ({"grow_policy": "leafwise", "lambda_l2": 1.0}, True),
+        ({"grow_policy": "leafwise"}, False),
+        ({"time_limit": 100.0}, False),
+        ({"max_ctr_complexity": "auto", "quantizer": "auto_dataset", "multiclass_trees": "per_class"}, False),
+        ({"bagging_fraction": 0.7, "feature_fraction": 0.8, "extra_trees": True, "n_jobs": 2}, False),
+    ],
+)
+@pytest.mark.parametrize("n_rows", [300, 1500])
+def test_load_model_gives_back_the_estimator_params(tmp_path, kw, stored: bool, n_rows: int) -> None:
+    from miter import MiterClassifier
+    from sklearn.base import clone
+
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(n_rows, 3))
+    y = (X[:, 0] + 0.3 * rng.normal(size=n_rows) > 0).astype(int)
+    params = dict(n_estimators=4, n_jobs=1, early_stopping_rounds=None)
+    params.update(kw)
+    est = MiterClassifier(**params).fit(X[:-100], y[:-100], eval_set=[(X[-100:], y[-100:])])
+    path = tmp_path / "m.json"
+    est.save_model(str(path))
+    loaded = MiterClassifier.load_model(str(path))
+    assert loaded.get_params() == est.get_params()
+    np.testing.assert_array_equal(loaded.predict_proba(X), est.predict_proba(X))
+    refit = clone(loaded).fit(X[:-100], y[:-100], eval_set=[(X[-100:], y[-100:])])
+    np.testing.assert_array_equal(refit.predict_proba(X), est.predict_proba(X))
+    # Only settings the core parameters cannot give back are written.
+    text = path.read_text()
+    assert ("estimator_params" in text) == stored
+
+
+def test_estimator_params_from_a_newer_file_are_filtered(tmp_path) -> None:
+    import json
+
+    X = np.random.default_rng(0).normal(size=(100, 2))
+    est = MiterRegressor(n_estimators=3, n_jobs=1, early_stopping_rounds=None).fit(X, X[:, 0])
+    path = tmp_path / "m.json"
+    est.save_model(str(path))
+    doc = json.loads(path.read_text())
+    doc["estimator_params"] = json.dumps({"lambda_l2": 7.0, "a_future_param": 1})
+    path.write_text(json.dumps(doc))
+    loaded = MiterRegressor.load_model(str(path))
+    assert loaded.get_params()["lambda_l2"] == 7.0
+
+
+def test_record_train_loss_is_not_stored(tmp_path) -> None:
+    X = np.random.default_rng(0).normal(size=(100, 2))
+    est = MiterRegressor(n_estimators=3, n_jobs=1, early_stopping_rounds=None, record_train_loss=True)
+    est.fit(X, X[:, 0])
+    est.save_model(str(tmp_path / "m.json"))
+    assert "estimator_params" not in (tmp_path / "m.json").read_text()
+    assert MiterRegressor.load_model(str(tmp_path / "m.json")).get_params()["record_train_loss"] is False

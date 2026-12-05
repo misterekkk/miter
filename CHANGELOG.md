@@ -79,6 +79,18 @@ All notable changes to miter. The format follows
   before. Nullable `Int64` / `Float64` / `boolean` columns were already numeric with `pd.NA` as
   missing; now tested and documented. Audit BUGS B6, UX review items 2 and 4.
 
+- **`load_model` gives back the parameters the estimator was fitted with,** so
+  `sklearn.base.clone(loaded)` refits with the original configuration. A loaded model's
+  `get_params()` showed the values the fit resolved: `None` defaults as numbers,
+  `honest_min_depth="auto"` as 3 or `"off"`, `early_stopping_rounds="adaptive"` as 300 / 0.3 / 20.
+  Defaults are now read back where the stored values allow it, and the settings that cannot be
+  read back (for example `honest_min_depth="off"`, an explicit `3`, `"adaptive"`, or an explicit
+  value equal to a default) are stored in a new optional `"estimator_params"` entry, written only
+  when needed: model files of other fits are byte-identical (all 62 `model_hashes`
+  configurations), and older miter versions ignore the entry. `record_train_loss` is not stored.
+  In C++, a file without `honest_min_depth` now loads as off (`kHonestOff`), as the fit used,
+  instead of `kHonestAuto`. Predictions do not change. Audit MODEL#4.
+
 - **`load_model` restores a classifier's class labels.** The model file kept only the number of
   classes, so after `save_model` / `load_model` a classifier trained on labels other than 0..K-1
   predicted the codes instead: `'cat'`, `'dog'` came back as 0, 1, and `{-1, 1}` or `{1, 2}` as
