@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <exception>
 #include <limits>
 #include <stdexcept>
@@ -193,6 +194,114 @@ QuantizerMode resolve_auto_dataset(const std::vector<NumericColumnView>& num_col
     return median >= kAutoDatasetLogKurtosis ? QuantizerMode::Quantile : QuantizerMode::Linear;
 }
 
+/// MITER_EXP_QB (research switch, off by default): per-feature automatic choice between linear and
+/// quantile codes, label-free. A numeric feature whose linear codes fill `bins` equal-width bins
+/// (the oblique projections' 64 bins) very unevenly -- normalized occupancy entropy below `tau` --
+/// and that has at least `min_distinct` distinct finite values gets quantile codes; every other
+/// feature keeps linear codes. Applies only when quantizer_mode is Linear (the default).
+/// Values: unset / "0" = off; "1" = defaults; "tau=T[,bins=B][,min_distinct=M]".
+struct QbConfig {
+    bool on = false;
+    double tau = 0.5;
+    int bins = 64;
+    std::size_t min_distinct = 64U;
+};
+
+QbConfig parse_qb_env() {
+    QbConfig cfg;
+    const char* v = std::getenv("MITER_EXP_QB"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr) {
+        return cfg;
+    }
+    const std::string s(v);
+    if (s.empty() || s == "0") {
+        return cfg;
+    }
+    cfg.on = true;
+    if (s == "1") {
+        return cfg;
+    }
+    std::size_t pos = 0U;
+    while (pos <= s.size()) {
+        const std::size_t comma = std::min(s.find(',', pos), s.size());
+        const std::string item = s.substr(pos, comma - pos);
+        const std::size_t eq = item.find('=');
+        if (eq == std::string::npos) {
+            throw std::invalid_argument("MITER_EXP_QB: expected key=value, got '" + item + "'");
+        }
+        const std::string key = item.substr(0, eq);
+        const std::string val = item.substr(eq + 1U);
+        if (key == "tau") {
+            cfg.tau = std::stod(val);
+        } else if (key == "bins") {
+            cfg.bins = std::stoi(val);
+        } else if (key == "min_distinct") {
+            cfg.min_distinct = static_cast<std::size_t>(std::stoul(val));
+        } else {
+            throw std::invalid_argument("MITER_EXP_QB: unknown key " + key);
+        }
+        pos = comma + 1U;
+    }
+    if (!(cfg.tau >= 0.0 && cfg.tau <= 1.0) || cfg.bins < 2 || cfg.bins > 4096) {
+        throw std::invalid_argument("MITER_EXP_QB: tau must be in [0, 1] and bins in [2, 4096]");
+    }
+    return cfg;
+}
+
+/// Normalized entropy (natural log / log(bins)) of the occupancy of `bins` equal-width bins of the
+/// linear codes of the finite values; 1 when there are no finite values.
+double linear_occupancy_entropy(const std::vector<double>& col, const Q16Quantizer& lin, int bins) {
+    std::vector<std::size_t> counts(static_cast<std::size_t>(bins), 0U);
+    std::size_t n = 0U;
+    const auto nb = static_cast<std::size_t>(bins);
+    for (const double v : col) {
+        if (std::isfinite(v)) {
+            const std::size_t u = lin.encode_u16(v);
+            ++counts[(u * nb) / (static_cast<std::size_t>(kQ16MaxCode) + 1U)];
+            ++n;
+        }
+    }
+    if (n == 0U) {
+        return 1.0;
+    }
+    double h = 0.0;
+    const double inv_n = 1.0 / static_cast<double>(n);
+    for (const std::size_t c : counts) {
+        if (c > 0U) {
+            const double pr = static_cast<double>(c) * inv_n;
+            h -= pr * std::log(pr);
+        }
+    }
+    return h / std::log(static_cast<double>(bins));
+}
+
+std::size_t count_distinct_finite(const std::vector<double>& col) {
+    std::vector<double> vals;
+    vals.reserve(col.size());
+    for (const double v : col) {
+        if (std::isfinite(v)) {
+            vals.push_back(v);
+        }
+    }
+    std::sort(vals.begin(), vals.end());
+    return static_cast<std::size_t>(std::unique(vals.begin(), vals.end()) - vals.begin());
+}
+
+/// The quantizer of one numeric column: `qmode`, or the MITER_EXP_QB choice when it is on and
+/// `qmode` is Linear.
+Q16Quantizer fit_column_quantizer(const std::vector<double>& col, QuantizerMode qmode,
+                                  const QbConfig& qb) {
+    Q16Quantizer q = Q16Quantizer::fit(col, qmode);
+    if (!qb.on || qmode != QuantizerMode::Linear || q.is_constant || !q.knots.empty()) {
+        return q;
+    }
+    if (linear_occupancy_entropy(col, q, qb.bins) >= qb.tau ||
+        count_distinct_finite(col) < qb.min_distinct) {
+        return q;
+    }
+    return Q16Quantizer::fit(col, QuantizerMode::Quantile);
+}
+
 } // namespace
 
 Dataset Dataset::fit_numeric(const double* data, std::size_t n_rows, std::size_t n_cols,
@@ -281,6 +390,7 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
     const QuantizerMode qmode = cfg.quantizer_mode == QuantizerMode::AutoDataset
                                     ? resolve_auto_dataset(num_cols, n_rows)
                                     : cfg.quantizer_mode;
+    const QbConfig qb = parse_qb_env();
 
     const bool par_num =
         (n_threads > 1) && (ds.n_num_features_ >= 2U) && (n_rows * ds.n_num_features_ >= 50000U);
@@ -316,7 +426,7 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
                 try {
                     const auto j = static_cast<std::size_t>(j_signed);
                     extract_numeric_column(num_cols[j], n_rows, col_f64);
-                    ds.quantizers_[j] = Q16Quantizer::fit(col_f64, qmode);
+                    ds.quantizers_[j] = fit_column_quantizer(col_f64, qmode, qb);
                     const Q16Quantizer& q = ds.quantizers_[j];
                     std::int16_t* dst_code_col = codes_ptr + j * n_rows;
                     for (std::size_t i = 0; i < n_rows; ++i) {
@@ -346,7 +456,7 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
         std::vector<std::uint16_t> u_col(n_rows);
         for (std::size_t j = 0; j < ds.n_num_features_; ++j) {
             extract_numeric_column(num_cols[j], n_rows, col_f64);
-            ds.quantizers_[j] = Q16Quantizer::fit(col_f64, qmode);
+            ds.quantizers_[j] = fit_column_quantizer(col_f64, qmode, qb);
             const Q16Quantizer& q = ds.quantizers_[j];
             std::int16_t* dst_code_col = codes_ptr + j * n_rows;
             for (std::size_t i = 0; i < n_rows; ++i) {
