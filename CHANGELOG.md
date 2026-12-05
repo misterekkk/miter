@@ -20,6 +20,16 @@ All notable changes to miter. The format follows
 
 ### Changed
 
+- **`ctr_min_cardinality` defaults to 4 (was 16): models with a categorical feature of 5 to 16
+  categories change.** CatBoost-style CTR splits are now candidates on every categorical feature
+  with more than 4 categories (the `max_cat_to_onehot` bound), not only above 16. Evidence:
+  miter-dev stage 5, fresh binary data sets of at most 1,000 rows with categoricals (13 problems:
+  median 1 - AUC -2.33%, better on 11/13, none worse than the noise band); larger data with such
+  features (18 miter-dev problems over 1,000 rows, all three tasks: median +0.01%, none worse than
+  +5%); BeyondArena Lite small binary (19 tasks, 4 changed: median 0.00%, GBDT Elo 951 -> 968). Models whose
+  categorical features all have at most 4 or more than 16 categories are unchanged.
+  `ctr_min_cardinality=16` restores the old models.
+
 - **`train_loss_` is empty unless `record_train_loss=True`.** Computing the training-set loss
   after every tree was one extra pass over the training rows per round (with `exp`/`log1p` for
   classification), up to about a fifth of the fit time for multiclass, and only filled

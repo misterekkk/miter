@@ -105,8 +105,9 @@ struct Params {
     /// Maximum split borders discretized per native CTR candidate (in [1, 255]).
     int ctr_max_borders = 15;
     /// Native CTR splits only on categorical features with more categories than this; features
-    /// with fewer are left to K1 splits (0 = the `max_cat_to_onehot` bound alone).
-    int ctr_min_cardinality = 16;
+    /// with fewer are left to K1 splits (0 = the `max_cat_to_onehot` bound alone). Default 4
+    /// (stage 5, CTRMC4): with `max_cat_to_onehot = 4`, CTRs on every feature with 5+ categories.
+    int ctr_min_cardinality = 4;
     /// Sample-size-aware complexity regularization weight for native CTR combinations (>= 0).
     double ctr_model_size_reg = 0.5;
     /// CTR combinations: each projection used in the tree is extended with at most this many
