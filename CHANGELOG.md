@@ -83,6 +83,17 @@ All notable changes to miter. The format follows
   equal `predict(X_train)`. It was read only by tests. Pickles of earlier versions load and drop
   it. Models and predictions do not change.
 
+- **AutoGluon / TabArena adapter, multiclass edge cases.**
+  - **A class whose rows all have weight 0:** `MiterClassifier` drops such rows and the class with
+    them, but the adapter took the classes from all rows, so it returned too few probability
+    columns (or failed) and kept that class's validation rows (which raise "unseen class labels").
+    It now takes the classes from the rows of positive weight and the probability columns from
+    the fitted model's `classes_`.
+  - **No usable validation row:** when no validation row belongs to a class of the training fold,
+    the adapter trained without early stopping silently (up to `n_estimators`, 10,000 by default,
+    or the time limit); it now warns.
+  - Other fits are unchanged.
+
 - **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
   `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was
   silently capped, so it returned the best-iteration prediction. CatBoost (which also keeps only

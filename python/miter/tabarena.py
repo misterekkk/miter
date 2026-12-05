@@ -19,6 +19,7 @@ Multiclass uses miter's native C++20 softmax objective (vector leaves).
 
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 import numpy as np
@@ -172,12 +173,13 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
         has_val = X_val is not None
         if self.problem_type == MULTICLASS:
             y_arr = np.asarray(y, dtype=np.int64)
-            present = np.unique(y_arr)
-            n_total_classes = int(getattr(self, "num_classes", None) or (int(np.max(y_arr)) + 1))
-            if len(present) == n_total_classes and np.array_equal(present, np.arange(n_total_classes)):
-                self._present_classes: Any = None
+            # MiterClassifier drops rows of weight 0 before training, and with them a class seen
+            # only in such rows: the classes of the model are those with positive weight.
+            if sample_weight is not None:
+                present = np.unique(y_arr[np.asarray(sample_weight, dtype=np.float64) > 0.0])
             else:
-                self._present_classes = present
+                present = np.unique(y_arr)
+            n_total_classes = int(getattr(self, "num_classes", None) or (int(np.max(y_arr)) + 1))
             self.model = self._estimator(params, has_val=has_val, time_limit=time_limit, n_jobs=int(num_cpus), n_train=len(X))
             fit_kwargs: dict[str, Any] = {}
             if sample_weight is not None:
@@ -185,14 +187,27 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
             if has_val:
                 Xv = self._prep(self.preprocess(X_val))
                 yv = np.asarray(y_val, dtype=np.int64)
-                if self._present_classes is not None:
-                    mask = np.isin(yv, self._present_classes)
-                    if np.any(mask):
-                        Xv_sub = Xv.iloc[mask] if hasattr(Xv, "iloc") else Xv[mask]
-                        fit_kwargs["eval_set"] = [(Xv_sub, yv[mask])]
-                else:
+                mask = np.isin(yv, present)
+                if np.all(mask):
                     fit_kwargs["eval_set"] = [(Xv, yv)]
+                elif np.any(mask):
+                    Xv_sub = Xv.iloc[mask] if hasattr(Xv, "iloc") else Xv[mask]
+                    fit_kwargs["eval_set"] = [(Xv_sub, yv[mask])]
+                else:
+                    warnings.warn(
+                        "miter: no validation row belongs to a class of the training data; training "
+                        f"without early stopping (up to n_estimators={self.model.n_estimators} rounds "
+                        "or the time limit)",
+                        UserWarning,
+                        stacklevel=2,
+                    )
             self.model.fit(X, y_arr, **fit_kwargs)
+            # Columns of predict_proba: the classes of the fitted model.
+            classes = np.asarray(self.model.classes_, dtype=np.int64)
+            if np.array_equal(classes, np.arange(n_total_classes)):
+                self._present_classes: Any = None
+            else:
+                self._present_classes = classes
             self.params_trained["n_estimators"] = int(self.model.best_iteration_)
             return
         self.model = self._estimator(params, has_val=has_val, time_limit=time_limit, n_jobs=int(num_cpus), n_train=len(X))

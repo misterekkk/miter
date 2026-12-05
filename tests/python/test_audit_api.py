@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import pickle
+import sys
+import types
 import warnings
 
 import numpy as np
@@ -223,3 +225,85 @@ def test_training_scores_not_kept_or_pickled() -> None:
     old.__setstate__(state)
     assert not hasattr(old, "_train_scores_")
     np.testing.assert_array_equal(old.predict_proba(X), est.predict_proba(X))
+
+
+# --- TabArena adapter: classes after the zero-weight drop; no silent loss of the eval set (B3/B4)
+
+
+@pytest.fixture()
+def miter_model(monkeypatch):
+    """miter.tabarena.MiterModel with minimal AutoGluon stubs (AutoGluon is not a test dependency)."""
+    stubs = {
+        "autogluon": {},
+        "autogluon.common": {},
+        "autogluon.common.features": {},
+        "autogluon.common.features.types": dict(R_CATEGORY="category", R_FLOAT="float", R_INT="int", R_OBJECT="object"),
+        "autogluon.core": {},
+        "autogluon.core.constants": dict(BINARY="binary", MULTICLASS="multiclass", REGRESSION="regression"),
+        "autogluon.core.models": dict(AbstractModel=object),
+    }
+    for name, attrs in stubs.items():
+        mod = types.ModuleType(name)
+        for k, v in attrs.items():
+            setattr(mod, k, v)
+        monkeypatch.setitem(sys.modules, name, mod)
+    monkeypatch.delitem(sys.modules, "miter.tabarena", raising=False)
+    from miter.tabarena import MiterModel
+
+    def make(num_classes: int) -> object:
+        mm = MiterModel()
+        mm.problem_type = "multiclass"
+        mm.random_seed = 0
+        mm.num_classes = num_classes
+        mm.params_trained = {}
+        mm._get_model_params = lambda: {"n_estimators": 20, "early_stopping_rounds": 5}
+        mm.preprocess = lambda X, **kw: X
+        return mm
+
+    yield make
+    sys.modules.pop("miter.tabarena", None)
+
+
+def _mc_data(n: int, seed: int) -> tuple[pd.DataFrame, np.ndarray]:
+    rng = np.random.default_rng(seed)
+    X = pd.DataFrame(rng.normal(size=(n, 3)), columns=["a", "b", "c"])
+    return X, np.digitize(X["a"].to_numpy(), [-0.6, 0.0, 0.6])  # 4 classes
+
+
+def test_tabarena_classes_after_zero_weight_drop(miter_model) -> None:
+    X, y = _mc_data(400, 0)
+    Xv, yv = _mc_data(100, 1)
+    w = np.ones(len(y))
+    w[y == 2] = 0.0  # class 2 only in rows of weight 0: not a class of the model
+    mm = miter_model(4)
+    mm._fit(X, y, X_val=Xv, y_val=yv, sample_weight=w)
+    np.testing.assert_array_equal(mm.model.classes_, [0, 1, 3])
+    np.testing.assert_array_equal(mm._present_classes, [0, 1, 3])
+    proba = mm._predict_proba(Xv)
+    assert proba.shape == (100, 4)
+    np.testing.assert_array_equal(proba[:, 2], 0.0)
+    np.testing.assert_allclose(proba.sum(axis=1), 1.0)
+
+
+def test_tabarena_all_classes_present_unchanged(miter_model) -> None:
+    X, y = _mc_data(400, 0)
+    Xv, yv = _mc_data(100, 1)
+    mm = miter_model(4)
+    mm._fit(X, y, X_val=Xv, y_val=yv)
+    assert mm._present_classes is None
+    from miter import MiterClassifier
+
+    ref = MiterClassifier(n_estimators=20, early_stopping_rounds=5, n_jobs=1, random_state=0)
+    ref.fit(X, y, eval_set=[(Xv, yv)])
+    np.testing.assert_array_equal(mm._predict_proba(Xv), ref.predict_proba(Xv))
+
+
+def test_tabarena_warns_when_no_validation_row_is_usable(miter_model) -> None:
+    X, y = _mc_data(400, 0)
+    keep = y < 3  # classes 0..2 in training
+    Xv, yv = _mc_data(100, 1)
+    only3 = yv == 3  # validation rows only of class 3
+    mm = miter_model(4)
+    with pytest.warns(UserWarning, match="without early stopping"):
+        mm._fit(X[keep], y[keep], X_val=Xv[only3], y_val=yv[only3])
+    assert mm.model.val_loss_ == []
