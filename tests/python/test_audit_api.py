@@ -139,3 +139,21 @@ def test_duplicate_column_names_rejected() -> None:
     X, y = _xy()
     with pytest.raises(ValueError, match="unique"):
         MiterRegressor(n_estimators=3, n_jobs=1).fit(pd.DataFrame(X, columns=["a", "a", "b"]), y)
+
+
+# --- time_limit must be finite and >= 0 (MODEL#2) -----------------------------------------------
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("nan"), -1.0, True])
+def test_time_limit_rejects_non_finite_and_negative(value: float) -> None:
+    X, y = _xy()
+    with pytest.raises(ValueError, match="time_limit"):
+        MiterRegressor(n_estimators=3, time_limit=value).fit(X, y)
+
+
+def test_model_with_time_limit_pickles_and_loads(tmp_path) -> None:
+    X, y = _xy()
+    est = MiterRegressor(n_estimators=5, time_limit=1e6, n_jobs=1).fit(X, y)
+    np.testing.assert_array_equal(pickle.loads(pickle.dumps(est)).predict(X), est.predict(X))
+    est.save_model(str(tmp_path / "m.json"))
+    assert MiterRegressor.load_model(str(tmp_path / "m.json")).time_limit == 1e6

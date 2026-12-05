@@ -62,6 +62,13 @@ All notable changes to miter. The format follows
     same name could swap places at predict unnoticed.
   - Models and predictions do not change.
 
+- **`time_limit` must be finite and >= 0.** `time_limit=float("inf")` (or `nan`) was accepted,
+  and the model file then held a bare `inf`, which no JSON reader accepts: the model could be
+  saved and pickled but never loaded again (joblib, AutoGluon). A negative value silently meant no
+  limit. Both now raise `ValueError` (`None` or 0 still mean no limit; C++ `validate_params` too),
+  and the model writer refuses any non-finite parameter instead of writing an unreadable file.
+  The AutoGluon adapter passes a negative remaining time as no limit, as before.
+
 - **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
   `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was
   silently capped, so it returned the best-iteration prediction. CatBoost (which also keeps only

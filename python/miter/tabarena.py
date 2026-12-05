@@ -144,7 +144,9 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
             **kwargs,
             **(self._early_stopping(params.get("early_stopping_rounds"), n_train) if has_val
                else {"early_stopping_rounds": None}),
-            time_limit=time_limit,
+            # miter rejects a negative time_limit; AutoGluon's (rare) negative remaining time keeps
+            # its old meaning here, no limit (0).
+            time_limit=None if time_limit is None else max(float(time_limit), 0.0),
             n_jobs=n_jobs,
             random_state=int(self.random_seed or 0),
         )

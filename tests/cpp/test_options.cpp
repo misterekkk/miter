@@ -334,3 +334,26 @@ TEST(OptionsTest, HonestMinDepthRejectsInvalid) {
         EXPECT_THROW(fit(ds, d, prm), std::invalid_argument) << v;
     }
 }
+
+TEST(OptionsTest, TimeLimitMustBeFiniteAndNonNegative) {
+    // inf or nan was accepted, and the model JSON then held a bare inf / nan that no reader
+    // accepts (audit 2026-12-05, MODEL#2).
+    const Data d = make_data(300, 4, 14);
+    const auto ds = miter::Dataset::fit_numeric(d.X.data(), d.n, d.p, false);
+    for (const double v : {std::numeric_limits<double>::infinity(),
+                           std::numeric_limits<double>::quiet_NaN(), -1.0}) {
+        auto prm = base_params();
+        prm.time_limit = v;
+        EXPECT_THROW(fit(ds, d, prm), std::invalid_argument) << v;
+    }
+    auto prm = base_params();
+    prm.time_limit = 1000.0;
+    auto res = fit(ds, d, prm);
+    EXPECT_EQ(miter::model_from_json(miter::model_to_json(res.model)).params.time_limit, 1000.0);
+    // A non-finite parameter that reaches the writer is an error, not an unreadable file.
+    res.model.params.time_limit = std::numeric_limits<double>::infinity();
+    EXPECT_THROW((void)miter::model_to_json(res.model), std::runtime_error);
+    res.model.params.time_limit = 0.0;
+    res.model.params.lambda_l2 = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_THROW((void)miter::model_to_json(res.model), std::runtime_error);
+}

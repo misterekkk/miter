@@ -519,7 +519,14 @@ class _BaseMiterEstimator(_SklearnBase):
             raise ValueError(f"early_stopping_offset must be an int >= 0, got {self.early_stopping_offset!r}")
         p.early_stopping_rate = float(self.early_stopping_rate)
         p.early_stopping_offset = int(self.early_stopping_offset)
-        p.time_limit = 0.0 if self.time_limit is None else float(self.time_limit)
+        if self.time_limit is None:
+            p.time_limit = 0.0
+        else:
+            tl = float(self.time_limit)
+            if isinstance(self.time_limit, bool) or not (np.isfinite(tl) and tl >= 0.0):
+                # inf / nan cannot be written to the model file (it could not be loaded again).
+                raise ValueError(f"time_limit must be None or a finite number >= 0, got {self.time_limit!r}")
+            p.time_limit = tl
         if not isinstance(self.record_train_loss, (bool, np.bool_)):
             raise ValueError(f"record_train_loss must be a bool, got {self.record_train_loss!r}")
         p.record_train_loss = bool(self.record_train_loss)

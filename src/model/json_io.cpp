@@ -722,36 +722,44 @@ std::string write_model_json(const Model& model, int format_version) {
     os << "  \"n_features\": " << model.n_features << ",\n";
     os << "  \"best_iteration\": " << model.best_iteration << ",\n";
 
+    // Doubles go through write_finite_double: JSON has no inf or nan, and a file holding one
+    // could be written but never read back.
+    const auto param_double = [&os](const char* name, double v) {
+        os << ", \"" << name << "\": ";
+        write_finite_double(os, v, name);
+    };
     os << "  \"params\": {"
-       << "\"n_estimators\": " << model.params.n_estimators
-       << ", \"learning_rate\": " << model.params.learning_rate
-       << ", \"num_leaves\": " << model.params.num_leaves
+       << "\"n_estimators\": " << model.params.n_estimators;
+    param_double("learning_rate", model.params.learning_rate);
+    os << ", \"num_leaves\": " << model.params.num_leaves
        << ", \"max_depth\": " << model.params.max_depth
-       << ", \"min_data_in_leaf\": " << model.params.min_data_in_leaf
-       << ", \"min_sum_hessian_in_leaf\": " << model.params.min_sum_hessian_in_leaf
-       << ", \"lambda_l2\": " << model.params.lambda_l2
-       << ", \"min_gain_to_split\": " << model.params.min_gain_to_split
-       << ", \"max_bin\": " << model.params.max_bin
+       << ", \"min_data_in_leaf\": " << model.params.min_data_in_leaf;
+    param_double("min_sum_hessian_in_leaf", model.params.min_sum_hessian_in_leaf);
+    param_double("lambda_l2", model.params.lambda_l2);
+    param_double("min_gain_to_split", model.params.min_gain_to_split);
+    os << ", \"max_bin\": " << model.params.max_bin
        << ", \"max_cat_to_onehot\": " << model.params.max_cat_to_onehot
        << ", \"min_data_per_group\": " << model.params.min_data_per_group
-       << ", \"max_categories\": " << model.params.max_categories
-       << ", \"cat_smooth\": " << model.params.cat_smooth << ", \"cat_l2\": " << model.params.cat_l2
-       << ", \"max_cat_threshold\": " << model.params.max_cat_threshold
+       << ", \"max_categories\": " << model.params.max_categories;
+    param_double("cat_smooth", model.params.cat_smooth);
+    param_double("cat_l2", model.params.cat_l2);
+    os << ", \"max_cat_threshold\": " << model.params.max_cat_threshold
        << ", \"m_mult\": " << model.params.m_mult << ", \"k_proj\": " << model.params.k_proj
        << ", \"oblique_max_depth\": " << model.params.oblique_max_depth
-       << ", \"early_stopping_rounds\": " << model.params.early_stopping_rounds
-       << ", \"time_limit\": " << model.params.time_limit << ", \"n_jobs\": " << model.params.n_jobs
+       << ", \"early_stopping_rounds\": " << model.params.early_stopping_rounds;
+    param_double("time_limit", model.params.time_limit);
+    os << ", \"n_jobs\": " << model.params.n_jobs
        << ", \"random_state\": " << model.params.random_state;
     // Written only when set, so models trained with defaults keep byte-identical JSON.
     if (model.params.early_stopping_rate != 0.0 || model.params.early_stopping_offset != 0) {
-        os << ", \"early_stopping_rate\": " << model.params.early_stopping_rate
-           << ", \"early_stopping_offset\": " << model.params.early_stopping_offset;
+        param_double("early_stopping_rate", model.params.early_stopping_rate);
+        os << ", \"early_stopping_offset\": " << model.params.early_stopping_offset;
     }
     if (model.params.feature_fraction != 1.0) {
-        os << ", \"feature_fraction\": " << model.params.feature_fraction;
+        param_double("feature_fraction", model.params.feature_fraction);
     }
     if (model.params.bagging_fraction != 1.0) {
-        os << ", \"bagging_fraction\": " << model.params.bagging_fraction;
+        param_double("bagging_fraction", model.params.bagging_fraction);
     }
     if (model.params.extra_trees) {
         os << ", \"extra_trees\": 1";
@@ -771,14 +779,14 @@ std::string write_model_json(const Model& model, int format_version) {
        << ", \"ctr_n_permutations\": " << model.params.ctr_n_permutations
        << ", \"ctr_min_cardinality\": " << model.params.ctr_min_cardinality;
     if (model.params.max_ctr_complexity != 0) {
-        os << ", \"ctr_prior_weight\": " << model.params.ctr_prior_weight
-           << ", \"ctr_max_borders\": " << model.params.ctr_max_borders;
+        param_double("ctr_prior_weight", model.params.ctr_prior_weight);
+        os << ", \"ctr_max_borders\": " << model.params.ctr_max_borders;
     }
     // Always written: absent means the behaviour before E18 (no bound, no row gate).
     os << ", \"ctr_max_combo_partners\": " << model.params.ctr_max_combo_partners
        << ", \"ctr_combo_min_rows\": " << model.params.ctr_combo_min_rows;
     if (model.params.ctr_model_size_reg != 0.5) {
-        os << ", \"ctr_model_size_reg\": " << model.params.ctr_model_size_reg;
+        param_double("ctr_model_size_reg", model.params.ctr_model_size_reg);
     }
     if (model.params.quantizer_mode == QuantizerMode::Quantile) {
         os << ", \"quantizer_mode\": \"quantile\"";
@@ -838,15 +846,18 @@ std::string write_model_json(const Model& model, int format_version) {
             os << ", ";
         }
         const auto& q = model.quantizers[i];
-        os << "{\"lo\": " << q.lo << ", \"scale\": " << q.scale
-           << ", \"is_constant\": " << (q.is_constant ? "true" : "false");
+        os << "{\"lo\": ";
+        write_finite_double(os, q.lo, "quantizer lo");
+        os << ", \"scale\": ";
+        write_finite_double(os, q.scale, "quantizer scale");
+        os << ", \"is_constant\": " << (q.is_constant ? "true" : "false");
         if (!q.knots.empty()) {
             os << ", \"knots\": [";
             for (std::size_t ki = 0; ki < q.knots.size(); ++ki) {
                 if (ki > 0U) {
                     os << ", ";
                 }
-                os << q.knots[ki];
+                write_finite_double(os, q.knots[ki], "quantizer knots");
             }
             os << "]";
         }

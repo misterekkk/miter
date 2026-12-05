@@ -147,6 +147,9 @@ void validate_params(const Params& params) {
     if (params.early_stopping_offset < 0) {
         throw std::invalid_argument("early_stopping_offset must be >= 0");
     }
+    if (!std::isfinite(params.time_limit) || params.time_limit < 0.0) {
+        throw std::invalid_argument("time_limit must be finite and >= 0 (0 = no limit)");
+    }
     if (!std::isfinite(params.learning_rate) || params.learning_rate <= 0.0) {
         throw std::invalid_argument("learning_rate must be finite and > 0");
     }
