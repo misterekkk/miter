@@ -18,8 +18,10 @@ METHODS = {
     "(`early_stopping_rounds`); without it all `n_estimators` trees are built. "
     '`categorical_feature` takes indices or column names; `"auto"` uses pandas `category` columns.',
     "predict": "Predictions (regression: values; classification: class labels). `num_iteration` "
-    "uses the first trees only (default: the best iteration).",
-    "predict_proba": "Class probabilities, shape `(n, n_classes)`.",
+    "uses the first `num_iteration` boosting rounds only (default `None`: the best iteration). "
+    "More rounds than the model holds raise `ValueError`: early stopping keeps only the rounds up "
+    "to `best_iteration_`.",
+    "predict_proba": "Class probabilities, shape `(n, n_classes)`. `num_iteration` as in `predict`.",
     "save_model": "Write the model as miter JSON. Loading it gives bit-identical predictions.",
     "load_model": "Class method: read a model written by `save_model`. A classifier's labels come "
     "back as `0..K-1`; pickle keeps the original labels.",

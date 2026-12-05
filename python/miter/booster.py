@@ -690,6 +690,15 @@ class _BaseMiterEstimator(_SklearnBase):
         if num_iteration is not None and (isinstance(num_iteration, bool) or int(num_iteration) < 0):
             raise ValueError(f"num_iteration must be a non-negative integer or None, got {num_iteration!r}")
         n_iter = 0 if num_iteration is None else int(num_iteration)
+        if n_iter > model.n_rounds:
+            # Early stopping keeps only the rounds up to best_iteration_; more rounds than the
+            # model holds is an error (as in CatBoost and XGBoost), not the best model again.
+            raise ValueError(
+                f"num_iteration={n_iter} is more than the {model.n_rounds} boosting rounds the "
+                f"model holds (best_iteration_={model.best_iteration}; early stopping keeps only "
+                f"the rounds up to the best iteration); use a value <= {model.n_rounds}, or "
+                "num_iteration=None for the best iteration"
+            )
         parts = _lignum_parts(model, n_iter)
         fitted_on_df = getattr(self, "_fitted_on_dataframe", False)
         if parts is not None:
