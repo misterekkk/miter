@@ -58,6 +58,7 @@ sdist.exclude = ["benchmarks", "docs", ".github", "tests", ".venv*", "build*", "
 
 [tool.pytest.ini_options]
 testpaths = ["tests/python"]
+markers = ["slow: slower cross-checks (numpy reference oracle); deselect with -m \"not slow\""]
 
 [tool.ruff]
 target-version = "py310"
