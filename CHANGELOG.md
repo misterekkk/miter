@@ -39,6 +39,17 @@ All notable changes to miter. The format follows
 
 ### Fixed
 
+- **One outlier no longer erases a numeric feature below 10,000 rows.** The linear
+  quantizer clips at the 0.01% / 99.99% quantiles, which exclude nothing below 10,000 rows, so one
+  extreme value (e.g. a 999999 sentinel) set the scale and every other row shared one or two codes:
+  the feature disappeared for axis and oblique splits (y = 10x with one corrupted x: a flat
+  prediction). Now values more than 32 bulk widths beyond the bulk (the values between the k-th
+  smallest and k-th largest, k = max(1, 1% of rows)) count as outliers, and a range end past them
+  moves to the most extreme inside value plus 1/64 of the inside range; the outliers saturate in the
+  end code. Columns without such outliers keep exactly their codes. Unlike `quantizer="auto"` (which
+  switches skewed columns to quantile codes), the coding stays linear. (audit 2026-12-05, DATA#1 /
+  OBLIQUE#1)
+
 - **Rare values of low-cardinality numeric features get their own bin.** Axis bins sit at
   quantiles of the codes, so a value held by fewer than about 1/255 of the rows had no border: a
   0/1 flag on 0.3% of the rows got one bin and no axis split could use it (a regressor on such a

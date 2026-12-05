@@ -174,7 +174,9 @@ TEST(QuantizerTest, QuantileModePreservesHeavyTailBodyAndMonotonicity) {
 
     EXPECT_TRUE(q_lin.knots.empty());
     EXPECT_FALSE(q_qnt.knots.empty());
-    EXPECT_FALSE(q_auto.knots.empty());
+    // The 20 tail values (1% of rows) lie far past the outlier fences, so the linear map spreads
+    // the body over the codes (before the 2026-12-05 guard: <= 2 codes) and Auto stays linear.
+    EXPECT_TRUE(q_auto.knots.empty());
 
     std::set<std::uint16_t> lin_body;
     std::set<std::uint16_t> qnt_body;
@@ -186,7 +188,9 @@ TEST(QuantizerTest, QuantileModePreservesHeavyTailBodyAndMonotonicity) {
         EXPECT_GE(u, prev_u);
         prev_u = u;
     }
-    EXPECT_LE(lin_body.size(), 2U);
+    EXPECT_GT(lin_body.size(), 1500U);
+    EXPECT_GE(q_lin.encode_u16(vals[1980U]), miter::kQ16MaxCode);
+    EXPECT_LT(q_lin.encode_u16(vals[1979U]), miter::kQ16MaxCode - 500U);
     EXPECT_GT(qnt_body.size(), 500U);
     EXPECT_GT(*qnt_body.rbegin() - *qnt_body.begin(), 50000U);
 
@@ -234,7 +238,9 @@ TEST(QuantizerTest, QuantileBoosterJsonRoundTripAndEvaluatorBitExact) {
     std::vector<double> X(n * p);
     std::vector<double> y(n);
     for (std::size_t i = 0; i < n; ++i) {
-        const double body = (i % 100U == 99U)
+        // 2% heavy tail: more than the 1% the outlier guard sets aside, so Auto still sees the
+        // collapsed linear slices and picks the quantile knots.
+        const double body = (i % 50U == 49U)
                                 ? (1e9 * static_cast<double>(i % 7U + 1U))
                                 : (0.001 + 0.099 * static_cast<double>(rng() % 1000ULL) / 1000.0);
         const double clean = norm(rng);

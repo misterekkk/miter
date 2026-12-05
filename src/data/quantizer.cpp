@@ -9,6 +9,54 @@ namespace miter {
 
 namespace {
 
+/**
+ * Outlier guard of the linear map (audit 2026-12-05, DATA#1 / OBLIQUE#1). The 0.01% and 99.99%
+ * clip quantiles exclude nothing below 10,000 rows (the type-7 quantile at 0.9999 lies between the
+ * two largest values), so one extreme value set the scale and the other rows shared one or two
+ * codes: the feature vanished for axis and oblique splits.
+ *
+ * The bulk is the values between the k-th smallest and the k-th largest, k = max(1, floor(1% of
+ * n)), so at least the most extreme value on each side is outside it. Values more than
+ * kQ16FenceWidths bulk widths beyond the bulk are outliers. Only when lo or hi lies past such a
+ * fence does anything change: that end moves to the most extreme value inside the fence plus a
+ * margin of 1/kQ16OutlierMarginDiv of the inside range, so the inside values spread over the codes
+ * as in a clean column and the outliers saturate in the end code, apart from them. Columns whose lo
+ * and hi are inside the fences keep their codes exactly; a bulk of zero width (a constant column
+ * with rare other values) is left alone.
+ */
+void apply_outlier_fences(const std::vector<double>& sorted, double& lo, double& hi) {
+    const std::size_t n = sorted.size();
+    const std::size_t k = std::max<std::size_t>(
+        1U, static_cast<std::size_t>(std::floor(kQ16BulkTail * static_cast<double>(n))));
+    if (n < 2U * k + 2U) {
+        return;
+    }
+    const double b_lo = sorted[k];
+    const double b_hi = sorted[n - 1U - k];
+    const double width = b_hi - b_lo;
+    if (!(width > 0.0) || !std::isfinite(width)) {
+        return;
+    }
+    const double fence_lo = b_lo - kQ16FenceWidths * width;
+    const double fence_hi = b_hi + kQ16FenceWidths * width;
+    const bool cut_lo = std::isfinite(fence_lo) && lo < fence_lo;
+    const bool cut_hi = std::isfinite(fence_hi) && hi > fence_hi;
+    if (!cut_lo && !cut_hi) {
+        return;
+    }
+    // Most extreme values inside the fences (b_lo and b_hi are inside, so both exist).
+    const double in_lo = cut_lo ? *std::lower_bound(sorted.begin(), sorted.end(), fence_lo) : lo;
+    const double in_hi =
+        cut_hi ? *(std::upper_bound(sorted.begin(), sorted.end(), fence_hi) - 1) : hi;
+    const double margin = (in_hi - in_lo) / kQ16OutlierMarginDiv;
+    if (cut_lo) {
+        lo = in_lo - margin;
+    }
+    if (cut_hi) {
+        hi = in_hi + margin;
+    }
+}
+
 template <typename FloatT>
 Q16Quantizer fit_strided_impl(const FloatT* data, std::size_t n, std::size_t stride,
                               QuantizerMode mode) {
@@ -51,6 +99,7 @@ Q16Quantizer fit_strided_impl(const FloatT* data, std::size_t n, std::size_t str
     if (hi <= lo) {
         return Q16Quantizer{lo, 0.0, true, {}};
     }
+    apply_outlier_fences(vals, lo, hi);
 
     const double span = hi - lo;
     const double scale = static_cast<double>(kQ16MaxCode) / span;

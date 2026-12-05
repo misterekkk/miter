@@ -17,6 +17,14 @@ inline constexpr double kQ16QuantileLo = 0.0001;
 inline constexpr double kQ16QuantileHi = 0.9999;
 inline constexpr std::size_t kQ16QuantileIntervals = 256U;
 inline constexpr std::size_t kQ16AutoMinSliceSpan = 32U;
+/// Outlier guard of the linear map (quantizer.cpp, apply_outlier_fences): the bulk is the values
+/// between the k-th smallest and k-th largest, k = max(1, floor(kQ16BulkTail * n)); values more
+/// than kQ16FenceWidths bulk widths beyond it are outliers. Only a column with outliers past its
+/// 0.01%/99.99% range changes: that end of the range moves to the most extreme inside value plus
+/// 1/kQ16OutlierMarginDiv of the inside range, and the outliers saturate.
+inline constexpr double kQ16BulkTail = 0.01;
+inline constexpr double kQ16FenceWidths = 32.0;
+inline constexpr double kQ16OutlierMarginDiv = 64.0;
 
 /**
  * @brief Exact type-7 sample quantile (linear interpolation) on a non-empty sorted span.

@@ -43,7 +43,11 @@ feed axis splits, oblique splits and CTRs, in training and in prediction.
   quantiles (type 7). `u = clamp(floor((x − lo) · scale + 0.5), 0, 65534)` with
   `scale = 65534 / (hi − lo)`; NaN is 65535. `floor(v + 0.5)` is written out so the result does not
   depend on the rounding mode. Values outside `[lo, hi]` saturate, which makes the codes robust to
-  outliers.
+  outliers. Below 10,000 rows the 0.01%/99.99% quantiles clip nothing, so an outlier guard follows:
+  the bulk is the values between the k-th smallest and k-th largest (k = max(1, floor(1% of n))),
+  values more than 32 bulk widths beyond it are outliers, and a range end past such a fence moves to
+  the most extreme inside value plus 1/64 of the inside range (the outliers saturate). Columns
+  without such outliers keep exactly the codes above.
 - **Quantile.** 257 quantile knots, piecewise linear between them, for heavily skewed features.
 - **Auto.** Per feature: Linear, unless some 1/16 quantile slice of the data gets fewer than 32
   linear codes (strong skew), then Quantile.
