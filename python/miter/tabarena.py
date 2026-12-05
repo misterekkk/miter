@@ -209,6 +209,7 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
             else:
                 self._present_classes = classes
             self.params_trained["n_estimators"] = int(self.model.best_iteration_)
+            self._predict_with_all_cores()
             return
         self.model = self._estimator(params, has_val=has_val, time_limit=time_limit, n_jobs=int(num_cpus), n_train=len(X))
         fit_kwargs = {}
@@ -218,6 +219,13 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
             fit_kwargs["eval_set"] = [(self._prep(self.preprocess(X_val)), np.asarray(y_val, dtype=np.float64))]
         self.model.fit(X, np.asarray(y, dtype=np.float64), **fit_kwargs)
         self.params_trained["n_estimators"] = int(self.model.best_iteration_)
+        self._predict_with_all_cores()
+
+    def _predict_with_all_cores(self) -> None:
+        """Fit used AutoGluon's num_cpus; predict with all cores, as AutoGluon predicts its other
+        GBDTs (LightGBM, XGBoost, CatBoost). Predictions do not depend on the thread count, and
+        the model file keeps the fit's n_jobs."""
+        self.model.set_params(n_jobs=-1)
 
     def _predict_proba(self, X: Any, **kwargs: Any) -> Any:
         X = self._prep(self.preprocess(X, **kwargs))

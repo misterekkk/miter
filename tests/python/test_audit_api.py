@@ -394,3 +394,14 @@ def test_lignum_budget_env_invalid(monkeypatch) -> None:
     monkeypatch.setenv("MITER_LIGNUM_MAX_MB", "lots")
     with pytest.raises(ValueError, match="MITER_LIGNUM_MAX_MB"):
         est.predict(X)
+
+
+def test_tabarena_fits_with_num_cpus_and_predicts_with_all_cores(miter_model) -> None:
+    X, y = _mc_data(300, 0)
+    mm = miter_model(4)
+    mm._fit(X, y, num_cpus=1)
+    assert mm.model._model.params.n_jobs == 1  # the fit used AutoGluon's num_cpus
+    assert mm.model.n_jobs == -1  # predict uses all cores
+    ref = mm.model.predict_proba(X)
+    mm.model.set_params(n_jobs=1)
+    np.testing.assert_array_equal(mm.model.predict_proba(X), ref)

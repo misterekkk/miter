@@ -73,7 +73,10 @@ All notable changes to miter. The format follows
   at fit time, so `set_params(n_jobs=...)` after `fit` had no effect on `predict`, and a loaded
   model predicted with the setting of the process that trained it (default -1: all cores), which
   oversubscribes when many models predict in parallel processes. Predictions are unchanged (they
-  do not depend on the thread count). The `_core` predict functions and
+  do not depend on the thread count). The AutoGluon / TabArena adapter still fits with
+  AutoGluon's `num_cpus` but now predicts with all cores (`n_jobs=-1`), as AutoGluon does for
+  LightGBM, XGBoost and CatBoost: it predicted on 1 thread before (all-core predict was 1.5 to
+  6.7 times faster on 7 TabArena tasks, bitwise equal). The `_core` predict functions and
   `LignumPredictor.predict_raw_*` take an optional `n_jobs` (None = the model's, as before).
 
 - **Fitted estimators no longer keep the training scores (`_train_scores_`), so pickles are
