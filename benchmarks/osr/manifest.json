@@ -1,0 +1,559 @@
+{
+ "datasets": {
+  "buzzinsocialmedia_twitter": {
+   "categorical": [],
+   "classes": null,
+   "did": 4549,
+   "dropped": [],
+   "dropped_classes": [],
+   "files": {
+    "pool": {
+     "path": "buzzinsocialmedia_twitter/pool.parquet",
+     "row_ids_sha256": "9d656aaa56efa235dcc231655626cf062ddcf9a4d136a5a010f13e9ec0e66c68",
+     "rows": 558250,
+     "sha256": "1d795f6b59630c8f780f698e269a049841353220a4b87a8e7e007a33f1a0b1e9"
+    },
+    "test": {
+     "path": "buzzinsocialmedia_twitter/test.parquet",
+     "row_ids_sha256": "62a9fdbbcb0a5d7316ad07f42dfb8242d7c33c2eb81fbf516adc74061f8af4e0",
+     "rows": 25000,
+     "sha256": "9844895228aac74182a83b9838fa3f0f77c69ad384d93688fbd5928bf88505ef"
+    }
+   },
+   "id_like_columns": [],
+   "kind": "reg",
+   "n_features": 77,
+   "n_numeric": 77,
+   "n_pool": 558250,
+   "n_test": 25000,
+   "seed": 20261205,
+   "source": "openml:4549",
+   "source_format": "parquet",
+   "source_rows": 583250,
+   "target": "Annotation"
+  },
+  "codrna": {
+   "categorical": [],
+   "classes": [
+    "0",
+    "1"
+   ],
+   "did": 351,
+   "dropped": [],
+   "dropped_classes": [],
+   "files": {
+    "pool": {
+     "path": "codrna/pool.parquet",
+     "row_ids_sha256": "9d1dc2b6df8bea0c0a57f1c29b0ff74e5565630792ed6bbf903957e4fc4a67e1",
+     "rows": 463565,
+     "sha256": "b55d5f5b1da120451a6ce2b100bd51276f4a65459880d7b0bf6156b7845d645a"
+    },
+    "test": {
+     "path": "codrna/test.parquet",
+     "row_ids_sha256": "bb8385af935235ab09bffab99bc2370c601b6dc4bb731dcbc5ecd299e194d2f4",
+     "rows": 25000,
+     "sha256": "002c189db893143d9676fed1d93f090a1382d34625ccd561b1e5a155842ead36"
+    }
+   },
+   "id_like_columns": [],
+   "kind": "bin",
+   "n_features": 8,
+   "n_numeric": 8,
+   "n_pool": 463565,
+   "n_test": 25000,
+   "seed": 20261205,
+   "source": "openml:351",
+   "source_format": "parquet",
+   "source_rows": 488565,
+   "target": "Y"
+  },
+  "dgf_6af37c98_0933_4ae4_8380_5f63212fb52a": {
+   "categorical": [
+    "id_vehicule",
+    "num_veh",
+    "actp",
+    "hrmn",
+    "dep",
+    "com",
+    "adr",
+    "lat",
+    "long",
+    "voie",
+    "v2",
+    "pr",
+    "pr1"
+   ],
+   "classes": [
+    "1",
+    "2",
+    "3",
+    "4"
+   ],
+   "did": 43034,
+   "dropped": [],
+   "dropped_classes": [],
+   "files": {
+    "pool": {
+     "path": "dgf_6af37c98_0933_4ae4_8380_5f63212fb52a/pool.parquet",
+     "row_ids_sha256": "0ef2fd0a9b0da086e309a215646f23faa4eafb23b03ac3ba915920e0e3d9296f",
+     "rows": 107977,
+     "sha256": "b052ed8e2ddf1014ea5ea3a4aa70bcf1273c1650525511434763fd056f4caf65"
+    },
+    "test": {
+     "path": "dgf_6af37c98_0933_4ae4_8380_5f63212fb52a/test.parquet",
+     "row_ids_sha256": "1637fc988f84d531f7de395e4acd9af9f3e4d93181cc249143f59c314534199b",
+     "rows": 25000,
+     "sha256": "be6af28e3fda42d86564476127ebe76b6dc7157930d167788ec43a7f1605e1b7"
+    }
+   },
+   "id_like_columns": [
+    "unnamed-0"
+   ],
+   "kind": "mc",
+   "n_features": 54,
+   "n_numeric": 40,
+   "n_pool": 107977,
+   "n_test": 25000,
+   "seed": 20261205,
+   "source": "openml:43034",
+   "source_format": "parquet",
+   "source_rows": 132977,
+   "target": "grav"
+  },
+  "eda_home_mortgage_ny": {
+   "categorical": [],
+   "classes": [
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6"
+   ],
+   "did": 46475,
+   "dropped": [],
+   "dropped_classes": [
+    "7"
+   ],
+   "files": {
+    "pool": {
+     "path": "eda_home_mortgage_ny/pool.parquet",
+     "row_ids_sha256": "dee21bf23e6696d80bc35cfc3d7f5b991a731c0780b2d3664586f778624ea890",
+     "rows": 62930,
+     "sha256": "5e620642d3e64b313ee59cb5447ef7a4d76c15ff18ccae1ad0787185bdf8c163"
+    },
+    "test": {
+     "path": "eda_home_mortgage_ny/test.parquet",
+     "row_ids_sha256": "df50824d87fdf1d1773f002d1db49f15301f83493496dc1d06995b819e5f394a",
+     "rows": 25000,
+     "sha256": "0b35d9391f2217f2340fbdc68e2adad061e9a0b788d20c14e81e0235199ff0d9"
+    }
+   },
+   "id_like_columns": [],
+   "kind": "mc",
+   "n_features": 29,
+   "n_numeric": 29,
+   "n_pool": 62930,
+   "n_test": 25000,
+   "seed": 20261205,
+   "source": "openml:46475",
+   "source_format": "parquet",
+   "source_rows": 87930,
+   "target": "action_taken"
+  },
+  "fars": {
+   "categorical": [
+    "SEX",
+    "PERSON_TYPE",
+    "EJECTION",
+    "EJECTION_PATH",
+    "EXTRICATION",
+    "POLICE_REPORTED_ALCOHOL_INVOLVEMENT",
+    "METHOD_ALCOHOL_DETERMINATION",
+    "ALCOHOL_TEST_TYPE",
+    "POLICE-REPORTED_DRUG_INVOLVEMENT",
+    "METHOD_OF_DRUG_DETERMINATION",
+    "DRUG_TEST_TYPE",
+    "DRUG_TEST_TYPE_(2_of_3)",
+    "DRUG_TEST_TYPE_(3_of_3)",
+    "HISPANIC_ORIGIN",
+    "TAKEN_TO_HOSPITAL"
+   ],
+   "classes": [
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7"
+   ],
+   "did": 40672,
+   "dropped": [],
+   "dropped_classes": [
+    "0"
+   ],
+   "files": {
+    "pool": {
+     "path": "fars/pool.parquet",
+     "row_ids_sha256": "238b1020f902775dc4ea1603b90b0326193d0e82c59c96e6feb8b57df1fb1ed0",
+     "rows": 75959,
+     "sha256": "222780eea80a1aa4bd82c7745e6897c5837b2b5eb0091333e3c0dee03b5d5fba"
+    },
+    "test": {
+     "path": "fars/test.parquet",
+     "row_ids_sha256": "d501a5998a890742928ec0b4403fe31721a56d1254e580b3123ea8dcec504600",
+     "rows": 25000,
+     "sha256": "daf6bb23bc1fcea48eaa532519f9f66ef18f141b9eecf62cb5d2ad1cd5438d09"
+    }
+   },
+   "id_like_columns": [],
+   "kind": "mc",
+   "n_features": 29,
+   "n_numeric": 14,
+   "n_pool": 75959,
+   "n_test": 25000,
+   "seed": 20261205,
+   "source": "openml:40672",
+   "source_format": "parquet",
+   "source_rows": 100959,
+   "target": "class"
+  },
+  "lt_vehicle_loan_default_prediction": {
+   "categorical": [
+    "date.of.birth",
+    "employment.type",
+    "disbursaldate",
+    "perform_cns.score.description",
+    "average.acct.age",
+    "credit.history.length"
+   ],
+   "classes": [
+    "0",
+    "1"
+   ],
+   "did": 46430,
+   "dropped": [],
+   "dropped_classes": [],
+   "files": {
+    "pool": {
+     "path": "lt_vehicle_loan_default_prediction/pool.parquet",
+     "row_ids_sha256": "280ec03a62fc9607b367770029a6b1f57602807748230de4cf8458d0594878a3",
+     "rows": 208154,
+     "sha256": "6f5b168c3f18ea9aeb8725c7538bdb93a4babbb3086a770cb4c9c006c3532e61"
+    },
+    "test": {
+     "path": "lt_vehicle_loan_default_prediction/test.parquet",
+     "row_ids_sha256": "c60a9c35e9192849325df7883e9143783912d944510fac83a84e805a56c7b07a",
+     "rows": 25000,
+     "sha256": "586e22c0a2180dc0c3bb678ffee73fb279653e15c37775f3fc65165109a93a18"
+    }
+   },
+   "id_like_columns": [
+    "uniqueid"
+   ],
+   "kind": "bin",
+   "n_features": 40,
+   "n_numeric": 33,
+   "n_pool": 208154,
+   "n_test": 25000,
+   "seed": 20261205,
+   "source": "openml:46430",
+   "source_format": "parquet",
+   "source_rows": 233154,
+   "target": "loan_default"
+  },
+  "medical_appointment_no_shows": {
+   "categorical": [
+    "Gender",
+    "ScheduledDay",
+    "AppointmentDay",
+    "Neighbourhood"
+   ],
+   "classes": [
+    "No",
+    "Yes"
+   ],
+   "did": 43439,
+   "dropped": [],
+   "dropped_classes": [],
+   "files": {
+    "pool": {
+     "path": "medical_appointment_no_shows/pool.parquet",
+     "row_ids_sha256": "4a1f81b300a75a2dc2a445e70b6b045cacc68442c0bf186f42f8335b9096b6d2",
+     "rows": 85527,
+     "sha256": "a9f9c00a9f55bc03447231fef65fff69ab39a66b7959fcbef1794815109b1df7"
+    },
+    "test": {
+     "path": "medical_appointment_no_shows/test.parquet",
+     "row_ids_sha256": "796178b915e687be94bd2492c6da3d3e7107cdadca565b6aa49aaf054659b6c3",
+     "rows": 25000,
+     "sha256": "e5a38b4540d89f1347a0f13f8b574bb5f8fe526a672737371e68d18581986a3c"
+    }
+   },
+   "id_like_columns": [
+    "AppointmentID"
+   ],
+   "kind": "bin",
+   "n_features": 12,
+   "n_numeric": 8,
+   "n_pool": 85527,
+   "n_test": 25000,
+   "seed": 20261205,
+   "source": "openml:43439",
+   "source_format": "parquet",
+   "source_rows": 110527,
+   "target": "No-show"
+  },
+  "public_procurement": {
+   "categorical": [
+    "ted_notice_url",
+    "dt_dispatch",
+    "xsd_version",
+    "b_multiple_cae",
+    "cae_name",
+    "cae_nationalid",
+    "cae_address",
+    "cae_town",
+    "cae_postal_code",
+    "cae_gpa_annex",
+    "iso_country_code",
+    "iso_country_code_gpa",
+    "b_multiple_country",
+    "iso_country_code_all",
+    "cae_type",
+    "eu_inst_code",
+    "main_activity",
+    "b_on_behalf",
+    "b_involves_joint_procurement",
+    "b_awarded_by_central_body",
+    "type_of_contract",
+    "tal_location_nuts",
+    "b_fra_agreement",
+    "fra_estimated",
+    "b_fra_contract",
+    "b_dyn_purch_syst",
+    "additional_cpvs",
+    "b_gpa",
+    "b_eu_funds",
+    "top_type",
+    "b_accelerated",
+    "crit_code",
+    "crit_criteria",
+    "crit_weights",
+    "b_electronic_auction",
+    "info_on_non_award",
+    "info_unpublished",
+    "b_awarded_to_a_group",
+    "win_name",
+    "win_nationalid",
+    "win_address",
+    "win_town",
+    "win_postal_code",
+    "win_country_code",
+    "b_contractor_sme",
+    "contract_number",
+    "title",
+    "b_subcontracted",
+    "dt_award"
+   ],
+   "classes": null,
+   "did": 42093,
+   "dropped": [],
+   "dropped_classes": [],
+   "files": {
+    "pool": {
+     "path": "public_procurement/pool.parquet",
+     "row_ids_sha256": "09818f0b6c5b6b09e7f83f1edbadc2e0e4b2e5aa2ebd7b91728274584352eb3e",
+     "rows": 340209,
+     "sha256": "de6d4a04fdb2831e90a86cdfe4275fd7e41cde128e08087c6ebd37b7af7984b1"
+    },
+    "test": {
+     "path": "public_procurement/test.parquet",
+     "row_ids_sha256": "4e706c55ff1d994112f699c8f480086db628704753b8f1a32159a37b0687c3bf",
+     "rows": 25000,
+     "sha256": "61bfd8dd312f3bf756b3f172812ab82932e1234710d15f603b2430536e59d6c4"
+    }
+   },
+   "id_like_columns": [],
+   "kind": "reg",
+   "n_features": 74,
+   "n_numeric": 21,
+   "n_pool": 340209,
+   "n_test": 25000,
+   "seed": 20261205,
+   "source": "openml:42093",
+   "source_format": "arff",
+   "source_rows": 365209,
+   "target": "award_value_euro"
+  },
+  "soilhydrodb": {
+   "categorical": [
+    "site_key",
+    "usiteid",
+    "site_obsdate",
+    "labsampnum",
+    "hzn_desgn",
+    "tex_psda",
+    "source_db",
+    "confidence_degree",
+    "location_id"
+   ],
+   "classes": null,
+   "did": 42333,
+   "dropped": [],
+   "dropped_classes": [],
+   "files": {
+    "pool": {
+     "path": "soilhydrodb/pool.parquet",
+     "row_ids_sha256": "c900b8a91d7d4438f760f9d2a657a28944af8fac134414870db78415b84501f5",
+     "rows": 64443,
+     "sha256": "6ae238be36c7b72627e3c2918f12c31aa6e63bc0ad2e9705db05b02a23dc3633"
+    },
+    "test": {
+     "path": "soilhydrodb/test.parquet",
+     "row_ids_sha256": "8ffe08865c012bb8559888a80682e60492614467a805af736f3071c36b1a2f5b",
+     "rows": 25000,
+     "sha256": "72cd838ce48949139ac1a8cfd5be2d84ddb89b453807c832a565ba3ceb60f956"
+    }
+   },
+   "id_like_columns": [],
+   "kind": "reg",
+   "n_features": 37,
+   "n_numeric": 28,
+   "n_pool": 64443,
+   "n_test": 25000,
+   "seed": 20261205,
+   "source": "openml:42333",
+   "source_format": "parquet",
+   "source_rows": 89443,
+   "target": "w3cld"
+  },
+  "uber_ride_analytics": {
+   "categorical": [
+    "DATE",
+    "TIME",
+    "BOOKING_ID",
+    "CUSTOMER_ID",
+    "VEHICLE_TYPE",
+    "PICKUP_LOCATION",
+    "DROP_LOCATION",
+    "REASON_FOR_CANCELLING_BY_CUSTOMER",
+    "DRIVER_CANCELLATION_REASON",
+    "INCOMPLETE_RIDES_REASON",
+    "PAYMENT_METHOD",
+    "MONTH",
+    "DAY_NAME",
+    "DAY_TIME"
+   ],
+   "classes": [
+    "Cancelled by Customer",
+    "Cancelled by Driver",
+    "Completed",
+    "Incomplete",
+    "No Driver Found"
+   ],
+   "did": 47171,
+   "dropped": [],
+   "dropped_classes": [],
+   "files": {
+    "pool": {
+     "path": "uber_ride_analytics/pool.parquet",
+     "row_ids_sha256": "093dbd337dffdca87fe02bab253b565e221250cec8db41b001d5e611f6836413",
+     "rows": 125000,
+     "sha256": "622d431c3343b476c9933712a8e9cdd2cccd1c40eb114883a9985de46f0eb40c"
+    },
+    "test": {
+     "path": "uber_ride_analytics/test.parquet",
+     "row_ids_sha256": "9aee03781e3462e29a7b12f11081e7a7770c058ad1183a9b52f3786d478b8625",
+     "rows": 25000,
+     "sha256": "ac9257aa06ebe8a154e06216516e7376e0cdf055860b4c1b31389aa44e6db93e"
+    }
+   },
+   "id_like_columns": [],
+   "kind": "mc",
+   "n_features": 24,
+   "n_numeric": 6,
+   "n_pool": 125000,
+   "n_test": 25000,
+   "seed": 20261205,
+   "source": "openml:47171",
+   "source_format": "parquet",
+   "source_rows": 150000,
+   "target": "BOOKING_STATUS"
+  },
+  "vehicle_sensit": {
+   "categorical": [],
+   "classes": [
+    "0",
+    "1"
+   ],
+   "did": 357,
+   "dropped": [],
+   "dropped_classes": [],
+   "files": {
+    "pool": {
+     "path": "vehicle_sensit/pool.parquet",
+     "row_ids_sha256": "3484c5a39841655cf7f8b7de5b1faf934015aadd70f6c6434facb00b3467f7d9",
+     "rows": 73528,
+     "sha256": "81e83e18620cbd56a1223b7f32ca954ff48c636f5be27e47723437d5887ea3b6"
+    },
+    "test": {
+     "path": "vehicle_sensit/test.parquet",
+     "row_ids_sha256": "b928f78b5952f1faef95a14024a79799355d587b80d6c78e4e5bbb63fb6eb815",
+     "rows": 25000,
+     "sha256": "ca459132b345f1de65c3b21d37469813687d54f335c731606dfb66c4ec3f978c"
+    }
+   },
+   "id_like_columns": [],
+   "kind": "bin",
+   "n_features": 100,
+   "n_numeric": 100,
+   "n_pool": 73528,
+   "n_test": 25000,
+   "seed": 20261205,
+   "source": "openml:357",
+   "source_format": "parquet",
+   "source_rows": 98528,
+   "target": "Y"
+  },
+  "yolanda": {
+   "categorical": [],
+   "classes": null,
+   "did": 42705,
+   "dropped": [],
+   "dropped_classes": [],
+   "files": {
+    "pool": {
+     "path": "yolanda/pool.parquet",
+     "row_ids_sha256": "d2acfdacbccc7caf5445ab642247ac64035c2a05332415904e741ded92fcc8dc",
+     "rows": 375000,
+     "sha256": "60add288907fcc8666b05e6c7dbb6ff6f91d849932634d79dacf7e762af54fb8"
+    },
+    "test": {
+     "path": "yolanda/test.parquet",
+     "row_ids_sha256": "43ac69aa22df8640745c61f2de120b845d17c16cfd67dc2d8fc46501b793e3c5",
+     "rows": 25000,
+     "sha256": "ceb9341e811ed2a6630f973b622a97e0e1247b740dcf69c027e67db3e04d888f"
+    }
+   },
+   "id_like_columns": [],
+   "kind": "reg",
+   "n_features": 100,
+   "n_numeric": 100,
+   "n_pool": 375000,
+   "n_test": 25000,
+   "seed": 20261205,
+   "source": "openml:42705",
+   "source_format": "parquet",
+   "source_rows": 400000,
+   "target": "101"
+  }
+ },
+ "n_test": 25000,
+ "rejected_at_load": {
+  "cdc_diabetes": "quota bin full"
+ },
+ "seed": 20261205,
+ "version": "OSR1"
+}

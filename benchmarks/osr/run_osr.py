@@ -88,7 +88,10 @@ def load(data, ds, size, seed):
     t = pq.read_table(root / ent["files"]["pool"]["path"]).take(order).to_pandas()
     te = pq.read_table(root / ent["files"]["test"]["path"]).to_pandas()
     val = np.arange(n) % 10 == 9
-    cols = [c for c in t.columns if not c.startswith("__")]
+    drop = set(ent.get("id_like_columns") or [])  # one distinct value per row (row ids): never features (PREREG 3.2)
+    schema = pq.read_schema(root / ent["files"]["pool"]["path"])
+    drop |= {f.name for f in schema if str(f.type) == "null"}  # all-missing columns (public_procurement)
+    cols = [c for c in t.columns if not c.startswith("__") and c not in drop]
     y = t["__y"].to_numpy()
     X = t[cols]
     return (X[~val].reset_index(drop=True), y[~val], X[val].reset_index(drop=True), y[val], te[cols],
