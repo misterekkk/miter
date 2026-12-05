@@ -1,0 +1,12 @@
+{
+ "BASE": {"lib": "miter", "env": {}, "params": {}, "note": "main 524cad7 bit for bit (switch unset); H3 = honest_min_depth auto on binary fits <= 1,000 rows"},
+ "LVL08": {"lib": "miter", "env": {"MITER_EXP_LVL": "bern", "MITER_EXP_LVL_RATE": "0.8"}, "params": {}, "note": "candidate: uniform Bernoulli 0.8 sample (weight 1) for the split search, redrawn at every level"},
+ "LVL08_MVS": {"lib": "miter", "env": {"MITER_EXP_LVL": "mvs", "MITER_EXP_LVL_RATE": "0.8"}, "params": {}, "note": "candidate (binary): CatBoost MVS 0.8 (weights 1/p) for the split search, redrawn at every level"},
+ "BAYES_LVL": {"lib": "miter", "env": {"MITER_EXP_LVL": "bayes", "MITER_EXP_LVL_TEMP": "1"}, "params": {}, "note": "candidate (multiclass): Bayesian bootstrap weights (-log U)^1 for the split search, redrawn at every level"},
+ "LOO_F": {"lib": "miter", "env": {"MITER_EXP_LOO_F": "1"}, "params": {}, "note": "separate prereg PREREG_LOO_F.md: leave-one-out training-score update (stored leaves unchanged)"},
+ "LVL_TREE08": {"lib": "miter", "env": {"MITER_EXP_LVL": "bern_tree", "MITER_EXP_LVL_RATE": "0.8"}, "params": {}, "roles": ["sbsm"], "note": "reference: LVL08 drawn once per tree"},
+ "MVS_TREE08": {"lib": "miter", "env": {"MITER_EXP_LVL": "mvs_tree", "MITER_EXP_LVL_RATE": "0.8"}, "params": {}, "roles": ["sbsm"], "note": "reference: LVL08_MVS drawn once per tree (= CatBoost's actual CPU default, PerTree)"},
+ "BAYES_TREE": {"lib": "miter", "env": {"MITER_EXP_LVL": "bayes_tree", "MITER_EXP_LVL_TEMP": "1"}, "params": {}, "roles": ["sbsm"], "note": "reference: BAYES_LVL drawn once per tree"},
+ "LVL08_MVS_NOH3": {"lib": "miter", "env": {"MITER_EXP_LVL": "mvs", "MITER_EXP_LVL_RATE": "0.8"}, "params": {"honest_min_depth": "off"}, "kinds": ["clf"], "roles": ["sbsm"], "note": "reference: LVL08_MVS without H3 (binary only): can per-level sampling replace H3's halving?"},
+ "NOH3": {"lib": "miter", "env": {}, "params": {"honest_min_depth": "off"}, "kinds": ["clf"], "roles": ["sbsm"], "note": "reference: BASE without H3 (binary only), to read LVL08_MVS_NOH3"}
+}
