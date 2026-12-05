@@ -126,6 +126,15 @@ void advance_sym_leaves(const SymSplitChoice& /*unused*/, std::uint8_t* leaf_ids
     }
 }
 
+// MITER_EXP_CTR_ONLY=1 (stage-6 prereg, notes/cat_ctr/CAT_LIKE_CB_PREREG.md): a categorical feature
+// that is a CTR candidate of the fit (more categories than max(max_cat_to_onehot,
+// ctr_min_cardinality), as find_sym_ctr_split counts them) takes no K1 split, only CTR splits.
+// Unset / "0" = off. Read once per tree.
+bool exp_ctr_only_from_env() {
+    const char* v = std::getenv("MITER_EXP_CTR_ONLY"); // NOLINT(concurrency-mt-unsafe)
+    return v != nullptr && *v != '\0' && !(v[0] == '0' && v[1] == '\0');
+}
+
 // MITER_EXP_QHIST: "bits=B[,renew=0|1][,int=0|1]" or just "B" (2 <= B <= 15). Unset / "0" = off.
 SymmetricWorkspace::QHistConfig qhist_config_from_env() {
     SymmetricWorkspace::QHistConfig cfg;
@@ -504,6 +513,21 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     const bool allow_ctr =
         (ctr_ctx != nullptr && ctr_ctx->state != nullptr && ctr_ctx->model != nullptr &&
          ctr_ctx->state->effective_max_complexity > 0 && ds.n_cat_features() > 0U);
+    // Categorical features that may take K1 splits: all active ones, or with MITER_EXP_CTR_ONLY
+    // those that are not CTR candidates of this fit.
+    std::vector<std::uint32_t> ctr_only_part_cat;
+    const std::vector<std::uint32_t>* part_cat_src = &ws.layout.active_cat_features;
+    if (allow_ctr && exp_ctr_only_from_env()) {
+        const std::size_t min_card = std::max<std::size_t>(
+            static_cast<std::size_t>(params.max_cat_to_onehot),
+            static_cast<std::size_t>(std::max(params.ctr_min_cardinality, 0)));
+        for (const std::uint32_t f : ws.layout.active_cat_features) {
+            if (ctr_ctx->state->cat_cardinalities[ds.cat_sub_index(f)] <= min_card) {
+                ctr_only_part_cat.push_back(f);
+            }
+        }
+        part_cat_src = &ctr_only_part_cat;
+    }
     std::size_t actual_depth = 0U;
     const double lam = params.lambda_l2;
     const double min_h = params.min_sum_hessian_in_leaf;
@@ -693,17 +717,19 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
         }
 
-        // 2. Categorical K1 splits.
-        if (n_cat_act > 0U) {
-            if (n_threads > 1 && n_cat_act >= 2U && n_root * n_cat_act >= 20000U) {
-                std::vector<CatSplitCandidate> cand_res(n_cat_act);
+        // 2. Categorical K1 splits (not on CTR candidates with MITER_EXP_CTR_ONLY).
+        const auto& part_cat = *part_cat_src;
+        const std::size_t n_part_act = part_cat.size();
+        if (n_part_act > 0U) {
+            if (n_threads > 1 && n_part_act >= 2U && n_root * n_part_act >= 20000U) {
+                std::vector<CatSplitCandidate> cand_res(n_part_act);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1) num_threads(n_threads)
 #endif
-                for (std::ptrdiff_t idx_s = 0; idx_s < static_cast<std::ptrdiff_t>(n_cat_act);
+                for (std::ptrdiff_t idx_s = 0; idx_s < static_cast<std::ptrdiff_t>(n_part_act);
                      ++idx_s) {
                     const auto idx = static_cast<std::size_t>(idx_s);
-                    const std::uint32_t f = active_cat[idx];
+                    const std::uint32_t f = part_cat[idx];
                     const std::uint16_t nb = ws.layout.num_regular_bins[f];
 #ifdef _OPENMP
                     const auto tid = static_cast<std::size_t>(omp_get_thread_num());
@@ -731,8 +757,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 }
             } else {
                 HistBin* hist_f = sym.axis_multi_hists.data();
-                const bool allow_wave = (n_cat_act == 1U);
-                for (const std::uint32_t f : active_cat) {
+                const bool allow_wave = (n_part_act == 1U);
+                for (const std::uint32_t f : part_cat) {
                     const std::uint16_t nb = ws.layout.num_regular_bins[f];
                     HistBin* prev_f = sym.use_axis_sub
                                           ? (sym.prev_axis_hists.data() +
