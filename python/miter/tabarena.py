@@ -201,6 +201,7 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
                         UserWarning,
                         stacklevel=2,
                     )
+                    self.model.set_params(early_stopping_rounds=None)
             self.model.fit(X, y_arr, **fit_kwargs)
             # Columns of predict_proba: the classes of the fitted model.
             classes = np.asarray(self.model.classes_, dtype=np.int64)

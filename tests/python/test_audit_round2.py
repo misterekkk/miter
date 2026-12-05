@@ -140,3 +140,23 @@ def test_nullable_dtypes_are_numeric_with_na_missing() -> None:
     np.testing.assert_array_equal(a.predict(as_float), b.predict(as_int64))
     boolean = pd.DataFrame({"a": pd.array([None if i % 5 == 0 else bool(v % 2) for i, v in enumerate(base)], dtype="boolean")})
     MiterRegressor(n_estimators=3, n_jobs=1).fit(boolean, y).predict(boolean)
+
+
+# --- early_stopping_rounds without eval_set warns (UX review, owner-approved) -----------------
+
+
+def test_early_stopping_without_eval_set_warns() -> None:
+    import warnings
+
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(80, 2))
+    y = X[:, 0]
+    with pytest.warns(UserWarning, match=r"early_stopping_rounds=50 has no effect without an eval_set"):
+        MiterRegressor(n_estimators=3, n_jobs=1).fit(X, y)
+    with pytest.warns(UserWarning, match=r"early_stopping_rounds='adaptive' has no effect"):
+        MiterRegressor(n_estimators=3, n_jobs=1, early_stopping_rounds="adaptive").fit(X, y)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        MiterRegressor(n_estimators=3, n_jobs=1, early_stopping_rounds=None).fit(X, y)
+        MiterRegressor(n_estimators=3, n_jobs=1, early_stopping_rounds=0).fit(X, y)
+        MiterRegressor(n_estimators=3, n_jobs=1).fit(X[:60], y[:60], eval_set=[(X[60:], y[60:])])

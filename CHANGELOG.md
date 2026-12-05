@@ -30,6 +30,14 @@ All notable changes to miter. The format follows
   categorical features all have at most 4 or more than 16 categories are unchanged.
   `ctr_min_cardinality=16` restores the old models.
 
+- **`fit` without an `eval_set` warns that `early_stopping_rounds` has no effect.** With the
+  default `early_stopping_rounds=50` and no `eval_set`, all `n_estimators` (5000) rounds were built
+  silently. The model is unchanged; the `UserWarning` says so and points to
+  `eval_set=[(X_val, y_val)]`, or `early_stopping_rounds=None` to train every round without it.
+  An automatic validation split is not part of this change. The AutoGluon adapter, which already
+  warns when no validation row is usable, turns early stopping off in that case instead of warning
+  twice.
+
 - **`train_loss_` is empty unless `record_train_loss=True`.** Computing the training-set loss
   after every tree was one extra pass over the training rows per round (with `exp`/`log1p` for
   classification), up to about a fifth of the fit time for multiclass, and only filled

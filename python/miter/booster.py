@@ -721,6 +721,16 @@ class _BaseMiterEstimator(_SklearnBase):
             quantizer_mode=self.quantizer,
         )
 
+        if not eval_set and params.early_stopping_rounds > 0:
+            warnings.warn(
+                f"early_stopping_rounds={self.early_stopping_rounds!r} has no effect without an "
+                f"eval_set: all n_estimators={self.n_estimators} rounds are built (or until "
+                "time_limit). Pass eval_set=[(X_val, y_val)] to stop early, or "
+                "early_stopping_rounds=None to train every round without this warning.",
+                UserWarning,
+                stacklevel=3,
+            )
+
         valid_ds_inner = None
         y_val_arr = None
         if eval_set:
