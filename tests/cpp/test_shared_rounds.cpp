@@ -81,6 +81,10 @@ miter::TrainResult fit_shared(const Data& d, bool early_stop) {
     prm.n_estimators = early_stop ? 300 : 20;
     prm.random_state = 3U;
     prm.n_jobs = 1;
+    // No CTRs on the 8-category feature (the default bound of 16 before CTRMC4): their ordered
+    // training statistics make the training scores differ from a prediction on the training rows,
+    // and their tables are shared by the K expanded class trees.
+    prm.ctr_min_cardinality = 16;
     if (!early_stop) {
         prm.early_stopping_rounds = 0;
         return miter::fit_booster(ds, miter::Objective::Multiclass, d.y, {}, nullptr, {}, {}, prm);
