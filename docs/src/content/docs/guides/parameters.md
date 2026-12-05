@@ -65,7 +65,7 @@ See [Oblique splits](../../concepts/oblique-splits/) for how candidates are draw
 | `cat_smooth` | 10.0 | smoothing of the category order `G / (H + cat_smooth)` |
 | `cat_l2` | 10.0 | extra L2 for categorical splits |
 | `max_ctr_complexity` | 2 | symmetric trees: ordered CTR splits on up to 1–3 combined features (2: pairs); `"auto"` picks from the data; 0 = off |
-| `ctr_min_cardinality` | 16 | CTR splits only on categorical features with more categories than this; the rest use categorical subset splits |
+| `ctr_min_cardinality` | 4 | CTR splits only on categorical features with more categories than this and than `max_cat_to_onehot`; the rest use one-vs-rest or categorical subset splits |
 | `ctr_n_permutations` | 4 | permutations for the ordered statistics, cycled over trees |
 | `ctr_prior_weight` | 1.0 | prior weight of the CTR smoothing |
 | `ctr_max_borders` | 15 | thresholds tried per CTR |
@@ -85,7 +85,7 @@ See [Categorical features](../categorical/).
 
 ## Worth trying
 
-- **High-cardinality categorical features:** CTRs on features with more than 16 categories, and
+- **Categorical features:** CTRs on features with more than 4 categories, and
   pairs of categorical features from 1000 training rows, are on by default. `max_ctr_complexity=3`
   adds triples; on the data tried, they cost much more time for little gain.
 - **Skewed numeric features:** `quantizer="auto"`.

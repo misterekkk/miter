@@ -95,8 +95,8 @@ def test_native_ctr_default_bit_identical_and_validation() -> None:
         early_stopping_rounds=None,
         n_jobs=1,
     ).fit(df, y)
-    # 3 categories: below the default ctr_min_cardinality, so CTR finds no candidate and the trees
-    # are those of CTR off (the saved params differ).
+    # 3 categories: not above max(max_cat_to_onehot, ctr_min_cardinality) = 4, so CTR finds no
+    # candidate and the trees are those of CTR off (the saved params differ).
     np.testing.assert_array_equal(r_def.predict(df), r_zero.predict(df))
     assert r_def._model.n_ctr_tables == 0
 

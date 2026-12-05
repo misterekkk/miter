@@ -356,7 +356,7 @@ class _BaseMiterEstimator(_SklearnBase):
         ctr_prior_weight: float = 1.0,
         ctr_n_permutations: int = 4,
         ctr_max_borders: int = 15,
-        ctr_min_cardinality: int = 16,
+        ctr_min_cardinality: int = 4,
         ctr_model_size_reg: float = 0.5,
         ctr_max_combo_partners: int = 4,
         ctr_combo_min_rows: int = 1000,
