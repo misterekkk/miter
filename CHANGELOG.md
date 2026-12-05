@@ -38,6 +38,10 @@ All notable changes to miter. The format follows
   warns when no validation row is usable, turns early stopping off in that case instead of warning
   twice.
 
+- **Docstrings for the estimators.** `help(MiterClassifier)` and `help(MiterRegressor)` describe the
+  model, the parameters most worth setting (with a link to the Parameters guide) and the fitted
+  attributes; `fit`, `predict`, `predict_proba` and `load_model` document their arguments.
+
 - **`train_loss_` is empty unless `record_train_loss=True`.** Computing the training-set loss
   after every tree was one extra pass over the training rows per round (with `exp`/`log1p` for
   classification), up to about a fifth of the fit time for multiclass, and only filled

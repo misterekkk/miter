@@ -1104,8 +1104,89 @@ def adaptive_early_stopping(n_train: int) -> tuple[int, float, int]:
     return int(rounds), 0.3, 20
 
 
+_CLASS_DOC = """{summary}
+
+    Symmetric (oblivious) trees of depth 6 with oblique splits by default; leaf-wise trees with
+    ``grow_policy="leafwise"``. Categorical features (pandas ``category`` columns, or
+    ``categorical_feature`` in ``fit``) are handled natively, missing values (NaN) need no
+    imputation, and the model is the same for any ``n_jobs``.
+
+    The parameters most worth setting: ``n_estimators`` (5000) with ``eval_set`` in ``fit`` and
+    ``early_stopping_rounds`` (50); ``learning_rate`` (0.05); ``max_depth`` (-1: 6 for symmetric
+    trees); ``grow_policy``; ``n_jobs`` (-1: all cores); ``random_state``. Every parameter is
+    listed in the Parameters guide (https://misterekkk.github.io/miter/guides/parameters/).
+
+    Attributes (after ``fit``)
+    --------------------------
+{attributes}    best_iteration_ : int
+        Rounds used by ``predict`` (the best round with early stopping, else all rounds).
+    n_features_in_ : int
+    feature_names_in_ : ndarray of str
+        Column names, when fitted on a DataFrame.
+    feature_importances_ : ndarray
+        Number of splits on each feature; ``feature_importances_gain_`` sums their gains.
+    val_loss_, train_loss_ : list of float
+        Loss per round on ``eval_set``; on the training rows only with ``record_train_loss``.
+
+    Examples
+    --------
+    >>> est = {name}().fit(X_train, y_train, eval_set=[(X_val, y_val)])  # doctest: +SKIP
+    >>> est.{predict_method}(X_test)  # doctest: +SKIP
+    """
+
+_FIT_DOC = """Fit the model.
+
+        Parameters
+        ----------
+        X : array-like or pandas DataFrame of shape (n_samples, n_features)
+            Numeric columns (NaN = missing; nullable and datetime columns are read as numbers) and
+            categorical columns. A string column must be marked as categorical
+            (``categorical_feature`` or ``astype("category")``).
+        y : array-like of shape (n_samples,)
+            {target}
+        sample_weight : array-like of shape (n_samples,), optional
+            Non-negative row weights, used as given (not normalised). Rows of weight 0 are dropped.
+        eval_set : list of one (X_val, y_val) pair, optional
+            Validation data for early stopping (``early_stopping_rounds``) and ``val_loss_``.
+            Without it every one of ``n_estimators`` rounds is built, and ``fit`` warns if
+            ``early_stopping_rounds`` is set.
+        categorical_feature : "auto", list of int or str, or None
+            "auto": pandas ``category`` columns; a list: those columns (by index or name); None:
+            no categorical feature.
+
+        Returns
+        -------
+        self
+        """
+
+_PREDICT_DOC = """{summary}
+
+        Parameters
+        ----------
+        X : array-like or pandas DataFrame of shape (n_samples, n_features)
+            Same columns as in ``fit`` (by name for a DataFrame fit).
+        num_iteration : int, optional
+            Use the first ``num_iteration`` rounds; None or 0: ``best_iteration_``.
+
+        Returns
+        -------
+        {returns}
+        """
+
+_LOAD_DOC = """Load a model saved with ``save_model`` (JSON) as a fitted {name}.
+
+        Predictions equal the saved model's bit for bit; ``get_params()`` gives the parameters it
+        was fitted with{labels}.
+        """
+
+
 class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
-    """Gradient-boosted decision tree regressor (L2 loss)."""
+    __doc__ = _CLASS_DOC.format(
+        summary="Gradient-boosted decision tree regressor (squared error).",
+        attributes="",
+        name="MiterRegressor",
+        predict_method="predict",
+    )
 
     _objective = _core.Objective.Regression
 
@@ -1127,8 +1208,14 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
         )
         return self
 
+    fit.__doc__ = _FIT_DOC.format(target="Target values (finite).")
+
     def predict(self, X: Any, num_iteration: int | None = None) -> NDArray[np.float64]:
         return self._predict_raw(X, num_iteration=num_iteration)
+
+    predict.__doc__ = _PREDICT_DOC.format(
+        summary="Predicted values.", returns="ndarray of shape (n_samples,)"
+    )
 
     @classmethod
     def load_model(cls, path: str) -> MiterRegressor:
@@ -1138,9 +1225,16 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
         est: MiterRegressor = cls._from_core_model(model)
         return est
 
+    load_model.__func__.__doc__ = _LOAD_DOC.format(name="MiterRegressor", labels="")  # type: ignore[attr-defined]
+
 
 class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
-    """Gradient-boosted decision tree classifier (binary log-loss and multiclass softmax)."""
+    __doc__ = _CLASS_DOC.format(
+        summary="Gradient-boosted decision tree classifier (binary log-loss, multiclass softmax).",
+        attributes="    classes_ : ndarray\n        The class labels, sorted.\n",
+        name="MiterClassifier",
+        predict_method="predict_proba",
+    )
 
     def __sklearn_tags__(self) -> Any:
         tags = super().__sklearn_tags__()
@@ -1212,6 +1306,8 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
             self._model.class_label_type, self._model.class_labels = labels
         return self
 
+    fit.__doc__ = _FIT_DOC.format(target="Class labels (integers, strings, booleans; at least 2 classes).")
+
     def save_model(self, path: str, format_version: int | None = None) -> None:
         model = self._check_fitted()
         classes = getattr(self, "classes_", None)
@@ -1232,6 +1328,19 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
     save_model.__doc__ = _BaseMiterEstimator.save_model.__doc__
 
     def predict_proba(self, X: Any, num_iteration: int | None = None) -> NDArray[np.float64]:
+        """Class probabilities, one column per class of ``classes_``.
+
+        Parameters
+        ----------
+        X : array-like or pandas DataFrame of shape (n_samples, n_features)
+            Same columns as in ``fit`` (by name for a DataFrame fit).
+        num_iteration : int, optional
+            Use the first ``num_iteration`` rounds; None or 0: ``best_iteration_``.
+
+        Returns
+        -------
+        ndarray of shape (n_samples, n_classes)
+        """
         # Raw scores through lignum; transformed via miter sigmoid or softmax.
         model = self._check_fitted()
         raw = self._predict_raw(X, num_iteration=num_iteration)
@@ -1243,6 +1352,10 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
         proba = self.predict_proba(X, num_iteration=num_iteration)
         classes = getattr(self, "classes_", np.arange(proba.shape[1]))
         return classes[np.argmax(proba, axis=1)]
+
+    predict.__doc__ = _PREDICT_DOC.format(
+        summary="Predicted class labels (the most probable class).", returns="ndarray of shape (n_samples,)"
+    )
 
     @classmethod
     def load_model(cls, path: str) -> MiterClassifier:
@@ -1256,3 +1369,7 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
         labels = list(model.class_labels)
         est.classes_ = _class_labels_from_text(model.class_label_type, labels) if labels else np.arange(k)
         return est
+
+    load_model.__func__.__doc__ = _LOAD_DOC.format(  # type: ignore[attr-defined]
+        name="MiterClassifier", labels=", and ``classes_`` the labels it was trained on"
+    )

@@ -237,3 +237,17 @@ def test_negative_n_jobs_give_the_same_model() -> None:
     for nj in (-2, -1000, 0):
         est = MiterRegressor(n_estimators=10, n_jobs=nj, early_stopping_rounds=None).fit(X, y)
         np.testing.assert_array_equal(est.predict(X), ref)
+
+
+def test_public_api_has_docstrings() -> None:
+    # UX review item 6: help() on the estimators said almost nothing.
+    from miter import MiterClassifier
+
+    for cls in (MiterRegressor, MiterClassifier):
+        assert "Parameters guide" in cls.__doc__ and "best_iteration_" in cls.__doc__
+        for name in ("fit", "predict", "save_model", "load_model"):
+            doc = getattr(cls, name).__doc__
+            assert doc and len(doc) > 80, (cls.__name__, name)
+        assert "eval_set" in cls.fit.__doc__ and "categorical_feature" in cls.fit.__doc__
+    assert "classes_" in MiterClassifier.__doc__ and "classes_" in MiterClassifier.load_model.__doc__
+    assert MiterClassifier.predict_proba.__doc__
