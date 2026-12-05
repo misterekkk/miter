@@ -340,7 +340,7 @@ def cmd_run(arm_name, role, shard, nshards):
         mark = out_dir / f"{prob['pid']}.failmem"
         if mark.exists() or all((out_dir / f"{prob['pid']}_s{s}.csv").exists() for s in range(n_s)):
             continue
-        t0, peak = time.time(), 0
+        t0, peak, mem_killed = time.time(), 0, False
         c = subprocess.Popen([sys.executable, "-W", "ignore", __file__, "one", arm_name, "--role", role,
                               "--pid", str(prob["pid"])])
         while c.poll() is None:
@@ -352,8 +352,12 @@ def cmd_run(arm_name, role, shard, nshards):
                 mark.write_text(f"killed at {peak / 1e3:.0f} MB\n")
                 print(f"FAIL_MEM {arm_name} {prob['pid']} {prob['name']} rss {peak / 1e3:.0f} MB "
                       f"after {time.time() - t0:.0f}s", flush=True)
+                mem_killed = True
                 break
             time.sleep(1)
+        if not mem_killed and c.returncode not in (0, None, -9, -15):  # crash: Python error exit, SIGSEGV, SIGABRT
+            print(f"FAIL {arm_name} {prob['pid']} {prob['name']} rc={c.returncode}", flush=True)
+            _fail_marker(out_dir, prob["pid"], f"process exit code {c.returncode}")
 
 
 def cmd_one(arm_name, role, pid):
@@ -418,6 +422,17 @@ def cmd_one(arm_name, role, pid):
             print(f"DONE {arm_name} {prob['pid']} {prob['name']} s{s} err={row['err']:.5f} {row['secs']:.0f}s", flush=True)
         except Exception as e:  # noqa: BLE001
             print(f"FAIL {arm_name} {prob['pid']} {prob['name']} s{s}: {type(e).__name__}: {e}", flush=True)
+            _fail_marker(out_dir, prob["pid"], f"s{s}: {type(e).__name__}: {e}")
+
+
+def _fail_marker(out_dir, pid, msg):
+    """PIPEFIX (UG / LVL / MAXT / mc2 amendments): a deterministic error (exception in `one`, or a child crash with an
+    exit code other than 0 or a kill) writes <pid>.fail next to the .failmem markers (tmp + rename). It does not stop
+    a re-run; the summary reads it only where the arm's splits are incomplete. SIGKILL / SIGTERM from outside
+    (watchdog) writes nothing."""
+    tmp = out_dir / f"{pid}.fail.tmp"
+    tmp.write_text(msg + "\n")
+    tmp.replace(out_dir / f"{pid}.fail")
 
 
 def cmd_cache(role):
