@@ -69,6 +69,13 @@ All notable changes to miter. The format follows
   and the model writer refuses any non-finite parameter instead of writing an unreadable file.
   The AutoGluon adapter passes a negative remaining time as no limit, as before.
 
+- **Prediction uses the estimator's current `n_jobs`.** It used the `n_jobs` stored in the model
+  at fit time, so `set_params(n_jobs=...)` after `fit` had no effect on `predict`, and a loaded
+  model predicted with the setting of the process that trained it (default -1: all cores), which
+  oversubscribes when many models predict in parallel processes. Predictions are unchanged (they
+  do not depend on the thread count). The `_core` predict functions and
+  `LignumPredictor.predict_raw_*` take an optional `n_jobs` (None = the model's, as before).
+
 - **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
   `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was
   silently capped, so it returned the best-iteration prediction. CatBoost (which also keeps only

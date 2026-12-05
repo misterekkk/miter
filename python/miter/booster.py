@@ -293,15 +293,20 @@ def _prepare_predict_inputs(
 
 
 def _eval_raw(
-    model: Any, mixed: _MixedInputs | None, dense: _DenseInputs | None, n_iter: int
+    model: Any,
+    mixed: _MixedInputs | None,
+    dense: _DenseInputs | None,
+    n_iter: int,
+    n_jobs: int | None = None,
 ) -> NDArray[np.float64]:
+    """Raw scores from miter's own evaluator; n_jobs None = the model's n_jobs."""
     if mixed is not None:
         n_rows, num_cols, cat_vocabs, cat_indices = mixed
-        return _core.predict_raw_mixed(model, n_rows, num_cols, cat_vocabs, cat_indices, n_iter)
+        return _core.predict_raw_mixed(model, n_rows, num_cols, cat_vocabs, cat_indices, n_iter, n_jobs)
     assert dense is not None
     if dense.dtype == np.float32:
-        return _core.predict_raw_f32(model, cast(NDArray[np.float32], dense), n_iter)
-    return _core.predict_raw_f64(model, cast(NDArray[np.float64], dense), n_iter)
+        return _core.predict_raw_f32(model, cast(NDArray[np.float32], dense), n_iter, n_jobs)
+    return _core.predict_raw_f64(model, cast(NDArray[np.float64], dense), n_iter, n_jobs)
 
 
 def _resolve_honest_min_depth(value: Any) -> int:
@@ -771,24 +776,26 @@ class _BaseMiterEstimator(_SklearnBase):
                 "num_iteration=None for the best iteration"
             )
         _warn_feature_names(self, X)
+        # The estimator's current n_jobs (set_params after fit or load), not the one in the model.
+        n_jobs = int(self.n_jobs)
         parts = _lignum_parts(model, n_iter)
         fitted_on_df = getattr(self, "_fitted_on_dataframe", False)
         if parts is not None:
-            return self._predict_raw_parts(model, X, parts, n_iter, fitted_on_df)
+            return self._predict_raw_parts(model, X, parts, n_iter, fitted_on_df, n_jobs)
         mixed, dense = _prepare_predict_inputs(model, X, fitted_on_df)
         predictor = self._lignum(n_iter)
         if predictor is None:
-            return _eval_raw(model, mixed, dense, n_iter)
+            return _eval_raw(model, mixed, dense, n_iter, n_jobs)
         if mixed is not None:
             n_rows, num_cols, cat_vocabs, cat_indices = mixed
-            return predictor.predict_raw_mixed(n_rows, num_cols, cat_vocabs, cat_indices)
+            return predictor.predict_raw_mixed(n_rows, num_cols, cat_vocabs, cat_indices, n_jobs=n_jobs)
         assert dense is not None
         if dense.dtype == np.float32:
-            return predictor.predict_raw_f32(cast(NDArray[np.float32], dense))
-        return predictor.predict_raw_f64(cast(NDArray[np.float64], dense))
+            return predictor.predict_raw_f32(cast(NDArray[np.float32], dense), n_jobs=n_jobs)
+        return predictor.predict_raw_f64(cast(NDArray[np.float64], dense), n_jobs=n_jobs)
 
     def _predict_raw_parts(
-        self, model: Any, X: Any, parts: list[tuple[int, int]], n_iter: int, fitted_on_df: bool
+        self, model: Any, X: Any, parts: list[tuple[int, int]], n_iter: int, fitted_on_df: bool, n_jobs: int
     ) -> NDArray[np.float64]:
         """Raw scores of a model too large to hold built in lignum at once (see _lignum_parts):
         each range of rounds is built, predicted and freed in turn. Each range adds its trees to
@@ -800,17 +807,17 @@ class _BaseMiterEstimator(_SklearnBase):
             try:
                 lp = _core.LignumPredictor(model, last, first)
             except ValueError:
-                return _eval_raw(model, mixed, dense, n_iter)
+                return _eval_raw(model, mixed, dense, n_iter, n_jobs)
             start = None if total is None else np.ascontiguousarray(total).reshape(-1)
             if mixed is not None:
                 n_rows, num_cols, cat_vocabs, cat_indices = mixed
-                total = lp.predict_raw_mixed(n_rows, num_cols, cat_vocabs, cat_indices, from_raw=start)
+                total = lp.predict_raw_mixed(n_rows, num_cols, cat_vocabs, cat_indices, from_raw=start, n_jobs=n_jobs)
             else:
                 assert dense is not None
                 if dense.dtype == np.float32:
-                    total = lp.predict_raw_f32(cast(NDArray[np.float32], dense), from_raw=start)
+                    total = lp.predict_raw_f32(cast(NDArray[np.float32], dense), from_raw=start, n_jobs=n_jobs)
                 else:
-                    total = lp.predict_raw_f64(cast(NDArray[np.float64], dense), from_raw=start)
+                    total = lp.predict_raw_f64(cast(NDArray[np.float64], dense), from_raw=start, n_jobs=n_jobs)
             del lp
         assert total is not None
         return total

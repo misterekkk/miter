@@ -157,3 +157,47 @@ def test_model_with_time_limit_pickles_and_loads(tmp_path) -> None:
     np.testing.assert_array_equal(pickle.loads(pickle.dumps(est)).predict(X), est.predict(X))
     est.save_model(str(tmp_path / "m.json"))
     assert MiterRegressor.load_model(str(tmp_path / "m.json")).time_limit == 1e6
+
+
+# --- predict uses the estimator's current n_jobs (MODEL#3) -------------------------------------
+
+
+class _RecordingPredictor:
+    def __init__(self, inner: _core.LignumPredictor, calls: list[int | None]) -> None:
+        self._inner = inner
+        self._calls = calls
+
+    def predict_raw_f64(self, arr, from_raw=None, n_jobs=None):  # noqa: ANN001
+        self._calls.append(n_jobs)
+        return self._inner.predict_raw_f64(arr, from_raw, n_jobs)
+
+
+def test_predict_uses_current_n_jobs(tmp_path, monkeypatch) -> None:
+    X, y = _xy()
+    est = MiterRegressor(n_estimators=10, n_jobs=1).fit(X, y)
+    ref = est.predict(X)
+    calls: list[int | None] = []
+    orig = est._lignum
+    monkeypatch.setattr(est, "_lignum", lambda n_iter: _RecordingPredictor(orig(n_iter), calls))
+    est.set_params(n_jobs=3)
+    np.testing.assert_array_equal(est.predict(X), ref)
+    assert calls == [3]
+    # The model keeps the n_jobs it was trained with; a loaded estimator starts from it.
+    assert est._model.params.n_jobs == 1
+    path = tmp_path / "m.json"
+    est.save_model(str(path))
+    loaded = MiterRegressor.load_model(str(path)).set_params(n_jobs=2)
+    monkeypatch.setattr(loaded, "_lignum", lambda n_iter: _RecordingPredictor(orig(n_iter), calls))
+    np.testing.assert_array_equal(loaded.predict(X), ref)
+    assert calls == [3, 2]
+
+
+def test_core_predict_accepts_n_jobs() -> None:
+    X, y = _xy()
+    model = MiterRegressor(n_estimators=10, n_jobs=1).fit(X, y)._model
+    ref = _core.predict_raw_f64(model, X, 0)
+    np.testing.assert_array_equal(_core.predict_raw_f64(model, X, 0, 4), ref)
+    X32 = np.ascontiguousarray(X, dtype=np.float32)
+    np.testing.assert_array_equal(_core.predict_raw_f32(model, X32, 0, n_jobs=4), _core.predict_raw_f32(model, X32, 0))
+    lp = _core.LignumPredictor(model)
+    np.testing.assert_array_equal(lp.predict_raw_f64(X, n_jobs=4), ref)

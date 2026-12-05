@@ -205,16 +205,16 @@ def fit_axis_booster(
     params: Params = ...,
 ) -> TrainResult: ...
 def predict_raw_f64(
-    model: Model, arr: NDArray[np.float64], num_iteration: int = 0
+    model: Model, arr: NDArray[np.float64], num_iteration: int = 0, n_jobs: int | None = None
 ) -> NDArray[np.float64]: ...
 def predict_raw_f32(
-    model: Model, arr: NDArray[np.float32], num_iteration: int = 0
+    model: Model, arr: NDArray[np.float32], num_iteration: int = 0, n_jobs: int | None = None
 ) -> NDArray[np.float64]: ...
 def predict_proba_f64(
-    model: Model, arr: NDArray[np.float64], num_iteration: int = 0
+    model: Model, arr: NDArray[np.float64], num_iteration: int = 0, n_jobs: int | None = None
 ) -> NDArray[np.float64]: ...
 def predict_proba_f32(
-    model: Model, arr: NDArray[np.float32], num_iteration: int = 0
+    model: Model, arr: NDArray[np.float32], num_iteration: int = 0, n_jobs: int | None = None
 ) -> NDArray[np.float64]: ...
 def predict_raw_mixed(
     model: Model,
@@ -223,6 +223,7 @@ def predict_raw_mixed(
     cat_vocabs: list[list[str]],
     cat_indices: list[NDArray[np.int32]],
     num_iteration: int = 0,
+    n_jobs: int | None = None,
 ) -> NDArray[np.float64]: ...
 def predict_proba_mixed(
     model: Model,
@@ -231,6 +232,7 @@ def predict_proba_mixed(
     cat_vocabs: list[list[str]],
     cat_indices: list[NDArray[np.int32]],
     num_iteration: int = 0,
+    n_jobs: int | None = None,
 ) -> NDArray[np.float64]: ...
 class LignumPredictor:
     """A miter model built into lignum once; raw scores equal miter's evaluator bit for bit."""
@@ -247,12 +249,13 @@ class LignumPredictor:
     def symmetric_only(self) -> bool: ...
     def save(self, path: str) -> None: ...
     # from_raw: raw scores of the earlier rounds (flat, n_rows * n_outputs); this range's trees are
-    # added to them in order, so chained ranges equal the whole model bit for bit.
+    # added to them in order, so chained ranges equal the whole model bit for bit. n_jobs: threads
+    # for this call (None = the model's n_jobs).
     def predict_raw_f64(
-        self, arr: NDArray[np.float64], from_raw: NDArray[np.float64] | None = None
+        self, arr: NDArray[np.float64], from_raw: NDArray[np.float64] | None = None, n_jobs: int | None = None
     ) -> NDArray[np.float64]: ...
     def predict_raw_f32(
-        self, arr: NDArray[np.float32], from_raw: NDArray[np.float64] | None = None
+        self, arr: NDArray[np.float32], from_raw: NDArray[np.float64] | None = None, n_jobs: int | None = None
     ) -> NDArray[np.float64]: ...
     def predict_raw_mixed(
         self,
@@ -261,6 +264,7 @@ class LignumPredictor:
         cat_vocabs: list[list[str]],
         cat_indices: list[NDArray[np.int32]],
         from_raw: NDArray[np.float64] | None = None,
+        n_jobs: int | None = None,
     ) -> NDArray[np.float64]: ...
 
 def proba_from_raw(raw: NDArray[np.float64]) -> NDArray[np.float64]: ...
