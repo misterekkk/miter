@@ -716,7 +716,9 @@ class _BaseMiterEstimator(_SklearnBase):
         self.feature_importances_gain_ = result.model.feature_importances_gain()
         self.train_loss_ = list(result.train_loss)
         self.val_loss_ = list(result.valid_loss)
-        self._train_scores_ = result.final_train_scores()
+        # The training scores (result.final_train_scores(), n x K floats) are not kept: they were
+        # pickled with every estimator (4 MB for 50k rows x 10 classes, per AutoGluon bagged
+        # child) and, after early stopping, included the rounds that were cut.
         return result
 
     def _lignum(self, n_iter: int) -> _core.LignumPredictor | None:
@@ -835,6 +837,7 @@ class _BaseMiterEstimator(_SklearnBase):
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         state = dict(state)
+        state.pop("_train_scores_", None)  # held by pickles of earlier versions; no longer kept
         model_json = state.pop("_model_json", None)
         base = getattr(super(), "__setstate__", None)
         if _HAS_SKLEARN and base is not None:

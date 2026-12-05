@@ -76,6 +76,13 @@ All notable changes to miter. The format follows
   do not depend on the thread count). The `_core` predict functions and
   `LignumPredictor.predict_raw_*` take an optional `n_jobs` (None = the model's, as before).
 
+- **Fitted estimators no longer keep the training scores (`_train_scores_`), so pickles are
+  smaller.** The private n x K array of raw training scores was kept on every estimator and
+  pickled with it: 4.0 MB of a 4.02 MB pickle for 50,000 rows and 10 classes, once per AutoGluon
+  bagged child. After early stopping it also included the rounds that were cut, so it did not
+  equal `predict(X_train)`. It was read only by tests. Pickles of earlier versions load and drop
+  it. Models and predictions do not change.
+
 - **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
   `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was
   silently capped, so it returned the best-iteration prediction. CatBoost (which also keeps only

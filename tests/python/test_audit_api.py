@@ -201,3 +201,25 @@ def test_core_predict_accepts_n_jobs() -> None:
     np.testing.assert_array_equal(_core.predict_raw_f32(model, X32, 0, n_jobs=4), _core.predict_raw_f32(model, X32, 0))
     lp = _core.LignumPredictor(model)
     np.testing.assert_array_equal(lp.predict_raw_f64(X, n_jobs=4), ref)
+
+
+# --- the training scores are not kept on the estimator nor pickled (BOOST B2) ----------------
+
+
+def test_training_scores_not_kept_or_pickled() -> None:
+    rng = np.random.default_rng(3)
+    X = rng.normal(size=(5000, 4))
+    y = np.digitize(X[:, 0] + 0.3 * rng.normal(size=5000), [-1.0, -0.3, 0.3, 1.0])
+    est = MiterClassifier(n_estimators=5, n_jobs=1).fit(X, y)
+    assert not hasattr(est, "_train_scores_")
+    blob = pickle.dumps(est)
+    # 5000 x 5 float64 scores alone would be 200 KB.
+    assert len(blob) < 100_000, len(blob)
+    np.testing.assert_array_equal(pickle.loads(blob).predict_proba(X), est.predict_proba(X))
+    # A pickle of an earlier version (with the scores in its state) loads without them.
+    state = est.__getstate__()
+    state["_train_scores_"] = np.zeros((5000, 5))
+    old = MiterClassifier.__new__(MiterClassifier)
+    old.__setstate__(state)
+    assert not hasattr(old, "_train_scores_")
+    np.testing.assert_array_equal(old.predict_proba(X), est.predict_proba(X))

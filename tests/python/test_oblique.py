@@ -40,7 +40,9 @@ def test_oblique_m_mult_kproj_nan_determinism_and_roundtrip(tmp_path: Path) -> N
             m_mult=m_mult,
             k_proj=k_proj,
             random_state=11,
-        ).fit(X, y)
+        )
+        # The training scores of the fit (the estimator does not keep them).
+        train_scores1 = reg1._fit_impl(X, y).final_train_scores()
         reg2 = MiterRegressor(
             n_estimators=15,
             learning_rate=0.1,
@@ -53,7 +55,7 @@ def test_oblique_m_mult_kproj_nan_determinism_and_roundtrip(tmp_path: Path) -> N
 
         p1 = reg1.predict(np.ascontiguousarray(X))
         p2 = reg2.predict(np.asfortranarray(X))
-        np.testing.assert_array_equal(p1, reg1._train_scores_)
+        np.testing.assert_array_equal(p1, train_scores1)
         np.testing.assert_array_equal(p1, p2)
 
         path = tmp_path / f"m_{m_mult}_{k_proj}.json"
