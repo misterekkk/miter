@@ -190,7 +190,8 @@ void obl_honest_level(const Dataset& ds, const std::uint32_t* rows, std::size_t 
                       const float* g_seq, const float* h_seq, const float* g_exact,
                       const float* h_exact, const std::int32_t* leaf_c, const double* parent_score,
                       std::size_t tree_index, std::size_t d, const Params& params,
-                      TreeWorkspace& ws, bool sampled, int n_threads, SymSplitChoice& choice) {
+                      TreeWorkspace& ws, bool sampled, [[maybe_unused]] int n_threads,
+                      SymSplitChoice& choice) {
     SymmetricWorkspace& sym = ws.sym;
     const double lam = params.lambda_l2;
     const float* ga = sym.obl_hg.data();
@@ -231,8 +232,8 @@ void obl_honest_level(const Dataset& ds, const std::uint32_t* rows, std::size_t 
     if (n_num_act > 0U) {
         std::vector<AxisSplitCandidate> res(n_num_act);
         const std::size_t hist_cap = sym.max_level_leaves * 256U;
-        const bool par = n_threads > 1 && n_num_act >= 2U && n_root * n_num_act >= 20000U;
 #ifdef _OPENMP
+        const bool par = n_threads > 1 && n_num_act >= 2U && n_root * n_num_act >= 20000U;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(n_threads) if (par)
 #endif
         for (std::ptrdiff_t is = 0; is < static_cast<std::ptrdiff_t>(n_num_act); ++is) {
