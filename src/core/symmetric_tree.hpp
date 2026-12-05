@@ -122,6 +122,27 @@ struct SymmetricWorkspace {
     std::vector<float> honest_h;
     std::vector<std::uint8_t> honest_b;
 
+    // MITER_EXP_LVL (research switch, off by default): row resampling for the split search,
+    // redrawn at every depth level (CatBoost's sampling_frequency=PerTreeLevel) or once per tree.
+    // The search sees w_i * g_i, w_i * h_i; leaf values use every row with weight 1.
+    enum class LvlKind : std::uint8_t { Off, Bernoulli, Mvs, Bayesian };
+    struct LvlConfig {
+        LvlKind kind = LvlKind::Off;
+        bool per_level = true;      // redraw at every level (else once per tree)
+        double rate = 0.8;          // Bernoulli / MVS sample rate, in (0, 1]
+        double temp = 1.0;          // Bayesian bagging temperature, >= 0
+        std::size_t min_rows = 100; // Bernoulli / MVS keep every row below this (CatBoost)
+    } lcfg;
+    std::vector<float> lvl_p;      // MVS: each row's inclusion probability (g_seq order)
+    std::vector<float> lvl_scores; // MVS: sorted scores, scratch for the threshold
+    std::vector<float> lvl_g;      // the search's weighted g (g_seq order)
+    std::vector<float> lvl_h;      // the search's weighted h
+    double lvl_last_leaf = -1.0;   // MVS lambda: mean |leaf value| of the previous tree
+
+    // MITER_EXP_LOO_F (research switch, off by default): the training scores move by each row's
+    // leave-one-out leaf value; the stored leaves (prediction, validation) are unchanged.
+    bool loo_f = false;
+
     void prepare(const Dataset& ds, const Params& params);
 };
 

@@ -161,6 +161,162 @@ SymmetricWorkspace::QHistConfig qhist_config_from_env() {
     return cfg;
 }
 
+// MITER_EXP_LVL: "bern", "mvs", "bayes" (redrawn per level) or "bern_tree", "mvs_tree",
+// "bayes_tree" (once per tree). Unset / "0" = off. MITER_EXP_LVL_RATE: Bernoulli / MVS rate in
+// (0, 1] (default 0.8). MITER_EXP_LVL_TEMP: Bayesian temperature >= 0 (default 1).
+// MITER_EXP_LVL_MIN_ROWS: Bernoulli / MVS keep every row below this many (default 100).
+SymmetricWorkspace::LvlConfig lvl_config_from_env() {
+    using Kind = SymmetricWorkspace::LvlKind;
+    SymmetricWorkspace::LvlConfig cfg;
+    const char* v = std::getenv("MITER_EXP_LVL"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0') {
+        return cfg;
+    }
+    std::string s(v);
+    if (s == "0") {
+        return cfg;
+    }
+    const std::string tree_suffix = "_tree";
+    if (s.size() > tree_suffix.size() &&
+        s.compare(s.size() - tree_suffix.size(), tree_suffix.size(), tree_suffix) == 0) {
+        cfg.per_level = false;
+        s.resize(s.size() - tree_suffix.size());
+    }
+    if (s == "bern") {
+        cfg.kind = Kind::Bernoulli;
+    } else if (s == "mvs") {
+        cfg.kind = Kind::Mvs;
+    } else if (s == "bayes") {
+        cfg.kind = Kind::Bayesian;
+    } else {
+        throw std::invalid_argument(
+            "MITER_EXP_LVL: expected bern, mvs, bayes (optionally with _tree), got " +
+            std::string(v));
+    }
+    const auto read_num = [](const char* name, double& out) {
+        const char* e = std::getenv(name); // NOLINT(concurrency-mt-unsafe)
+        if (e == nullptr || *e == '\0') {
+            return;
+        }
+        char* end = nullptr;
+        const double x = std::strtod(e, &end);
+        if (end == e || *end != '\0' || !std::isfinite(x)) {
+            throw std::invalid_argument(std::string(name) + ": expected a finite number");
+        }
+        out = x;
+    };
+    read_num("MITER_EXP_LVL_RATE", cfg.rate);
+    if (!(cfg.rate > 0.0 && cfg.rate <= 1.0)) {
+        throw std::invalid_argument("MITER_EXP_LVL_RATE: expected a number in (0, 1]");
+    }
+    read_num("MITER_EXP_LVL_TEMP", cfg.temp);
+    if (!(cfg.temp >= 0.0)) {
+        throw std::invalid_argument("MITER_EXP_LVL_TEMP: expected a number >= 0");
+    }
+    double min_rows = static_cast<double>(cfg.min_rows);
+    read_num("MITER_EXP_LVL_MIN_ROWS", min_rows);
+    if (!(min_rows >= 0.0) || min_rows != std::floor(min_rows)) {
+        throw std::invalid_argument("MITER_EXP_LVL_MIN_ROWS: expected an integer >= 0");
+    }
+    cfg.min_rows = static_cast<std::size_t>(min_rows);
+    return cfg;
+}
+
+// MITER_EXP_LOO_F: unset / "0" = off, "1" = leave-one-out training-score update.
+bool loo_f_from_env() {
+    const char* v = std::getenv("MITER_EXP_LOO_F"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
+        return false;
+    }
+    if (std::string(v) == "1") {
+        return true;
+    }
+    throw std::invalid_argument("MITER_EXP_LOO_F: expected 0 or 1, got " + std::string(v));
+}
+
+constexpr std::uint64_t kPurposeLvl = 0x1E7E1U;
+
+// MITER_EXP_LVL, MVS: each row's inclusion probability p_i = min(1, s_i / mu) with
+// s_i = sqrt(g_i^2 + lambda) and mu solved exactly so that sum p_i = rate * n (CatBoost's rule, one
+// threshold over all rows instead of one per 8192-row block). lambda = (mean |leaf value| of the
+// previous tree)^2, or (mean |g|)^2 on the fit's first tree (CatBoost's default mvs_reg).
+void lvl_mvs_probabilities(SymmetricWorkspace& sym, const float* g, std::size_t n) {
+    sym.lvl_p.resize(n);
+    double lambda = 0.0;
+    if (sym.lvl_last_leaf >= 0.0) {
+        lambda = sym.lvl_last_leaf * sym.lvl_last_leaf;
+    } else {
+        double m = 0.0;
+        for (std::size_t t = 0; t < n; ++t) {
+            m += std::abs(static_cast<double>(g[t]));
+        }
+        m /= static_cast<double>(n);
+        lambda = m * m;
+    }
+    sym.lvl_scores.resize(n);
+    for (std::size_t t = 0; t < n; ++t) {
+        const auto gt = static_cast<double>(g[t]);
+        sym.lvl_scores[t] = static_cast<float>(std::sqrt(gt * gt + lambda));
+    }
+    std::vector<float>& s = sym.lvl_scores;
+    std::sort(s.begin(), s.end(), [](float a, float b) { return a > b; });
+    const double k = sym.lcfg.rate * static_cast<double>(n);
+    double rest = 0.0;
+    for (std::size_t t = 0; t < n; ++t) {
+        rest += static_cast<double>(s[t]);
+    }
+    // The j largest scores are kept with probability 1; mu = (sum of the others) / (k - j) is the
+    // first j with s_j <= mu.
+    double mu = 0.0;
+    for (std::size_t j = 0; j < n && static_cast<double>(j) < k; ++j) {
+        const double cand = rest / (k - static_cast<double>(j));
+        if (static_cast<double>(s[j]) <= cand) {
+            mu = cand;
+            break;
+        }
+        rest -= static_cast<double>(s[j]);
+    }
+    for (std::size_t t = 0; t < n; ++t) {
+        const auto gt = static_cast<double>(g[t]);
+        const double st = std::sqrt(gt * gt + lambda);
+        sym.lvl_p[t] =
+            (mu > 0.0 && std::isfinite(mu)) ? static_cast<float>(std::min(1.0, st / mu)) : 1.0F;
+    }
+}
+
+// MITER_EXP_LVL: draws this (tree, level)'s row weights w and writes w * base_g, w * base_h
+// into sym.lvl_g / lvl_h. Keyed by (seed, tree, level, original row): independent of threads.
+void lvl_draw(SymmetricWorkspace& sym, const float* base_g, const float* base_h,
+              const std::uint32_t* rows, bool bagging, std::size_t n_root, std::uint64_t seed,
+              std::uint64_t tree_index, std::uint64_t level) {
+    using Kind = SymmetricWorkspace::LvlKind;
+    const auto& c = sym.lcfg;
+    float* og = sym.lvl_g.data();
+    float* oh = sym.lvl_h.data();
+    const bool keep_all = (c.kind != Kind::Bayesian) && (n_root < c.min_rows || c.rate >= 1.0);
+    if (keep_all || (c.kind == Kind::Bayesian && c.temp == 0.0)) {
+        std::copy(base_g, base_g + n_root, og);
+        std::copy(base_h, base_h + n_root, oh);
+        return;
+    }
+    for (std::size_t t = 0; t < n_root; ++t) {
+        const std::uint64_t r = bagging ? rows[t] : t;
+        CounterRng rng(seed, tree_index, level, r, kPurposeLvl);
+        const double u = rng.next_uniform01();
+        float w = 0.0F;
+        if (c.kind == Kind::Bernoulli) {
+            w = (u < c.rate) ? 1.0F : 0.0F;
+        } else if (c.kind == Kind::Mvs) {
+            const float p = sym.lvl_p[t];
+            w = (u < static_cast<double>(p)) ? 1.0F / p : 0.0F;
+        } else {
+            w = static_cast<float>(std::pow(-std::log(u), c.temp));
+        }
+        og[t] = w * base_g[t];
+        oh[t] = w * base_h[t];
+    }
+}
+
 // Uniform in [0, 1) from (seed, tree, row): the stochastic rounding of row `row` in tree `tree`.
 inline double qhist_uniform(std::uint64_t key, std::uint64_t row) noexcept {
     std::uint64_t z = key ^ (row * 0x9e3779b97f4a7c15ULL);
@@ -291,6 +447,9 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     // prev_axis_hists.
     std::size_t total_bins = 0U;
     build_efb_bundles(ds, params, *this, total_bins);
+    lcfg = lvl_config_from_env();
+    lvl_last_leaf = -1.0;
+    loo_f = loo_f_from_env();
 
     const std::size_t p_feat = ds.n_features();
     prev_axis_offsets.assign(p_feat, 0U);
@@ -316,7 +475,10 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     // Previous-level histograms for subtraction, up to 256 MiB (was 2M bins = 48 MiB, which turned
     // subtraction off from about 245 features x 255 bins at depth 6).
     constexpr std::size_t kAxisPrevBytes = std::size_t{256} << 20U;
-    use_axis_sub = (max_prev_leaves > 0U) && (prev_axis_total_bins > 0U) &&
+    // MITER_EXP_LVL: no histogram subtraction (a level's parent histograms were built with the
+    // previous level's weights; per-tree draws keep the same rule so both forms cost the same).
+    use_axis_sub = (lcfg.kind == LvlKind::Off) && (max_prev_leaves > 0U) &&
+                   (prev_axis_total_bins > 0U) &&
                    (prev_axis_total_bins * max_prev_leaves * sizeof(HistBin) <= kAxisPrevBytes);
     if (use_axis_sub) {
         prev_axis_hists.resize(prev_axis_total_bins * max_prev_leaves);
@@ -339,6 +501,21 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
 
     qcfg = qhist_config_from_env();
     q_int = false;
+    if (loo_f && qcfg.bits > 0) {
+        throw std::invalid_argument("MITER_EXP_LOO_F cannot be combined with MITER_EXP_QHIST");
+    }
+    if (lcfg.kind != LvlKind::Off) {
+        if (qcfg.bits > 0) {
+            throw std::invalid_argument("MITER_EXP_LVL cannot be combined with MITER_EXP_QHIST");
+        }
+        lvl_g.resize(n);
+        lvl_h.resize(n);
+    } else {
+        lvl_g.clear();
+        lvl_h.clear();
+        lvl_p.clear();
+        lvl_scores.clear();
+    }
     if (qcfg.bits > 0) {
         q_axis.resize(axis_multi_hists.size());
         q_prev.resize(prev_axis_hists.size());
@@ -404,6 +581,21 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             std::min(resolve_num_threads(params.n_jobs), static_cast<int>(sym.max_threads)));
         g_seq = sym.q_g.data();
         h_seq = sym.q_h.data();
+    }
+    // MITER_EXP_LVL: the search sees w * g, w * h (on top of H3's half A when honest), with w
+    // drawn here for level 0 (or the whole tree) and again at every level when per_level.
+    const SymmetricWorkspace::LvlConfig& lc = sym.lcfg;
+    const bool lvl = lc.kind != SymmetricWorkspace::LvlKind::Off;
+    const float* lvl_base_g = g_seq;
+    const float* lvl_base_h = h_seq;
+    const auto lvl_seed = static_cast<std::uint64_t>(params.random_state);
+    if (lvl && n_root > 0U) {
+        if (lc.kind == SymmetricWorkspace::LvlKind::Mvs) {
+            lvl_mvs_probabilities(sym, g_exact, n_root);
+        }
+        lvl_draw(sym, lvl_base_g, lvl_base_h, rows, bagging, n_root, lvl_seed, tree_index, 0U);
+        g_seq = sym.lvl_g.data();
+        h_seq = sym.lvl_h.data();
     }
 
     std::uint8_t* leaf_ids = sym.leaf_ids.data();
@@ -517,6 +709,16 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             break;
         }
         const std::size_t n_leaves = std::size_t{1} << d;
+        if (lvl && lc.per_level && d >= 1U) {
+            // MITER_EXP_LVL: a fresh sample for this level; the parents' sums on it.
+            lvl_draw(sym, lvl_base_g, lvl_base_h, rows, bagging, n_root, lvl_seed, tree_index, d);
+            std::fill(leaf_g, leaf_g + n_leaves, 0.0);
+            std::fill(leaf_h, leaf_h + n_leaves, 0.0);
+            for (std::size_t t = 0; t < n_root; ++t) {
+                leaf_g[leaf_ids[t]] += static_cast<double>(g_seq[t]);
+                leaf_h[leaf_ids[t]] += static_cast<double>(h_seq[t]);
+            }
+        }
         double total_h = 0.0;
         double parent_score[kSymMaxLeaves] = {};
         for (std::size_t l = 0; l < n_leaves; ++l) {
@@ -944,8 +1146,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
     }
 
-    // honest_min_depth: leaf values on all rows.
-    if (honest) {
+    // honest_min_depth and MITER_EXP_LVL: leaf values on all rows (weight 1; CatBoost's Gradient
+    // / Newton leaf estimation also ignores the bootstrap weights).
+    if (honest || lvl) {
         const std::size_t n_lv = std::size_t{1} << actual_depth;
         std::fill(leaf_g, leaf_g + n_lv, 0.0);
         std::fill(leaf_h, leaf_h + n_lv, 0.0);
@@ -1068,9 +1271,31 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     if (compact) {
         tree.leaf_values.assign(leaf_vals, leaf_vals + n_final_leaves);
     }
+    if (lvl && lc.kind == SymmetricWorkspace::LvlKind::Mvs) {
+        double abs_sum = 0.0;
+        for (std::size_t l = 0; l < n_final_leaves; ++l) {
+            abs_sum += std::abs(leaf_vals[l]);
+        }
+        sym.lvl_last_leaf = abs_sum / static_cast<double>(n_final_leaves);
+    }
 
+    if (train_scores != nullptr && sym.loo_f) {
+        // MITER_EXP_LOO_F: each training row moves by its leave-one-out leaf value,
+        // -lr (G_l - g_i) / (H_l - h_i + lambda), with G_l, H_l the leaf's sums over all rows (the
+        // same sums as the stored leaf value). The model's leaves are unchanged. Per row, no
+        // reduction: thread-count independent.
+        for (std::size_t t = 0; t < n_root; ++t) {
+            const std::uint8_t l = leaf_ids[t];
+            const double denom = leaf_h[l] - static_cast<double>(h_exact[t]) + lam;
+            const double v = (leaf_c[l] > 0 && denom > 0.0)
+                                 ? lr * (-(leaf_g[l] - static_cast<double>(g_exact[t])) / denom)
+                                 : 0.0;
+            train_scores[bagging ? rows[t] : t] += v;
+        }
+    }
     if (train_scores != nullptr) {
-        if (!bagging) {
+        // MITER_EXP_LOO_F: in-bag rows were moved above; out-of-bag rows use the normal leaves.
+        if (!sym.loo_f && !bagging) {
             if (n_threads > 1 && n_root >= 32768U) {
                 const std::size_t n_chunks = (n_root + kDetChunkRows - 1U) / kDetChunkRows;
 #ifdef _OPENMP
@@ -1088,9 +1313,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     train_scores[t] += leaf_vals[leaf_ids[t]];
                 }
             }
-        } else {
-            for (std::size_t t = 0; t < n_root; ++t) {
-                train_scores[rows[t]] += leaf_vals[leaf_ids[t]];
+        }
+        if (bagging) {
+            if (!sym.loo_f) {
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    train_scores[rows[t]] += leaf_vals[leaf_ids[t]];
+                }
             }
             if (!ws.oob_rows.empty()) {
                 if (allow_ctr) {

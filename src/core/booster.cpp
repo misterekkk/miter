@@ -465,6 +465,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 double* sc = scores.data();
                 const double lam = params.lambda_l2;
                 const double lr = params.learning_rate;
+                const bool loo_f = ws.sym.loo_f;
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1)                                                      \
     num_threads(n_threads) if (n_threads > 1 && n >= 8192U)
@@ -487,8 +488,21 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         lv[l * K + k] = val[l];
                     }
                     double* sk = sc + k * n;
-                    for (std::size_t i = 0U; i < n; ++i) {
-                        sk[i] += val[leaf_of[i]];
+                    if (loo_f) {
+                        // MITER_EXP_LOO_F: class k's leave-one-out value of row i's leaf,
+                        // -lr (G_lk - g_ik) / (H_lk - h_ik + lambda); the stored leaves are
+                        // unchanged.
+                        for (std::size_t i = 0U; i < n; ++i) {
+                            const std::size_t l = leaf_of[i];
+                            const double denom = H[l] - static_cast<double>(hk[i]) + lam;
+                            sk[i] += (C[l] > 0 && denom > 0.0)
+                                         ? lr * (-(G[l] - static_cast<double>(gk[i])) / denom)
+                                         : 0.0;
+                        }
+                    } else {
+                        for (std::size_t i = 0U; i < n; ++i) {
+                            sk[i] += val[leaf_of[i]];
+                        }
                     }
                 }
                 if (!tree.oblivious) {
