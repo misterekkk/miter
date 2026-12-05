@@ -122,10 +122,12 @@ def test_models_saved_with_the_old_text_predict_as_before(pickled):
 
         clf, reg = pickle.loads(pickle.dumps(clf)), pickle.loads(pickle.dumps(reg))
     exp = np.array(json.loads(FIXTURE.with_suffix(".expected.json").read_text()))
-    np.testing.assert_array_equal(clf.predict_proba(X)[:, 1], exp)
+    # expected values were written on macOS arm64: libm's exp may differ by 1 ulp elsewhere, while
+    # a lost category moves predictions by > 1e-3
+    np.testing.assert_allclose(clf.predict_proba(X)[:, 1], exp, rtol=1e-12, atol=0)
     exp_df = np.array(json.loads(FIXTURE_DF.with_suffix(".expected.json").read_text()))
-    np.testing.assert_array_equal(reg.predict(df), exp_df)
+    np.testing.assert_allclose(reg.predict(df), exp_df, rtol=1e-12, atol=0)
     # ...and the old model now also accepts the same categories as float64 (the B3 fix applies)
-    np.testing.assert_array_equal(
-        reg.predict(df.assign(c=pd.Categorical(df["c"].astype(np.float64)))), exp_df
+    np.testing.assert_allclose(
+        reg.predict(df.assign(c=pd.Categorical(df["c"].astype(np.float64)))), exp_df, rtol=1e-12, atol=0
     )
