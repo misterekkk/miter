@@ -140,6 +140,72 @@ inline bool eval_multi_leaf_gain(const double* gl_arr, const double* hl_arr,
     return true;
 }
 
+// MITER_EXP_UGAIN: eval_multi_leaf_gain with the debiased child scores (G^2 - Q) / (H + lam).
+// parent_score holds the parents' debiased scores (ugain_parent_scores).
+inline bool eval_multi_leaf_gain_ug(const double* gl_arr, const double* hl_arr,
+                                    const std::int32_t* cl_arr, const double* ql_arr,
+                                    const double* leaf_g, const double* leaf_h,
+                                    const std::int32_t* leaf_c, const double* leaf_q,
+                                    const double* parent_score, std::size_t n_leaves, double lam,
+                                    double min_h, std::int32_t min_c, double min_gain,
+                                    double& total_gain_out) noexcept {
+    double total_gain = 0.0;
+    bool any_split = false;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        const std::int32_t cl = cl_arr[l];
+        const std::int32_t cr = leaf_c[l] - cl;
+        if (cl <= 0 || cr <= 0) {
+            continue;
+        }
+        if (cl < min_c || cr < min_c) {
+            return false;
+        }
+        const double hl = hl_arr[l];
+        const double hr = leaf_h[l] - hl;
+        if (hl < min_h || hr < min_h) {
+            if (hl <= 0.0 || hr <= 1e-12 * leaf_h[l]) {
+                continue;
+            }
+            return false;
+        }
+        const double gl = gl_arr[l];
+        const double gr = leaf_g[l] - gl;
+        const double ql = ql_arr[l];
+        const double qr = leaf_q[l] - ql;
+        total_gain += (gl * gl - ql) / (hl + lam) + (gr * gr - qr) / (hr + lam) - parent_score[l];
+        any_split = true;
+    }
+    if (!any_split || !(total_gain > min_gain)) {
+        return false;
+    }
+    total_gain_out = total_gain;
+    return true;
+}
+
+// MITER_EXP_UGAIN: the parents' debiased scores (G^2 - Q) / (H + lam) (0 for empty leaves).
+inline void ugain_parent_scores(const double* leaf_g, const double* leaf_h,
+                                const std::int32_t* leaf_c, const double* leaf_q,
+                                std::size_t n_leaves, double lam, double* out) noexcept {
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        out[l] = (leaf_c[l] > 0 && (leaf_h[l] + lam) > 0.0)
+                     ? (leaf_g[l] * leaf_g[l] - leaf_q[l]) / (leaf_h[l] + lam)
+                     : 0.0;
+    }
+}
+
+// MITER_EXP_UGAIN: Q histogram of one feature column (.g = sum of g^2 per leaf and bin; h and c
+// are left 0). Rows in increasing t.
+inline void ugain_build_qhist(const std::uint8_t* col, const std::uint32_t* rows,
+                              std::size_t n_root, bool is_contiguous, const std::uint8_t* leaf_ids,
+                              const float* g2, std::size_t n_leaves, std::size_t stride,
+                              HistBin* qh) noexcept {
+    std::memset(static_cast<void*>(qh), 0, n_leaves * stride * sizeof(HistBin));
+    for (std::size_t t = 0; t < n_root; ++t) {
+        const std::size_t r = is_contiguous ? t : rows[t];
+        qh[static_cast<std::size_t>(leaf_ids[t]) * stride + col[r]].g += static_cast<double>(g2[t]);
+    }
+}
+
 // Packed QBin -> HistBin for the leaves with rows (all when leaf_c is null): c = count field,
 // g = gradient field * q_gs, h = hessian field * q_hs (the count with unit hessians). Exact:
 // integer sums below 2^53 times powers of two, equal to the double kernels' sums of the dequantized
@@ -448,6 +514,80 @@ inline void sym_accum_leaf_dual_with_nan(const HistBin* __restrict hp, const His
     }
 }
 
+// MITER_EXP_UGAIN: one leaf's terms with the debiased child scores, plain scalar code with the
+// same states as sym_accum_leaf_hybrid_no_nan / sym_accum_leaf_dual_with_nan (B: NaN rows right,
+// positions [0, T) or, with check_nan, [0, T]; A: NaN rows left, positions [0, T)). qp is the
+// leaf's Q histogram (.g = sum of g^2), lq the leaf's Q, ps its debiased parent score.
+inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __restrict qp,
+                                 std::size_t T, bool check_nan, std::size_t nan_bin, double lg,
+                                 double lh, std::int32_t lc, double lq, double ps, double lam,
+                                 double min_h, std::int32_t min_c, double* __restrict totB,
+                                 std::uint8_t* __restrict badB, std::uint8_t* __restrict anyB,
+                                 double* __restrict totA, std::uint8_t* __restrict badA,
+                                 std::uint8_t* __restrict anyA) noexcept {
+    if (lc <= 1) {
+        return;
+    }
+    const double hz = 1e-12 * lh;
+    const HistBin nb = check_nan ? hp[nan_bin] : HistBin{};
+    const double nq = check_nan ? qp[nan_bin].g : 0.0;
+    auto eval_state = [&](double gv, double hv, std::int32_t cv, double qv,
+                          double& term_out) noexcept -> std::uint8_t {
+        const std::int32_t cr = lc - cv;
+        if (cv <= 0 || cr <= 0) {
+            return 0U;
+        }
+        if (cv < min_c || cr < min_c) {
+            return 2U;
+        }
+        const double hr = lh - hv;
+        if (hv < min_h || hr < min_h) {
+            return (hv <= 0.0 || hr <= hz) ? 0U : 2U;
+        }
+        const double gr = lg - gv;
+        const double qr = lq - qv;
+        term_out = (gv * gv - qv) / (hv + lam) + (gr * gr - qr) / (hr + lam) - ps;
+        return 1U;
+    };
+    auto put = [](std::uint8_t st, double term, double* tot, std::uint8_t* bad, std::uint8_t* any,
+                  std::size_t b) noexcept {
+        if (st == 1U) {
+            tot[b] += term;
+            any[b] = 1U;
+        } else if (st == 2U) {
+            bad[b] = 1U;
+        }
+    };
+    double g = 0.0;
+    double h = 0.0;
+    double q = 0.0;
+    std::int32_t c = 0;
+    double term = 0.0;
+    for (std::size_t b = 0U; b < T; ++b) {
+        g += hp[b].g;
+        h += hp[b].h;
+        c += hp[b].c;
+        q += qp[b].g;
+        if (lc - c <= 0) {
+            return;
+        }
+        put(eval_state(g, h, c, q, term), term, totB, badB, anyB, b);
+        if (check_nan) {
+            put(eval_state(g + nb.g, h + nb.h, c + nb.c, q + nq, term), term, totA, badA, anyA, b);
+        }
+    }
+    if (check_nan) {
+        g += hp[T].g;
+        h += hp[T].h;
+        c += hp[T].c;
+        q += qp[T].g;
+        if (lc - c <= 0) {
+            return;
+        }
+        put(eval_state(g, h, c, q, term), term, totB, badB, anyB, T);
+    }
+}
+
 struct SymScanAccum {
     static constexpr std::size_t kMaxBins = kSymScanMaxBins;
     double totB[kMaxBins];
@@ -460,7 +600,8 @@ struct SymScanAccum {
     void run(const HistBin* fh, std::size_t stride, std::size_t n_leaves, std::size_t T,
              std::size_t nan_bin, bool check_nan, const double* leaf_g, const double* leaf_h,
              const std::int32_t* leaf_c, const double* parent_score, double lam, double min_h,
-             std::int32_t min_c) noexcept {
+             std::int32_t min_c, const HistBin* qh = nullptr,
+             const double* leaf_q = nullptr) noexcept {
         const std::size_t nB = check_nan ? (T + 1U) : T;
         std::memset(static_cast<void*>(totB), 0, nB * sizeof(double));
         std::memset(static_cast<void*>(badB), 0, nB);
@@ -469,6 +610,15 @@ struct SymScanAccum {
             std::memset(static_cast<void*>(totA), 0, T * sizeof(double));
             std::memset(static_cast<void*>(badA), 0, T);
             std::memset(static_cast<void*>(anyA), 0, T);
+        }
+        if (qh != nullptr) {
+            // MITER_EXP_UGAIN: parent_score holds the debiased parent scores.
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                sym_accum_leaf_ugain(fh + l * stride, qh + l * stride, T, check_nan, nan_bin,
+                                     leaf_g[l], leaf_h[l], leaf_c[l], leaf_q[l], parent_score[l],
+                                     lam, min_h, min_c, totB, badB, anyB, totA, badA, anyA);
+            }
+            return;
         }
         for (std::size_t l = 0; l < n_leaves; ++l) {
             const HistBin* hp = fh + l * stride;
@@ -543,13 +693,16 @@ scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std::uint16_t nb, bool
                       const double* leaf_h, const std::int32_t* leaf_c, const double* parent_score,
                       double total_h, double lam, double min_h, std::int32_t min_c, double min_gain,
                       const Params& params, std::size_t tree_index, int level,
-                      double gain_floor = -std::numeric_limits<double>::infinity()) noexcept;
+                      double gain_floor = -std::numeric_limits<double>::infinity(),
+                      const HistBin* qh = nullptr, const double* leaf_q = nullptr) noexcept;
 
 CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::size_t n_leaves,
                                        const HistBin* fh, const double* leaf_g,
                                        const double* leaf_h, const std::int32_t* leaf_c,
                                        double total_h, double lam, double min_h, std::int32_t min_c,
-                                       double min_gain, const Params& params) noexcept;
+                                       double min_gain, const Params& params,
+                                       const HistBin* qh = nullptr,
+                                       const double* leaf_q = nullptr) noexcept;
 
 std::size_t collect_small_pair_rows(const std::uint8_t* leaf_ids, const std::uint32_t* rows,
                                     std::size_t n_root, bool is_contiguous, const float* g_seq,

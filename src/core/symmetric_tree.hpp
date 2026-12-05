@@ -122,6 +122,21 @@ struct SymmetricWorkspace {
     std::vector<float> honest_h;
     std::vector<std::uint8_t> honest_b;
 
+    // MITER_EXP_UGAIN (research switch, off by default): the debiased all-pairs gain. Each
+    // child's Newton score G^2 / (H + lambda) becomes (G^2 - Q) / (H + lambda), where Q is the
+    // sum of g^2 over its rows (the rows' self-fit). With mode 1 a level is kept only when its
+    // best debiased gain is > min_gain_to_split (0 by default). Mode 2 also requires the lower
+    // bound gain - z * SE > 0. Symmetric trees only. Histogram subtraction, EFB and
+    // oblique_sample_rows are not used while it is on; MITER_EXP_QHIST cannot be combined.
+    struct UGainConfig {
+        int mode = 0;   // 0 = off, 1 = debiased gain + stop at <= 0, 2 = also the LCB stop
+        double z = 1.0; // MITER_EXP_UGAIN_Z (mode 2)
+    } ucfg;
+    std::vector<float> ug_g2;          // g^2 per row, in the order of g_seq
+    std::vector<HistBin> ug_qhist;     // Q histograms (.g = sum of g^2), mirrors axis_multi_hists
+    std::vector<HistBin> ug_qobl;      // Q histograms, mirrors oblique_thread_hists
+    const double* ug_leaf_q = nullptr; // Q per leaf of the current level (during the search)
+
     void prepare(const Dataset& ds, const Params& params);
 };
 
