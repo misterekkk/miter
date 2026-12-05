@@ -321,7 +321,7 @@ def cmd_run(copy, role, pids):
         if (fm_dir / f"{pid}.failmem").exists() or all(
                 (RAW / role / f"{copy}_{a}" / f"{pid}_s{s}.csv").exists() for a in R.ARMS for s in range(n_s)):
             continue
-        t0, peak = time.time(), 0
+        t0, peak, mem_killed = time.time(), 0, False
         c = subprocess.Popen([sys.executable, "-W", "ignore", __file__, "one", copy, "--role", role, "--pid", str(pid)])
         while c.poll() is None:
             r = subprocess.run(["ps", "-o", "rss=", "-p", str(c.pid)], capture_output=True, text=True).stdout.strip()
@@ -331,10 +331,17 @@ def cmd_run(copy, role, pids):
                 c.wait()
                 (fm_dir / f"{pid}.failmem").write_text(f"killed at {peak / 1e3:.0f} MB\n")
                 print(f"FAIL_MEM {copy} {pid} {prob['name']} rss {peak / 1e3:.0f} MB after {time.time() - t0:.0f}s", flush=True)
+                mem_killed = True
                 break
             time.sleep(1)
-        if c.returncode not in (0, None, -9):
+        if not mem_killed and c.returncode not in (0, None, -9, -15):
+            # ES AMENDMENT_1: a deterministic error (Python exception exit, SIGSEGV / SIGABRT ...) writes <pid>.fail
+            # next to the .failmem markers (tmp + rename); SIGKILL / SIGTERM from outside (watchdog) writes nothing.
+            # A .fail does not stop a re-run; a later run that writes every split supersedes it.
             print(f"FAIL {copy} {pid} {prob['name']} rc={c.returncode}", flush=True)
+            tmp = fm_dir / f"{pid}.fail.tmp"
+            tmp.write_text(f"process exit code {c.returncode}\n")
+            tmp.replace(fm_dir / f"{pid}.fail")
 
 
 def cmd_gate(role, n_kids):
