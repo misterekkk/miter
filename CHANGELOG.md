@@ -39,6 +39,14 @@ All notable changes to miter. The format follows
 
 ### Fixed
 
+- **Multiclass CTR splits now use every CTR permutation.** The permutation was
+  `tree_index % ctr_n_permutations` with multiclass tree index `t * K (+ k)`: shared rounds with `K`
+  a multiple of 4 (the default from 4 classes up) always used permutation 0, so
+  `ctr_n_permutations=4` acted as 1, and per-class trees used permutation `k` for class `k` for the
+  whole fit. Per-class trees of round `t` now use `t % P`, shared rounds `(t // K) % P` (each class's
+  CTR target meets every permutation). Binary and regression models are unchanged. (audit
+  2026-12-05, CTR#2)
+
 - **Early stopping now ends fits whose validation loss only creeps down (new
   `early_stopping_tolerance`, default 0.001).** On separable data (e.g. BeyondArena micro_mass) the
   validation log-loss falls by ever smaller amounts every round, so the patience rule never fired and

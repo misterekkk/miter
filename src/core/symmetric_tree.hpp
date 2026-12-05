@@ -26,6 +26,12 @@ struct CtrGrowContext {
     const double* sample_weight = nullptr;
     std::uint32_t target_id = 0;
     bool is_unit_target = false;
+    /// Selects the CTR permutation: perm = perm_seq % ctr_n_permutations. Unset: the tree index
+    /// (one tree per round). Multiclass rounds hold K trees, so the booster sets it per round
+    /// (audit 2026-12-05, CTR#2: with tree_index = t*K (+k), K a multiple of 4 used one
+    /// permutation).
+    static constexpr std::size_t kPermSeqTree = static_cast<std::size_t>(-1);
+    std::size_t perm_seq = kPermSeqTree;
 };
 
 struct SymmetricWorkspace {
