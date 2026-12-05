@@ -1030,8 +1030,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             if (choice.ctr.valid && (!choice.valid || ctr_score > best_score)) {
                 choice.kind = NodeKind::Ctr;
                 choice.gain = choice.ctr.gain;
-                choice.valid = true;
-                best_score = ctr_score;
+                choice.valid = true; // CTR is the last family: best_score is not needed after it
             }
         }
 
