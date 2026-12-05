@@ -1,0 +1,4 @@
+1bffda1eb69ca5ea981d35d8bef3ae17d1bc9a436878870650c5e76ef74de48c  PREREG.md
+e42a57d5cfa66e2dd191513dd5c4c5a4bca8d33c53063998f29c3e4cc4733cef  dev_manifest.json
+cd90e96a1aeb324884cb47262c52d10abb25b02e886f1f0ad8174fbb27ac7060  manifest.json
+frozen 2026-12-05 22:15 CET, owner OK; worktree HEAD ac1284e
