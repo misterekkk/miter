@@ -60,6 +60,7 @@ _FORWARDED = (
     "efb",
     "quantizer",
     "multiclass_trees",
+    "honest_min_depth",
     "max_ctr_complexity",
     "ctr_prior_weight",
     "ctr_n_permutations",
