@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -396,7 +397,19 @@ private:
         iss.imbue(std::locale::classic());
         double val = 0.0;
         iss >> val;
-        if (iss.fail() || !iss.eof() || !std::isfinite(val)) {
+        if (iss.fail() || !iss.eof()) {
+            // Some standard libraries (libc++) fail the stream on a subnormal value such as
+            // 1e-310, which a quantizer of a tiny-magnitude column can hold. strtod parses it;
+            // the whole token must be consumed, so a locale with another decimal point still
+            // fails rather than misreading.
+            const std::string text(token);
+            char* end = nullptr;
+            val = std::strtod(text.c_str(), &end);
+            if (end != text.c_str() + text.size()) {
+                throw std::runtime_error("Failed to parse finite JSON number");
+            }
+        }
+        if (!std::isfinite(val)) {
             throw std::runtime_error("Failed to parse finite JSON number");
         }
         JsonNumber res;

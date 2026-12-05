@@ -47,6 +47,16 @@ All notable changes to miter. The format follows
   defaults and all `lambda_l2 > 0` or `min_sum_hessian_in_leaf > 0` fits, gives the same models
   (all 62 `model_hashes` configurations unchanged).
 
+- **Columns of extreme magnitude keep their signal: models of such columns change.** A numeric
+  column whose central span was below about 3.6e-304 (values near 1e-305 or subnormal) overflowed
+  the linear scale, and one whose span exceeded DBL_MAX (values near +-1.7e308) overflowed
+  `hi - lo`; either way the column was treated as constant, in every `quantizer` mode (a clean
+  sign signal at 1e-305: MAE 0.47 instead of 0.11). A huge span now gets a linear scale computed
+  without the overflow; a tiny span, which has no finite linear scale, gets quantile knots. The
+  type-7 quantile no longer overflows between values near -+DBL_MAX, and model files load
+  subnormal numbers (libc++ refused them). Columns with an ordinary span are unchanged (all 62
+  `model_hashes` configurations identical). Audit BUGS B2 / DATA#7.
+
 - **`load_model` restores a classifier's class labels.** The model file kept only the number of
   classes, so after `save_model` / `load_model` a classifier trained on labels other than 0..K-1
   predicted the codes instead: `'cat'`, `'dog'` came back as 0, 1, and `{-1, 1}` or `{1, 2}` as

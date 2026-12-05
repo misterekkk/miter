@@ -1,8 +1,7 @@
 """Bug classes from other GBDT libraries (2026-12-05 audit), as a regression suite.
 
-Every case in _bug_classes.py must not FAIL; INFO cases (ok None) only record behaviour. c06 is a
-known divergence whose fix changes models (B2: the linear quantizer's span on extreme
-magnitudes), so it is an expected failure until that change lands.
+Every case in _bug_classes.py must not FAIL; INFO cases (ok None) only record behaviour. Cases
+listed in KNOWN_FAILURES are strict expected failures (none at present).
 """
 
 from __future__ import annotations
@@ -12,9 +11,7 @@ import warnings
 import pytest
 from _bug_classes import CASES
 
-KNOWN_FAILURES = {
-    "c06_extreme_magnitudes": "B2: linear quantizer span on extreme magnitudes (model-changing fix)",
-}
+KNOWN_FAILURES: dict[str, str] = {}
 
 
 def _params():

@@ -295,4 +295,35 @@ TEST(QuantizerTest, QuantileBoosterJsonRoundTripAndEvaluatorBitExact) {
     }
 }
 
+TEST(QuantizerTest, ExtremeSpansAreNotConstant) {
+    // Audit BUGS B2 / DATA#7: a span below kQ16MaxCode / DBL_MAX overflowed the scale, and a span
+    // above DBL_MAX overflowed hi - lo; both made the column constant.
+    std::vector<double> tiny;
+    std::vector<double> huge;
+    for (int i = 0; i < 200; ++i) {
+        tiny.push_back(static_cast<double>(i - 100) * 1e-310);
+        huge.push_back(static_cast<double>(i - 100) * 1.7e306);
+    }
+    for (const auto mode : {miter::QuantizerMode::Linear, miter::QuantizerMode::Quantile,
+                            miter::QuantizerMode::Auto}) {
+        const auto qt = miter::Q16Quantizer::fit(tiny, mode);
+        EXPECT_FALSE(qt.is_constant);
+        EXPECT_EQ(qt.encode_u16(tiny.front()), 0);
+        EXPECT_EQ(qt.encode_u16(tiny.back()), miter::kQ16MaxCode);
+        EXPECT_LT(qt.encode_u16(-1e-310), qt.encode_u16(1e-310));
+        const auto qh = miter::Q16Quantizer::fit(huge, mode);
+        EXPECT_FALSE(qh.is_constant);
+        EXPECT_LT(qh.encode_u16(-1e306), qh.encode_u16(1e306));
+        EXPECT_EQ(qh.encode_u16(huge.back()), miter::kQ16MaxCode);
+    }
+    const std::vector<double> two{-1.7e308, 1.7e308};
+    const auto q_two = miter::Q16Quantizer::fit(two);
+    EXPECT_FALSE(q_two.is_constant);
+    EXPECT_EQ(q_two.encode_u16(-1.7e308), 0);
+    EXPECT_EQ(q_two.encode_u16(1.7e308), miter::kQ16MaxCode);
+    // The type-7 interpolation no longer overflows between values near -+DBL_MAX.
+    const std::vector<double> sorted{-1.7e308, 1.7e308};
+    EXPECT_TRUE(std::isfinite(miter::quantile_type7_sorted(sorted, 0.5)));
+}
+
 } // namespace
