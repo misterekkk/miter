@@ -391,6 +391,11 @@ def run_driver(a):
                     del running[pg]
                     ok = rc == 0 and f.exists()
                     fails += 0 if ok else 1
+                    if not ok and rc not in (-9, -15):  # AMENDMENT_1: deterministic failure -> <job>.fail
+                        f.parent.mkdir(parents=True, exist_ok=True)  # (SIGKILL / SIGTERM from outside: nothing)
+                        tmp = f.with_suffix(".fail.tmp")
+                        tmp.write_text(f"exit code {rc}, no result, at {time.ctime()}\n")
+                        tmp.replace(f.with_suffix(".fail"))
                     print(f"[osr] {'DONE' if ok else 'FAIL rc=' + str(rc)} {j} {time.time() - t0:.1f}s peak {peak // 1024} MB "
                           f"(left {len(todo)}, running {len(running)})", flush=True)
             if todo and len(running) < workers:
@@ -431,23 +436,80 @@ RULES = dict(med_main=0.10, hl_upper=0.50, p_worse=0.05, harm_extra=2, tail_abs=
              min_kind=4, min_decided=8, med_noharm=0.25, t1_S16K=0.85, t1_S8K=0.80, t4=0.95, s8k_vs_s16k=0.90)
 
 
-def read_all(out):
+def read_all(out, bad=None):
+    """All result records; an unreadable / truncated json is skipped and listed in bad (AMENDMENT_1)."""
     import pandas as pd
     rows = []
-    for f in Path(out).glob("*/*/*.json"):
-        rows.append(json.loads(f.read_text()))
+    for f in sorted(Path(out).glob("*/*/*.json")):
+        try:
+            rec = json.loads(f.read_text())
+            ok = isinstance(rec, dict) and rec.get("err") is not None and math.isfinite(float(rec["err"]))
+        except Exception:  # noqa: BLE001
+            ok = False
+        if ok:
+            rows.append(rec)
+        elif bad is not None:
+            bad.append(str(f))
     return pd.DataFrame(rows)
 
 
-def per_problem(df, set_, arm):
-    """problem (dataset, size) -> dict(rel, rel_seeds, changed, kind, base_err, n_fit)."""
-    b = df[(df.set == set_) & (df.arm == "BASE") & (df.threads == 1)]
-    x = df[(df.set == set_) & (df.arm == arm) & (df.threads == 1)]
-    m = b.merge(x, on=["dataset", "size", "seed"], suffixes=("_b", "_a"))
+def read_markers(out):
+    """AMENDMENT_1: {(set, arm, dataset, size, seed, threads)} with a FAIL_MEM (.failmem) or FAIL (.fail) marker."""
+    marks = set()
+    for f in Path(out).glob("*/*/*"):
+        if f.suffix not in (".failmem", ".fail"):
+            continue
+        m = re.fullmatch(r"(.+)_(\d+)_s(\d+)_t(\d+)", f.stem)
+        if m:
+            marks.add((f.parent.parent.name, f.parent.name, m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))))
+    return marks
+
+
+def expected_problems(a, set_):
+    """AMENDMENT_1: the (dataset, size) problems the run plans for this set (manifest + SETS), minus --exclude."""
+    if set_ not in SETS:
+        return set()
+    try:
+        jobs = plan_jobs(argparse.Namespace(data=a.data, set=set_, arms=None, datasets=None))
+    except Exception:  # noqa: BLE001  (no manifest: fall back to the problems present)
+        return set()
+    return {(j["dataset"], j["size"]) for j in jobs if j["dataset"] not in (a.exclude or [])}
+
+
+def per_problem(df, set_, arm, marks=frozenset(), expected=frozenset(), status=None):
+    """problem (dataset, size) -> dict(rel, rel_seeds, changed, kind, base_err, n_fit).
+    AMENDMENT_1 (status dict given): over the expected problems (plus any present), BASE finished every seed and the
+    arm did not, with a FAIL_MEM / FAIL marker on a missing seed -> rel = +inf (changed, a harm, a tail problem);
+    no marker -> status["miss"] (INCOMPLETE); BASE not finished but marked -> status["base_fail"] (left out)."""
+    b = df[(df.set == set_) & (df.arm == "BASE") & (df.threads == 1)] if len(df) else df
+    x = df[(df.set == set_) & (df.arm == arm) & (df.threads == 1)] if len(df) else df
+    seeds = SETS[set_]["seeds"]
+    m = b.merge(x, on=["dataset", "size", "seed"], suffixes=("_b", "_a")) if len(df) else df
     res = {}
-    for (ds, size), g in m.groupby(["dataset", "size"]):
-        if len(g) < len(SETS[set_]["seeds"]):
-            continue  # a problem counts only when both arms finished every seed
+    if status is not None:
+        status.update(fail=[], miss=[], base_fail=[])
+        probs = set(expected) | ({(d, int(z)) for d, z in zip(b.dataset, b["size"], strict=True)} if len(b) else set())
+        for ds, size in sorted(probs):
+            bs = set(b[(b.dataset == ds) & (b["size"] == size)].seed) if len(b) else set()
+            xs = set(x[(x.dataset == ds) & (x["size"] == size)].seed) if len(x) else set()
+            tag = f"{ds}@{size}"
+            if not set(seeds) <= bs:
+                (status["base_fail"] if any((set_, "BASE", ds, size, s, 1) in marks for s in set(seeds) - bs)
+                 else status["miss"]).append(tag)
+            elif not set(seeds) <= xs:
+                if any((set_, arm, ds, size, s, 1) in marks for s in set(seeds) - xs):
+                    g = b[(b.dataset == ds) & (b["size"] == size)]
+                    eb = g.err.mean()
+                    k = g.kind.iloc[0]
+                    res[(ds, size)] = dict(kind=k, base_err=eb, rel=math.inf, rel_seeds=[math.inf], changed=True,
+                                           n_fit=int(g.n_fit.iloc[0]), near_zero=eb < NEAR_ZERO[k],
+                                           t_ratio_cpu=float("nan"), trees_ratio=float("nan"), failed=True)
+                    status["fail"].append(tag)
+                else:
+                    status["miss"].append(tag)
+    for (ds, size), g in (m.groupby(["dataset", "size"]) if len(m) else []):
+        if len(g) < len(seeds):
+            continue  # a problem counts only when both arms finished every seed (else: status above)
         eb, ea = g.err_b.mean(), g.err_a.mean()
         res[(ds, size)] = dict(kind=g.kind_b.iloc[0], base_err=eb, rel=100 * (ea / eb - 1),
                                rel_seeds=list(100 * (g.err_a.to_numpy() / g.err_b.to_numpy() - 1)),
@@ -468,17 +530,24 @@ def bands(aa_by_set):
     return {k: float(np.percentile(v, 95)) for k, v in vals.items()}
 
 
-def decide_scope(res, aa, band, scope):
+def decide_scope(res, aa, band, scope, status=None, aa_status=None):
     import numpy as np
     sys.path.insert(0, str(HERE))
     import report_stats as rs
+    status, aa_status = status or {}, aa_status or {}
+    # AMENDMENT_1: a marked failure of the arm on a near-zero problem still counts as a harm
+    nz_fail = [p for p, v in res.items() if v.get("failed") and v["near_zero"]]
     dec = {p: v for p, v in res.items() if v["changed"] and not v["near_zero"]}
     rel = np.array([v["rel"] for v in dec.values()])
+    rel = np.where(np.isinf(rel), 1e9, rel)  # +inf (failed) as a huge loss for the rank statistics
     out = dict(n_problems=len(res), n_changed=sum(v["changed"] for v in res.values()), n_decided=len(dec),
-               near_zero=[f"{p[0]}@{p[1]}" for p, v in res.items() if v["near_zero"]])
+               near_zero=[f"{p[0]}@{p[1]}" for p, v in res.items() if v["near_zero"]],
+               failed_inf=status.get("fail", []), missing=status.get("miss", []), base_failed=status.get("base_fail", []),
+               aa_missing=aa_status.get("miss", []))
+    incomplete = bool(status.get("miss")) or bool(aa_status.get("miss"))
     if len(dec) == 0:
-        return dict(out, verdict="NOT DECIDABLE (no changed problem)")
-    harm = sum(v["rel"] > band.get(v["kind"], 0.0) for v in dec.values())
+        return dict(out, verdict="INCOMPLETE (no verdict)" if incomplete else "NOT DECIDABLE (no changed problem)")
+    harm = sum(v["rel"] > band.get(v["kind"], 0.0) for v in dec.values()) + len(nz_fail)
     aaharm = sum(aa[p]["rel"] > band.get(aa[p]["kind"], 0.0) for p in dec if p in aa)
     tail = {f"{p[0]}@{p[1]}": round(v["rel"], 3) for p, v in dec.items()
             if v["rel"] > max(RULES["tail_abs"], RULES["tail_band"] * band.get(v["kind"], 0.0))}
@@ -489,7 +558,7 @@ def decide_scope(res, aa, band, scope):
     for k in ("bin", "mc", "reg"):
         r = [v["rel"] for v in dec.values() if v["kind"] == k]
         if r:
-            kinds[k] = dict(n=len(r), median=float(np.median(r)), worst=float(max(r)))
+            kinds[k] = dict(n=len(r), median=float(np.median(r)), worst=float(max(r)))  # inf = failed
     out.update(median=float(np.median(rel)), mean=float(rel.mean()), worst=float(rel.max()), hl=rs.hodges_lehmann(rel),
                hl_ci90=(lo, hi), p_worse=p_worse, wins=int((rel < 0).sum()), losses=int((rel > 0).sum()), harm=int(harm),
                aaharm=int(aaharm), tail=tail, per_kind=kinds, bayes=bay)
@@ -507,7 +576,7 @@ def decide_scope(res, aa, band, scope):
         checks["H2_harm"] = harm <= aaharm + RULES["harm_extra"]
         checks["H3_tail"] = not tail
     out["checks"] = {k: bool(v) for k, v in checks.items()}
-    out["verdict"] = "PASS" if all(checks.values()) else "FAIL"
+    out["verdict"] = "INCOMPLETE (no verdict)" if incomplete else "PASS" if all(checks.values()) else "FAIL"
     return out
 
 
@@ -523,17 +592,33 @@ def gates(df):
     if len(m):
         small = m[(m.n_fit <= 16384) & m.arm.isin(["BASE", "S16K"])]
         piv = small.pivot_table(index=["dataset", "size", "seed"], columns="arm", values="pred_sha256", aggfunc="first")
-        g["G2_S16K_identical_small"] = bool(piv.nunique(axis=1).eq(1).all()) if len(piv) else None
+        g["G2_S16K_identical_small"] = (bool(piv.nunique(axis=1).eq(1).all()) and not piv.isna().any().any()
+                                        and piv.shape[1] == 2) if len(piv) else None  # AMENDMENT_1: missing != identical
     t = df[df.set == "timing"]
     if len(t):
         piv = t.pivot_table(index=["arm", "dataset", "size", "seed"], columns="threads", values="pred_sha256", aggfunc="first")
-        g["G3_thread_identical"] = bool(piv.nunique(axis=1).eq(1).all())
+        g["G3_thread_identical"] = bool(piv.nunique(axis=1).eq(1).all()) and not piv.isna().any().any()
     return g
 
 
-def speed(df):
-    t = df[df.set == "timing"]
+def speed(df, marks=frozenset(), expected=frozenset()):
+    """T ratios over the problems both arms finished (paired). AMENDMENT_1: per key, missing (no result, no marker:
+    INCOMPLETE) and failed (marker: the T check fails) problems of the planned timing set are listed."""
+    t = df[df.set == "timing"] if len(df) else df
     out = {}
+    if len(t) or expected:
+        for th in (1, 4):
+            for scope, sizes in (("main", [24000, 48000, 72000]), ("noharm", [200000])):
+                exp = {p for p in expected if p[1] in sizes}
+                have = {arm: {(d, int(z)) for d, z, th_, a_ in zip(t.dataset, t["size"], t.threads, t.arm, strict=True)
+                              if th_ == th and a_ == arm} if len(t) else set() for arm in ("BASE", "S16K", "S8K")}
+                for arm in ("S16K", "S8K"):
+                    miss, fail = [], []
+                    for p in sorted(exp):
+                        for a_ in ("BASE", arm):
+                            if p not in have[a_]:
+                                (fail if ("timing", a_, p[0], p[1], 0, th) in marks else miss).append(f"{a_}:{p[0]}@{p[1]}")
+                    out[f"{arm}_t{th}_{scope}_status"] = dict(missing=miss, failed=fail)
     for th in (1, 4):
         for scope, sizes in (("main", [24000, 48000, 72000]), ("noharm", [200000])):
             x = t[(t.threads == th) & t["size"].isin(sizes)]
@@ -549,27 +634,46 @@ def speed(df):
 
 def summarize(a):
     import pandas as pd
-    df = read_all(a.out)
+    bad = []
+    df = read_all(a.out, bad)
+    marks = read_markers(a.out)
     if df.empty:
         print("no results")
         return
     if a.exclude:  # PREREG 6.6 subsets (e.g. without the C pools, without the simulated sources)
         df = df[~df.dataset.isin(a.exclude)]
-    rep = dict(gates=gates(df), speed=speed(df), arms={})
-    scopes = [s for s in ("main", "noharm", "fresh") if (df.set == s).any()]
-    aa = {s: per_problem(df, s, "BASE_AA") for s in scopes}
+        marks = {m for m in marks if m[2] not in a.exclude}
+    # AMENDMENT_1: expected problems from the plan (the manifest of --data), so an arm without results is not dropped
+    present = set(df.set)
+    scopes = [s for s in ("main", "noharm", "fresh") if s in present]
+    exp = {s: expected_problems(a, s) for s in scopes + (["timing"] if {"main", "noharm"} & present else [])}
+    rep = dict(gates=gates(df), speed=speed(df, marks, exp.get("timing", set())), arms={},
+               unreadable=bad, markers=len(marks))
+    st = {(arm, s): {} for arm in ("BASE_AA", "S16K", "S8K") for s in scopes}
+    pp = {(arm, s): per_problem(df, s, arm, marks, exp[s], st[(arm, s)]) for arm in ("BASE_AA", "S16K", "S8K")
+          for s in scopes}
+    aa = {s: {p: v for p, v in pp[("BASE_AA", s)].items() if not v.get("failed")} for s in scopes}
     band = bands(aa.values())
     rep["band"] = band
     for arm in ("BASE_AA", "S16K", "S8K"):
-        rep["arms"][arm] = {s: decide_scope(per_problem(df, s, arm), aa[s], band, s) for s in scopes}
-        rep["arms"][arm]["cpu_ratio_quality_runs"] = {
-            s: float(pd.Series([v["t_ratio_cpu"] for v in per_problem(df, s, arm).values()]).median()) for s in scopes}
+        rep["arms"][arm] = {s: decide_scope(pp[(arm, s)], aa[s], band, s, st[(arm, s)], st[("BASE_AA", s)])
+                            for s in scopes}
+        rep["arms"][arm]["cpu_ratio_quality_runs"] = {  # per-problem ratio, both arms finished (paired)
+            s: float(pd.Series([v["t_ratio_cpu"] for v in pp[(arm, s)].values() if not v.get("failed")]).median())
+            for s in scopes}
     sp = rep["speed"]
+    incomplete = []
     for arm in ("S16K", "S8K"):
         s = rep["arms"][arm]
+        st1, st4 = sp.get(f"{arm}_t1_main_status", {}), sp.get(f"{arm}_t4_main_status", {})
         s["speed_checks"] = {
-            "T1_main_1thread": sp.get(f"{arm}_t1_main", {}).get("ratio", math.inf) <= RULES[f"t1_{arm}"],
-            "T2_main_4threads": sp.get(f"{arm}_t4_main", {}).get("ratio", math.inf) <= RULES["t4"]}
+            "T1_main_1thread": not st1.get("failed") and sp.get(f"{arm}_t1_main", {}).get("ratio", math.inf) <= RULES[f"t1_{arm}"],
+            "T2_main_4threads": not st4.get("failed") and sp.get(f"{arm}_t4_main", {}).get("ratio", math.inf) <= RULES["t4"]}
+        incomplete += [f"{arm} timing ({k})" for k, st in (("t1", st1), ("t4", st4)) if st.get("missing")]
+        incomplete += [f"{arm} {sc}" for sc in ("main", "noharm") if str(s.get(sc, {}).get("verdict", "")).startswith("INCOMPLETE")]
+    incomplete += [k for k, v in rep["gates"].items() if k.startswith("G") and not k.endswith("_problems") and v is None]
+    rep["incomplete"] = incomplete
+
     def ok(arm):
         return (all(v for k, v in rep["gates"].items() if k.startswith("G") and isinstance(v, bool))
                 and rep["arms"][arm].get("main", {}).get("verdict") == "PASS"
@@ -577,7 +681,9 @@ def summarize(a):
                 and all(rep["arms"][arm]["speed_checks"].values()))
     s16, s8 = ok("S16K"), ok("S8K")
     r8 = sp.get("S8K_t1_main", {}).get("ratio", math.inf) / max(1e-9, sp.get("S16K_t1_main", {}).get("ratio", math.inf))
-    if not s16:
+    if incomplete:
+        rep["decision"] = f"INCOMPLETE (no verdict): {incomplete}"
+    elif not s16:
         rep["decision"] = "no change (S16K fails" + ("; S8K passes: anomaly, analyse" if s8 else "") + ")"
     elif s8 and r8 <= RULES["s8k_vs_s16k"]:
         rep["decision"] = f"promote 8192 to the TabArena gate (S8K passes, time {r8:.2f}x S16K)"
