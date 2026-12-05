@@ -132,6 +132,14 @@ All notable changes to miter. The format follows
   compiler was allowed to break it. The qualifier is gone; the built library is byte-identical
   on Apple clang (arm64), so there is no speed change there.
 
+- **No CTR buffers when no CTR is possible.** With an explicit `max_ctr_complexity` (the default
+  2) the per-thread CTR hash buffers, sized by the row count, were allocated even when no
+  categorical column has more than `max(max_cat_to_onehot, ctr_min_cardinality)` categories and
+  no pair of columns can form: about 1 KB per row at 8 threads (300,000 rows, one 3-level column:
+  peak memory 578 MB -> 262 MB). They are now skipped then. Models do not change (60 fits with
+  low-cardinality columns over all tasks and CTR settings, and the 62 `model_hashes`
+  configurations, give identical model files).
+
 - **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
   `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was
   silently capped, so it returned the best-iteration prediction. CatBoost (which also keeps only
