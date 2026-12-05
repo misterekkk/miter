@@ -146,7 +146,7 @@ def main():
             e_b = elo(pd.DataFrame({"X": base.loc[ii, "err"], **{k: v.loc[ii] for k, v in ref.items()}}))["X"]
             ok &= e_arm >= e_b - 1e-9
             out.append(f"{bn} {e_arm:.0f} vs BASE {e_b:.0f} (N {len(ii)})")
-        return ok, "; ".join(out)
+        return (ok, "; ".join(out)) if out else (None, "fewer than 3 problems with reference results")
 
     # primaries: Holm over the bootstrap p of the median
     res = {}
@@ -204,9 +204,12 @@ def main():
     cand = [x for x in R.ARMS[1:]]
     perf = np.stack([res[x]["rel"] for x in cand], 1)
     nb = 8 if len(scope) >= 16 else 4
-    pbo = RS.pbo_cscv(perf, n_blocks=nb)
-    L.append(f"\nPBO (CSCV, {nb} blocks, {pbo['n_splits']} splits) of picking the best of the {len(cand)} ES rules on "
-             f"this set: {pbo['pbo']:.2f} (v3 §4; reported, not a rule)\n")
+    if len(scope) >= 2 * nb:
+        pbo = RS.pbo_cscv(perf, n_blocks=nb)
+        L.append(f"\nPBO (CSCV, {nb} blocks, {pbo['n_splits']} splits) of picking the best of the {len(cand)} ES rules "
+                 f"on this set: {pbo['pbo']:.2f} (v3 §4; reported, not a rule)\n")
+    else:
+        L.append(f"\nPBO not computed: {len(scope)} problems in scope\n")
     vmax = raw_base.vl_check.max()
     L.append(f"Check: max |mean per-row grid loss - val_loss_| over classification children = {vmax:.2e} "
              f"(must be < 1e-6).\n")
