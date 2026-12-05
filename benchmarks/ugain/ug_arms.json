@@ -1,0 +1,15 @@
+{
+ "BASE": {"lib": "miter", "env": {}, "params": {},
+  "note": "main 524cad7 bit for bit (switch unset); H3 = honest_min_depth auto on binary fits <= 1,000 rows"},
+ "UGAIN": {"lib": "miter", "env": {"MITER_EXP_UGAIN": "1"}, "params": {},
+  "note": "debiased gain as score + stop when the best debiased gain <= 0 (H3 auto stays on)"},
+ "UGAIN_LCB": {"lib": "miter", "env": {"MITER_EXP_UGAIN": "2", "MITER_EXP_UGAIN_Z": "3"}, "params": {},
+  "note": "as UGAIN + stop when gain - 3 SE <= 0 (z fixed by the pure-noise calibration, PREREG section 2)"},
+ "UGAIN_NOH3": {"lib": "miter", "env": {"MITER_EXP_UGAIN": "1"}, "params": {"honest_min_depth": "off"},
+  "kinds": ["clf"], "note": "reference: UGAIN without H3 (binary only; H3 does not act on multiclass)"},
+ "UGAIN_LCB_NOH3": {"lib": "miter", "env": {"MITER_EXP_UGAIN": "2", "MITER_EXP_UGAIN_Z": "3"},
+  "params": {"honest_min_depth": "off"}, "kinds": ["clf"],
+  "note": "reference: UGAIN_LCB without H3 (binary only)"},
+ "NOH3": {"lib": "miter", "env": {}, "params": {"honest_min_depth": "off"}, "kinds": ["clf"],
+  "note": "reference: BASE without H3 (binary only), to read the two NOH3 arms"}
+}
