@@ -1,0 +1,8105 @@
+{
+ "seed": 20261205,
+ "log": [
+  {
+   "did": 149,
+   "name": "CovPokElec",
+   "rows": 1455525,
+   "p": 73,
+   "p_num": 22,
+   "k": 10,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 150,
+   "name": "covertype",
+   "rows": 581012,
+   "p": 55,
+   "p_num": 10,
+   "k": 7,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 151,
+   "name": "electricity",
+   "rows": 45312,
+   "p": 9,
+   "p_num": 7,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 152,
+   "name": "Hyperplane_10_1E-3",
+   "rows": 1000000,
+   "p": 11,
+   "p_num": 10,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 153,
+   "name": "Hyperplane_10_1E-4",
+   "rows": 1000000,
+   "p": 11,
+   "p_num": 10,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 155,
+   "name": "pokerhand",
+   "rows": 829201,
+   "p": 11,
+   "p_num": 5,
+   "k": 10,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 156,
+   "name": "RandomRBF_0_0",
+   "rows": 1000000,
+   "p": 11,
+   "p_num": 10,
+   "k": 5,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 157,
+   "name": "RandomRBF_10_1E-3",
+   "rows": 1000000,
+   "p": 11,
+   "p_num": 10,
+   "k": 5,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 158,
+   "name": "RandomRBF_10_1E-4",
+   "rows": 1000000,
+   "p": 11,
+   "p_num": 10,
+   "k": 5,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 159,
+   "name": "RandomRBF_50_1E-3",
+   "rows": 1000000,
+   "p": 11,
+   "p_num": 10,
+   "k": 5,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 160,
+   "name": "RandomRBF_50_1E-4",
+   "rows": 1000000,
+   "p": 11,
+   "p_num": 10,
+   "k": 5,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 161,
+   "name": "SEA(50)",
+   "rows": 1000000,
+   "p": 4,
+   "p_num": 3,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 162,
+   "name": "SEA(50000)",
+   "rows": 1000000,
+   "p": 4,
+   "p_num": 3,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 179,
+   "name": "adult",
+   "rows": 48842,
+   "p": 15,
+   "p_num": 2,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 180,
+   "name": "covertype",
+   "rows": 110393,
+   "p": 55,
+   "p_num": 14,
+   "k": 7,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 215,
+   "name": "2dplanes",
+   "rows": 40768,
+   "p": 11,
+   "p_num": 11,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 244,
+   "name": "BNG(anneal)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 245,
+   "name": "BNG(anneal.ORIG)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 246,
+   "name": "BNG(labor)",
+   "rows": 1000000,
+   "p": 17,
+   "p_num": 8,
+   "k": 2,
+   "verdict": "generated"
+  },
+  {
+   "did": 248,
+   "name": "BNG(autos)",
+   "rows": 1000000,
+   "p": 26,
+   "p_num": 15,
+   "k": 7,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 249,
+   "name": "BNG(lymph)",
+   "rows": 1000000,
+   "p": 19,
+   "p_num": 3,
+   "k": 4,
+   "verdict": "generated"
+  },
+  {
+   "did": 250,
+   "name": "BNG(mfeat-fourier)",
+   "rows": 1000000,
+   "p": 77,
+   "p_num": 76,
+   "k": 10,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 251,
+   "name": "BNG(breast-w)",
+   "rows": 39366,
+   "p": 10,
+   "p_num": 9,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 252,
+   "name": "BNG(mfeat-karhunen)",
+   "rows": 1000000,
+   "p": 65,
+   "p_num": 64,
+   "k": 10,
+   "verdict": "generated"
+  },
+  {
+   "did": 253,
+   "name": "BNG(bridges_version1)",
+   "rows": 1000000,
+   "p": 13,
+   "p_num": 3,
+   "k": 6,
+   "verdict": "generated"
+  },
+  {
+   "did": 254,
+   "name": "BNG(mfeat-zernike)",
+   "rows": 1000000,
+   "p": 48,
+   "p_num": 47,
+   "k": 10,
+   "verdict": "generated"
+  },
+  {
+   "did": 255,
+   "name": "BNG(cmc)",
+   "rows": 55296,
+   "p": 10,
+   "p_num": 2,
+   "k": 3,
+   "verdict": "generated"
+  },
+  {
+   "did": 256,
+   "name": "BNG(colic.ORIG)",
+   "rows": 1000000,
+   "p": 28,
+   "p_num": 7,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 257,
+   "name": "BNG(colic)",
+   "rows": 1000000,
+   "p": 23,
+   "p_num": 7,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 258,
+   "name": "BNG(credit-a)",
+   "rows": 1000000,
+   "p": 16,
+   "p_num": 6,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 259,
+   "name": "BNG(page-blocks)",
+   "rows": 295245,
+   "p": 11,
+   "p_num": 10,
+   "k": 5,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 260,
+   "name": "BNG(credit-g)",
+   "rows": 1000000,
+   "p": 21,
+   "p_num": 7,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 261,
+   "name": "BNG(pendigits)",
+   "rows": 1000000,
+   "p": 17,
+   "p_num": 16,
+   "k": 10,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 262,
+   "name": "BNG(cylinder-bands)",
+   "rows": 1000000,
+   "p": 40,
+   "p_num": 18,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 264,
+   "name": "BNG(sonar)",
+   "rows": 1000000,
+   "p": 61,
+   "p_num": 60,
+   "k": 2,
+   "verdict": "generated"
+  },
+  {
+   "did": 265,
+   "name": "BNG(glass)",
+   "rows": 137781,
+   "p": 10,
+   "p_num": 9,
+   "k": 7,
+   "verdict": "generated"
+  },
+  {
+   "did": 266,
+   "name": "BNG(heart-c)",
+   "rows": 1000000,
+   "p": 14,
+   "p_num": 6,
+   "k": 5,
+   "verdict": "generated"
+  },
+  {
+   "did": 267,
+   "name": "BNG(heart-statlog)",
+   "rows": 1000000,
+   "p": 14,
+   "p_num": 13,
+   "k": 2,
+   "verdict": "generated"
+  },
+  {
+   "did": 268,
+   "name": "BNG(vehicle)",
+   "rows": 1000000,
+   "p": 19,
+   "p_num": 18,
+   "k": 4,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 269,
+   "name": "BNG(hepatitis)",
+   "rows": 1000000,
+   "p": 20,
+   "p_num": 6,
+   "k": 2,
+   "verdict": "generated"
+  },
+  {
+   "did": 271,
+   "name": "BNG(waveform-5000)",
+   "rows": 1000000,
+   "p": 41,
+   "p_num": 40,
+   "k": 3,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 279,
+   "name": "meta_stream_intervals.arff",
+   "rows": 45164,
+   "p": 75,
+   "p_num": 74,
+   "k": 11,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 293,
+   "name": "covertype",
+   "rows": 581012,
+   "p": 55,
+   "p_num": 54,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 344,
+   "name": "mv",
+   "rows": 40768,
+   "p": 11,
+   "p_num": 8,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 351,
+   "name": "codrna",
+   "rows": 488565,
+   "p": 9,
+   "p_num": 8,
+   "k": 2,
+   "verdict": "eligible",
+   "why": "codrna: non-coding RNA detection (libsvm), real, IID",
+   "target": "Y",
+   "family": "codrna",
+   "supplement": false
+  },
+  {
+   "did": 354,
+   "name": "poker",
+   "rows": 1025010,
+   "p": 11,
+   "p_num": 10,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 357,
+   "name": "vehicle_sensIT",
+   "rows": 98528,
+   "p": 101,
+   "p_num": 100,
+   "k": 2,
+   "rescued": "family 'vehicle' = UCI vehicle silhouettes (846 rows); this is SensIT (98,528 rows)",
+   "verdict": "eligible",
+   "why": "vehicle_sensIT: SensIT vehicle, acoustic + seismic features (libsvm), binary",
+   "target": "Y",
+   "family": "vehicle",
+   "supplement": false
+  },
+  {
+   "did": 564,
+   "name": "fried",
+   "rows": 40768,
+   "p": 11,
+   "p_num": 11,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 727,
+   "name": "2dplanes",
+   "rows": 40768,
+   "p": 11,
+   "p_num": 10,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 881,
+   "name": "mv",
+   "rows": 40768,
+   "p": 11,
+   "p_num": 7,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 901,
+   "name": "fried",
+   "rows": 40768,
+   "p": 11,
+   "p_num": 10,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 1168,
+   "name": "electricity_prices_ICON",
+   "rows": 38014,
+   "p": 17,
+   "p_num": 16,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 1169,
+   "name": "airlines",
+   "rows": 539383,
+   "p": 8,
+   "p_num": 3,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 1181,
+   "name": "BNG(spectf_test)",
+   "rows": 1000000,
+   "p": 45,
+   "p_num": 44,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1182,
+   "name": "BNG(adult)",
+   "rows": 1000000,
+   "p": 15,
+   "p_num": 2,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1183,
+   "name": "BNG(satimage)",
+   "rows": 1000000,
+   "p": 37,
+   "p_num": 36,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1184,
+   "name": "BNG(baseball)",
+   "rows": 1000000,
+   "p": 17,
+   "p_num": 15,
+   "k": null,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1185,
+   "name": "BNG(wine)",
+   "rows": 1000000,
+   "p": 14,
+   "p_num": 13,
+   "k": 3,
+   "verdict": "generated"
+  },
+  {
+   "did": 1186,
+   "name": "BNG(eucalyptus)",
+   "rows": 1000000,
+   "p": 20,
+   "p_num": 14,
+   "k": 5,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1187,
+   "name": "BNG(wisconsin)",
+   "rows": 1000000,
+   "p": 33,
+   "p_num": 33,
+   "k": 0,
+   "verdict": "generated"
+  },
+  {
+   "did": 1188,
+   "name": "BNG(cleveland)",
+   "rows": 1000000,
+   "p": 14,
+   "p_num": 7,
+   "k": 0,
+   "verdict": "generated"
+  },
+  {
+   "did": 1189,
+   "name": "BNG(auto_price)",
+   "rows": 1000000,
+   "p": 16,
+   "p_num": 15,
+   "k": 0,
+   "verdict": "generated"
+  },
+  {
+   "did": 1190,
+   "name": "BNG(cpu_act)",
+   "rows": 1000000,
+   "p": 22,
+   "p_num": 22,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1191,
+   "name": "BNG(pbc)",
+   "rows": 1000000,
+   "p": 19,
+   "p_num": 11,
+   "k": 0,
+   "verdict": "generated"
+  },
+  {
+   "did": 1192,
+   "name": "BNG(autoHorse)",
+   "rows": 1000000,
+   "p": 26,
+   "p_num": 18,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1194,
+   "name": "BNG(cholesterol)",
+   "rows": 1000000,
+   "p": 14,
+   "p_num": 7,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1195,
+   "name": "BNG(autoPrice)",
+   "rows": 1000000,
+   "p": 16,
+   "p_num": 16,
+   "k": 0,
+   "verdict": "generated"
+  },
+  {
+   "did": 1196,
+   "name": "BNG(pharynx)",
+   "rows": 1000000,
+   "p": 12,
+   "p_num": 2,
+   "k": 0,
+   "verdict": "generated"
+  },
+  {
+   "did": 1197,
+   "name": "BNG(2dplanes)",
+   "rows": 177147,
+   "p": 11,
+   "p_num": 11,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1198,
+   "name": "BNG(elevators)",
+   "rows": 1000000,
+   "p": 19,
+   "p_num": 19,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1200,
+   "name": "BNG(stock)",
+   "rows": 59049,
+   "p": 10,
+   "p_num": 10,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1201,
+   "name": "BNG(breastTumor)",
+   "rows": 116640,
+   "p": 10,
+   "p_num": 2,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1202,
+   "name": "BNG(cpu_small)",
+   "rows": 1000000,
+   "p": 13,
+   "p_num": 13,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1203,
+   "name": "BNG(pwLinear)",
+   "rows": 177147,
+   "p": 11,
+   "p_num": 11,
+   "k": 0,
+   "verdict": "generated"
+  },
+  {
+   "did": 1204,
+   "name": "BNG(wine_quality)",
+   "rows": 531441,
+   "p": 12,
+   "p_num": 12,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1205,
+   "name": "BNG(Australian)",
+   "rows": 1000000,
+   "p": 15,
+   "p_num": 14,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1206,
+   "name": "BNG(satellite_image)",
+   "rows": 1000000,
+   "p": 37,
+   "p_num": 37,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1207,
+   "name": "BNG(Ailerons)",
+   "rows": 1000000,
+   "p": 41,
+   "p_num": 41,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1208,
+   "name": "BNG(libras_move)",
+   "rows": 1000000,
+   "p": 91,
+   "p_num": 91,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1209,
+   "name": "BNG(vowel)",
+   "rows": 1000000,
+   "p": 13,
+   "p_num": 10,
+   "k": 11,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1210,
+   "name": "BNG(puma32H)",
+   "rows": 1000000,
+   "p": 33,
+   "p_num": 33,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1212,
+   "name": "BNG(SPECTF)",
+   "rows": 1000000,
+   "p": 45,
+   "p_num": 44,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1213,
+   "name": "BNG(mv)",
+   "rows": 78732,
+   "p": 11,
+   "p_num": 8,
+   "k": 0,
+   "verdict": "generated"
+  },
+  {
+   "did": 1214,
+   "name": "BNG(JapaneseVowels)",
+   "rows": 1000000,
+   "p": 15,
+   "p_num": 14,
+   "k": 9,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1216,
+   "name": "Click_prediction_small",
+   "rows": 1496391,
+   "p": 10,
+   "p_num": 9,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 1217,
+   "name": "Click_prediction_small",
+   "rows": 149639,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 1218,
+   "name": "Click_prediction_small",
+   "rows": 1997410,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 1219,
+   "name": "Click_prediction_small",
+   "rows": 399482,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 1220,
+   "name": "Click_prediction_small",
+   "rows": 39948,
+   "p": 10,
+   "p_num": 9,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 1226,
+   "name": "Click_prediction_small",
+   "rows": 798964,
+   "p": 10,
+   "p_num": 9,
+   "k": 3,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 1235,
+   "name": "Agrawal1",
+   "rows": 1000000,
+   "p": 10,
+   "p_num": 6,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 1240,
+   "name": "AirlinesCodrnaAdult",
+   "rows": 1076790,
+   "p": 30,
+   "p_num": 13,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1241,
+   "name": "codrnaNorm",
+   "rows": 488565,
+   "p": 9,
+   "p_num": 8,
+   "k": 2,
+   "verdict": "manual: no",
+   "why": "codrnaNorm: a normalised copy of codrna (351)",
+   "target": "codrna_Y",
+   "family": "codrnanorm",
+   "supplement": false
+  },
+  {
+   "did": 1242,
+   "name": "vehicleNorm",
+   "rows": 98528,
+   "p": 101,
+   "p_num": 100,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1351,
+   "name": "BNG(anneal,1000,1)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1352,
+   "name": "BNG(anneal,1000,5)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1353,
+   "name": "BNG(anneal,1000,10)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1354,
+   "name": "BNG(anneal,5000,1)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1355,
+   "name": "BNG(anneal,5000,5)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1356,
+   "name": "BNG(anneal,5000,10)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1357,
+   "name": "BNG(anneal,10000,1)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1358,
+   "name": "BNG(anneal,10000,5)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1359,
+   "name": "BNG(anneal,10000,10)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1360,
+   "name": "BNG(anneal.ORIG,1000,1)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1361,
+   "name": "BNG(anneal.ORIG,1000,5)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1362,
+   "name": "BNG(anneal.ORIG,1000,10)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1363,
+   "name": "BNG(anneal.ORIG,5000,1)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1364,
+   "name": "BNG(anneal.ORIG,5000,5)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1365,
+   "name": "BNG(anneal.ORIG,5000,10)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1366,
+   "name": "BNG(anneal.ORIG,10000,1)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1367,
+   "name": "BNG(anneal.ORIG,10000,5)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1368,
+   "name": "BNG(anneal.ORIG,10000,10)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1393,
+   "name": "BNG(autos,1000,1)",
+   "rows": 1000000,
+   "p": 26,
+   "p_num": 15,
+   "k": 7,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1394,
+   "name": "BNG(autos,1000,5)",
+   "rows": 1000000,
+   "p": 26,
+   "p_num": 15,
+   "k": 7,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1395,
+   "name": "BNG(autos,1000,10)",
+   "rows": 1000000,
+   "p": 26,
+   "p_num": 15,
+   "k": 7,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1396,
+   "name": "BNG(autos,5000,1)",
+   "rows": 1000000,
+   "p": 26,
+   "p_num": 15,
+   "k": 7,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1397,
+   "name": "BNG(autos,5000,5)",
+   "rows": 1000000,
+   "p": 26,
+   "p_num": 15,
+   "k": 7,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1398,
+   "name": "BNG(autos,5000,10)",
+   "rows": 1000000,
+   "p": 26,
+   "p_num": 15,
+   "k": 7,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1399,
+   "name": "BNG(autos,10000,1)",
+   "rows": 1000000,
+   "p": 26,
+   "p_num": 15,
+   "k": 7,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1400,
+   "name": "BNG(autos,10000,5)",
+   "rows": 1000000,
+   "p": 26,
+   "p_num": 15,
+   "k": 7,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1401,
+   "name": "BNG(autos,10000,10)",
+   "rows": 1000000,
+   "p": 26,
+   "p_num": 15,
+   "k": 7,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1402,
+   "name": "BNG(lymph,1000,1)",
+   "rows": 1000000,
+   "p": 19,
+   "p_num": 3,
+   "k": 4,
+   "verdict": "generated"
+  },
+  {
+   "did": 1403,
+   "name": "BNG(lymph,1000,5)",
+   "rows": 1000000,
+   "p": 19,
+   "p_num": 3,
+   "k": 4,
+   "verdict": "generated"
+  },
+  {
+   "did": 1404,
+   "name": "BNG(lymph,1000,10)",
+   "rows": 1000000,
+   "p": 19,
+   "p_num": 3,
+   "k": 4,
+   "verdict": "generated"
+  },
+  {
+   "did": 1405,
+   "name": "BNG(lymph,5000,1)",
+   "rows": 1000000,
+   "p": 19,
+   "p_num": 3,
+   "k": 4,
+   "verdict": "generated"
+  },
+  {
+   "did": 1406,
+   "name": "BNG(lymph,5000,5)",
+   "rows": 1000000,
+   "p": 19,
+   "p_num": 3,
+   "k": 4,
+   "verdict": "generated"
+  },
+  {
+   "did": 1407,
+   "name": "BNG(lymph,5000,10)",
+   "rows": 1000000,
+   "p": 19,
+   "p_num": 3,
+   "k": 4,
+   "verdict": "generated"
+  },
+  {
+   "did": 1408,
+   "name": "BNG(lymph,10000,1)",
+   "rows": 1000000,
+   "p": 19,
+   "p_num": 3,
+   "k": 4,
+   "verdict": "generated"
+  },
+  {
+   "did": 1409,
+   "name": "BNG(lymph,10000,5)",
+   "rows": 1000000,
+   "p": 19,
+   "p_num": 3,
+   "k": 4,
+   "verdict": "generated"
+  },
+  {
+   "did": 1410,
+   "name": "BNG(lymph,10000,10)",
+   "rows": 1000000,
+   "p": 19,
+   "p_num": 3,
+   "k": 4,
+   "verdict": "generated"
+  },
+  {
+   "did": 1430,
+   "name": "a9a",
+   "rows": 48842,
+   "p": 124,
+   "p_num": 124,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 1461,
+   "name": "bank-marketing",
+   "rows": 45211,
+   "p": 17,
+   "p_num": 7,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 1483,
+   "name": "ldpa",
+   "rows": 164860,
+   "p": 8,
+   "p_num": 5,
+   "k": 11,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 1502,
+   "name": "skin-segmentation",
+   "rows": 245057,
+   "p": 4,
+   "p_num": 3,
+   "k": 2,
+   "rescued": "family 'skin' = skin_cancer_pad_ufes_20 (images metadata); this is RGB skin pixels",
+   "verdict": "manual: no",
+   "why": "skin-segmentation: 3 RGB features, published accuracy ~99.9% (would be near zero)",
+   "target": "Class",
+   "family": "skin",
+   "supplement": false
+  },
+  {
+   "did": 1503,
+   "name": "spoken-arabic-digit",
+   "rows": 263256,
+   "p": 15,
+   "p_num": 14,
+   "k": 10,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 1567,
+   "name": "poker-hand",
+   "rows": 1025009,
+   "p": 11,
+   "p_num": 10,
+   "k": 10,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 1569,
+   "name": "poker-hand",
+   "rows": 1025000,
+   "p": 11,
+   "p_num": 10,
+   "k": 9,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 1575,
+   "name": "ijcnn",
+   "rows": 191681,
+   "p": 23,
+   "p_num": 23,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 1590,
+   "name": "adult",
+   "rows": 48842,
+   "p": 15,
+   "p_num": 6,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 1591,
+   "name": "connect-4",
+   "rows": 67557,
+   "p": 127,
+   "p_num": 127,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 1592,
+   "name": "aloi",
+   "rows": 108000,
+   "p": 129,
+   "p_num": 129,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 1593,
+   "name": "SensIT-Vehicle-Combined",
+   "rows": 98528,
+   "p": 101,
+   "p_num": 101,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1595,
+   "name": "poker",
+   "rows": 1025010,
+   "p": 11,
+   "p_num": 11,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 1596,
+   "name": "covertype",
+   "rows": 581012,
+   "p": 55,
+   "p_num": 10,
+   "k": 7,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 1597,
+   "name": "creditcard",
+   "rows": 284807,
+   "p": 31,
+   "p_num": 30,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 4532,
+   "name": "higgs",
+   "rows": 98050,
+   "p": 29,
+   "p_num": 29,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 4533,
+   "name": "KEGGMetabolicReactionNetwork",
+   "rows": 65554,
+   "p": 29,
+   "p_num": 27,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 4535,
+   "name": "Census-Income",
+   "rows": 299285,
+   "p": 42,
+   "p_num": 13,
+   "k": null,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 4541,
+   "name": "Diabetes130US",
+   "rows": 101766,
+   "p": 50,
+   "p_num": 13,
+   "k": 3,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 4545,
+   "name": "OnlineNewsPopularity",
+   "rows": 39644,
+   "p": 61,
+   "p_num": 60,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 4549,
+   "name": "Buzzinsocialmedia_Twitter",
+   "rows": 583250,
+   "p": 78,
+   "p_num": 78,
+   "k": 0,
+   "verdict": "eligible",
+   "why": "regression supplement: DP C_L member",
+   "target": "Annotation",
+   "family": "buzzinsocialmedia",
+   "supplement": true
+  },
+  {
+   "did": 4563,
+   "name": "SpokenArabicDigit",
+   "rows": 178526,
+   "p": 13,
+   "p_num": 13,
+   "k": null,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 23383,
+   "name": "SensorDataResource",
+   "rows": 127591,
+   "p": 27,
+   "p_num": 25,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 23394,
+   "name": "COMET_MC_SAMPLE",
+   "rows": 761940,
+   "p": 6,
+   "p_num": 6,
+   "k": null,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 23395,
+   "name": "COMET_MC_SAMPLE",
+   "rows": 89640,
+   "p": 6,
+   "p_num": 6,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 23396,
+   "name": "COMET_MC_SAMPLE",
+   "rows": 89640,
+   "p": 6,
+   "p_num": 6,
+   "k": null,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 23397,
+   "name": "COMET_MC_SAMPLE",
+   "rows": 761940,
+   "p": 6,
+   "p_num": 6,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 23512,
+   "name": "higgs",
+   "rows": 98050,
+   "p": 29,
+   "p_num": 28,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 23517,
+   "name": "numerai28.6",
+   "rows": 96320,
+   "p": 22,
+   "p_num": 21,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 40514,
+   "name": "BNG(credit-g)",
+   "rows": 1000000,
+   "p": 21,
+   "p_num": 7,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 40520,
+   "name": "BNG(anneal)",
+   "rows": 1000000,
+   "p": 39,
+   "p_num": 6,
+   "k": 6,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 40598,
+   "name": "XYZ",
+   "rows": 44690,
+   "p": 77,
+   "p_num": 67,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 40672,
+   "name": "fars",
+   "rows": 100968,
+   "p": 30,
+   "p_num": 14,
+   "k": 8,
+   "verdict": "eligible",
+   "why": "fars: US traffic accident records (PMLB), multiclass injury severity",
+   "target": "class",
+   "family": "fars",
+   "supplement": false
+  },
+  {
+   "did": 40685,
+   "name": "shuttle",
+   "rows": 58000,
+   "p": 10,
+   "p_num": 9,
+   "k": 7,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 40918,
+   "name": "Climate",
+   "rows": 577462,
+   "p": 4,
+   "p_num": 2,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 40920,
+   "name": "Climate",
+   "rows": 577462,
+   "p": 4,
+   "p_num": 2,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 40922,
+   "name": "Run_or_walk_information",
+   "rows": 88588,
+   "p": 7,
+   "p_num": 6,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 40985,
+   "name": "tamilnadu-electricity",
+   "rows": 45781,
+   "p": 4,
+   "p_num": 2,
+   "k": 20,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 41001,
+   "name": "jungle_chess_2pcs_endgame_complete",
+   "rows": 44819,
+   "p": 47,
+   "p_num": 20,
+   "k": 3,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41027,
+   "name": "jungle_chess_2pcs_raw_endgame_complete",
+   "rows": 44819,
+   "p": 7,
+   "p_num": 6,
+   "k": 3,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 41138,
+   "name": "APSFailure",
+   "rows": 76000,
+   "p": 171,
+   "p_num": 170,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 41147,
+   "name": "albert",
+   "rows": 425240,
+   "p": 79,
+   "p_num": 26,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 41150,
+   "name": "MiniBooNE",
+   "rows": 130064,
+   "p": 51,
+   "p_num": 50,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 41162,
+   "name": "kick",
+   "rows": 72983,
+   "p": 33,
+   "p_num": 14,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 41166,
+   "name": "volkert",
+   "rows": 58310,
+   "p": 181,
+   "p_num": 180,
+   "k": 10,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 41168,
+   "name": "jannis",
+   "rows": 83733,
+   "p": 55,
+   "p_num": 54,
+   "k": 4,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 41170,
+   "name": "TUPRASBoilerData",
+   "rows": 44643,
+   "p": 8,
+   "p_num": 7,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 41214,
+   "name": "freMTPL2freq",
+   "rows": 678013,
+   "p": 12,
+   "p_num": 8,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 41228,
+   "name": "Klaverjas2018",
+   "rows": 981541,
+   "p": 33,
+   "p_num": 32,
+   "k": 2,
+   "verdict": "manual: no",
+   "why": "Klaverjas2018: outcome computed by an exact game solver (deterministic)",
+   "target": "outcome",
+   "family": "klaverjas",
+   "supplement": false
+  },
+  {
+   "did": 41275,
+   "name": "wine-reviews",
+   "rows": 129971,
+   "p": 13,
+   "p_num": 2,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 41434,
+   "name": "Click_prediction_small",
+   "rows": 39948,
+   "p": 12,
+   "p_num": 5,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 41440,
+   "name": "okcupid-stem",
+   "rows": 50789,
+   "p": 20,
+   "p_num": 2,
+   "k": 3,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 41540,
+   "name": "black_friday",
+   "rows": 166821,
+   "p": 10,
+   "p_num": 6,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 41672,
+   "name": "airlines",
+   "rows": 539383,
+   "p": 8,
+   "p_num": 3,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 41708,
+   "name": "FOREX_eurchf-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 41709,
+   "name": "FOREX_audchf-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41710,
+   "name": "FOREX_eurhkd-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41711,
+   "name": "FOREX_eurusd-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41712,
+   "name": "FOREX_eurcad-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41714,
+   "name": "FOREX_eurpln-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41715,
+   "name": "FOREX_eurhuf-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41717,
+   "name": "FOREX_usdjpy-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41718,
+   "name": "FOREX_audjpy-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41723,
+   "name": "FOREX_cadchf-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41727,
+   "name": "FOREX_usdcad-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41728,
+   "name": "FOREX_cadjpy-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41729,
+   "name": "FOREX_chfjpy-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41732,
+   "name": "FOREX_usdjpy-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41734,
+   "name": "FOREX_eurpln-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41735,
+   "name": "FOREX_eurcad-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41736,
+   "name": "FOREX_eurhuf-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41738,
+   "name": "FOREX_chfsgd-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41739,
+   "name": "FOREX_eurhkd-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41741,
+   "name": "FOREX_eursgd-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41742,
+   "name": "FOREX_eurgbp-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41743,
+   "name": "FOREX_eurpln-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41745,
+   "name": "FOREX_chfjpy-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41747,
+   "name": "FOREX_audnzd-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41748,
+   "name": "FOREX_usddkk-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41749,
+   "name": "FOREX_gbpusd-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41751,
+   "name": "FOREX_eurnok-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41752,
+   "name": "FOREX_eurjpy-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41755,
+   "name": "FOREX_cadchf-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41757,
+   "name": "FOREX_usdchf-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41758,
+   "name": "FOREX_eursgd-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41759,
+   "name": "FOREX_eurtry-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41761,
+   "name": "FOREX_eursek-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41762,
+   "name": "FOREX_audsgd-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41763,
+   "name": "FOREX_audcad-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41767,
+   "name": "FOREX_cadjpy-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41768,
+   "name": "FOREX_eurnok-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41770,
+   "name": "FOREX_audjpy-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41771,
+   "name": "FOREX_eurtry-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41772,
+   "name": "FOREX_audchf-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41773,
+   "name": "FOREX_eurtry-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41774,
+   "name": "FOREX_eurhuf-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41775,
+   "name": "FOREX_usdcad-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41776,
+   "name": "FOREX_eurhkd-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41777,
+   "name": "FOREX_eurjpy-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41778,
+   "name": "FOREX_eurdkk-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41779,
+   "name": "FOREX_eursek-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41780,
+   "name": "FOREX_usdchf-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41781,
+   "name": "FOREX_audcad-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41782,
+   "name": "FOREX_usdjpy-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41786,
+   "name": "FOREX_eurgbp-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41787,
+   "name": "FOREX_eurpln-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41789,
+   "name": "FOREX_eurnzd-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41792,
+   "name": "FOREX_usdchf-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41793,
+   "name": "FOREX_eurjpy-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41794,
+   "name": "FOREX_nzdusd-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41795,
+   "name": "FOREX_gbpusd-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41796,
+   "name": "FOREX_eurrub-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41798,
+   "name": "FOREX_usdcad-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41799,
+   "name": "FOREX_eurhkd-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41800,
+   "name": "FOREX_cadjpy-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41802,
+   "name": "FOREX_audcad-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41804,
+   "name": "FOREX_gbpusd-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41805,
+   "name": "FOREX_eurrub-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41806,
+   "name": "FOREX_audjpy-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41807,
+   "name": "FOREX_nzdusd-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41808,
+   "name": "FOREX_eurgbp-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41809,
+   "name": "FOREX_audusd-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41810,
+   "name": "FOREX_audchf-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41813,
+   "name": "FOREX_audsgd-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41814,
+   "name": "FOREX_euraud-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41816,
+   "name": "FOREX_usddkk-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41817,
+   "name": "FOREX_audusd-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41819,
+   "name": "FOREX_eurrub-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41820,
+   "name": "FOREX_chfsgd-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41822,
+   "name": "FOREX_audnzd-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41823,
+   "name": "FOREX_eurcad-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41824,
+   "name": "FOREX_eurgbp-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41825,
+   "name": "FOREX_audnzd-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41827,
+   "name": "FOREX_euraud-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41828,
+   "name": "FOREX_usdcad-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41831,
+   "name": "FOREX_eurdkk-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41832,
+   "name": "FOREX_nzdusd-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41833,
+   "name": "FOREX_cadjpy-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41835,
+   "name": "FOREX_euraud-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41836,
+   "name": "FOREX_cadchf-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41837,
+   "name": "FOREX_audjpy-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41838,
+   "name": "FOREX_cadchf-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41840,
+   "name": "FOREX_eurnok-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41842,
+   "name": "FOREX_eurchf-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41843,
+   "name": "FOREX_audusd-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41845,
+   "name": "FOREX_eurusd-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41850,
+   "name": "FOREX_eursek-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41851,
+   "name": "FOREX_usdjpy-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41852,
+   "name": "FOREX_eurchf-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41853,
+   "name": "FOREX_eurnzd-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41854,
+   "name": "FOREX_audcad-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41855,
+   "name": "FOREX_eurtry-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41856,
+   "name": "FOREX_eurdkk-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41859,
+   "name": "FOREX_eurnok-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41860,
+   "name": "FOREX_eurusd-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41861,
+   "name": "FOREX_euraud-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41862,
+   "name": "FOREX_eurrub-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41865,
+   "name": "FOREX_audsgd-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41869,
+   "name": "FOREX_eursgd-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41870,
+   "name": "FOREX_chfjpy-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41871,
+   "name": "FOREX_usddkk-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41873,
+   "name": "FOREX_eurusd-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41876,
+   "name": "FOREX_eurdkk-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41877,
+   "name": "FOREX_eurchf-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41878,
+   "name": "FOREX_audusd-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41879,
+   "name": "FOREX_gbpusd-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41880,
+   "name": "FOREX_chfsgd-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41881,
+   "name": "FOREX_chfjpy-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41883,
+   "name": "FOREX_eurnzd-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41884,
+   "name": "FOREX_nzdusd-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41885,
+   "name": "FOREX_chfsgd-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41886,
+   "name": "FOREX_eurnzd-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41887,
+   "name": "FOREX_audsgd-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41888,
+   "name": "FOREX_audchf-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41889,
+   "name": "FOREX_eurjpy-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41890,
+   "name": "FOREX_usddkk-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41891,
+   "name": "FOREX_eurcad-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41892,
+   "name": "FOREX_usdchf-minute-High",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41893,
+   "name": "FOREX_eursgd-hour-High",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41895,
+   "name": "FOREX_eurhuf-minute-Close",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41896,
+   "name": "FOREX_eursek-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41898,
+   "name": "FOREX_audnzd-hour-Close",
+   "rows": 43825,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41906,
+   "name": "Forex",
+   "rows": 375840,
+   "p": 12,
+   "p_num": 11,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 41971,
+   "name": "1DUltrasoundMuscleContractionData",
+   "rows": 212872,
+   "p": 4,
+   "p_num": 3,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 42004,
+   "name": "ID",
+   "rows": 1974675,
+   "p": 10,
+   "p_num": 9,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 42006,
+   "name": "WebEvaluationss",
+   "rows": 1974675,
+   "p": 10,
+   "p_num": 9,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 42072,
+   "name": "bot-iot-all-features",
+   "rows": 3668522,
+   "p": 45,
+   "p_num": 36,
+   "k": 0,
+   "verdict": "manual: no",
+   "why": "bot-iot-all-features: testbed traffic, several targets, near-trivially separable",
+   "target": "attack",
+   "family": "bot",
+   "supplement": false
+  },
+  {
+   "did": 42074,
+   "name": "wine_reviews",
+   "rows": 150930,
+   "p": 10,
+   "p_num": 2,
+   "k": null,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42076,
+   "name": "kickstarter_projects",
+   "rows": 331675,
+   "p": 14,
+   "p_num": 6,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 42080,
+   "name": "federal_election",
+   "rows": 3348209,
+   "p": 21,
+   "p_num": 5,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 42093,
+   "name": "public_procurement",
+   "rows": 565163,
+   "p": 75,
+   "p_num": 27,
+   "k": 0,
+   "verdict": "eligible",
+   "why": "public_procurement: EU procurement awards 2015, regression of award value",
+   "target": "award_value_euro",
+   "family": "public",
+   "supplement": false
+  },
+  {
+   "did": 42104,
+   "name": "adult_income_p",
+   "rows": 48844,
+   "p": 17,
+   "p_num": 8,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 42106,
+   "name": "uci_diabetes_p",
+   "rows": 101766,
+   "p": 52,
+   "p_num": 16,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 42118,
+   "name": "public_procurement",
+   "rows": 565163,
+   "p": 75,
+   "p_num": 27,
+   "k": 0,
+   "verdict": "manual: no",
+   "why": "public_procurement: a copy of 42093",
+   "target": "award_value_euro",
+   "family": "public",
+   "supplement": false
+  },
+  {
+   "did": 42130,
+   "name": "medical_charges",
+   "rows": 163065,
+   "p": 12,
+   "p_num": 6,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 42131,
+   "name": "medical_charges",
+   "rows": 163065,
+   "p": 12,
+   "p_num": 6,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42132,
+   "name": "Traffic_violations",
+   "rows": 1578154,
+   "p": 43,
+   "p_num": 3,
+   "k": 4,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 42136,
+   "name": "la_crimes",
+   "rows": 1598468,
+   "p": 26,
+   "p_num": 12,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42139,
+   "name": "public_procurement",
+   "rows": 565163,
+   "p": 75,
+   "p_num": 27,
+   "k": 0,
+   "verdict": "manual: no",
+   "why": "public_procurement: a copy of 42093",
+   "target": "award_value_euro",
+   "family": "public",
+   "supplement": false
+  },
+  {
+   "did": 42160,
+   "name": "la_crimes",
+   "rows": 1468825,
+   "p": 26,
+   "p_num": 12,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 42163,
+   "name": "public_procurement",
+   "rows": 565163,
+   "p": 75,
+   "p_num": 27,
+   "k": 0,
+   "verdict": "manual: no",
+   "why": "public_procurement: a copy of 42093",
+   "target": "award_value_euro",
+   "family": "public",
+   "supplement": false
+  },
+  {
+   "did": 42164,
+   "name": "dating_profile",
+   "rows": 59946,
+   "p": 31,
+   "p_num": 3,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 42175,
+   "name": "CreditCardFraudDetection",
+   "rows": 284807,
+   "p": 31,
+   "p_num": 31,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 42194,
+   "name": "Football_players_Fifa_stats",
+   "rows": 183978,
+   "p": 42,
+   "p_num": 38,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 42202,
+   "name": "Chaos_detection_in_Duffing_system",
+   "rows": 2493200,
+   "p": 26,
+   "p_num": 26,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 42206,
+   "name": "porto-seguro",
+   "rows": 595212,
+   "p": 38,
+   "p_num": 12,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 42207,
+   "name": "particulate-matter-ukair-2017",
+   "rows": 394299,
+   "p": 10,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42208,
+   "name": "nyc-taxi-green-dec-2016",
+   "rows": 581835,
+   "p": 15,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42218,
+   "name": "Node_Embedding",
+   "rows": 1069964,
+   "p": 30,
+   "p_num": 30,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 42220,
+   "name": "Edge_Embedding",
+   "rows": 1151940,
+   "p": 30,
+   "p_num": 30,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 42225,
+   "name": "diamonds",
+   "rows": 53940,
+   "p": 10,
+   "p_num": 7,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42236,
+   "name": "datapm2.5",
+   "rows": 43800,
+   "p": 10,
+   "p_num": 10,
+   "k": null,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 42252,
+   "name": "Asteroid_Dataset",
+   "rows": 126131,
+   "p": 34,
+   "p_num": 31,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 42256,
+   "name": "Asteroid_Dataset",
+   "rows": 126131,
+   "p": 34,
+   "p_num": 32,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42333,
+   "name": "SoilHydroDB",
+   "rows": 155649,
+   "p": 38,
+   "p_num": 29,
+   "k": 0,
+   "verdict": "eligible",
+   "why": "SoilHydroDB: soil hydraulic measurements from the literature, regression",
+   "target": "w3cld",
+   "family": "soilhydrodb",
+   "supplement": false
+  },
+  {
+   "did": 42397,
+   "name": "CreditCardFraudDetection",
+   "rows": 284807,
+   "p": 31,
+   "p_num": 30,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 42454,
+   "name": "mlr_knn_rng",
+   "rows": 111753,
+   "p": 13,
+   "p_num": 9,
+   "k": null,
+   "verdict": "generated"
+  },
+  {
+   "did": 42455,
+   "name": "mlr_glmnet_rng",
+   "rows": 104820,
+   "p": 10,
+   "p_num": 7,
+   "k": null,
+   "verdict": "generated"
+  },
+  {
+   "did": 42456,
+   "name": "mlr_svm_rng",
+   "rows": 540576,
+   "p": 15,
+   "p_num": 9,
+   "k": null,
+   "verdict": "generated"
+  },
+  {
+   "did": 42457,
+   "name": "mlr_rpart_rng",
+   "rows": 92067,
+   "p": 12,
+   "p_num": 9,
+   "k": null,
+   "verdict": "generated"
+  },
+  {
+   "did": 42458,
+   "name": "mlr_ranger_rng",
+   "rows": 278863,
+   "p": 16,
+   "p_num": 10,
+   "k": null,
+   "verdict": "generated"
+  },
+  {
+   "did": 42459,
+   "name": "mlr_xgboost_rng",
+   "rows": 2955210,
+   "p": 21,
+   "p_num": 17,
+   "k": null,
+   "verdict": "generated"
+  },
+  {
+   "did": 42468,
+   "name": "hls4ml_lhc_jets_hlf",
+   "rows": 830000,
+   "p": 17,
+   "p_num": 16,
+   "k": 5,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 42496,
+   "name": "seattlecrime6",
+   "rows": 52358,
+   "p": 8,
+   "p_num": 3,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42559,
+   "name": "medical_charges_nominal",
+   "rows": 163065,
+   "p": 12,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 42571,
+   "name": "Allstate_Claims_Severity",
+   "rows": 188318,
+   "p": 131,
+   "p_num": 15,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 42680,
+   "name": "RelevantImagesDatasetTEST",
+   "rows": 134731,
+   "p": 31,
+   "p_num": 27,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 42705,
+   "name": "Yolanda",
+   "rows": 400000,
+   "p": 101,
+   "p_num": 101,
+   "k": 0,
+   "verdict": "eligible",
+   "why": "regression supplement: DP C_L member",
+   "target": "101",
+   "family": "yolanda",
+   "supplement": true
+  },
+  {
+   "did": 42717,
+   "name": "Click_prediction_small",
+   "rows": 39948,
+   "p": 10,
+   "p_num": 9,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42718,
+   "name": "BNG(vehicle)",
+   "rows": 1000000,
+   "p": 19,
+   "p_num": 18,
+   "k": 4,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 42720,
+   "name": "medical_charges",
+   "rows": 163065,
+   "p": 12,
+   "p_num": 6,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42721,
+   "name": "Airlines_DepDelay_1M",
+   "rows": 1000000,
+   "p": 10,
+   "p_num": 7,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 42724,
+   "name": "OnlineNewsPopularity",
+   "rows": 39644,
+   "p": 60,
+   "p_num": 60,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 42729,
+   "name": "nyc-taxi-green-dec-2016",
+   "rows": 581835,
+   "p": 19,
+   "p_num": 10,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42732,
+   "name": "sf-police-incidents",
+   "rows": 2215023,
+   "p": 9,
+   "p_num": 3,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42733,
+   "name": "Click_prediction_small",
+   "rows": 39948,
+   "p": 12,
+   "p_num": 5,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42734,
+   "name": "okcupid-stem",
+   "rows": 50789,
+   "p": 20,
+   "p_num": 2,
+   "k": 3,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 42737,
+   "name": "fps-in-video-games",
+   "rows": 425833,
+   "p": 45,
+   "p_num": 31,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 42739,
+   "name": "road_safety",
+   "rows": 363266,
+   "p": 66,
+   "p_num": 60,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42742,
+   "name": "porto-seguro",
+   "rows": 595212,
+   "p": 58,
+   "p_num": 26,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42750,
+   "name": "Census-Income-KDD",
+   "rows": 199523,
+   "p": 42,
+   "p_num": 13,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 42769,
+   "name": "Higgs",
+   "rows": 1000000,
+   "p": 29,
+   "p_num": 28,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 42797,
+   "name": "test",
+   "rows": 150000,
+   "p": 8,
+   "p_num": 7,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 42800,
+   "name": "pm25dataset",
+   "rows": 43800,
+   "p": 10,
+   "p_num": 10,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 42803,
+   "name": "road-safety",
+   "rows": 363243,
+   "p": 67,
+   "p_num": 61,
+   "k": 3,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42806,
+   "name": "nba-shot-logs",
+   "rows": 128069,
+   "p": 21,
+   "p_num": 14,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 42813,
+   "name": "bankmarketing",
+   "rows": 41188,
+   "p": 21,
+   "p_num": 10,
+   "k": null,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42821,
+   "name": "NASA_PHM2008",
+   "rows": 45918,
+   "p": 22,
+   "p_num": 22,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 42822,
+   "name": "NASA_PHM2008_1",
+   "rows": 45918,
+   "p": 22,
+   "p_num": 22,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 42846,
+   "name": "fried",
+   "rows": 40768,
+   "p": 14,
+   "p_num": 9,
+   "k": null,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 42876,
+   "name": "WorkersCompensation",
+   "rows": 100000,
+   "p": 14,
+   "p_num": 8,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 42891,
+   "name": "beijing-pm2.5",
+   "rows": 43824,
+   "p": 13,
+   "p_num": 12,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 42903,
+   "name": "physicochemical-protein",
+   "rows": 45730,
+   "p": 10,
+   "p_num": 10,
+   "k": null,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 42933,
+   "name": "Beijing-Multi-Site-Air-Quality",
+   "rows": 420768,
+   "p": 18,
+   "p_num": 16,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 42963,
+   "name": "sgemm-gpu-kernel",
+   "rows": 241600,
+   "p": 18,
+   "p_num": 18,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 42996,
+   "name": "gender-by-name",
+   "rows": 147269,
+   "p": 4,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 42997,
+   "name": "mocap-hand-postures",
+   "rows": 78096,
+   "p": 38,
+   "p_num": 11,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 42998,
+   "name": "metro-interstate-traffic",
+   "rows": 48204,
+   "p": 9,
+   "p_num": 5,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43034,
+   "name": "dgf_6af37c98-0933-4ae4-8380-5f63212fb52a",
+   "rows": 132977,
+   "p": 55,
+   "p_num": 42,
+   "k": 0,
+   "rescued": "family 'dgf' = dgf_test (did 42882, 3,415 rows, target type-de-ligne); 'dgf' is the data.gouv.fr prefix",
+   "verdict": "eligible",
+   "why": "dgf_6af37c98...: French road-accident users 2005-2019 (data.gouv.fr), injury severity 'grav'",
+   "target": "grav",
+   "family": "dgf",
+   "supplement": false
+  },
+  {
+   "did": 43039,
+   "name": "internet-firewall",
+   "rows": 65532,
+   "p": 12,
+   "p_num": 11,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43040,
+   "name": "post-operative",
+   "rows": 65532,
+   "p": 12,
+   "p_num": 11,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43044,
+   "name": "drug-directory",
+   "rows": 120215,
+   "p": 20,
+   "p_num": 3,
+   "k": 7,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 43066,
+   "name": "BMC_TrainingData",
+   "rows": 177640,
+   "p": 40,
+   "p_num": 31,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43068,
+   "name": "road_safety",
+   "rows": 363266,
+   "p": 66,
+   "p_num": 60,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43069,
+   "name": "road_safety",
+   "rows": 363206,
+   "p": 66,
+   "p_num": 60,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43078,
+   "name": "Code_Smells_Blob",
+   "rows": 83943,
+   "p": 67,
+   "p_num": 67,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 43079,
+   "name": "Code_Smells_Data_Class",
+   "rows": 86467,
+   "p": 67,
+   "p_num": 67,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43090,
+   "name": "30mlday",
+   "rows": 300000,
+   "p": 25,
+   "p_num": 15,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 43122,
+   "name": "Hyperplane",
+   "rows": 500000,
+   "p": 11,
+   "p_num": 10,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43136,
+   "name": "ACSIncome",
+   "rows": 1664500,
+   "p": 12,
+   "p_num": 12,
+   "k": null,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 43137,
+   "name": "ACSIncome",
+   "rows": 1664500,
+   "p": 12,
+   "p_num": 12,
+   "k": null,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43138,
+   "name": "ACSPublicCoverage",
+   "rows": 1138289,
+   "p": 19,
+   "p_num": 19,
+   "k": null,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 43140,
+   "name": "ACSPublicCoverage",
+   "rows": 1138289,
+   "p": 20,
+   "p_num": 20,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43141,
+   "name": "ACSIncome",
+   "rows": 1664500,
+   "p": 12,
+   "p_num": 12,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43144,
+   "name": "SGEMM_GPU_kernel_performance",
+   "rows": 241600,
+   "p": 18,
+   "p_num": 18,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43259,
+   "name": "wine",
+   "rows": 150930,
+   "p": 10,
+   "p_num": 2,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43303,
+   "name": "US-Accidents-(4.2-million-records)",
+   "rows": 2845342,
+   "p": 46,
+   "p_num": 14,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43304,
+   "name": "US-Accidents-(4.2-million-records)",
+   "rows": 2845342,
+   "p": 46,
+   "p_num": 14,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43305,
+   "name": "Used-Cars-Dataset",
+   "rows": 426880,
+   "p": 25,
+   "p_num": 6,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43306,
+   "name": "Used-Cars-Dataset",
+   "rows": 426880,
+   "p": 25,
+   "p_num": 6,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43319,
+   "name": "CompleteCryptocurrencyMarketHistory",
+   "rows": 632218,
+   "p": 9,
+   "p_num": 7,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43332,
+   "name": "Complete-Cryptocurrency-Market-History",
+   "rows": 632218,
+   "p": 9,
+   "p_num": 7,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43336,
+   "name": "Complete-Cryptocurrency-Market-History",
+   "rows": 632218,
+   "p": 9,
+   "p_num": 7,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43345,
+   "name": "Quora_Insincere_Questions_2018",
+   "rows": 1306122,
+   "p": 4,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43348,
+   "name": "Edmunds-car-review",
+   "rows": 299045,
+   "p": 8,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43353,
+   "name": "Capitol-Riot-Tweets",
+   "rows": 82309,
+   "p": 14,
+   "p_num": 8,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43354,
+   "name": "Radar-Traffic-Data",
+   "rows": 4603861,
+   "p": 12,
+   "p_num": 9,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43355,
+   "name": "Brilliant-Diamonds",
+   "rows": 119307,
+   "p": 11,
+   "p_num": 3,
+   "k": null,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 43357,
+   "name": "Within-project-Defect-Prediction-for-Ansible",
+   "rows": 227272,
+   "p": 113,
+   "p_num": 109,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 43363,
+   "name": "All-of-Trumps-Tweets-(2009-2020)",
+   "rows": 56571,
+   "p": 9,
+   "p_num": 3,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43364,
+   "name": "Gambling-Behavior-Bustabit",
+   "rows": 50000,
+   "p": 9,
+   "p_num": 7,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43366,
+   "name": "Amazon---Ratings-(Beauty-Products)",
+   "rows": 2023070,
+   "p": 4,
+   "p_num": 2,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43368,
+   "name": "Online-Retail-II-UCI",
+   "rows": 1067371,
+   "p": 8,
+   "p_num": 3,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43369,
+   "name": "U.S.-Airbnb-Open-Data",
+   "rows": 226030,
+   "p": 17,
+   "p_num": 10,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43373,
+   "name": "Reddit-WallStreetBets-Posts",
+   "rows": 53187,
+   "p": 7,
+   "p_num": 3,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43375,
+   "name": "Towards-Data-Science-articles-dataset-(2010-2021)",
+   "rows": 46079,
+   "p": 8,
+   "p_num": 4,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43388,
+   "name": "Cinema-Tickets",
+   "rows": 142524,
+   "p": 14,
+   "p_num": 13,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43393,
+   "name": "USA-Housing-Listings",
+   "rows": 384977,
+   "p": 22,
+   "p_num": 13,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43400,
+   "name": "COVID-19-community-mobility-reports",
+   "rows": 1048575,
+   "p": 14,
+   "p_num": 7,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43409,
+   "name": "Historical-Weather-data-of-Goa-India",
+   "rows": 108096,
+   "p": 9,
+   "p_num": 7,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43412,
+   "name": "COVID-19-Visualisation-and-Epidemic-Analysis-Data",
+   "rows": 70464,
+   "p": 11,
+   "p_num": 8,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43426,
+   "name": "Historical-data-on-the-trading-of-cryptocurrencies",
+   "rows": 2382643,
+   "p": 17,
+   "p_num": 10,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43428,
+   "name": "Mexico-COVID-19-clinical-data",
+   "rows": 263007,
+   "p": 41,
+   "p_num": 31,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43429,
+   "name": "CERN-Electron-Collision-Data",
+   "rows": 100000,
+   "p": 18,
+   "p_num": 18,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 43430,
+   "name": "CSGO-Round-Winner-Classification",
+   "rows": 122410,
+   "p": 97,
+   "p_num": 94,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43438,
+   "name": "Goodreads-Books---31-Features",
+   "rows": 52199,
+   "p": 31,
+   "p_num": 10,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43439,
+   "name": "Medical-Appointment-No-Shows",
+   "rows": 110527,
+   "p": 13,
+   "p_num": 8,
+   "k": 2,
+   "rescued": "family 'medical' = medical_charges / medical_cost; this is appointment no-shows",
+   "verdict": "eligible",
+   "why": "Medical-Appointment-No-Shows: Brazilian appointments 2016 (Kaggle), binary no-show",
+   "target": "No-show",
+   "family": "medical",
+   "supplement": false
+  },
+  {
+   "did": 43443,
+   "name": "Filipino-Family-Income-and-Expenditure",
+   "rows": 41544,
+   "p": 60,
+   "p_num": 45,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43455,
+   "name": "Sloan-Digital-Sky-Survey-DR16",
+   "rows": 100000,
+   "p": 18,
+   "p_num": 17,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43457,
+   "name": "COVID19-Dataset-with-100-World-Countries",
+   "rows": 38472,
+   "p": 15,
+   "p_num": 12,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43476,
+   "name": "3-million-Sudoku-puzzles-with-ratings",
+   "rows": 3000000,
+   "p": 4,
+   "p_num": 2,
+   "k": 0,
+   "verdict": "manual: no",
+   "why": "Sudoku puzzles: difficulty is a function of the puzzle string; 2 numeric columns",
+   "target": "difficulty",
+   "family": "3-million-sudoku-puzzles-with-ratings",
+   "supplement": false
+  },
+  {
+   "did": 43479,
+   "name": "USA-Airport-Dataset",
+   "rows": 3606803,
+   "p": 15,
+   "p_num": 10,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43487,
+   "name": "ulaanbaatar-weather-2015-2020",
+   "rows": 49184,
+   "p": 20,
+   "p_num": 14,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43489,
+   "name": "Census-(Augmented)",
+   "rows": 1000000,
+   "p": 15,
+   "p_num": 6,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43492,
+   "name": "Kaggle-Survey-2017-2020-Merged-Data",
+   "rows": 80327,
+   "p": 12,
+   "p_num": 2,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43495,
+   "name": "COVID-19-Mexico-Clean--Order-by-States",
+   "rows": 92320,
+   "p": 7,
+   "p_num": 4,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43496,
+   "name": "League-of-Legends-SOLO-Q-Ranked-Games",
+   "rows": 242572,
+   "p": 59,
+   "p_num": 59,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43502,
+   "name": "Online-P2P-Lending",
+   "rows": 2875146,
+   "p": 18,
+   "p_num": 11,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43504,
+   "name": "1-million-Reddit-comments-from-40-subreddits",
+   "rows": 1000000,
+   "p": 4,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43509,
+   "name": "COVID-19-Rio-de-Janeiro-(City)",
+   "rows": 37272,
+   "p": 6,
+   "p_num": 3,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43517,
+   "name": "Data-Science-YouTube-channels-Video-Metadata",
+   "rows": 44261,
+   "p": 21,
+   "p_num": 8,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43518,
+   "name": "New-York-Times-Best-Sellers",
+   "rows": 61430,
+   "p": 12,
+   "p_num": 3,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43524,
+   "name": "Traffic-Violations-in-USA",
+   "rows": 1018634,
+   "p": 34,
+   "p_num": 3,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43526,
+   "name": "New-York-City-Bike-Share-Dataset",
+   "rows": 735502,
+   "p": 17,
+   "p_num": 12,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43527,
+   "name": "Malware-Analysis-Datasets-PE-Section-Headers",
+   "rows": 43293,
+   "p": 5,
+   "p_num": 5,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43529,
+   "name": "Chess-Games-of-Woman-Grandmasters-(2009---2021)",
+   "rows": 304767,
+   "p": 15,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43530,
+   "name": "Domestic-Football-results-from-1888-to-2019",
+   "rows": 1078214,
+   "p": 17,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43534,
+   "name": "Production-cross-sections-of-Inert-Doublet-Model",
+   "rows": 50625,
+   "p": 13,
+   "p_num": 13,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43535,
+   "name": "The-Big-Five-European-soccer-leagues-data",
+   "rows": 44269,
+   "p": 15,
+   "p_num": 9,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43544,
+   "name": "Harry-Potter-fanfiction-data",
+   "rows": 648493,
+   "p": 16,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43550,
+   "name": "COVID-19-Hospitals-Treatment-Plan",
+   "rows": 318438,
+   "p": 18,
+   "p_num": 11,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43557,
+   "name": "Avocado-Prices-(Augmented)",
+   "rows": 1000000,
+   "p": 14,
+   "p_num": 11,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43566,
+   "name": "World-Top-Chess-Players-(August-2020)",
+   "rows": 977687,
+   "p": 10,
+   "p_num": 5,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43573,
+   "name": "New-York-Citi-Bike-Trip-Duration-2016",
+   "rows": 4500000,
+   "p": 8,
+   "p_num": 6,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43578,
+   "name": "HSI-Futures",
+   "rows": 87645,
+   "p": 8,
+   "p_num": 6,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43579,
+   "name": "Crimes-in-Los-angeles-from-2010",
+   "rows": 1692056,
+   "p": 26,
+   "p_num": 12,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43584,
+   "name": "New-York-Taxi-Trip-enriched-by-Mathematica",
+   "rows": 2083778,
+   "p": 24,
+   "p_num": 19,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43586,
+   "name": "U.S.-Pollution-Data",
+   "rows": 1746661,
+   "p": 29,
+   "p_num": 20,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43590,
+   "name": "AI-Simulated-Games-of-Machi-Koro",
+   "rows": 614584,
+   "p": 86,
+   "p_num": 86,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43593,
+   "name": "French-Motor-Claims-Datasets-freMTPL2freq",
+   "rows": 678013,
+   "p": 11,
+   "p_num": 7,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43597,
+   "name": "150K-Lyrics-Labeled-with-Spotify-Valence",
+   "rows": 158353,
+   "p": 5,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43600,
+   "name": "Updated-Wine-Enthusiast-Reviews",
+   "rows": 81115,
+   "p": 15,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43602,
+   "name": "FEER-Dataset",
+   "rows": 190967,
+   "p": 11,
+   "p_num": 11,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43606,
+   "name": "California-Environmental-Conditions-Dataset",
+   "rows": 128125,
+   "p": 19,
+   "p_num": 16,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43609,
+   "name": "SigmaCabPrediction",
+   "rows": 131662,
+   "p": 14,
+   "p_num": 9,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43615,
+   "name": "Esports-matches-in-2020-pre-worlds",
+   "rows": 67980,
+   "p": 103,
+   "p_num": 87,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43617,
+   "name": "Medical-Appointment",
+   "rows": 61214,
+   "p": 19,
+   "p_num": 19,
+   "k": 0,
+   "rescued": "family 'medical' = medical_charges / medical_cost; this is appointment no-shows",
+   "verdict": "manual: no",
+   "why": "Medical-Appointment: a second no-show set of the same family",
+   "target": "show",
+   "family": "medical",
+   "supplement": false
+  },
+  {
+   "did": 43621,
+   "name": "BSE-30-daily-market-price-(2008-2018)",
+   "rows": 73316,
+   "p": 8,
+   "p_num": 6,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43627,
+   "name": "credit-card-fraud-detection",
+   "rows": 284807,
+   "p": 30,
+   "p_num": 30,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43631,
+   "name": "US-Real-Estate-Listings-by-Zip-Code",
+   "rows": 974066,
+   "p": 34,
+   "p_num": 31,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43633,
+   "name": "NYC-Housing-Data-2003-2019",
+   "rows": 1600202,
+   "p": 10,
+   "p_num": 6,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43635,
+   "name": "League-of-Legends-Diamond-Games-(First-15-Minutes)",
+   "rows": 48651,
+   "p": 19,
+   "p_num": 19,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43638,
+   "name": "Measles-Immunization-Rates-in-US-Schools",
+   "rows": 66113,
+   "p": 15,
+   "p_num": 8,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43640,
+   "name": "Highway-Rail-Grade-Cross-Accidents-1975---2016-USA",
+   "rows": 229665,
+   "p": 24,
+   "p_num": 8,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43641,
+   "name": "traffic_violations_100k",
+   "rows": 100000,
+   "p": 28,
+   "p_num": 4,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43651,
+   "name": "Winedata",
+   "rows": 129971,
+   "p": 14,
+   "p_num": 3,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43652,
+   "name": "SDSS-16",
+   "rows": 732977,
+   "p": 18,
+   "p_num": 17,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43654,
+   "name": "Covid-19-ourworldindata",
+   "rows": 59354,
+   "p": 10,
+   "p_num": 8,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43661,
+   "name": "Russian-Presidential-Elections-2018",
+   "rows": 97705,
+   "p": 23,
+   "p_num": 20,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43662,
+   "name": "1M-python-questions-on-stackoverflow",
+   "rows": 1544049,
+   "p": 4,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43666,
+   "name": "NSE-Stocks-Data",
+   "rows": 846404,
+   "p": 12,
+   "p_num": 9,
+   "k": null,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 43668,
+   "name": "Cryptocurrencies",
+   "rows": 567769,
+   "p": 8,
+   "p_num": 6,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43669,
+   "name": "Stars-from-Gaia-DR2-and-RAVE-DR5",
+   "rows": 253040,
+   "p": 35,
+   "p_num": 35,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43676,
+   "name": "NSE-Stocks-Data",
+   "rows": 846404,
+   "p": 12,
+   "p_num": 9,
+   "k": null,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 43678,
+   "name": "Cryptocurrencies",
+   "rows": 567769,
+   "p": 8,
+   "p_num": 6,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43679,
+   "name": "Stars-from-Gaia-DR2-and-RAVE-DR5",
+   "rows": 253040,
+   "p": 35,
+   "p_num": 35,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43683,
+   "name": "WebMD-Drug-Reviews-Dataset",
+   "rows": 362806,
+   "p": 11,
+   "p_num": 4,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43684,
+   "name": "COVID-19-Stats-and-Mobility-Trends",
+   "rows": 53377,
+   "p": 22,
+   "p_num": 19,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43704,
+   "name": "Ubudehe-Livestock-1",
+   "rows": 78432,
+   "p": 23,
+   "p_num": 17,
+   "k": null,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 43706,
+   "name": "Uber-and-Lyft-Dataset-Boston-MA",
+   "rows": 693071,
+   "p": 56,
+   "p_num": 46,
+   "k": null,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 43708,
+   "name": "Grasping-Dataset",
+   "rows": 992641,
+   "p": 29,
+   "p_num": 29,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43712,
+   "name": "515K-Hotel-Reviews-Data-in-Europe",
+   "rows": 515738,
+   "p": 17,
+   "p_num": 9,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43713,
+   "name": "Weather-in-Szeged-2006-2016",
+   "rows": 96453,
+   "p": 12,
+   "p_num": 8,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43716,
+   "name": "Football-Matches-of-Spanish-League",
+   "rows": 37147,
+   "p": 10,
+   "p_num": 6,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43728,
+   "name": "1996-2019-NBA-Stats-Complete-With-Player-Stats",
+   "rows": 54514,
+   "p": 142,
+   "p_num": 129,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43730,
+   "name": "Pandas-QA-on-Stack-Overflow",
+   "rows": 87241,
+   "p": 16,
+   "p_num": 6,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43733,
+   "name": "Covid-19--historical-data",
+   "rows": 63381,
+   "p": 59,
+   "p_num": 54,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43734,
+   "name": "Nashville-Housing-Data",
+   "rows": 56636,
+   "p": 31,
+   "p_num": 13,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43738,
+   "name": "Masters-Degrees--Programs-(mastersportal.eu)",
+   "rows": 60425,
+   "p": 23,
+   "p_num": 4,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43743,
+   "name": "TVS_Loan_Default",
+   "rows": 119528,
+   "p": 32,
+   "p_num": 26,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43744,
+   "name": "New-York-City---Citywide-Payroll-Data",
+   "rows": 2194488,
+   "p": 16,
+   "p_num": 3,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43745,
+   "name": "Delinquency-Telecom-Dataset",
+   "rows": 209593,
+   "p": 35,
+   "p_num": 33,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43752,
+   "name": "Crowdedness-at-the-Campus-Gym",
+   "rows": 62184,
+   "p": 11,
+   "p_num": 10,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43764,
+   "name": "Data-on-COVID-19-(coronavirus)",
+   "rows": 170646,
+   "p": 66,
+   "p_num": 62,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43771,
+   "name": "International-football-results",
+   "rows": 41586,
+   "p": 9,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43777,
+   "name": "International-football-results",
+   "rows": 41586,
+   "p": 9,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43784,
+   "name": "IMDb-Ratings",
+   "rows": 67408,
+   "p": 5,
+   "p_num": 3,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43787,
+   "name": "UFC-257-Poirier-vs.-McGregor-II-Tweets",
+   "rows": 40819,
+   "p": 14,
+   "p_num": 6,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43790,
+   "name": "TEAMFIGHT-TACTICS-FATES-Challenger-EUW-Rank-Games",
+   "rows": 748928,
+   "p": 14,
+   "p_num": 8,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43794,
+   "name": "Tweets-with-keyword-lockdown-in-April-July-2020",
+   "rows": 95488,
+   "p": 7,
+   "p_num": 3,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43798,
+   "name": "Google-Play-Store-Apps",
+   "rows": 2312944,
+   "p": 24,
+   "p_num": 5,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43802,
+   "name": "DEMOGRAPHIC-AND-SOCIO-ECONOMIC-(UNESCO)",
+   "rows": 270038,
+   "p": 9,
+   "p_num": 3,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43824,
+   "name": "Top-100-2020-Cryptocurrency-Daily-Market-Price",
+   "rows": 40100,
+   "p": 9,
+   "p_num": 6,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43834,
+   "name": "Historical-Financials-Data-for-3000-stocks",
+   "rows": 101787,
+   "p": 45,
+   "p_num": 42,
+   "k": null,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 43838,
+   "name": "Municipal-Debt-Risk-Analysis",
+   "rows": 138509,
+   "p": 16,
+   "p_num": 14,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43846,
+   "name": "400k-NYSE-random-investments--financial-ratios",
+   "rows": 405258,
+   "p": 25,
+   "p_num": 20,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43847,
+   "name": "Tweets-about-distance-learning",
+   "rows": 202645,
+   "p": 8,
+   "p_num": 4,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43848,
+   "name": "NSE-Future-and-Options-Dataset-3M",
+   "rows": 2533210,
+   "p": 16,
+   "p_num": 11,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43850,
+   "name": "Hatred-on-Twitter-During-MeToo-Movement",
+   "rows": 807174,
+   "p": 9,
+   "p_num": 6,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 43871,
+   "name": "SGEMM_GPU_kernel_performance",
+   "rows": 241600,
+   "p": 15,
+   "p_num": 15,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43873,
+   "name": "sarcos",
+   "rows": 44484,
+   "p": 22,
+   "p_num": 22,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43874,
+   "name": "Diabetes-130-Hospitals_(Fairlearn)",
+   "rows": 101766,
+   "p": 25,
+   "p_num": 7,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43898,
+   "name": "adult",
+   "rows": 48790,
+   "p": 15,
+   "p_num": 6,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43901,
+   "name": "click_prediction_small",
+   "rows": 39926,
+   "p": 9,
+   "p_num": 4,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43903,
+   "name": "Diabetes-130-Hospitals_(Fairlearn)",
+   "rows": 101766,
+   "p": 22,
+   "p_num": 5,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43928,
+   "name": "medical_charges",
+   "rows": 188806,
+   "p": 13,
+   "p_num": 7,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43945,
+   "name": "electricity",
+   "rows": 38474,
+   "p": 9,
+   "p_num": 7,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43948,
+   "name": "covertype",
+   "rows": 423680,
+   "p": 55,
+   "p_num": 10,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43950,
+   "name": "electricity",
+   "rows": 38474,
+   "p": 8,
+   "p_num": 6,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43951,
+   "name": "electricity",
+   "rows": 38474,
+   "p": 8,
+   "p_num": 6,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43952,
+   "name": "electricity",
+   "rows": 38474,
+   "p": 8,
+   "p_num": 6,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43953,
+   "name": "electricity",
+   "rows": 38474,
+   "p": 8,
+   "p_num": 6,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43954,
+   "name": "covertype",
+   "rows": 566602,
+   "p": 11,
+   "p_num": 11,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43955,
+   "name": "poker",
+   "rows": 1022616,
+   "p": 6,
+   "p_num": 6,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 43964,
+   "name": "electricity",
+   "rows": 38474,
+   "p": 8,
+   "p_num": 6,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43965,
+   "name": "covertype",
+   "rows": 566602,
+   "p": 11,
+   "p_num": 11,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43966,
+   "name": "electricity",
+   "rows": 38474,
+   "p": 8,
+   "p_num": 6,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43967,
+   "name": "covertype",
+   "rows": 566602,
+   "p": 11,
+   "p_num": 11,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43974,
+   "name": "MiniBooNE",
+   "rows": 72998,
+   "p": 51,
+   "p_num": 50,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43975,
+   "name": "Higgs",
+   "rows": 940160,
+   "p": 25,
+   "p_num": 24,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 43977,
+   "name": "jannis",
+   "rows": 57580,
+   "p": 55,
+   "p_num": 54,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 43998,
+   "name": "diamonds",
+   "rows": 53940,
+   "p": 7,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44001,
+   "name": "nyc-taxi-green-dec-2016",
+   "rows": 581835,
+   "p": 10,
+   "p_num": 3,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44004,
+   "name": "medical_charges",
+   "rows": 163065,
+   "p": 4,
+   "p_num": 2,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44015,
+   "name": "diamonds",
+   "rows": 53940,
+   "p": 7,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44018,
+   "name": "nyc-taxi-green-dec-2016",
+   "rows": 581835,
+   "p": 10,
+   "p_num": 3,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44021,
+   "name": "medical_charges",
+   "rows": 163065,
+   "p": 4,
+   "p_num": 2,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44027,
+   "name": "year",
+   "rows": 515345,
+   "p": 91,
+   "p_num": 91,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 44033,
+   "name": "electricity",
+   "rows": 38474,
+   "p": 9,
+   "p_num": 7,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44036,
+   "name": "covertype",
+   "rows": 423680,
+   "p": 55,
+   "p_num": 10,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44038,
+   "name": "road-safety",
+   "rows": 111762,
+   "p": 33,
+   "p_num": 29,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44042,
+   "name": "black_friday",
+   "rows": 166821,
+   "p": 10,
+   "p_num": 5,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44043,
+   "name": "nyc-taxi-green-dec-2016",
+   "rows": 581835,
+   "p": 11,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44044,
+   "name": "diamonds",
+   "rows": 53940,
+   "p": 10,
+   "p_num": 7,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44045,
+   "name": "Allstate_Claims_Severity",
+   "rows": 188318,
+   "p": 125,
+   "p_num": 15,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44049,
+   "name": "OnlineNewsPopularity",
+   "rows": 39644,
+   "p": 60,
+   "p_num": 46,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44050,
+   "name": "nyc-taxi-green-dec-2016",
+   "rows": 581835,
+   "p": 17,
+   "p_num": 10,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44057,
+   "name": "black_friday",
+   "rows": 166821,
+   "p": 10,
+   "p_num": 5,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44058,
+   "name": "nyc-taxi-green-dec-2016",
+   "rows": 581835,
+   "p": 11,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44059,
+   "name": "diamonds",
+   "rows": 53940,
+   "p": 10,
+   "p_num": 7,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44060,
+   "name": "Allstate_Claims_Severity",
+   "rows": 188318,
+   "p": 125,
+   "p_num": 15,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44064,
+   "name": "OnlineNewsPopularity",
+   "rows": 39644,
+   "p": 60,
+   "p_num": 46,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44065,
+   "name": "nyc-taxi-green-dec-2016",
+   "rows": 581835,
+   "p": 17,
+   "p_num": 10,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44068,
+   "name": "particulate-matter-ukair-2017",
+   "rows": 394299,
+   "p": 7,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 44069,
+   "name": "SGEMM_GPU_kernel_performance",
+   "rows": 241600,
+   "p": 10,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 44076,
+   "name": "MiniBooNE",
+   "rows": 72998,
+   "p": 51,
+   "p_num": 50,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44077,
+   "name": "Higgs",
+   "rows": 940160,
+   "p": 25,
+   "p_num": 24,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 44079,
+   "name": "jannis",
+   "rows": 57580,
+   "p": 55,
+   "p_num": 54,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44080,
+   "name": "electricity",
+   "rows": 38474,
+   "p": 8,
+   "p_num": 6,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44081,
+   "name": "covertype",
+   "rows": 566602,
+   "p": 11,
+   "p_num": 10,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44088,
+   "name": "MiniBooNE",
+   "rows": 72998,
+   "p": 51,
+   "p_num": 50,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44092,
+   "name": "Higgs",
+   "rows": 940160,
+   "p": 25,
+   "p_num": 24,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 44094,
+   "name": "jannis",
+   "rows": 57580,
+   "p": 55,
+   "p_num": 54,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44111,
+   "name": "electricity",
+   "rows": 38474,
+   "p": 8,
+   "p_num": 7,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44112,
+   "name": "covertype",
+   "rows": 566602,
+   "p": 11,
+   "p_num": 10,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44119,
+   "name": "MiniBooNE",
+   "rows": 72998,
+   "p": 51,
+   "p_num": 50,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44120,
+   "name": "electricity",
+   "rows": 38474,
+   "p": 8,
+   "p_num": 7,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44121,
+   "name": "covertype",
+   "rows": 566602,
+   "p": 11,
+   "p_num": 10,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44128,
+   "name": "MiniBooNE",
+   "rows": 72998,
+   "p": 51,
+   "p_num": 50,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44129,
+   "name": "Higgs",
+   "rows": 940160,
+   "p": 25,
+   "p_num": 24,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 44131,
+   "name": "jannis",
+   "rows": 57580,
+   "p": 55,
+   "p_num": 54,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44140,
+   "name": "diamonds",
+   "rows": 53940,
+   "p": 7,
+   "p_num": 7,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44143,
+   "name": "nyc-taxi-green-dec-2016",
+   "rows": 581835,
+   "p": 10,
+   "p_num": 10,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44146,
+   "name": "medical_charges",
+   "rows": 163065,
+   "p": 4,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44156,
+   "name": "electricity",
+   "rows": 38474,
+   "p": 9,
+   "p_num": 7,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44159,
+   "name": "covertype",
+   "rows": 423680,
+   "p": 55,
+   "p_num": 10,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44161,
+   "name": "road-safety",
+   "rows": 111762,
+   "p": 33,
+   "p_num": 29,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44228,
+   "name": "Churn_Telco_Europa",
+   "rows": 190776,
+   "p": 20,
+   "p_num": 19,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 44231,
+   "name": "mobile_churn",
+   "rows": 66469,
+   "p": 66,
+   "p_num": 66,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 44234,
+   "name": "Bank_marketing_data_set_UCI",
+   "rows": 45211,
+   "p": 17,
+   "p_num": 7,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 44235,
+   "name": "Credit_Card_Fraud_Detection",
+   "rows": 284807,
+   "p": 31,
+   "p_num": 31,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 44961,
+   "name": "sgemm_gpu_kernel_performance",
+   "rows": 241600,
+   "p": 15,
+   "p_num": 15,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44963,
+   "name": "physiochemical_protein",
+   "rows": 45730,
+   "p": 10,
+   "p_num": 10,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44974,
+   "name": "video_transcoding",
+   "rows": 68784,
+   "p": 19,
+   "p_num": 17,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 44975,
+   "name": "wave_energy",
+   "rows": 72000,
+   "p": 49,
+   "p_num": 49,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 44976,
+   "name": "sarcos",
+   "rows": 48933,
+   "p": 22,
+   "p_num": 22,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 44979,
+   "name": "diamonds",
+   "rows": 53940,
+   "p": 10,
+   "p_num": 7,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 44986,
+   "name": "nyc_taxi_green",
+   "rows": 581835,
+   "p": 19,
+   "p_num": 10,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 44998,
+   "name": "Airlines_DepDelay_1M",
+   "rows": 1000000,
+   "p": 12,
+   "p_num": 6,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 45013,
+   "name": "jannis",
+   "rows": 57580,
+   "p": 55,
+   "p_num": 55,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45014,
+   "name": "jannis",
+   "rows": 57580,
+   "p": 55,
+   "p_num": 55,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45015,
+   "name": "jannis",
+   "rows": 57580,
+   "p": 55,
+   "p_num": 55,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45018,
+   "name": "electricity",
+   "rows": 38474,
+   "p": 8,
+   "p_num": 8,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45021,
+   "name": "jannis",
+   "rows": 57580,
+   "p": 55,
+   "p_num": 54,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45022,
+   "name": "Diabetes130US",
+   "rows": 71090,
+   "p": 8,
+   "p_num": 7,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45035,
+   "name": "albert",
+   "rows": 58252,
+   "p": 32,
+   "p_num": 21,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 45038,
+   "name": "road-safety",
+   "rows": 111762,
+   "p": 33,
+   "p_num": 29,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 45043,
+   "name": "seattlecrime6",
+   "rows": 52031,
+   "p": 5,
+   "p_num": 3,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 45046,
+   "name": "Allstate_Claims_Severity",
+   "rows": 188318,
+   "p": 125,
+   "p_num": 15,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45047,
+   "name": "Airlines_DepDelay_1M",
+   "rows": 1000000,
+   "p": 6,
+   "p_num": 6,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 45048,
+   "name": "medical_charges",
+   "rows": 163065,
+   "p": 4,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45051,
+   "name": "adult-test",
+   "rows": 48842,
+   "p": 15,
+   "p_num": 6,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 45065,
+   "name": "bank-marketing",
+   "rows": 45211,
+   "p": 17,
+   "p_num": 8,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45066,
+   "name": "fars",
+   "rows": 100959,
+   "p": 30,
+   "p_num": 15,
+   "k": 0,
+   "verdict": "manual: no",
+   "why": "fars: a copy of 40672",
+   "target": "class",
+   "family": "fars",
+   "supplement": false
+  },
+  {
+   "did": 45068,
+   "name": "adult",
+   "rows": 48842,
+   "p": 15,
+   "p_num": 6,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45069,
+   "name": "Diabetes130US",
+   "rows": 101766,
+   "p": 48,
+   "p_num": 11,
+   "k": 3,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45070,
+   "name": "kick",
+   "rows": 67212,
+   "p": 31,
+   "p_num": 15,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45071,
+   "name": "hcdr",
+   "rows": 244280,
+   "p": 70,
+   "p_num": 23,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 45072,
+   "name": "airlines",
+   "rows": 539383,
+   "p": 8,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45079,
+   "name": "road-safety",
+   "rows": 111762,
+   "p": 33,
+   "p_num": 30,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45080,
+   "name": "autos",
+   "rows": 1000000,
+   "p": 26,
+   "p_num": 16,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 45081,
+   "name": "Tallo",
+   "rows": 307014,
+   "p": 21,
+   "p_num": 12,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 45106,
+   "name": "MTPL_SHAP_Tutorial",
+   "rows": 1000000,
+   "p": 7,
+   "p_num": 7,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 45108,
+   "name": "DutchTwitterDataset",
+   "rows": 451200,
+   "p": 20,
+   "p_num": 19,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 45277,
+   "name": "CIC-IDS-2017",
+   "rows": 3119345,
+   "p": 88,
+   "p_num": 80,
+   "k": null,
+   "verdict": "no single target",
+   "target": "Device,Benign,Cat,Sub_Cat"
+  },
+  {
+   "did": 45279,
+   "name": "BOT-IoT",
+   "rows": 3668522,
+   "p": 47,
+   "p_num": 38,
+   "k": null,
+   "verdict": "no single target",
+   "target": "device,attack,category,subcategory"
+  },
+  {
+   "did": 45547,
+   "name": "Cardiovascular-Disease-dataset",
+   "rows": 70000,
+   "p": 12,
+   "p_num": 5,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 45548,
+   "name": "Otto-Group-Product-Classification-Challenge",
+   "rows": 61878,
+   "p": 94,
+   "p_num": 93,
+   "k": 9,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 45549,
+   "name": "ATLAS-Higgs-Boson-Machine-Learning-Challenge-2014",
+   "rows": 818238,
+   "p": 31,
+   "p_num": 30,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 45550,
+   "name": "ATLAS-Higgs-Boson-Machine-Learning-Challenge-2014",
+   "rows": 818238,
+   "p": 31,
+   "p_num": 30,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45551,
+   "name": "ATLAS-Higgs-Boson-Machine-Learning-Challenge-2014",
+   "rows": 800000,
+   "p": 31,
+   "p_num": 30,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45556,
+   "name": "Click",
+   "rows": 1000000,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 45566,
+   "name": "SantanderCustomerSatisfaction",
+   "rows": 200000,
+   "p": 201,
+   "p_num": 200,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45567,
+   "name": "hcdr_main",
+   "rows": 307511,
+   "p": 121,
+   "p_num": 72,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 45577,
+   "name": "Give-Me-Some-Credit",
+   "rows": 150000,
+   "p": 11,
+   "p_num": 10,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45579,
+   "name": "Microsoft",
+   "rows": 1200192,
+   "p": 137,
+   "p_num": 136,
+   "k": 5,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 45581,
+   "name": "cleaned-Edge-IIoTset",
+   "rows": 1909671,
+   "p": 49,
+   "p_num": 40,
+   "k": null,
+   "verdict": "no single target",
+   "target": "Attack_label,attack_macro_cat,Attack_type"
+  },
+  {
+   "did": 45582,
+   "name": "cleaned-Edge-IIoTset",
+   "rows": 1909671,
+   "p": 49,
+   "p_num": 40,
+   "k": null,
+   "verdict": "no single target",
+   "target": "Attack_label,attack_macro_cat,Attack_type"
+  },
+  {
+   "did": 45583,
+   "name": "click",
+   "rows": 1000000,
+   "p": 12,
+   "p_num": 3,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 45603,
+   "name": "Child_Growth",
+   "rows": 80000,
+   "p": 20,
+   "p_num": 3,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 45646,
+   "name": "rossmann_store_sales_processed",
+   "rows": 804056,
+   "p": 18,
+   "p_num": 9,
+   "k": 1,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 45647,
+   "name": "rossmann_store_sales",
+   "rows": 804056,
+   "p": 18,
+   "p_num": 10,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45739,
+   "name": "covertype",
+   "rows": 73503,
+   "p": 4,
+   "p_num": 2,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45745,
+   "name": "TestDatasetOfLocations",
+   "rows": 73503,
+   "p": 4,
+   "p_num": 2,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 45747,
+   "name": "test",
+   "rows": 73503,
+   "p": 4,
+   "p_num": 2,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 45913,
+   "name": "padding-attack-dataset-OpenSSL-1.1.1k-2021-07-23",
+   "rows": 49977,
+   "p": 117,
+   "p_num": 116,
+   "k": 11,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 45914,
+   "name": "padding-attack-dataset-DamnVulnerableOpenSSL-2023-04-28",
+   "rows": 219920,
+   "p": 95,
+   "p_num": 94,
+   "k": 11,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 45915,
+   "name": "padding-attack-dataset-OpenSSL097a-2023-04-28",
+   "rows": 219913,
+   "p": 125,
+   "p_num": 124,
+   "k": 11,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 45916,
+   "name": "padding-attack-dataset-OpenSSL097b-2023-04-28",
+   "rows": 219915,
+   "p": 125,
+   "p_num": 124,
+   "k": 11,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 45917,
+   "name": "padding-attack-dataset-OpenSSL111t-2023-04-28",
+   "rows": 219900,
+   "p": 95,
+   "p_num": 94,
+   "k": 11,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 45927,
+   "name": "Products",
+   "rows": 73503,
+   "p": 4,
+   "p_num": 2,
+   "k": 5,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 45930,
+   "name": "AutoDescDataset",
+   "rows": 73503,
+   "p": 4,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 45938,
+   "name": "credit-score-classification-Hzl",
+   "rows": 100000,
+   "p": 28,
+   "p_num": 16,
+   "k": 3,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 45944,
+   "name": "None",
+   "rows": 865247,
+   "p": 23,
+   "p_num": 14,
+   "k": null,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 45948,
+   "name": "Electric_Vehicles",
+   "rows": 181458,
+   "p": 17,
+   "p_num": 4,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 45952,
+   "name": "Linkedin_Job_Postings",
+   "rows": 123849,
+   "p": 28,
+   "p_num": 7,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 45954,
+   "name": "Crime_Data_from_2020_to_present_in_Los_Angeles",
+   "rows": 932140,
+   "p": 28,
+   "p_num": 15,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 45955,
+   "name": "Credit_Card_Fraud_",
+   "rows": 1000000,
+   "p": 8,
+   "p_num": 8,
+   "k": null,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 45972,
+   "name": "BTC",
+   "rows": 4857377,
+   "p": 8,
+   "p_num": 7,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46000,
+   "name": "flycraft-demonstrations",
+   "rows": 2872051,
+   "p": 14,
+   "p_num": 14,
+   "k": null,
+   "verdict": "no single target",
+   "target": "action_p,action_nz,action_pla"
+  },
+  {
+   "did": 46011,
+   "name": "flycraft-demonstrations",
+   "rows": 2892731,
+   "p": 14,
+   "p_num": 14,
+   "k": null,
+   "verdict": "no single target",
+   "target": "action_p,action_nz,action_pla"
+  },
+  {
+   "did": 46012,
+   "name": "flycraft-demonstrations",
+   "rows": 3106516,
+   "p": 14,
+   "p_num": 14,
+   "k": null,
+   "verdict": "no single target",
+   "target": "action_p,action_nz,action_pla"
+  },
+  {
+   "did": 46013,
+   "name": "flycraft-demonstrations",
+   "rows": 3232896,
+   "p": 14,
+   "p_num": 14,
+   "k": null,
+   "verdict": "no single target",
+   "target": "action_p,action_nz,action_pla"
+  },
+  {
+   "did": 46014,
+   "name": "flycraft-demonstrations",
+   "rows": 3895791,
+   "p": 14,
+   "p_num": 14,
+   "k": null,
+   "verdict": "no single target",
+   "target": "action_p,action_nz,action_pla"
+  },
+  {
+   "did": 46015,
+   "name": "flycraft-demonstrations",
+   "rows": 4045887,
+   "p": 14,
+   "p_num": 14,
+   "k": null,
+   "verdict": "no single target",
+   "target": "action_p,action_nz,action_pla"
+  },
+  {
+   "did": 46016,
+   "name": "flycraft-demonstrations",
+   "rows": 4506827,
+   "p": 14,
+   "p_num": 14,
+   "k": null,
+   "verdict": "no single target",
+   "target": "action_p,action_nz,action_pla"
+  },
+  {
+   "did": 46017,
+   "name": "flycraft-demonstrations",
+   "rows": 4643048,
+   "p": 14,
+   "p_num": 14,
+   "k": null,
+   "verdict": "no single target",
+   "target": "action_p,action_nz,action_pla"
+  },
+  {
+   "did": 46076,
+   "name": "AIDS_Virus_Infection_Prediction",
+   "rows": 50000,
+   "p": 23,
+   "p_num": 23,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46084,
+   "name": "Retail_Transaction_Dataset",
+   "rows": 100000,
+   "p": 10,
+   "p_num": 5,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46085,
+   "name": "Water_Quality",
+   "rows": 1259444,
+   "p": 25,
+   "p_num": 10,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46096,
+   "name": "Economic_Census_Delhi",
+   "rows": 875308,
+   "p": 25,
+   "p_num": 9,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46106,
+   "name": "Oilst_Order_Items",
+   "rows": 112650,
+   "p": 7,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46123,
+   "name": "Pedestrian-Counting-System-Melbourne",
+   "rows": 132209,
+   "p": 110,
+   "p_num": 109,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46167,
+   "name": "hdfail",
+   "rows": 52410,
+   "p": 7,
+   "p_num": 6,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46194,
+   "name": "seclogs_1",
+   "rows": 65532,
+   "p": 12,
+   "p_num": 11,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46195,
+   "name": "seclogs_1",
+   "rows": 65532,
+   "p": 12,
+   "p_num": 11,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46196,
+   "name": "seclogs_1",
+   "rows": 65532,
+   "p": 12,
+   "p_num": 11,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46197,
+   "name": "firewall_logs1",
+   "rows": 65532,
+   "p": 12,
+   "p_num": 11,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46198,
+   "name": "firewall_logs1",
+   "rows": 65532,
+   "p": 12,
+   "p_num": 11,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46199,
+   "name": "firewall_logs1",
+   "rows": 65532,
+   "p": 12,
+   "p_num": 11,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46200,
+   "name": "firewall_logs1",
+   "rows": 65532,
+   "p": 12,
+   "p_num": 11,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46211,
+   "name": "ETTm1",
+   "rows": 69680,
+   "p": 10,
+   "p_num": 8,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46212,
+   "name": "ETTm2",
+   "rows": 69680,
+   "p": 10,
+   "p_num": 8,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46219,
+   "name": "Weather-Beutenberg",
+   "rows": 1078742,
+   "p": 24,
+   "p_num": 22,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46220,
+   "name": "Weather-Saaleaue",
+   "rows": 1151865,
+   "p": 33,
+   "p_num": 31,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46221,
+   "name": "Weather-Versuchsbeete",
+   "rows": 916772,
+   "p": 36,
+   "p_num": 34,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46224,
+   "name": "M3-competition-quarter",
+   "rows": 37004,
+   "p": 5,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46225,
+   "name": "M3-competition-month",
+   "rows": 167562,
+   "p": 5,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46227,
+   "name": "M4-competition-yearly",
+   "rows": 858458,
+   "p": 5,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46228,
+   "name": "M4-competition-quarterly",
+   "rows": 2406108,
+   "p": 5,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46230,
+   "name": "M4-competition-weekly",
+   "rows": 371579,
+   "p": 5,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46232,
+   "name": "M4-competition-hourly",
+   "rows": 373372,
+   "p": 5,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46234,
+   "name": "Tourism-competition-quarterly",
+   "rows": 42544,
+   "p": 4,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46235,
+   "name": "Tourism-competition-monthly",
+   "rows": 109280,
+   "p": 4,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46237,
+   "name": "Australian-Electricity-Demand",
+   "rows": 1155264,
+   "p": 5,
+   "p_num": 2,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46241,
+   "name": "Pedestrian-Counting-System-Melbourne-preprocessed",
+   "rows": 43824,
+   "p": 54,
+   "p_num": 52,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46244,
+   "name": "Rideshare",
+   "rows": 77904,
+   "p": 21,
+   "p_num": 16,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46245,
+   "name": "Hospital",
+   "rows": 64428,
+   "p": 6,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46246,
+   "name": "Covid19-global",
+   "rows": 313182,
+   "p": 10,
+   "p_num": 6,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46247,
+   "name": "Covid19-us",
+   "rows": 3819906,
+   "p": 15,
+   "p_num": 7,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46248,
+   "name": "Sunspot-daily",
+   "rows": 75233,
+   "p": 6,
+   "p_num": 4,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46276,
+   "name": "Fuel-Price",
+   "rows": 41406,
+   "p": 6,
+   "p_num": 3,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46285,
+   "name": "beijing_pm",
+   "rows": 41757,
+   "p": 12,
+   "p_num": 11,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46288,
+   "name": "kegg_metabolic_directed",
+   "rows": 53413,
+   "p": 23,
+   "p_num": 23,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46301,
+   "name": "UNSW_NB15",
+   "rows": 54296,
+   "p": 46,
+   "p_num": 42,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46302,
+   "name": "UNSW_NB15",
+   "rows": 62000,
+   "p": 46,
+   "p_num": 39,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 46311,
+   "name": "data",
+   "rows": 145460,
+   "p": 23,
+   "p_num": 16,
+   "k": null,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 46312,
+   "name": "data",
+   "rows": 145460,
+   "p": 23,
+   "p_num": 16,
+   "k": null,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 46313,
+   "name": "data",
+   "rows": 145460,
+   "p": 23,
+   "p_num": 16,
+   "k": null,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 46314,
+   "name": "data",
+   "rows": 145460,
+   "p": 23,
+   "p_num": 16,
+   "k": null,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 46315,
+   "name": "weather",
+   "rows": 145460,
+   "p": 23,
+   "p_num": 16,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46319,
+   "name": "jjj",
+   "rows": 69565,
+   "p": 8,
+   "p_num": 5,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46337,
+   "name": "Conso_RTE",
+   "rows": 105168,
+   "p": 16,
+   "p_num": 16,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46340,
+   "name": "french_load_consumption",
+   "rows": 105168,
+   "p": 17,
+   "p_num": 16,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46355,
+   "name": "SITE-Seq_offTarget_wholeDataset",
+   "rows": 217733,
+   "p": 7,
+   "p_num": 2,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46361,
+   "name": "Risk_Level_Classification",
+   "rows": 78600,
+   "p": 19,
+   "p_num": 18,
+   "k": 3,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46362,
+   "name": "Customer_Churn_Classification",
+   "rows": 175028,
+   "p": 25,
+   "p_num": 24,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46363,
+   "name": "Customer_Churn_Classification",
+   "rows": 175028,
+   "p": 25,
+   "p_num": 24,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46430,
+   "name": "LT-Vehicle-Loan-Default-Prediction",
+   "rows": 233154,
+   "p": 41,
+   "p_num": 34,
+   "k": 2,
+   "rescued": "substring 'loandefaultprediction' = LoanDefaultPrediction (did 6331, Imperial College, 770 features); 'vehicle' = UCI vehicle silhouettes",
+   "verdict": "eligible",
+   "why": "LT-Vehicle-Loan-Default-Prediction: L&T vehicle loans (Kaggle), binary",
+   "target": "loan_default",
+   "family": "lt",
+   "supplement": false
+  },
+  {
+   "did": 46441,
+   "name": "Credit_Score_Classification",
+   "rows": 100000,
+   "p": 28,
+   "p_num": 16,
+   "k": 3,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46445,
+   "name": "Credit_Score_Classification_downsampled",
+   "rows": 45000,
+   "p": 28,
+   "p_num": 16,
+   "k": 1,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46446,
+   "name": "Credit_Score_Classification_downsampled",
+   "rows": 45000,
+   "p": 28,
+   "p_num": 16,
+   "k": 4,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46447,
+   "name": "Credit_Score_Classification_downsampled",
+   "rows": 45000,
+   "p": 28,
+   "p_num": 16,
+   "k": 4,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46448,
+   "name": "Credit_Score_Classification_downsampled",
+   "rows": 45000,
+   "p": 28,
+   "p_num": 16,
+   "k": 4,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46449,
+   "name": "Credit_Score_Classification_downsampled",
+   "rows": 44999,
+   "p": 28,
+   "p_num": 16,
+   "k": 4,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46450,
+   "name": "Credit_Score_Classification_downsampled",
+   "rows": 50000,
+   "p": 28,
+   "p_num": 16,
+   "k": 3,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46451,
+   "name": "Credit_Score_Classification_downsampled",
+   "rows": 50000,
+   "p": 28,
+   "p_num": 16,
+   "k": 3,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46456,
+   "name": "Credit_Score_Classification_downsampled",
+   "rows": 164309,
+   "p": 14,
+   "p_num": 7,
+   "k": 3,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46468,
+   "name": "Give-Me-Some-Credit-Sampled",
+   "rows": 45000,
+   "p": 11,
+   "p_num": 10,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46475,
+   "name": "EDA-Home-Mortgage-NY",
+   "rows": 87931,
+   "p": 30,
+   "p_num": 29,
+   "k": 7,
+   "verdict": "eligible",
+   "why": "EDA-Home-Mortgage-NY: HMDA New York applications, multiclass action_taken",
+   "target": "action_taken",
+   "family": "eda",
+   "supplement": false
+  },
+  {
+   "did": 46479,
+   "name": "EDA-Home-Mortgage-NY-2",
+   "rows": 87930,
+   "p": 30,
+   "p_num": 29,
+   "k": 6,
+   "verdict": "manual: no",
+   "why": "EDA-Home-Mortgage-NY-2: copy of 46475 minus one row / class",
+   "target": "action_taken",
+   "family": "eda",
+   "supplement": false
+  },
+  {
+   "did": 46480,
+   "name": "EDA-Home-Mortgage-NY-2",
+   "rows": 87930,
+   "p": 30,
+   "p_num": 29,
+   "k": 6,
+   "verdict": "manual: no",
+   "why": "EDA-Home-Mortgage-NY-2: a copy of 46475",
+   "target": "action_taken",
+   "family": "eda",
+   "supplement": false
+  },
+  {
+   "did": 46506,
+   "name": "Credit_Score",
+   "rows": 50000,
+   "p": 22,
+   "p_num": 21,
+   "k": 3,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46518,
+   "name": "Give-Me-Some-Credit-Sampled-Preprocessed",
+   "rows": 45000,
+   "p": 11,
+   "p_num": 10,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46519,
+   "name": "Credit_Risk_Modeling",
+   "rows": 51336,
+   "p": 62,
+   "p_num": 56,
+   "k": 4,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46520,
+   "name": "Credit_score_classification",
+   "rows": 100000,
+   "p": 28,
+   "p_num": 9,
+   "k": 3,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46526,
+   "name": "Loan_Approval_Status_Classification",
+   "rows": 45000,
+   "p": 24,
+   "p_num": 23,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46528,
+   "name": "EDA-Home-Mortgage-NY-Sampled",
+   "rows": 43965,
+   "p": 30,
+   "p_num": 29,
+   "k": 6,
+   "verdict": "manual: no",
+   "why": "EDA-Home-Mortgage-NY-Sampled: subsample of 46475",
+   "target": "action_taken",
+   "family": "eda",
+   "supplement": false
+  },
+  {
+   "did": 46536,
+   "name": "dataset_credit_risk_file_2",
+   "rows": 51336,
+   "p": 62,
+   "p_num": 61,
+   "k": 4,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46537,
+   "name": "dataset_credit_score",
+   "rows": 100000,
+   "p": 28,
+   "p_num": 27,
+   "k": 3,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46546,
+   "name": "dataset_credit_risk_file_2",
+   "rows": 51336,
+   "p": 62,
+   "p_num": 61,
+   "k": 4,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46547,
+   "name": "dataset_credit_score",
+   "rows": 100000,
+   "p": 28,
+   "p_num": 27,
+   "k": 3,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46553,
+   "name": "Loan_Status",
+   "rows": 45000,
+   "p": 14,
+   "p_num": 8,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46554,
+   "name": "Loan_Status",
+   "rows": 45000,
+   "p": 14,
+   "p_num": 8,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46557,
+   "name": "EMPLOYEE",
+   "rows": 100000,
+   "p": 16,
+   "p_num": 8,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46560,
+   "name": "dataset_credit_score",
+   "rows": 50000,
+   "p": 28,
+   "p_num": 27,
+   "k": 3,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46561,
+   "name": "EDA-Home-Mortgage-NY-Sampled-Dataset",
+   "rows": 43965,
+   "p": 101,
+   "p_num": 100,
+   "k": 6,
+   "verdict": "manual: no",
+   "why": "EDA-Home-Mortgage-NY-Sampled-Dataset: subsample of 46475",
+   "target": "action_taken",
+   "family": "eda",
+   "supplement": false
+  },
+  {
+   "did": 46563,
+   "name": "Loan_Approval_Status_Classification",
+   "rows": 45000,
+   "p": 14,
+   "p_num": 13,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 46565,
+   "name": "Loan_Approval_Status",
+   "rows": 45000,
+   "p": 14,
+   "p_num": 13,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46573,
+   "name": "sdf",
+   "rows": 86130,
+   "p": 10,
+   "p_num": 10,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 46588,
+   "name": "physicochemical-protein-UCI",
+   "rows": 45730,
+   "p": 10,
+   "p_num": 10,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46598,
+   "name": "cdc_diabetes",
+   "rows": 253680,
+   "p": 22,
+   "p_num": 22,
+   "k": 0,
+   "rescued": "substring 'diabetes' = Pima diabetes (768 rows) / Diabetes130US (hospital readmission); this is BRFSS 2015",
+   "verdict": "eligible",
+   "why": "cdc_diabetes: CDC BRFSS 2015 survey respondents, Diabetes_binary (0/1 stored as numeric)",
+   "target": "Diabetes_binary",
+   "family": "cdc",
+   "supplement": false
+  },
+  {
+   "did": 46609,
+   "name": "sepsis_survival_minimal_clinical_records",
+   "rows": 110341,
+   "p": 4,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46625,
+   "name": "BNP_Paribas_Cardif_Claims_Management",
+   "rows": 228714,
+   "p": 133,
+   "p_num": 114,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 46633,
+   "name": "BNP_Paribas_Cardif_Claims_Management",
+   "rows": 114321,
+   "p": 133,
+   "p_num": 114,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46641,
+   "name": "BAF_variant_I",
+   "rows": 1000000,
+   "p": 32,
+   "p_num": 27,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46642,
+   "name": "BAF_variant_II",
+   "rows": 1000000,
+   "p": 32,
+   "p_num": 27,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46643,
+   "name": "BAF_variant_III",
+   "rows": 1000000,
+   "p": 34,
+   "p_num": 29,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46644,
+   "name": "BAF_variant_IV",
+   "rows": 1000000,
+   "p": 32,
+   "p_num": 27,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46645,
+   "name": "BAF_variant_V",
+   "rows": 1000000,
+   "p": 34,
+   "p_num": 29,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46646,
+   "name": "BAF_base",
+   "rows": 1000000,
+   "p": 32,
+   "p_num": 27,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 46654,
+   "name": "jigsaw_unintended_bias100K",
+   "rows": 100000,
+   "p": 45,
+   "p_num": 41,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46660,
+   "name": "mercari_price_suggestion100K",
+   "rows": 100000,
+   "p": 12,
+   "p_num": 5,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46668,
+   "name": "kick_starter_funding",
+   "rows": 86502,
+   "p": 10,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46669,
+   "name": "california_house_price",
+   "rows": 37951,
+   "p": 40,
+   "p_num": 19,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46670,
+   "name": "Ott",
+   "rows": 206246,
+   "p": 95,
+   "p_num": 94,
+   "k": 10,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 46672,
+   "name": "Year_Prediction_MSD",
+   "rows": 515345,
+   "p": 91,
+   "p_num": 91,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46674,
+   "name": "college_scorecard",
+   "rows": 124699,
+   "p": 119,
+   "p_num": 118,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 46677,
+   "name": "physionet_sepsis",
+   "rows": 1552210,
+   "p": 44,
+   "p_num": 44,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46681,
+   "name": "REASONER",
+   "rows": 58497,
+   "p": 35,
+   "p_num": 27,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46683,
+   "name": "Dynamically-Generated-Hate-Speech-Dataset",
+   "rows": 41144,
+   "p": 13,
+   "p_num": 3,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 46695,
+   "name": "convai2_inferred",
+   "rows": 147040,
+   "p": 5,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46696,
+   "name": "light_inferred",
+   "rows": 125249,
+   "p": 5,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46697,
+   "name": "opensubtitles_inferred",
+   "rows": 442101,
+   "p": 5,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46703,
+   "name": "jigsaw-unintended-bias-in-toxicity",
+   "rows": 1999516,
+   "p": 46,
+   "p_num": 42,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46708,
+   "name": "Wikipedia_Talk_Labels",
+   "rows": 855514,
+   "p": 13,
+   "p_num": 4,
+   "k": 16,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46710,
+   "name": "UCC",
+   "rows": 44355,
+   "p": 19,
+   "p_num": 18,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 46724,
+   "name": "cybersecurity_attacks",
+   "rows": 40000,
+   "p": 25,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46725,
+   "name": "Crime_Data_from_2010",
+   "rows": 1555986,
+   "p": 26,
+   "p_num": 12,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46730,
+   "name": "reddit_opinion_climate_change",
+   "rows": 1026692,
+   "p": 24,
+   "p_num": 13,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46734,
+   "name": "world_food_wealth_bank",
+   "rows": 1766475,
+   "p": 6,
+   "p_num": 2,
+   "k": 0,
+   "verdict": "manual: no",
+   "why": "world_food_wealth_bank: a time series with 2 numeric columns",
+   "target": "Value",
+   "family": "world",
+   "supplement": false
+  },
+  {
+   "did": 46736,
+   "name": "methane_emissions_rice_crop",
+   "rows": 138658,
+   "p": 17,
+   "p_num": 8,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46747,
+   "name": "IoT_Agriculture_2024",
+   "rows": 37922,
+   "p": 13,
+   "p_num": 12,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46793,
+   "name": "BAF_base",
+   "rows": 1000000,
+   "p": 32,
+   "p_num": 26,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46794,
+   "name": "BAF_variant_I",
+   "rows": 1000000,
+   "p": 32,
+   "p_num": 26,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 46795,
+   "name": "BAF_variant_II",
+   "rows": 1000000,
+   "p": 32,
+   "p_num": 26,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46796,
+   "name": "BAF_variant_III",
+   "rows": 1000000,
+   "p": 34,
+   "p_num": 28,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46797,
+   "name": "BAF_variant_III",
+   "rows": 1000000,
+   "p": 34,
+   "p_num": 28,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46798,
+   "name": "BAF_variant_V",
+   "rows": 1000000,
+   "p": 34,
+   "p_num": 28,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46801,
+   "name": "ACSIncome",
+   "rows": 1664500,
+   "p": 12,
+   "p_num": 11,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 46802,
+   "name": "ACSPublicCoverage",
+   "rows": 1138289,
+   "p": 19,
+   "p_num": 18,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 46805,
+   "name": "college_scorecard",
+   "rows": 124699,
+   "p": 119,
+   "p_num": 117,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 46810,
+   "name": "kick_starter_funding",
+   "rows": 86502,
+   "p": 10,
+   "p_num": 3,
+   "k": 2,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46817,
+   "name": "physionet_sepsis",
+   "rows": 1552210,
+   "p": 44,
+   "p_num": 43,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46820,
+   "name": "REASONER",
+   "rows": 58497,
+   "p": 35,
+   "p_num": 26,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46822,
+   "name": "Dynamically-Generated-Hate-Speech-Dataset",
+   "rows": 41144,
+   "p": 9,
+   "p_num": 2,
+   "k": 2,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 46824,
+   "name": "Wikipedia_Talk_Labels",
+   "rows": 855514,
+   "p": 9,
+   "p_num": 2,
+   "k": 16,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 46841,
+   "name": "cdc_diabetes",
+   "rows": 253680,
+   "p": 22,
+   "p_num": 21,
+   "k": 2,
+   "rescued": "as 46598",
+   "verdict": "manual: no",
+   "why": "cdc_diabetes: a copy of 46598",
+   "target": "Diabetes_binary",
+   "family": "cdc",
+   "supplement": false
+  },
+  {
+   "did": 46853,
+   "name": "sepsis_survival_minimal_clinical_records",
+   "rows": 110341,
+   "p": 4,
+   "p_num": 3,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 46856,
+   "name": "BNP_Paribas_Cardif_Claims_Management",
+   "rows": 114321,
+   "p": 133,
+   "p_num": 113,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 46882,
+   "name": "jigsaw_unintended_bias100K",
+   "rows": 100000,
+   "p": 44,
+   "p_num": 40,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 46886,
+   "name": "mercari_price_suggestion100K",
+   "rows": 100000,
+   "p": 10,
+   "p_num": 3,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 46888,
+   "name": "physionet_sepsis",
+   "rows": 1552210,
+   "p": 42,
+   "p_num": 41,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 46889,
+   "name": "jigsaw-unintended-bias-in-toxicity",
+   "rows": 1999516,
+   "p": 41,
+   "p_num": 38,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46890,
+   "name": "UCC",
+   "rows": 44355,
+   "p": 18,
+   "p_num": 17,
+   "k": 0,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 46894,
+   "name": "Crime_Data_from_2010",
+   "rows": 1555986,
+   "p": 25,
+   "p_num": 11,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 46895,
+   "name": "cybersecurity_attacks",
+   "rows": 40000,
+   "p": 24,
+   "p_num": 4,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 46896,
+   "name": "reddit_opinion_climate_change",
+   "rows": 1065660,
+   "p": 22,
+   "p_num": 13,
+   "k": 0,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 46908,
+   "name": "APSFailure",
+   "rows": 76000,
+   "p": 171,
+   "p_num": 170,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46910,
+   "name": "bank-marketing",
+   "rows": 45211,
+   "p": 14,
+   "p_num": 5,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46920,
+   "name": "customer_satisfaction_in_airline",
+   "rows": 129880,
+   "p": 22,
+   "p_num": 5,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46922,
+   "name": "Diabetes130US",
+   "rows": 71518,
+   "p": 48,
+   "p_num": 8,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46923,
+   "name": "diamonds",
+   "rows": 53940,
+   "p": 10,
+   "p_num": 7,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46928,
+   "name": "Food_Delivery_Time",
+   "rows": 45451,
+   "p": 10,
+   "p_num": 7,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46929,
+   "name": "GiveMeSomeCredit",
+   "rows": 150000,
+   "p": 11,
+   "p_num": 10,
+   "k": 2,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46936,
+   "name": "internet_firewall",
+   "rows": 65532,
+   "p": 12,
+   "p_num": 11,
+   "k": 4,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46949,
+   "name": "physiochemical_protein",
+   "rows": 45730,
+   "p": 10,
+   "p_num": 10,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46955,
+   "name": "SDSS17",
+   "rows": 78053,
+   "p": 12,
+   "p_num": 9,
+   "k": 3,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 46978,
+   "name": "internet_firewall",
+   "rows": 65532,
+   "p": 12,
+   "p_num": 7,
+   "k": 4,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46982,
+   "name": "jigsaw-unintended-bias-in-toxicity",
+   "rows": 1999516,
+   "p": 40,
+   "p_num": 38,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 46984,
+   "name": "EarthquakesChile_2000-2024",
+   "rows": 134062,
+   "p": 8,
+   "p_num": 2,
+   "k": null,
+   "verdict": "seen (name substring)"
+  },
+  {
+   "did": 47005,
+   "name": "jigsaw_unintended_bias100K",
+   "rows": 100000,
+   "p": 41,
+   "p_num": 37,
+   "k": 2,
+   "verdict": "seen (name)"
+  },
+  {
+   "did": 47029,
+   "name": "fitness_claim_dataset",
+   "rows": 50000,
+   "p": 16,
+   "p_num": 15,
+   "k": null,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 47030,
+   "name": "base_plans",
+   "rows": 79853,
+   "p": 13,
+   "p_num": 11,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 47039,
+   "name": "criteo-uplift-balanced",
+   "rows": 1366544,
+   "p": 14,
+   "p_num": 12,
+   "k": 4,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 47114,
+   "name": "OpticalNeuromorphicEikonal_complex_512",
+   "rows": 262144,
+   "p": 8,
+   "p_num": 8,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 47115,
+   "name": "OpticalNeuromorphicEikonal_gradient_256",
+   "rows": 65536,
+   "p": 8,
+   "p_num": 8,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 47116,
+   "name": "OpticalNeuromorphicEikonal_maze_511",
+   "rows": 261121,
+   "p": 8,
+   "p_num": 8,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 47117,
+   "name": "OpticalNeuromorphicEikonal_medium_256",
+   "rows": 65536,
+   "p": 8,
+   "p_num": 8,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 47171,
+   "name": "Uber_Ride_Analytics",
+   "rows": 150000,
+   "p": 25,
+   "p_num": 10,
+   "k": 5,
+   "verdict": "eligible",
+   "why": "Uber_Ride_Analytics: Kaggle ride bookings, multiclass booking status (E19b: failed to load)",
+   "target": "BOOKING_STATUS",
+   "family": "uber",
+   "supplement": false
+  },
+  {
+   "did": 47187,
+   "name": "test_dataset_40000",
+   "rows": 40000,
+   "p": 3,
+   "p_num": 3,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 47241,
+   "name": "Synthetic-Wind-Farm-Stream-No-Repair",
+   "rows": 210240,
+   "p": 19,
+   "p_num": 17,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 47242,
+   "name": "Synthetic-Wind-Farm-Stream-With-Repair",
+   "rows": 525600,
+   "p": 20,
+   "p_num": 17,
+   "k": 5,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 47243,
+   "name": "Synthetic-Solar-Farm-Stream-No-Repair",
+   "rows": 525600,
+   "p": 25,
+   "p_num": 20,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 47244,
+   "name": "Synthetic-Solar-Farm-Stream-With-Repair",
+   "rows": 1156320,
+   "p": 25,
+   "p_num": 20,
+   "k": 0,
+   "verdict": "seen (family)"
+  },
+  {
+   "did": 47245,
+   "name": "EpistasisBench",
+   "rows": 50812,
+   "p": 12,
+   "p_num": 5,
+   "k": 0,
+   "verdict": "seen (did)"
+  },
+  {
+   "did": 47339,
+   "name": "companies_at_official",
+   "rows": 326871,
+   "p": 41,
+   "p_num": 3,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 47340,
+   "name": "companies_ee_official",
+   "rows": 378385,
+   "p": 41,
+   "p_num": 3,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  },
+  {
+   "did": 47341,
+   "name": "companies_lt_official",
+   "rows": 547382,
+   "p": 41,
+   "p_num": 3,
+   "k": null,
+   "verdict": "no single target",
+   "target": null
+  }
+ ],
+ "chosen": [
+  {
+   "did": 351,
+   "name": "codrna",
+   "rows": 488565,
+   "p": 9,
+   "p_num": 8,
+   "k": 2,
+   "verdict": "eligible",
+   "why": "codrna: non-coding RNA detection (libsvm), real, IID",
+   "target": "Y",
+   "family": "codrna",
+   "supplement": false
+  },
+  {
+   "did": 357,
+   "name": "vehicle_sensIT",
+   "rows": 98528,
+   "p": 101,
+   "p_num": 100,
+   "k": 2,
+   "rescued": "family 'vehicle' = UCI vehicle silhouettes (846 rows); this is SensIT (98,528 rows)",
+   "verdict": "eligible",
+   "why": "vehicle_sensIT: SensIT vehicle, acoustic + seismic features (libsvm), binary",
+   "target": "Y",
+   "family": "vehicle",
+   "supplement": false
+  },
+  {
+   "did": 4549,
+   "name": "Buzzinsocialmedia_Twitter",
+   "rows": 583250,
+   "p": 78,
+   "p_num": 78,
+   "k": 0,
+   "verdict": "eligible",
+   "why": "regression supplement: DP C_L member",
+   "target": "Annotation",
+   "family": "buzzinsocialmedia",
+   "supplement": true
+  },
+  {
+   "did": 40672,
+   "name": "fars",
+   "rows": 100968,
+   "p": 30,
+   "p_num": 14,
+   "k": 8,
+   "verdict": "eligible",
+   "why": "fars: US traffic accident records (PMLB), multiclass injury severity",
+   "target": "class",
+   "family": "fars",
+   "supplement": false
+  },
+  {
+   "did": 42093,
+   "name": "public_procurement",
+   "rows": 565163,
+   "p": 75,
+   "p_num": 27,
+   "k": 0,
+   "verdict": "eligible",
+   "why": "public_procurement: EU procurement awards 2015, regression of award value",
+   "target": "award_value_euro",
+   "family": "public",
+   "supplement": false
+  },
+  {
+   "did": 42333,
+   "name": "SoilHydroDB",
+   "rows": 155649,
+   "p": 38,
+   "p_num": 29,
+   "k": 0,
+   "verdict": "eligible",
+   "why": "SoilHydroDB: soil hydraulic measurements from the literature, regression",
+   "target": "w3cld",
+   "family": "soilhydrodb",
+   "supplement": false
+  },
+  {
+   "did": 42705,
+   "name": "Yolanda",
+   "rows": 400000,
+   "p": 101,
+   "p_num": 101,
+   "k": 0,
+   "verdict": "eligible",
+   "why": "regression supplement: DP C_L member",
+   "target": "101",
+   "family": "yolanda",
+   "supplement": true
+  },
+  {
+   "did": 43034,
+   "name": "dgf_6af37c98-0933-4ae4-8380-5f63212fb52a",
+   "rows": 132977,
+   "p": 55,
+   "p_num": 42,
+   "k": 0,
+   "rescued": "family 'dgf' = dgf_test (did 42882, 3,415 rows, target type-de-ligne); 'dgf' is the data.gouv.fr prefix",
+   "verdict": "eligible",
+   "why": "dgf_6af37c98...: French road-accident users 2005-2019 (data.gouv.fr), injury severity 'grav'",
+   "target": "grav",
+   "family": "dgf",
+   "supplement": false
+  },
+  {
+   "did": 43439,
+   "name": "Medical-Appointment-No-Shows",
+   "rows": 110527,
+   "p": 13,
+   "p_num": 8,
+   "k": 2,
+   "rescued": "family 'medical' = medical_charges / medical_cost; this is appointment no-shows",
+   "verdict": "eligible",
+   "why": "Medical-Appointment-No-Shows: Brazilian appointments 2016 (Kaggle), binary no-show",
+   "target": "No-show",
+   "family": "medical",
+   "supplement": false
+  },
+  {
+   "did": 46430,
+   "name": "LT-Vehicle-Loan-Default-Prediction",
+   "rows": 233154,
+   "p": 41,
+   "p_num": 34,
+   "k": 2,
+   "rescued": "substring 'loandefaultprediction' = LoanDefaultPrediction (did 6331, Imperial College, 770 features); 'vehicle' = UCI vehicle silhouettes",
+   "verdict": "eligible",
+   "why": "LT-Vehicle-Loan-Default-Prediction: L&T vehicle loans (Kaggle), binary",
+   "target": "loan_default",
+   "family": "lt",
+   "supplement": false
+  },
+  {
+   "did": 46475,
+   "name": "EDA-Home-Mortgage-NY",
+   "rows": 87931,
+   "p": 30,
+   "p_num": 29,
+   "k": 7,
+   "verdict": "eligible",
+   "why": "EDA-Home-Mortgage-NY: HMDA New York applications, multiclass action_taken",
+   "target": "action_taken",
+   "family": "eda",
+   "supplement": false
+  },
+  {
+   "did": 46598,
+   "name": "cdc_diabetes",
+   "rows": 253680,
+   "p": 22,
+   "p_num": 22,
+   "k": 0,
+   "rescued": "substring 'diabetes' = Pima diabetes (768 rows) / Diabetes130US (hospital readmission); this is BRFSS 2015",
+   "verdict": "eligible",
+   "why": "cdc_diabetes: CDC BRFSS 2015 survey respondents, Diabetes_binary (0/1 stored as numeric)",
+   "target": "Diabetes_binary",
+   "family": "cdc",
+   "supplement": false
+  },
+  {
+   "did": 47171,
+   "name": "Uber_Ride_Analytics",
+   "rows": 150000,
+   "p": 25,
+   "p_num": 10,
+   "k": 5,
+   "verdict": "eligible",
+   "why": "Uber_Ride_Analytics: Kaggle ride bookings, multiclass booking status (E19b: failed to load)",
+   "target": "BOOKING_STATUS",
+   "family": "uber",
+   "supplement": false
+  }
+ ]
+}
