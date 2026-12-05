@@ -32,6 +32,8 @@ struct TreeWorkspace {
     std::vector<std::uint32_t> chunk_right_offs;
     std::vector<float> g_ordered;
     std::vector<float> h_ordered;
+    // honest_min_depth as resolved for this fit (kHonestOff or 0..8; "auto" already applied).
+    int honest_min_depth = kHonestOff;
 
     // Leaf-contiguous working buffers for large datasets (bagging_fraction == 1.0): eliminates
     // scattered row_indices gathers across tree depth while preserving exact row ordering.

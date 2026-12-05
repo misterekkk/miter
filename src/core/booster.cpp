@@ -49,6 +49,22 @@ bool use_shared_multiclass(const Params& params, std::size_t K) {
     return false;
 }
 
+/// honest_min_depth for one fit: "auto" is 3 for binary fits of symmetric trees with at most
+/// kHonestAutoMaxRows training rows (stage 4, S4B_H3), else off; leaf-wise trees are always off.
+constexpr std::size_t kHonestAutoMaxRows = 1000U;
+constexpr int kHonestAutoDepth = 3;
+
+int resolve_honest_min_depth(const Params& params, Objective objective, std::size_t n_rows) {
+    if (params.grow_policy != GrowPolicy::Symmetric) {
+        return kHonestOff;
+    }
+    if (params.honest_min_depth == kHonestAuto) {
+        return (objective == Objective::Binary && n_rows <= kHonestAutoMaxRows) ? kHonestAutoDepth
+                                                                                : kHonestOff;
+    }
+    return params.honest_min_depth;
+}
+
 /// Rounds without improvement after which training stops. best_iter counts rounds (1 for the
 /// first), so AutoGluon's best_round, counted from 0, is best_iter - 1.
 int early_stopping_patience(const Params& params, std::size_t best_iter) {
@@ -147,6 +163,10 @@ void validate_params(const Params& params) {
                 "For symmetric grow_policy, max_depth must be -1 or in [1, 8]");
         }
     }
+    if (params.honest_min_depth != kHonestOff && params.honest_min_depth != kHonestAuto &&
+        (params.honest_min_depth < 0 || params.honest_min_depth > 8)) {
+        throw std::invalid_argument("honest_min_depth must be -1 (off), -2 (auto) or in [0, 8]");
+    }
     if (params.min_data_in_leaf < 1) {
         throw std::invalid_argument("min_data_in_leaf must be >= 1");
     }
@@ -236,6 +256,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         std::span<const double> y_valid,
                         std::span<const double> valid_sample_weight, const Params& params) {
     validate_params(params);
+    const int honest_min_depth = resolve_honest_min_depth(params, objective, ds.n_rows());
     if (y.size() != ds.n_rows()) {
         throw std::invalid_argument("Target array y length must match dataset n_rows");
     }
@@ -270,6 +291,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         model.learning_rate = params.learning_rate;
         model.n_features = p;
         model.params = params;
+        model.params.honest_min_depth = honest_min_depth;
         model.feature_names = ds.feature_names();
         model.feature_kinds.resize(p);
         model.quantizers.resize(p);
@@ -309,6 +331,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
 
         TreeWorkspace ws;
         ws.prepare(ds, params);
+        ws.honest_min_depth = honest_min_depth;
 
         bool ctr_active =
             ((params.max_ctr_complexity > 0 || params.max_ctr_complexity == kCtrComplexityAuto) &&
@@ -587,6 +610,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     model.learning_rate = params.learning_rate;
     model.n_features = p;
     model.params = params;
+    model.params.honest_min_depth = honest_min_depth;
     model.feature_names = ds.feature_names();
     model.feature_kinds.resize(p);
     model.quantizers.resize(p);
@@ -615,6 +639,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
 
     TreeWorkspace ws;
     ws.prepare(ds, params);
+    ws.honest_min_depth = honest_min_depth;
 
     bool ctr_active =
         ((params.max_ctr_complexity > 0 || params.max_ctr_complexity == kCtrComplexityAuto) &&

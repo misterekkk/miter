@@ -612,7 +612,8 @@ NB_MODULE(_core, m) {
         .def_rw("ctr_max_combo_partners", &miter::Params::ctr_max_combo_partners)
         .def_rw("ctr_combo_min_rows", &miter::Params::ctr_combo_min_rows)
         .def_rw("quantizer_mode", &miter::Params::quantizer_mode)
-        .def_rw("multiclass_trees", &miter::Params::multiclass_trees);
+        .def_rw("multiclass_trees", &miter::Params::multiclass_trees)
+        .def_rw("honest_min_depth", &miter::Params::honest_min_depth);
 
     nb::class_<miter::Model>(m, "Model")
         .def_ro("miter_version", &miter::Model::miter_version)

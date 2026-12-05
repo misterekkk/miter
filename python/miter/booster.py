@@ -304,6 +304,23 @@ def _eval_raw(
     return _core.predict_raw_f64(model, cast(NDArray[np.float64], dense), n_iter)
 
 
+def _resolve_honest_min_depth(value: Any) -> int:
+    """honest_min_depth -> the core value: -1 off, -2 auto, 0..8 on.
+
+    "auto" (the default; None means the same) is stage 4's H3: honest split selection from
+    depth 3 for binary fits of symmetric trees with at most 1,000 training rows, off elsewhere.
+    """
+    if value is None:
+        value = "auto"
+    if value == "off":
+        return -1
+    if value == "auto":
+        return -2
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or not 0 <= int(value) <= 8:
+        raise ValueError(f"honest_min_depth must be None, 'off', 'auto' or an int in [0, 8], got {value!r}")
+    return int(value)
+
+
 class _BaseMiterEstimator(_SklearnBase):
     """Shared training, prediction, parameter, and JSON I/O logic."""
 
@@ -345,6 +362,7 @@ class _BaseMiterEstimator(_SklearnBase):
         ctr_combo_min_rows: int = 1000,
         quantizer: str = "linear",
         multiclass_trees: str = "auto",
+        honest_min_depth: int | str | None = "auto",
         early_stopping_rounds: int | str | None = 50,
         early_stopping_rate: float = 0.0,
         early_stopping_offset: int = 0,
@@ -386,6 +404,7 @@ class _BaseMiterEstimator(_SklearnBase):
         self.ctr_combo_min_rows = ctr_combo_min_rows
         self.quantizer = quantizer
         self.multiclass_trees = multiclass_trees
+        self.honest_min_depth = honest_min_depth
         self.early_stopping_rounds = early_stopping_rounds
         self.early_stopping_rate = early_stopping_rate
         self.early_stopping_offset = early_stopping_offset
@@ -526,6 +545,7 @@ class _BaseMiterEstimator(_SklearnBase):
                 f"multiclass_trees must be 'auto', 'per_class' or 'shared', got {self.multiclass_trees!r}"
             )
         p.multiclass_trees = mt
+        p.honest_min_depth = _resolve_honest_min_depth(self.honest_min_depth)
         return p
 
     def _check_fitted(self) -> _core.Model:
@@ -814,6 +834,7 @@ class _BaseMiterEstimator(_SklearnBase):
                 _core.MulticlassTrees.PerClass: "per_class",
                 _core.MulticlassTrees.Shared: "shared",
             }.get(p.multiclass_trees, "auto"),
+            honest_min_depth="off" if p.honest_min_depth < 0 else p.honest_min_depth,
         )
         est._model = model
         est._lignum_cache = {}

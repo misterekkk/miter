@@ -116,6 +116,12 @@ struct SymmetricWorkspace {
     AlignedBuffer<QBin> q_obl;             // mirrors multi_hists
     AlignedBuffer<QBin> q_obl1;            // mirrors oblique_thread_hists
 
+    // honest_min_depth: gradients with B rows zeroed (the split search's view) and each row's
+    // half (1 = B), in the order of g_seq.
+    std::vector<float> honest_g;
+    std::vector<float> honest_h;
+    std::vector<std::uint8_t> honest_b;
+
     void prepare(const Dataset& ds, const Params& params);
 };
 
