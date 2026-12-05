@@ -118,6 +118,30 @@ def _cats(X):
     return [c for c in X.columns if str(X[c].dtype) in ("category", "object")]
 
 
+XGB_MAX_CATS = 255
+
+
+def _xgb_frames(Xtr, Xva, Xte, cats):
+    """Categoricals for XGBoost (2026-12-05; v1 failures on pids 14, 30-34, 54, 66, 96, 100, 102): values as
+    strings (boolean categories are refused), columns with no training value dropped (zero categories is an
+    error), as are id-like columns (each training value occurs once), at most XGB_MAX_CATS categories per column = the most frequent in the child's training rows,
+    the rest and unseen values are missing. Text-like columns (25k distinct values, reddit / opensubtitles /
+    convai2 / Metro date_time) otherwise make the histograms grow past the 3.5 GB cap or run for hours."""
+    drop, kept = [], {}
+    for c in cats:
+        vc = Xtr[c].astype(object).map(lambda v: None if pd.isna(v) else str(v)).value_counts()
+        if len(vc) == 0 or (vc.iloc[0] == 1 and len(vc) >= 20):  # empty, or an id (darwin: every row its own
+            drop.append(c)                                       # category, the first tree memorises it, 0.5)
+        else:
+            kept[c] = pd.CategoricalDtype(list(vc.index[:XGB_MAX_CATS]))
+
+    def conv(D):
+        D = D.drop(columns=drop)
+        return D.assign(**{c: D[c].astype(object).map(lambda v: None if pd.isna(v) else str(v)).astype(t)
+                           for c, t in kept.items()})
+    return conv(Xtr), conv(Xva), conv(Xte)
+
+
 def _fit(arm, kind, X, y, tr, va, te, seed, k):
     lib, params = arm["lib"], dict(arm.get("params", {}))
     Xtr, Xva, Xte = X.iloc[tr], X.iloc[va], X.iloc[te]
@@ -150,14 +174,21 @@ def _fit(arm, kind, X, y, tr, va, te, seed, k):
         trees = int(m.best_iteration_ or 0)
     elif lib == "xgb":
         import xgboost as xgb
-        cats = _cats(X)
-        conv = lambda D: D.assign(**{c: D[c].astype("category") for c in cats})
-        Xtr, Xva, Xte = conv(Xtr), conv(Xva), conv(Xte)
+        Xtr, Xva, Xte = _xgb_frames(Xtr, Xva, Xte, _cats(X))
         cls = xgb.XGBRegressor if kind == "reg" else xgb.XGBClassifier
-        m = cls(n_estimators=MAX_ROUNDS, learning_rate=LR, random_state=seed, n_jobs=1, tree_method="hist",
+        m = cls(n_estimators=MAX_ROUNDS, learning_rate=LR, random_state=seed, n_jobs=1, nthread=1, tree_method="hist",
                 enable_categorical=True, early_stopping_rounds=PATIENCE_OTHERS, **params)
-        m.fit(Xtr, y[tr], eval_set=[(Xva, y[va])], verbose=False)
+        ytr, yva = y[tr], y[va]
+        if kind == "mc":  # XGBoost wants labels 0..K'-1 of the classes the child's training rows have
+            known = np.unique(ytr)
+            ytr, yva = np.searchsorted(known, ytr), np.searchsorted(known, yva)
+        m.fit(Xtr, ytr, eval_set=[(Xva, yva)], verbose=False)
         trees = int(m.best_iteration or 0)
+        if kind == "mc":
+            q = m.predict_proba(Xte)
+            full = np.full((len(te), k), 1e-15)
+            full[:, known] = q
+            return full / full.sum(1, keepdims=True), trees
     else:
         raise ValueError(lib)
     if kind == "reg":
@@ -258,6 +289,8 @@ def cmd_run(arm_name, role, shard, nshards):
 
 def cmd_one(arm_name, role, pid):
     arm = ARMS[arm_name]
+    if arm["lib"] == "xgb":
+        os.environ.setdefault("OMP_NUM_THREADS", "1")
     for kk, v in arm.get("env", {}).items():
         os.environ[kk] = v
     probs = [p for p in SUITE["problems"] if p["role"] == role and p["pid"] == pid]
