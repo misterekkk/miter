@@ -1,5 +1,6 @@
 // Research switches of task DP Block B (MITER_EXP_OBL_GUARD / _CONT / _TREEFEAT / _HONEST).
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -409,6 +410,51 @@ TEST(ObliqueExpTest, HonestHeldOutDecision) {
         if (expect_oblique) {
             ASSERT_EQ(root.kind, miter::NodeKind::Oblique);
             EXPECT_GT(held_root, held_axis);
+            // The threshold is the best of the direction's 64 bin thresholds on half A, with
+            // half-A hessians only (half-B rows weigh nothing in the selection).
+            const auto& codes = ds.codes_col_major();
+            std::vector<std::int64_t> proj(n);
+            std::int64_t pmin = INT64_MAX;
+            std::int64_t pmax = INT64_MIN;
+            for (std::size_t i = 0; i < n; ++i) {
+                std::int64_t acc = 0;
+                for (std::uint8_t q = 0; q < root.oblique_k; ++q) {
+                    acc += static_cast<std::int64_t>(root.oblique_weights[q]) *
+                           codes[static_cast<std::size_t>(root.oblique_features[q]) * n + i];
+                }
+                proj[i] = acc;
+                pmin = std::min(pmin, acc);
+                pmax = std::max(pmax, acc);
+            }
+            const std::int64_t range = pmax - pmin + 1;
+            double best_g = -1e300;
+            std::int64_t best_thr = 0;
+            for (int b = 0; b < 63; ++b) {
+                const std::int64_t thr =
+                    pmin + ((static_cast<std::int64_t>(b + 1) * range + 63) / 64);
+                double gl = 0.0;
+                double hl = 0.0;
+                std::size_t cl = 0;
+                for (std::size_t i = 0; i < n; ++i) {
+                    if (proj[i] < thr) {
+                        ++cl;
+                        if (!in_b(seed, 0, i)) {
+                            gl += g[i];
+                            hl += 1.0;
+                        }
+                    }
+                }
+                if (cl == 0U || cl == n || hl < 1.0 || ha_all - hl < 1.0) {
+                    continue;
+                }
+                const double gain =
+                    sq(gl, hl, lam) + sq(ga_all - gl, ha_all - hl, lam) - sq(ga_all, ha_all, lam);
+                if (gain > best_g) {
+                    best_g = gain;
+                    best_thr = thr;
+                }
+            }
+            EXPECT_EQ(static_cast<std::int64_t>(root.threshold_i32), best_thr);
         } else {
             ASSERT_NE(root.kind, miter::NodeKind::Oblique);
             // Rejected: the level keeps today's (all-row) split.

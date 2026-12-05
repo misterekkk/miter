@@ -212,6 +212,10 @@ void obl_honest_level(const Dataset& ds, const std::uint32_t* rows, std::size_t 
         }
     }
     const int level = static_cast<int>(d);
+    // The half-A view has zero hessians on half B: the unit-hessian kernels (hessian sums taken
+    // from the row counts) must not be used for it.
+    const bool unit_h = sym.unit_h;
+    sym.unit_h = false;
     ObliqueSplitCandidate ob =
         sampled ? find_sym_oblique_split_sampled(ds, rows, n_root, is_contiguous, leaf_ids,
                                                  n_leaves, ga, ha, lga, lha, leaf_c, psa,
@@ -219,6 +223,7 @@ void obl_honest_level(const Dataset& ds, const std::uint32_t* rows, std::size_t 
                 : find_sym_oblique_split(ds, rows, n_root, is_contiguous, leaf_ids, n_leaves, ga,
                                          ha, lga, lha, leaf_c, psa, tree_index, level, params,
                                          ws.oblique, sym);
+    sym.unit_h = unit_h;
     if (!ob.valid) {
         return;
     }
