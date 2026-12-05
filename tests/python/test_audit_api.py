@@ -322,3 +322,75 @@ def test_model_init_scores_property() -> None:
     assert model.init_scores[0] != 123.0
     reg = MiterRegressor(n_estimators=3, n_jobs=1).fit(X, z)._model
     assert reg.init_scores.shape == (0,)
+
+
+# --- parameter validation (ORACLE#2, MODEL#5, OBLIQUE#3, META#1) --------------------------------
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"max_depth": 0},
+        {"max_depth": -5},
+        {"max_depth": 0, "grow_policy": "leafwise"},
+        {"n_estimators": True},
+        {"n_estimators": 2.7},
+        {"n_estimators": "10"},
+        {"num_leaves": 2**40, "grow_policy": "leafwise"},
+        {"min_data_in_leaf": 1.5},
+        {"max_bin": True},
+        {"n_jobs": 1.5},
+        {"extra_trees": "False"},
+        {"extra_trees": 1},
+        {"random_state": 2**64},
+        {"random_state": -1},
+        {"oblique_sample_rows": 1},
+        {"oblique_sample_rows": 63},
+        {"oblique_sample_rows": 64.5},
+        {"k_proj": "2"},
+    ],
+)
+def test_invalid_parameters_raise_value_error(params: dict) -> None:
+    X, y = _xy(60)
+    with pytest.raises(ValueError, match=next(iter(params))):
+        MiterRegressor(**params).fit(X, y)
+
+
+def test_valid_parameter_forms_unchanged() -> None:
+    X, y = _xy()
+    ref = MiterRegressor(n_estimators=5, n_jobs=1).fit(X, y).predict(X)
+    # Integral floats and numpy scalars are accepted as before and give the same model.
+    alt = MiterRegressor(n_estimators=5.0, n_jobs=np.int64(1), extra_trees=np.bool_(False), random_state=np.uint64(0))
+    np.testing.assert_array_equal(alt.fit(X, y).predict(X), ref)
+    for osr in (0, 64, 2**63 // 2**33):
+        MiterRegressor(n_estimators=2, oblique_sample_rows=osr, n_jobs=1).fit(X, y)
+    MiterRegressor(n_estimators=2, random_state=2**64 - 1, n_jobs=1).fit(X, y)
+
+
+def test_honest_min_depth_none_is_auto() -> None:
+    # None means "auto" (the default), not "off" (documented; unlike early_stopping_rounds).
+    rng = np.random.default_rng(5)
+    X = rng.normal(size=(300, 4))
+    y = (X[:, 0] + 0.5 * rng.normal(size=300) > 0).astype(int)
+    a = MiterClassifier(n_estimators=10, n_jobs=1, honest_min_depth=None).fit(X, y)
+    b = MiterClassifier(n_estimators=10, n_jobs=1, honest_min_depth="auto").fit(X, y)
+    c = MiterClassifier(n_estimators=10, n_jobs=1, honest_min_depth="off").fit(X, y)
+    np.testing.assert_array_equal(a.predict_proba(X), b.predict_proba(X))
+    assert not np.array_equal(a.predict_proba(X), c.predict_proba(X))
+
+
+@pytest.mark.parametrize("value", ["1.5", "0.001"])
+def test_lignum_budget_env_accepts_fractional_mb(monkeypatch, value: str) -> None:
+    X, y = _xy()
+    est = MiterRegressor(n_estimators=20, n_jobs=1).fit(X, y)
+    ref = est.predict(X)
+    monkeypatch.setenv("MITER_LIGNUM_MAX_MB", value)  # "0.001": built in parts, same result
+    np.testing.assert_array_equal(est.predict(X), ref)
+
+
+def test_lignum_budget_env_invalid(monkeypatch) -> None:
+    X, y = _xy()
+    est = MiterRegressor(n_estimators=5, n_jobs=1).fit(X, y)
+    monkeypatch.setenv("MITER_LIGNUM_MAX_MB", "lots")
+    with pytest.raises(ValueError, match="MITER_LIGNUM_MAX_MB"):
+        est.predict(X)

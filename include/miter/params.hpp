@@ -43,6 +43,9 @@ inline constexpr int kCtrComplexityAuto = -1;
 /// honest_min_depth: off and "auto" (the default; see Params::honest_min_depth).
 inline constexpr int kHonestOff = -1;
 inline constexpr int kHonestAuto = -2;
+/// Smallest oblique_sample_rows other than 0 (off): fewer sampled rows give near-random oblique
+/// directions, and 1 row none at all.
+inline constexpr int kMinObliqueSampleRows = 64;
 
 /**
  * @brief Training and model hyperparameters for miter.
@@ -90,7 +93,8 @@ struct Params {
     bool extra_trees = false;
     /// Symmetric trees: when a level has more rows than this, oblique directions are chosen on a
     /// deterministic sample of this many rows (one per block, at a hashed offset); the winner's
-    /// threshold and gain are then computed exactly on all rows (0 = off).
+    /// threshold and gain are then computed exactly on all rows (0 = off, else at least
+    /// kMinObliqueSampleRows).
     int oblique_sample_rows = 0;
     /// Symmetric trees: bundle mutually exclusive sparse numeric features (e.g. one-hot columns)
     /// into one histogram pass per bundle; splits stay on the original features (false = off).

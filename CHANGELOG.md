@@ -98,6 +98,22 @@ All notable changes to miter. The format follows
   ("reference_internal policy cannot be applied (ndarray already has an owner)"); it now returns
   a copy of the multiclass initial scores (empty for other objectives).
 
+- **Stricter parameter checks: values that were silently reinterpreted now raise `ValueError`.**
+  - `max_depth` 0 or below -1 meant 6 for symmetric trees (and no split at all for leaf-wise)
+    while the error text said "-1 or in [1, 8]"; it must now be -1 or >= 1 (also in C++).
+  - Integer parameters refuse bools, fractional floats and strings (`n_estimators=True` trained 1
+    tree, `n_estimators=2.7` trained 2); integral floats such as `100.0` are still accepted. Values
+    outside the C++ range (`random_state=2**64`, `num_leaves=2**40`) give a `ValueError`, not a
+    `TypeError`.
+  - `extra_trees` must be a bool: `extra_trees="False"` turned extra trees on.
+  - `oblique_sample_rows` must be 0 (off) or at least 64 (also in C++): 1 silently removed every
+    oblique split on levels with more rows, and a few rows gave near-random directions.
+  - `MITER_LIGNUM_MAX_MB` accepts fractional megabytes ("1.5" made every predict raise) and names
+    itself in the error for a value that is not a number.
+  - `honest_min_depth=None` keeps its meaning, `"auto"` (the default), now documented: it is not
+    "off" as for `early_stopping_rounds` and `time_limit`.
+  - Models trained with valid parameters do not change.
+
 - **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
   `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was
   silently capped, so it returned the best-iteration prediction. CatBoost (which also keeps only

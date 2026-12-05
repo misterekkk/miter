@@ -250,7 +250,7 @@ def _lignum_kb_per_tree(model: Any) -> float:
 def _lignum_parts(model: Any, n_iter: int) -> list[tuple[int, int]] | None:
     """Ranges of rounds [first, last) to build one at a time, or None when the model fits the
     budget (env MITER_LIGNUM_MAX_MB, default 512; 0 = never split)."""
-    budget_mb = int(os.environ.get("MITER_LIGNUM_MAX_MB", "512"))
+    budget_mb = _lignum_budget_mb()
     k = model.n_classes if (model.objective == _core.Objective.Multiclass and model.n_classes > 1) else 1
     rounds = min(model.best_iteration if n_iter == 0 else n_iter, model.n_rounds)
     built_per_round = 1 if model.shared_rounds else k
@@ -312,8 +312,9 @@ def _eval_raw(
 def _resolve_honest_min_depth(value: Any) -> int:
     """honest_min_depth -> the core value: -1 off, -2 auto, 0..8 on.
 
-    "auto" (the default; None means the same) is stage 4's H3: honest split selection from
-    depth 3 for binary fits of symmetric trees with at most 1,000 training rows, off elsewhere.
+    "auto" (the default) is stage 4's H3: honest split selection from depth 3 for binary fits of
+    symmetric trees with at most 1,000 training rows, off elsewhere. None means "auto" too (the
+    default), not "off" as for early_stopping_rounds and time_limit: pass "off" to turn it off.
     """
     if value is None:
         value = "auto"
@@ -324,6 +325,45 @@ def _resolve_honest_min_depth(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or not 0 <= int(value) <= 8:
         raise ValueError(f"honest_min_depth must be None, 'off', 'auto' or an int in [0, 8], got {value!r}")
     return int(value)
+
+
+_INT32_MIN, _INT32_MAX = -(2**31), 2**31 - 1
+# Oblique direction search on fewer sampled rows is close to random (1 row: no oblique split).
+_MIN_OBLIQUE_SAMPLE_ROWS = 64
+
+
+def _int_param(name: str, value: Any, lo: int = _INT32_MIN, hi: int = _INT32_MAX) -> int:
+    """An integer parameter: an int (or an integral float such as 100.0) in [lo, hi]. Bools,
+    fractional floats and strings are refused (int() would turn True into 1 and 2.7 into 2)."""
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{name} must be an int, got {value!r}")
+    if isinstance(value, (int, np.integer)):
+        v = int(value)
+    elif isinstance(value, (float, np.floating)) and float(value).is_integer():
+        v = int(value)
+    else:
+        raise ValueError(f"{name} must be an int, got {value!r}")
+    if not lo <= v <= hi:
+        raise ValueError(f"{name} must be in [{lo}, {hi}], got {value!r}")
+    return v
+
+
+def _bool_param(name: str, value: Any) -> bool:
+    if not isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{name} must be a bool, got {value!r}")
+    return bool(value)
+
+
+def _lignum_budget_mb() -> float:
+    """MITER_LIGNUM_MAX_MB (default 512; 0 or less = never split), as a number of MB."""
+    text = os.environ.get("MITER_LIGNUM_MAX_MB", "512")
+    try:
+        value = float(text)
+    except ValueError:
+        raise ValueError(f"MITER_LIGNUM_MAX_MB must be a number of MB, got {text!r}") from None
+    if not np.isfinite(value):
+        raise ValueError(f"MITER_LIGNUM_MAX_MB must be a finite number of MB, got {text!r}")
+    return value
 
 
 def _default_feature_names(n_features: int) -> list[str]:
@@ -481,10 +521,13 @@ class _BaseMiterEstimator(_SklearnBase):
             if not (0.0 < value <= 1.0):  # also rejects NaN
                 raise ValueError(f"{name} must be in (0, 1], got {getattr(self, name)!r}")
         p = _core.Params()
-        p.n_estimators = int(self.n_estimators)
+        p.n_estimators = _int_param("n_estimators", self.n_estimators)
         p.learning_rate = float(self.learning_rate)
-        p.num_leaves = int(self.num_leaves)
-        p.max_depth = int(self.max_depth)
+        p.num_leaves = _int_param("num_leaves", self.num_leaves)
+        p.max_depth = _int_param("max_depth", self.max_depth)
+        if p.max_depth == 0 or p.max_depth < -1:
+            # 0 and other negatives silently meant 6 (symmetric) or no split (leaf-wise).
+            raise ValueError(f"max_depth must be -1 (the default depth: 6 for symmetric trees, no limit for leaf-wise) or >= 1, got {self.max_depth!r}")
         if self.grow_policy == "leafwise":
             p.grow_policy = _core.GrowPolicy.Leafwise
         elif self.grow_policy == "symmetric":
@@ -496,20 +539,24 @@ class _BaseMiterEstimator(_SklearnBase):
         # None = the default of the tree shape: symmetric trees (the default) use the
         # S6_M4 setting (min_data_in_leaf 1, lambda_l2 3, m_mult 4); leaf-wise trees keep 20 / 1 / 2.
         symmetric = self.grow_policy == "symmetric"
-        p.min_data_in_leaf = (1 if symmetric else 20) if self.min_data_in_leaf is None else int(self.min_data_in_leaf)
+        p.min_data_in_leaf = (
+            (1 if symmetric else 20)
+            if self.min_data_in_leaf is None
+            else _int_param("min_data_in_leaf", self.min_data_in_leaf)
+        )
         p.min_sum_hessian_in_leaf = float(self.min_sum_hessian_in_leaf)
         p.lambda_l2 = (3.0 if symmetric else 1.0) if self.lambda_l2 is None else float(self.lambda_l2)
         p.min_gain_to_split = float(self.min_gain_to_split)
-        p.max_bin = int(self.max_bin)
-        p.max_cat_to_onehot = int(self.max_cat_to_onehot)
-        p.min_data_per_group = int(self.min_data_per_group)
-        p.max_categories = int(self.max_categories)
+        p.max_bin = _int_param("max_bin", self.max_bin)
+        p.max_cat_to_onehot = _int_param("max_cat_to_onehot", self.max_cat_to_onehot)
+        p.min_data_per_group = _int_param("min_data_per_group", self.min_data_per_group)
+        p.max_categories = _int_param("max_categories", self.max_categories)
         p.cat_smooth = float(self.cat_smooth)
         p.cat_l2 = float(self.cat_l2)
-        p.max_cat_threshold = int(self.max_cat_threshold)
-        p.m_mult = (4 if symmetric else 2) if self.m_mult is None else int(self.m_mult)
+        p.max_cat_threshold = _int_param("max_cat_threshold", self.max_cat_threshold)
+        p.m_mult = (4 if symmetric else 2) if self.m_mult is None else _int_param("m_mult", self.m_mult)
         p.oblique_max_depth = -1
-        if isinstance(self.k_proj, bool) or int(self.k_proj) not in (0, 2, 3):
+        if isinstance(self.k_proj, (bool, np.bool_)) or self.k_proj not in (0, 2, 3):
             raise ValueError(f"k_proj must be 0 (2 or 3 at random), 2 or 3, got {self.k_proj!r}")
         p.k_proj = int(self.k_proj)
         if self.early_stopping_rounds == "adaptive":
@@ -517,13 +564,15 @@ class _BaseMiterEstimator(_SklearnBase):
         elif isinstance(self.early_stopping_rounds, str):
             raise ValueError(f"early_stopping_rounds must be an int, None or 'adaptive', got {self.early_stopping_rounds!r}")
         else:
-            p.early_stopping_rounds = 0 if self.early_stopping_rounds is None else int(self.early_stopping_rounds)
+            p.early_stopping_rounds = (
+                0
+                if self.early_stopping_rounds is None
+                else _int_param("early_stopping_rounds", self.early_stopping_rounds)
+            )
         if not (np.isfinite(self.early_stopping_rate) and self.early_stopping_rate >= 0.0):
             raise ValueError(f"early_stopping_rate must be finite and >= 0, got {self.early_stopping_rate!r}")
-        if isinstance(self.early_stopping_offset, bool) or int(self.early_stopping_offset) < 0:
-            raise ValueError(f"early_stopping_offset must be an int >= 0, got {self.early_stopping_offset!r}")
         p.early_stopping_rate = float(self.early_stopping_rate)
-        p.early_stopping_offset = int(self.early_stopping_offset)
+        p.early_stopping_offset = _int_param("early_stopping_offset", self.early_stopping_offset, lo=0)
         if self.time_limit is None:
             p.time_limit = 0.0
         else:
@@ -535,23 +584,18 @@ class _BaseMiterEstimator(_SklearnBase):
         if not isinstance(self.record_train_loss, (bool, np.bool_)):
             raise ValueError(f"record_train_loss must be a bool, got {self.record_train_loss!r}")
         p.record_train_loss = bool(self.record_train_loss)
-        p.n_jobs = int(self.n_jobs)
-        if isinstance(self.random_state, bool) or int(self.random_state) < 0:
-            raise ValueError(f"random_state must be a non-negative integer, got {self.random_state!r}")
-        p.random_state = int(self.random_state)
+        p.n_jobs = _int_param("n_jobs", self.n_jobs)
+        p.random_state = _int_param("random_state", self.random_state, lo=0, hi=2**64 - 1)
         p.feature_fraction = float(self.feature_fraction)
         p.bagging_fraction = float(self.bagging_fraction)
-        p.extra_trees = bool(self.extra_trees)
-        if (
-            isinstance(self.oblique_sample_rows, bool)
-            or not isinstance(self.oblique_sample_rows, (int, np.integer))
-            or int(self.oblique_sample_rows) < 0
-        ):
-            raise ValueError(f"oblique_sample_rows must be an int >= 0, got {self.oblique_sample_rows!r}")
-        p.oblique_sample_rows = int(self.oblique_sample_rows)
-        if not isinstance(self.efb, (bool, np.bool_)):
-            raise ValueError(f"efb must be a bool, got {self.efb!r}")
-        p.efb = bool(self.efb)
+        p.extra_trees = _bool_param("extra_trees", self.extra_trees)  # bool("False") is True
+        osr = _int_param("oblique_sample_rows", self.oblique_sample_rows, lo=0)
+        if 0 < osr < _MIN_OBLIQUE_SAMPLE_ROWS:
+            raise ValueError(
+                f"oblique_sample_rows must be 0 (off) or >= {_MIN_OBLIQUE_SAMPLE_ROWS}, got {self.oblique_sample_rows!r}"
+            )
+        p.oblique_sample_rows = osr
+        p.efb = _bool_param("efb", self.efb)
         if isinstance(self.max_ctr_complexity, str):
             if self.max_ctr_complexity != "auto":
                 raise ValueError(
@@ -572,23 +616,17 @@ class _BaseMiterEstimator(_SklearnBase):
                 raise ValueError(f"max_ctr_complexity must be -1 (auto) or in [0, 3], got {mcc}")
             p.max_ctr_complexity = mcc
         p.ctr_prior_weight = float(self.ctr_prior_weight)
-        p.ctr_n_permutations = int(self.ctr_n_permutations)
-        p.ctr_max_borders = int(self.ctr_max_borders)
-        if isinstance(self.ctr_min_cardinality, bool) or int(self.ctr_min_cardinality) < 0:
-            raise ValueError(f"ctr_min_cardinality must be an int >= 0, got {self.ctr_min_cardinality!r}")
-        p.ctr_min_cardinality = int(self.ctr_min_cardinality)
+        p.ctr_n_permutations = _int_param("ctr_n_permutations", self.ctr_n_permutations)
+        p.ctr_max_borders = _int_param("ctr_max_borders", self.ctr_max_borders)
+        p.ctr_min_cardinality = _int_param("ctr_min_cardinality", self.ctr_min_cardinality, lo=0)
         reg = float(self.ctr_model_size_reg)
         if not np.isfinite(reg) or reg < 0.0:
             raise ValueError(
                 f"ctr_model_size_reg must be finite and >= 0, got {self.ctr_model_size_reg!r}"
             )
         p.ctr_model_size_reg = reg
-        if isinstance(self.ctr_max_combo_partners, bool) or int(self.ctr_max_combo_partners) < 0:
-            raise ValueError(f"ctr_max_combo_partners must be an int >= 0, got {self.ctr_max_combo_partners!r}")
-        p.ctr_max_combo_partners = int(self.ctr_max_combo_partners)
-        if isinstance(self.ctr_combo_min_rows, bool) or int(self.ctr_combo_min_rows) < 0:
-            raise ValueError(f"ctr_combo_min_rows must be an int >= 0, got {self.ctr_combo_min_rows!r}")
-        p.ctr_combo_min_rows = int(self.ctr_combo_min_rows)
+        p.ctr_max_combo_partners = _int_param("ctr_max_combo_partners", self.ctr_max_combo_partners, lo=0)
+        p.ctr_combo_min_rows = _int_param("ctr_combo_min_rows", self.ctr_combo_min_rows, lo=0)
         if self.quantizer == "linear":
             p.quantizer_mode = _core.QuantizerMode.Linear
         elif self.quantizer == "quantile":

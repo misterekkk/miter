@@ -357,3 +357,28 @@ TEST(OptionsTest, TimeLimitMustBeFiniteAndNonNegative) {
     res.model.params.lambda_l2 = std::numeric_limits<double>::quiet_NaN();
     EXPECT_THROW((void)miter::model_to_json(res.model), std::runtime_error);
 }
+
+TEST(OptionsTest, MaxDepthAndObliqueSampleRowsValidated) {
+    // max_depth 0 or below -1 silently meant 6 (symmetric) or no split (leaf-wise); a 1-row
+    // oblique sample found no oblique split at all (audit 2026-12-05, ORACLE#2, OBLIQUE#3).
+    const Data d = make_data(300, 4, 15);
+    const auto ds = miter::Dataset::fit_numeric(d.X.data(), d.n, d.p, false);
+    for (const auto gp : {miter::GrowPolicy::Leafwise, miter::GrowPolicy::Symmetric}) {
+        for (const int md : {0, -2, -5}) {
+            auto prm = base_params();
+            prm.grow_policy = gp;
+            prm.max_depth = md;
+            EXPECT_THROW(fit(ds, d, prm), std::invalid_argument) << md;
+        }
+    }
+    for (const int osr : {-1, 1, 8, miter::kMinObliqueSampleRows - 1}) {
+        auto prm = base_params();
+        prm.oblique_sample_rows = osr;
+        EXPECT_THROW(fit(ds, d, prm), std::invalid_argument) << osr;
+    }
+    for (const int osr : {0, miter::kMinObliqueSampleRows}) {
+        auto prm = base_params();
+        prm.oblique_sample_rows = osr;
+        EXPECT_NO_THROW(fit(ds, d, prm)) << osr;
+    }
+}

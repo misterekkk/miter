@@ -28,14 +28,14 @@ leaf-wise trees take 20, 1.0 and 2.
 |---|---|---|
 | `grow_policy` | `"symmetric"` | `"symmetric"` (oblivious: one split per level, like CatBoost) or `"leafwise"` (best-first, like LightGBM) |
 | `num_leaves` | 31 | leaves per tree (leaf-wise only) |
-| `max_depth` | -1 | symmetric: depth 1–8 (-1 = 6); leaf-wise: depth limit (-1 = none) |
+| `max_depth` | -1 | symmetric: depth 1–8 (-1 = 6); leaf-wise: depth limit (-1 = none); 0 and other negatives are refused |
 | `min_data_in_leaf` | `None` | minimum rows per leaf (symmetric 1, leaf-wise 20) |
 | `min_sum_hessian_in_leaf` | 1e-3 | minimum hessian per leaf |
 | `lambda_l2` | `None` | L2 regularisation of leaf values (symmetric 3.0, leaf-wise 1.0) |
 | `min_gain_to_split` | 0.0 | minimum gain to split |
 | `max_bin` | 255 | axis bins per numeric feature |
 | `multiclass_trees` | `"auto"` | multiclass: `"per_class"` (one tree per class per round), `"shared"` (one symmetric structure per round, grown on a random projection of the class gradients, with per-class leaf values; symmetric trees without bagging, up to 64 classes) or `"auto"` (`"shared"` from 4 classes when allowed, else `"per_class"`) |
-| `honest_min_depth` | `"auto"` | symmetric trees: honest split selection. Each tree splits its rows into two halves; levels are chosen on one half, and a level deeper than this value is kept only if its gain measured on the other half is positive (leaf values use all rows). `"auto"` (default): 3 for binary fits with at most 1,000 training rows, off elsewhere; `"off"`; or an int in [0, 8] for every symmetric fit. |
+| `honest_min_depth` | `"auto"` | symmetric trees: honest split selection. Each tree splits its rows into two halves; levels are chosen on one half, and a level deeper than this value is kept only if its gain measured on the other half is positive (leaf values use all rows). `"auto"` (default): 3 for binary fits with at most 1,000 training rows, off elsewhere; `"off"`; or an int in [0, 8] for every symmetric fit. `None` means `"auto"`, not off (unlike `early_stopping_rounds` and `time_limit`). |
 
 ## Oblique splits
 
@@ -43,7 +43,7 @@ leaf-wise trees take 20, 1.0 and 2.
 |---|---|---|
 | `m_mult` | `None` | oblique candidates per node = `m_mult · ceil(sqrt(p))` (symmetric 4, leaf-wise 2) |
 | `k_proj` | 0 | features per candidate: 0 (random 2 or 3), 2 or 3 |
-| `oblique_sample_rows` | 65536 | symmetric trees: above this many rows, oblique directions are chosen on a sample of this size (one row per block, at a pseudo-random offset), and the winner's threshold and gain are computed exactly on all rows (0 = off). About 2.5× faster training on 500k rows. |
+| `oblique_sample_rows` | 65536 | symmetric trees: above this many rows, oblique directions are chosen on a sample of this size (one row per block, at a pseudo-random offset), and the winner's threshold and gain are computed exactly on all rows (0 = off; otherwise at least 64, as smaller samples give near-random directions). About 2.5× faster training on 500k rows. |
 | `efb` | True | symmetric trees: mutually exclusive sparse numeric features (e.g. one-hot columns) share one histogram pass; models are unchanged, training on one-hot-heavy data is ~2× faster |
 
 See [Oblique splits](../../concepts/oblique-splits/) for how candidates are drawn and scored.

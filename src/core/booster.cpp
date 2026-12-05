@@ -159,6 +159,11 @@ void validate_params(const Params& params) {
     if (params.grow_policy != GrowPolicy::Leafwise && params.grow_policy != GrowPolicy::Symmetric) {
         throw std::invalid_argument("grow_policy must be Leafwise or Symmetric");
     }
+    if (params.max_depth == 0 || params.max_depth < -1) {
+        // 0 and other negatives were taken as 6 (symmetric) or as "no split" (leaf-wise).
+        throw std::invalid_argument(
+            "max_depth must be -1 (6 for symmetric trees, no limit for leaf-wise) or >= 1");
+    }
     if (params.grow_policy == GrowPolicy::Symmetric) {
         const int sym_depth = (params.max_depth > 0) ? params.max_depth : 6;
         if (sym_depth < 1 || sym_depth > 8) {
@@ -211,6 +216,10 @@ void validate_params(const Params& params) {
     }
     if (!(params.bagging_fraction > 0.0 && params.bagging_fraction <= 1.0)) {
         throw std::invalid_argument("bagging_fraction must be in (0, 1]");
+    }
+    if (params.oblique_sample_rows != 0 && params.oblique_sample_rows < kMinObliqueSampleRows) {
+        // A sample of 1 row finds no oblique split; a few rows give near-random directions.
+        throw std::invalid_argument("oblique_sample_rows must be 0 (off) or >= 64");
     }
     if (params.k_proj != 0 && (params.k_proj < 2 || params.k_proj > 8)) {
         throw std::invalid_argument("k_proj must be 0 or in [2, 8]");
