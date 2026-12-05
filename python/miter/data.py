@@ -18,13 +18,56 @@ def _is_pandas_dataframe(obj: Any) -> bool:
     return pd is not None and isinstance(obj, pd.DataFrame)
 
 
-def _canonical_cat_str(val: Any) -> str:
+def _canonical_cat_str_v1(val: Any) -> str:
+    """Category text before the canonical text below (audit 2026-12-05 B3 / DATA#5 / DATA#6); kept
+    to match the categories of models fitted with it (see _match_legacy_categories)."""
     if isinstance(val, (float, np.floating)) and float(val).is_integer():
         return str(int(val))
     return str(val)
 
 
-def _factorize_rows(raw: Any, isna: NDArray[np.bool_]) -> tuple[list[str], NDArray[np.int32]]:
+def _canonical_cat_str(val: Any) -> str:
+    """Category text: the same category gets the same text whatever dtype it arrives in.
+
+    - Integer-valued floats print as integers (3.0 -> "3").
+    - Other floats that are exactly a float32 print with float32's shortest digits, so 0.1 fitted as
+      float64 and predicted as float32 (0.10000000149011612) is the same category "0.1"; floats
+      that float32 cannot hold exactly keep Python's shortest float64 text, as before.
+    - Dates (numpy datetime64, Timestamp, datetime) print as pandas Timestamp does
+      ("2020-01-01 00:00:00"), so a datetime64 column and a Categorical of dates agree.
+    """
+    if isinstance(val, (float, np.floating)):
+        f = float(val)
+        if f.is_integer():
+            return str(int(f))
+        f32 = np.float32(f)
+        if np.isfinite(f32) and float(f32) == f:
+            return str(float(np.format_float_scientific(f32, unique=True)))
+        return str(f)
+    if isinstance(val, np.datetime64):
+        pd = sys.modules.get("pandas")
+        if pd is not None:
+            return str(pd.Timestamp(val))
+        return str(np.datetime_as_string(val, unit="s")).replace("T", " ")
+    return str(val)
+
+
+def _is_missing_obj(v: Any) -> bool:
+    """Missing in an object column: None, any float NaN (float32 too), NaT and pandas NA, as the
+    pandas path (pd.isna) treats them."""
+    if v is None:
+        return True
+    if isinstance(v, (float, np.floating)):
+        return bool(np.isnan(v))
+    if isinstance(v, (np.datetime64, np.timedelta64)):
+        return bool(np.isnat(v))
+    pd = sys.modules.get("pandas")
+    return pd is not None and (v is pd.NA or v is pd.NaT)
+
+
+def _factorize_rows(
+    raw: Any, isna: NDArray[np.bool_], text: Any = _canonical_cat_str
+) -> tuple[list[str], NDArray[np.int32]]:
     """Row by row: each value's own text (object columns: True stays "True" and 1 is "1")."""
     vocab: list[str] = []
     seen: dict[str, int] = {}
@@ -33,7 +76,7 @@ def _factorize_rows(raw: Any, isna: NDArray[np.bool_]) -> tuple[list[str], NDArr
         if isna[i]:
             codes[i] = -1
         else:
-            key = _canonical_cat_str(raw[i])
+            key = text(raw[i])
             idx = seen.get(key)
             if idx is None:
                 idx = len(vocab)
@@ -52,9 +95,13 @@ def _by_distinct_value(dtype: Any) -> bool:
     return kind in "iubUS" or (kind == "f" and getattr(dtype, "itemsize", 0) == 8)
 
 
-def _factorize_categorical_values(values: Any, *, is_pandas: bool) -> tuple[list[str], NDArray[np.int32]]:
+def _factorize_categorical_values(
+    values: Any, *, is_pandas: bool, legacy: bool = False
+) -> tuple[list[str], NDArray[np.int32]]:
     """(distinct categories as text, codes into them; -1 = missing). Typed columns are factorized
-    once per distinct value, others row by row; both give each row the same text."""
+    once per distinct value, others row by row; both give each row the same text.
+    legacy=True gives the old text and missing rule (_canonical_cat_str_v1)."""
+    text = _canonical_cat_str_v1 if legacy else _canonical_cat_str
     if is_pandas:
         import pandas as pd
 
@@ -66,15 +113,19 @@ def _factorize_categorical_values(values: Any, *, is_pandas: bool) -> tuple[list
             raw_cats = uniques.tolist()
             raw_codes = np.ascontiguousarray(codes_i, dtype=np.int32)
         else:
-            return _factorize_rows(values.to_numpy(), pd.isna(values).to_numpy(dtype=bool))
+            return _factorize_rows(values.to_numpy(), pd.isna(values).to_numpy(dtype=bool), text)
     else:
         arr = np.asarray(values)
         if np.issubdtype(arr.dtype, np.floating):
             isna = np.isnan(arr)
-        else:
+        elif legacy:
             isna = np.array([v is None or (isinstance(v, float) and math.isnan(v)) for v in arr], dtype=bool)
+        elif arr.dtype.kind in "mM":
+            isna = np.isnat(arr)
+        else:
+            isna = np.array([_is_missing_obj(v) for v in arr], dtype=bool)
         if not _by_distinct_value(arr.dtype) or arr.size == 0:
-            return _factorize_rows(arr, isna)
+            return _factorize_rows(arr, isna, text)
         valid = ~isna
         uniques, inv = np.unique(arr[valid], return_inverse=True)
         raw_cats = uniques.tolist()
@@ -87,7 +138,7 @@ def _factorize_categorical_values(values: Any, *, is_pandas: bool) -> tuple[list
     remap = np.empty(len(raw_cats) + 1, dtype=np.int32)
     need_remap = False
     for k, v in enumerate(raw_cats):
-        key = _canonical_cat_str(v)
+        key = text(v)
         idx = seen.get(key)
         if idx is None:
             idx = len(vocab)
@@ -99,6 +150,57 @@ def _factorize_categorical_values(values: Any, *, is_pandas: bool) -> tuple[list
     if need_remap:
         raw_codes = np.ascontiguousarray(remap[raw_codes], dtype=np.int32)
     return vocab, raw_codes
+
+
+_V1_MISSING_TEXTS = frozenset({"nan", "<NA>", "NaT"})
+
+
+def _match_legacy_categories(
+    values: Any, vocab: list[str], codes: NDArray[np.int32], known: list[str], *, is_pandas: bool
+) -> tuple[list[str], NDArray[np.int32]]:
+    """Predict rows of a model fitted with the old category text keep their categories.
+
+    Such a model may hold old texts (_canonical_cat_str_v1): float32 values with all their float64
+    digits ("0.10000000149011612"), datetime64 objects as "2020-01-01", and NaN-like objects
+    (float32 NaN, pd.NA, NaT) in numpy object columns as the categories "nan" / "<NA>" / "NaT".
+    Rows whose new text the model knows are left alone, so a model fitted with the new text
+    predicts as it was fitted. Otherwise a row takes the model's old float text with the same new
+    text (so an old model also matches the same categories given as float64), else its own old
+    text when the model knows it.
+    """
+    known_set = set(known)
+    v2_unknown = np.fromiter((k not in known_set for k in vocab), dtype=bool, count=len(vocab))
+    has_missing = bool((codes < 0).any())
+    if not v2_unknown.any() and not (has_missing and known_set & _V1_MISSING_TEXTS):
+        return vocab, codes
+    alias: dict[str, str] = {}
+    for k in known:
+        try:
+            canon = _canonical_cat_str(float(k))
+        except ValueError:
+            continue
+        if canon != k and canon not in known_set:
+            alias.setdefault(canon, k)
+    if alias and v2_unknown.any():
+        vocab = [alias.get(k, k) if unk else k for k, unk in zip(vocab, v2_unknown, strict=True)]
+        v2_unknown = np.fromiter((k not in known_set for k in vocab), dtype=bool, count=len(vocab))
+        if not v2_unknown.any() and not (has_missing and known_set & _V1_MISSING_TEXTS):
+            return vocab, codes
+    v1_vocab, v1_codes = _factorize_categorical_values(values, is_pandas=is_pandas, legacy=True)
+    v1_known = np.fromiter((k in known_set for k in v1_vocab), dtype=bool, count=len(v1_vocab))
+    take = np.append(v2_unknown, True)[codes] & np.append(v1_known, False)[v1_codes]
+    if not take.any():
+        return vocab, codes
+    out_vocab = list(vocab)
+    index = {k: i for i, k in enumerate(out_vocab)}
+    remap = np.empty(len(v1_vocab), dtype=np.int32)
+    for i, k in enumerate(v1_vocab):
+        if k not in index:
+            index[k] = len(out_vocab)
+            out_vocab.append(k)
+        remap[i] = index[k]
+    out_codes = np.where(take, remap[np.maximum(v1_codes, 0)], codes).astype(np.int32)
+    return out_vocab, np.ascontiguousarray(out_codes)
 
 
 def _resolve_categorical_indices(

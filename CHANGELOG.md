@@ -39,6 +39,17 @@ All notable changes to miter. The format follows
 
 ### Fixed
 
+- **A category is the same category whatever dtype it arrives in.** Categories are matched by
+  their text, and the text depended on the dtype: 0.1 fitted as float64 and predicted as float32
+  (or a Categorical of float32 values) became "0.10000000149011612", so every row was an unseen
+  category, with no warning; a datetime64 column and a Categorical of dates gave different texts;
+  in numpy object columns float32 NaN, `pd.NA` and `NaT` were the categories "nan", "<NA>", "NaT"
+  instead of missing (the pandas path treats them as missing). Floats that float32 holds exactly
+  now print with float32's shortest digits ("0.1"), dates print as pandas Timestamp does, and those
+  NaN-like objects are missing in every path. Models saved before keep predicting exactly as before:
+  at predict, a row whose new text the model does not know takes the old text when the model knows
+  it (old float texts also answer to the new ones, so an old model accepts float64 as well).
+  New: `Model.cat_feature_categories(feature_idx)`. (audit 2026-12-05, BUGS B3, DATA#5, DATA#6)
 - **One outlier no longer erases a numeric feature below 10,000 rows.** The linear
   quantizer clips at the 0.01% / 99.99% quantiles, which exclude nothing below 10,000 rows, so one
   extreme value (e.g. a 999999 sentinel) set the scale and every other row shared one or two codes:

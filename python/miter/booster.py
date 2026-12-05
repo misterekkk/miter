@@ -47,6 +47,7 @@ from miter.data import (
     Dataset,
     _factorize_categorical_values,
     _is_pandas_dataframe,
+    _match_legacy_categories,
     _numeric_frame_to_numpy,
     _prepare_numeric_1d,
     _try_zero_copy_df_2d,
@@ -162,6 +163,9 @@ def _extract_mixed_predict_inputs(
             col = X.iloc[:, j]
             if is_cat[j]:
                 vocab, codes = _factorize_categorical_values(col, is_pandas=True)
+                vocab, codes = _match_legacy_categories(
+                    col, vocab, codes, model.cat_feature_categories(j), is_pandas=True
+                )
                 cat_vocabs.append(vocab)
                 cat_indices.append(codes)
             else:
@@ -183,6 +187,7 @@ def _extract_mixed_predict_inputs(
         col = arr[:, j]
         if is_cat[j]:
             vocab, codes = _factorize_categorical_values(col, is_pandas=False)
+            vocab, codes = _match_legacy_categories(col, vocab, codes, model.cat_feature_categories(j), is_pandas=False)
             cat_vocabs.append(vocab)
             cat_indices.append(codes)
         else:
