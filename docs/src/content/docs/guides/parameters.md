@@ -20,7 +20,7 @@ leaf-wise trees take 20, 1.0 and 2.
 | `time_limit` | `None` | stop adding trees after this many seconds (finite, >= 0; `None` or 0 = no limit) |
 | `record_train_loss` | `False` | compute the training loss after every tree (`train_loss_`); off saves one pass over the training rows per tree |
 | `random_state` | 0 | seed; the same seed gives the same model for any `n_jobs` |
-| `n_jobs` | -1 | threads (-1 = all); the result does not depend on it |
+| `n_jobs` | -1 | threads (-1 or 0 = all; -2 = all but one, as in scikit-learn); the result does not depend on it |
 
 ## Trees
 

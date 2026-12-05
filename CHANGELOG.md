@@ -96,6 +96,10 @@ All notable changes to miter. The format follows
   processes (or two saves) could share, so one could overwrite the other's half-written file
   before the rename. The name now combines OS random bits, the clock and a counter. Audit MODEL#8.
 
+- **`n_jobs=-2` means all cores but one,** as in scikit-learn and joblib (`-k`: all but `k - 1`,
+  at least 1). Every value at or below 0 used all cores. `-1` and `0` still do. Models do not
+  depend on `n_jobs`. Audit BOOST B7.
+
 - **`load_model` restores a classifier's class labels.** The model file kept only the number of
   classes, so after `save_model` / `load_model` a classifier trained on labels other than 0..K-1
   predicted the codes instead: `'cat'`, `'dog'` came back as 0, 1, and `{-1, 1}` or `{1, 2}` as

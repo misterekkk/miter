@@ -226,3 +226,14 @@ def test_record_train_loss_is_not_stored(tmp_path) -> None:
     est.save_model(str(tmp_path / "m.json"))
     assert "estimator_params" not in (tmp_path / "m.json").read_text()
     assert MiterRegressor.load_model(str(tmp_path / "m.json")).get_params()["record_train_loss"] is False
+
+
+def test_negative_n_jobs_give_the_same_model() -> None:
+    # n_jobs=-2 is all cores but one (audit BOOST B7); the model does not depend on it.
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(3000, 4))
+    y = X[:, 0] + 0.1 * rng.normal(size=3000)
+    ref = MiterRegressor(n_estimators=10, n_jobs=1, early_stopping_rounds=None).fit(X, y).predict(X)
+    for nj in (-2, -1000, 0):
+        est = MiterRegressor(n_estimators=10, n_jobs=nj, early_stopping_rounds=None).fit(X, y)
+        np.testing.assert_array_equal(est.predict(X), ref)
