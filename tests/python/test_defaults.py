@@ -22,6 +22,8 @@ def test_default_is_symmetric_s6_m4(cls) -> None:
     assert p.efb is True  # E3, exp_speedups_e3_prereg.md
     # E24a (exp_e24a_mc_shared_gated_prereg.md): shared multiclass trees from 4 classes.
     assert p.multiclass_trees == _core.MulticlassTrees.Auto
+    # Stage 4 S4B_H3 + BeyondArena transfer check: honest split selection on small binary fits.
+    assert p.honest_min_depth == -2
 
 
 def test_leafwise_keeps_its_defaults() -> None:

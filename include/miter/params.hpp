@@ -40,7 +40,7 @@ enum class MulticlassTrees : std::uint8_t {
 };
 
 inline constexpr int kCtrComplexityAuto = -1;
-/// honest_min_depth: off (the default) and "auto" (see Params::honest_min_depth).
+/// honest_min_depth: off and "auto" (the default; see Params::honest_min_depth).
 inline constexpr int kHonestOff = -1;
 inline constexpr int kHonestAuto = -2;
 
@@ -124,10 +124,11 @@ struct Params {
     /// Symmetric trees: honest split selection (UnbiasedGBM-style, stage 4 "H3"). Each tree splits
     /// its rows by a hash into halves A and B; every level is chosen on A, and a level deeper than
     /// this value is kept only if its gain measured with B's gradients is > 0 (leaf values use
-    /// all rows). kHonestOff (-1): off. kHonestAuto (-2): 3 for binary fits of symmetric trees
-    /// with at most 1,000 training rows, else off. 0..8: on for every symmetric fit. Leaf-wise
-    /// trees are unchanged. Changes training only.
-    int honest_min_depth = kHonestOff;
+    /// all rows). kHonestOff (-1): off. kHonestAuto (-2, the default since stage 4 + its
+    /// BeyondArena transfer check): 3 for binary fits of symmetric trees with at most 1,000
+    /// training rows, else off. 0..8: on for every symmetric fit. Leaf-wise trees are unchanged.
+    /// Changes training only.
+    int honest_min_depth = kHonestAuto;
 };
 
 } // namespace miter

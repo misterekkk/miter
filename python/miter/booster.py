@@ -307,12 +307,11 @@ def _eval_raw(
 def _resolve_honest_min_depth(value: Any) -> int:
     """honest_min_depth -> the core value: -1 off, -2 auto, 0..8 on.
 
-    None is the library default: off, or "auto" when the environment variable
-    MITER_EXP_H3_AUTO is "1" (stage-4 H3 for binary fits with at most 1,000 rows, under test
-    before it becomes the default).
+    "auto" (the default; None means the same) is stage 4's H3: honest split selection from
+    depth 3 for binary fits of symmetric trees with at most 1,000 training rows, off elsewhere.
     """
     if value is None:
-        value = "auto" if os.environ.get("MITER_EXP_H3_AUTO", "") == "1" else "off"
+        value = "auto"
     if value == "off":
         return -1
     if value == "auto":
@@ -363,7 +362,7 @@ class _BaseMiterEstimator(_SklearnBase):
         ctr_combo_min_rows: int = 1000,
         quantizer: str = "linear",
         multiclass_trees: str = "auto",
-        honest_min_depth: int | str | None = None,
+        honest_min_depth: int | str | None = "auto",
         early_stopping_rounds: int | str | None = 50,
         early_stopping_rate: float = 0.0,
         early_stopping_offset: int = 0,

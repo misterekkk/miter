@@ -250,6 +250,7 @@ miter::Params honest_params(int threads = 1) {
     prm.early_stopping_rounds = 0;
     prm.n_jobs = threads;
     prm.random_state = 5;
+    prm.honest_min_depth = miter::kHonestOff;
     return prm;
 }
 
@@ -318,6 +319,10 @@ TEST(OptionsTest, HonestMinDepthDeterministicAndRoundTrips) {
     lw_h.honest_min_depth = 2;
     EXPECT_EQ(fit_json(ds, miter::Objective::Binary, yb, lw),
               fit_json(ds, miter::Objective::Binary, yb, lw_h));
+}
+
+TEST(OptionsTest, HonestMinDepthDefaultIsAuto) {
+    EXPECT_EQ(miter::Params{}.honest_min_depth, miter::kHonestAuto);
 }
 
 TEST(OptionsTest, HonestMinDepthRejectsInvalid) {

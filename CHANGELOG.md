@@ -8,12 +8,15 @@ All notable changes to miter. The format follows
 
 ### Added
 
-- **`honest_min_depth`** (experimental; default off, so nothing changes): honest split selection for
-  symmetric trees (choose each level on half of the rows, keep a level deeper than this value only
-  if its gain on the other half is positive). `"auto"` turns it on with 3 for binary fits with at
-  most 1,000 training rows; the environment variable `MITER_EXP_H3_AUTO=1` makes `"auto"` the
-  default while it is under test. C++ `Params::honest_min_depth` (-1 off, -2 auto). Saved in
-  model files only when on; prediction does not use it.
+- **`honest_min_depth`, default `"auto"`: small binary models change.** Honest split selection for
+  symmetric trees: each tree chooses its levels on half of the rows and keeps a level deeper than
+  this value only if its gain on the other half is positive (leaf values use all rows). `"auto"`
+  (the default) uses 3 for binary fits with at most 1,000 training rows and is off everywhere else,
+  so other models are unchanged. Evidence: miter-dev stage 4 (binary <= 1,000 rows: median 1 - AUC
+  -0.55%, better on 13/18) and the BeyondArena Lite small binary transfer check (19 tasks: median
+  -3.1%, 12 better / 2 worse beyond the noise band, GBDT Elo 916 -> 951). `"off"` restores the
+  old models; an int in [0, 8] applies to every symmetric fit. C++ `Params::honest_min_depth`
+  (-1 off, -2 auto). Saved in model files only when on; prediction does not use it.
 
 ### Changed
 
