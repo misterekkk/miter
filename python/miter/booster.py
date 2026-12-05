@@ -48,6 +48,7 @@ from miter.data import (
     _factorize_categorical_values,
     _is_pandas_dataframe,
     _numeric_frame_to_numpy,
+    _numeric_matrix_f64,
     _prepare_numeric_1d,
     _try_zero_copy_df_2d,
 )
@@ -165,7 +166,7 @@ def _extract_mixed_predict_inputs(
                 cat_vocabs.append(vocab)
                 cat_indices.append(codes)
             else:
-                num_cols.append(_prepare_numeric_1d(col, is_pandas=True))
+                num_cols.append(_prepare_numeric_1d(col, is_pandas=True, name=expected_feature_names[j]))
         return n_rows, num_cols, cat_vocabs, cat_indices
 
     arr = np.asarray(X)
@@ -186,7 +187,7 @@ def _extract_mixed_predict_inputs(
             cat_vocabs.append(vocab)
             cat_indices.append(codes)
         else:
-            num_cols.append(_prepare_numeric_1d(col, is_pandas=False))
+            num_cols.append(_prepare_numeric_1d(col, is_pandas=False, name=expected_feature_names[j], index=j))
     return n_rows, num_cols, cat_vocabs, cat_indices
 
 
@@ -224,7 +225,7 @@ def _to_numeric_matrix_view(
         return arr
     if arr.dtype == np.float32 and (n_rows <= 1 or arr.strides[0] > 0) and (n_features <= 1 or arr.strides[1] > 0):
         return arr
-    return np.ascontiguousarray(arr, dtype=np.float64)
+    return _numeric_matrix_f64(arr, expected_feature_names)
 
 
 

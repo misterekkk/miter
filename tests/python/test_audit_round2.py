@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pytest
 from miter import MiterRegressor, _core
-from miter.data import Dataset
+from miter.data import Dataset, _prepare_numeric_1d
 
 # --- extreme magnitudes: span overflow (BUGS B2, DATA#7) ---------------------------------------
 
@@ -51,3 +52,91 @@ def test_huge_span_column_is_not_constant() -> None:
     assert len(np.unique(Dataset(two).unsigned_codes())) == 2
     tiny = np.array([1e-320, 2e-320] * 50)[:, None]
     assert len(np.unique(Dataset(tiny).unsigned_codes())) == 2
+
+
+# --- non-numeric columns: a clear error (BUGS B6); datetime and nullable dtypes ---------------
+
+
+def _frame(extra, n: int = 120):
+    rng = np.random.default_rng(3)
+    df = pd.DataFrame({"num": rng.normal(size=n)})
+    df["extra"] = extra
+    return df, df["num"].to_numpy() + 0.1 * rng.normal(size=n)
+
+
+@pytest.mark.parametrize("dtype", [object, "string"])
+def test_string_column_error_names_the_column_and_the_fix(dtype) -> None:
+    df, y = _frame(pd.Series(["a", "b", "c"] * 40, dtype=dtype))
+    with pytest.raises(ValueError, match=r"Column 'extra' \(dtype .*categorical_feature=\['extra'\].*astype\('category'\)"):
+        MiterRegressor(n_estimators=3, n_jobs=1).fit(df, y)
+    # The suggested fix works.
+    MiterRegressor(n_estimators=3, n_jobs=1).fit(df, y, categorical_feature=["extra"]).predict(df)
+    df2 = df.copy()
+    df2["extra"] = df2["extra"].astype("category")
+    est = MiterRegressor(n_estimators=3, n_jobs=1).fit(df2, y)
+    # At predict time too, when a numeric column arrives as strings.
+    num_fit = MiterRegressor(n_estimators=3, n_jobs=1).fit(df.assign(extra=1.0), y)
+    with pytest.raises(ValueError, match="Column 'extra'"):
+        num_fit.predict(df)
+    assert est.predict(df2).shape == (len(df2),)
+
+
+def test_string_column_error_for_arrays_gives_the_index() -> None:
+    rng = np.random.default_rng(0)
+    X = np.c_[rng.normal(size=60), rng.choice(["a", "b"], 60)].astype(object)
+    with pytest.raises(ValueError, match=r"Column 'f1' .*categorical_feature=\[1\]"):
+        MiterRegressor(n_estimators=3, n_jobs=1).fit(X, rng.normal(size=60))
+    MiterRegressor(n_estimators=3, n_jobs=1).fit(X, rng.normal(size=60), categorical_feature=[1])
+
+
+def test_period_column_error() -> None:
+    df, y = _frame(pd.Series(pd.period_range("2020-01", periods=120, freq="M")))
+    with pytest.raises(TypeError, match="Column 'extra' .*period.*float\\(\\) argument must be"):
+        MiterRegressor(n_estimators=3, n_jobs=1).fit(df, y)
+
+
+def test_datetime_columns_are_nanoseconds_with_nat_as_missing() -> None:
+    s = pd.Series(pd.to_datetime(["2020-01-01", None, "2020-01-02"]))
+    out = _prepare_numeric_1d(s, is_pandas=True)
+    assert out[0] == 1577836800e9 and np.isnan(out[1])  # NaT was -9.2e18 (int64 min)
+    # The unit does not matter, and tz-aware columns are UTC.
+    secs = pd.Series(pd.to_datetime(["2020-01-01", "2020-01-02"]).astype("datetime64[s]"))
+    np.testing.assert_array_equal(_prepare_numeric_1d(secs, is_pandas=True), [1577836800e9, 1577923200e9])
+    tz = pd.Series(pd.to_datetime(["2020-01-01 01:00"]).tz_localize("Europe/Warsaw"))
+    np.testing.assert_array_equal(_prepare_numeric_1d(tz, is_pandas=True), [1577836800e9])
+    td = pd.Series(pd.to_timedelta([1, None], unit="s"))
+    out = _prepare_numeric_1d(td, is_pandas=True)
+    assert out[0] == 1e9 and np.isnan(out[1])
+    arr = np.array(["2020-01-01", "NaT"], dtype="datetime64[D]")
+    out = _prepare_numeric_1d(arr, is_pandas=False)
+    assert out[0] == 1577836800e9 and np.isnan(out[1])
+
+
+def test_datetime_fit_and_predict_agree_across_units() -> None:
+    n = 200
+    rng = np.random.default_rng(0)
+    days = pd.Series(pd.date_range("2020-01-01", periods=n, freq="D"))
+    y = (np.arange(n) > 100).astype(float) + 0.05 * rng.normal(size=n)
+    df = pd.DataFrame({"num": rng.normal(size=n), "when": days})
+    est = MiterRegressor(n_estimators=20, n_jobs=1, early_stopping_rounds=None).fit(df, y)
+    p_ns = est.predict(df)
+    p_s = est.predict(df.assign(when=days.astype("datetime64[s]")))
+    np.testing.assert_array_equal(p_ns, p_s)
+    assert np.mean(np.abs(p_ns - y)) < 0.2
+    with_nat = df.copy()
+    with_nat.loc[0, "when"] = pd.NaT
+    assert np.isfinite(est.predict(with_nat)).all()
+
+
+def test_nullable_dtypes_are_numeric_with_na_missing() -> None:
+    n = 120
+    rng = np.random.default_rng(0)
+    base = rng.integers(0, 5, n)
+    y = base + 0.1 * rng.normal(size=n)
+    as_float = pd.DataFrame({"a": np.where(np.arange(n) % 7 == 0, np.nan, base.astype(float))})
+    as_int64 = pd.DataFrame({"a": pd.array([None if i % 7 == 0 else int(v) for i, v in enumerate(base)], dtype="Int64")})
+    a = MiterRegressor(n_estimators=10, n_jobs=1, early_stopping_rounds=None).fit(as_float, y)
+    b = MiterRegressor(n_estimators=10, n_jobs=1, early_stopping_rounds=None).fit(as_int64, y)
+    np.testing.assert_array_equal(a.predict(as_float), b.predict(as_int64))
+    boolean = pd.DataFrame({"a": pd.array([None if i % 5 == 0 else bool(v % 2) for i, v in enumerate(base)], dtype="boolean")})
+    MiterRegressor(n_estimators=3, n_jobs=1).fit(boolean, y).predict(boolean)

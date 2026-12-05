@@ -20,6 +20,19 @@ frequent categories of each feature get their own code; the rest, and categories
 training, share one `OTHER` code. At prediction time both are handled exactly as in training.
 `min_data_per_group` does not merge categories here: it applies in the split search below.
 
+Only `category` columns are detected automatically. A plain string column (`object`, or pandas'
+`string` / `str` dtype) is not: `fit` raises a `ValueError` that names the column and suggests
+`categorical_feature=["city"]` or `.astype("category")`.
+
+## Other column types
+
+- **Nullable numbers** (`Int64`, `Float64`, `boolean`): numeric, with `pd.NA` as missing.
+- **Datetimes and timedeltas** (any unit; time-zone aware columns as UTC): numeric, as nanoseconds
+  since 1970-01-01 (or nanoseconds of duration), with `NaT` as missing. The same instant gives the
+  same value whatever its unit, so a model fitted on `datetime64[ns]` predicts the same on
+  `datetime64[s]`. For calendar effects (weekday, month), add those as columns of their own.
+- **Periods, intervals and other objects** raise the same message (as a `TypeError`).
+
 ## K1 splits (both tree shapes)
 
 LightGBM-style splits on a set of categories:
