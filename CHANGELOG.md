@@ -60,6 +60,10 @@ All notable changes to miter. The format follows
   processes (or two saves) could share, so one could overwrite the other's half-written file
   before the rename. The name now combines OS random bits, the clock and a counter. Audit MODEL#8.
 
+- **`n_jobs=-2` means all cores but one,** as in scikit-learn and joblib (`-k`: all but `k - 1`,
+  at least 1). Every value at or below 0 used all cores. `-1` and `0` still do. Models do not
+  depend on `n_jobs`. Audit BOOST B7.
+
 - **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
   `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was
   silently capped, so it returned the best-iteration prediction. CatBoost (which also keeps only

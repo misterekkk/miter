@@ -14,6 +14,7 @@
 #include "data/dataset.hpp"
 #include "model/evaluator.hpp"
 #include "model/json_io.hpp"
+#include "util/threading.hpp"
 
 namespace {
 
@@ -333,4 +334,15 @@ TEST(OptionsTest, HonestMinDepthRejectsInvalid) {
         prm.honest_min_depth = v;
         EXPECT_THROW(fit(ds, d, prm), std::invalid_argument) << v;
     }
+}
+
+TEST(OptionsTest, NegativeNJobsFollowScikitLearn) {
+    // Audit BOOST B7: -2 is "all but one" (joblib), not "all".
+    const int all = miter::resolve_num_threads(-1);
+    EXPECT_EQ(miter::resolve_num_threads(0), all);
+    EXPECT_EQ(miter::resolve_num_threads(1), 1);
+    EXPECT_EQ(miter::resolve_num_threads(-2), std::max(all - 1, 1));
+    EXPECT_EQ(miter::resolve_num_threads(-all), 1);
+    EXPECT_EQ(miter::resolve_num_threads(std::numeric_limits<int>::min()), 1);
+    EXPECT_EQ(miter::resolve_num_threads(all + 5), all);
 }
