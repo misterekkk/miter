@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "util/exp_env.hpp"
 #include "util/threading.hpp"
 
 namespace miter {
@@ -104,6 +105,42 @@ void fill_cat_hashes(const std::vector<CategoricalColumnView>& cat_cols, std::si
             dst[i] = (code >= 0 && code < n_vocab) ? vocab_hashes[static_cast<std::size_t>(code)]
                                                    : kMissingCatHash;
         }
+    }
+}
+
+/// Distinct non-missing values, non-missing rows and the largest count of one value of a
+/// categorical column's training rows.
+struct CatColumnStats {
+    std::size_t distinct = 0;
+    std::size_t non_missing = 0;
+    std::size_t max_count = 0;
+};
+
+CatColumnStats cat_column_stats(const CategoricalColumnView& col, std::size_t n_rows) {
+    std::vector<std::size_t> counts(col.vocab.size(), 0U);
+    CatColumnStats st;
+    const auto n_vocab = static_cast<std::int32_t>(col.vocab.size());
+    for (std::size_t i = 0; i < n_rows; ++i) {
+        const std::int32_t code = col.indices[i];
+        if (code >= 0 && code < n_vocab) {
+            ++counts[static_cast<std::size_t>(code)];
+            ++st.non_missing;
+        }
+    }
+    for (const std::size_t c : counts) {
+        st.distinct += c > 0U ? 1U : 0U;
+        st.max_count = std::max(st.max_count, c);
+    }
+    return st;
+}
+
+/// FREQ codes of rows [0, n_rows): the count of each row's category hash in `table`, quantized.
+void freq_codes(const CtrTable& table, const std::uint32_t* hashes, std::size_t n_rows,
+                std::vector<double>& col) {
+    col.resize(n_rows);
+    for (std::size_t i = 0; i < n_rows; ++i) {
+        col[i] =
+            static_cast<double>(lookup_ctr_table(table, static_cast<std::uint64_t>(hashes[i])));
     }
 }
 
@@ -266,6 +303,40 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
     validate_numeric_views(num_cols);
     validate_categorical_views(n_rows, cat_cols);
 
+    // FREQ features and the IDRULE flags (both label-free, on this fit's training rows).
+    ds.n_input_features_ = ds.n_features_;
+    const std::size_t n_num_in = ds.n_num_features_;
+    std::vector<std::size_t> freq_src_sub; // categorical sub-index of each FREQ feature's source
+    const bool want_freq = cfg.freq_features || exp_flag("MITER_EXP_FREQ");
+    const bool want_id = cfg.id_rule || exp_flag("MITER_EXP_IDRULE");
+    if (want_freq || want_id) {
+        if (want_id) {
+            ds.cat_id_like_.assign(ds.n_input_features_, 0U);
+        }
+        for (std::size_t c = 0; c < ds.n_cat_features_; ++c) {
+            const CatColumnStats st = cat_column_stats(cat_cols[c], n_rows);
+            if (want_freq && st.distinct >= kFreqMinDistinct) {
+                freq_src_sub.push_back(c);
+            }
+            if (want_id && st.distinct >= kIdLikeMinDistinct &&
+                static_cast<double>(st.distinct) >
+                    kIdLikeMinDistinctRatio * static_cast<double>(st.non_missing) &&
+                st.max_count <= kIdLikeMaxCount) {
+                ds.cat_id_like_[ds.cat_feature_indices_[c]] = 1U;
+            }
+        }
+    }
+    for (const std::size_t c : freq_src_sub) {
+        const std::size_t src = ds.cat_feature_indices_[c];
+        const std::size_t f = ds.n_features_++;
+        ds.feature_kinds_.push_back(FeatureKind::Numeric);
+        ds.feature_names_.push_back(ds.feature_names_[src] + "__freq");
+        ds.feature_to_sub_idx_.push_back(ds.num_feature_indices_.size());
+        ds.num_feature_indices_.push_back(f);
+        ds.freq_features_.push_back(FreqFeatureData{src, CtrTable{}});
+    }
+    ds.n_num_features_ = ds.num_feature_indices_.size();
+
     if (ds.n_features_ > std::numeric_limits<std::size_t>::max() / n_rows) {
         throw std::overflow_error("Dataset size (n_rows * n_features) overflows size_t");
     }
@@ -282,8 +353,7 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
                                     ? resolve_auto_dataset(num_cols, n_rows)
                                     : cfg.quantizer_mode;
 
-    const bool par_num =
-        (n_threads > 1) && (ds.n_num_features_ >= 2U) && (n_rows * ds.n_num_features_ >= 50000U);
+    const bool par_num = (n_threads > 1) && (n_num_in >= 2U) && (n_rows * n_num_in >= 50000U);
     if (par_num) {
         std::exception_ptr first_exc;
 #ifdef _OPENMP
@@ -308,8 +378,8 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic, 1)
 #endif
-            for (std::ptrdiff_t j_signed = 0;
-                 j_signed < static_cast<std::ptrdiff_t>(ds.n_num_features_); ++j_signed) {
+            for (std::ptrdiff_t j_signed = 0; j_signed < static_cast<std::ptrdiff_t>(n_num_in);
+                 ++j_signed) {
                 if (!ok) {
                     continue;
                 }
@@ -341,10 +411,10 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
         if (first_exc) {
             std::rethrow_exception(first_exc);
         }
-    } else if (ds.n_num_features_ > 0U) {
+    } else if (n_num_in > 0U) {
         std::vector<double> col_f64(n_rows);
         std::vector<std::uint16_t> u_col(n_rows);
-        for (std::size_t j = 0; j < ds.n_num_features_; ++j) {
+        for (std::size_t j = 0; j < n_num_in; ++j) {
             extract_numeric_column(num_cols[j], n_rows, col_f64);
             ds.quantizers_[j] = Q16Quantizer::fit(col_f64, qmode);
             const Q16Quantizer& q = ds.quantizers_[j];
@@ -370,6 +440,31 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
             bins_ptr + f * n_rows);
     }
     fill_cat_hashes(cat_cols, n_rows, ds.cat_hashes_col_major_);
+
+    // FREQ features: counts of the training rows' category hashes, then quantized and binned as
+    // a numeric column (the same mode as the inputs).
+    if (!freq_src_sub.empty()) {
+        std::vector<double> col_f64;
+        std::vector<std::uint16_t> u_col(n_rows);
+        for (std::size_t i = 0; i < freq_src_sub.size(); ++i) {
+            const std::uint32_t* hashes =
+                ds.cat_hashes_col_major_.data() + freq_src_sub[i] * n_rows;
+            CtrTable& table = ds.freq_features_[i].table;
+            table = build_count_table(hashes, n_rows);
+            freq_codes(table, hashes, n_rows, col_f64);
+            const std::size_t j = n_num_in + i;
+            ds.quantizers_[j] = Q16Quantizer::fit(col_f64, qmode);
+            const Q16Quantizer& q = ds.quantizers_[j];
+            std::int16_t* dst_code_col = codes_ptr + j * n_rows;
+            for (std::size_t r = 0; r < n_rows; ++r) {
+                const std::uint16_t u = q.encode_u16(col_f64[r]);
+                u_col[r] = u;
+                dst_code_col[r] = Q16Quantizer::to_signed_code(u);
+            }
+            ds.binners_[j] = AxisBinner::fit(u_col, cfg.max_bin);
+            ds.binners_[j].transform(u_col, bins_ptr + ds.num_feature_indices_[j] * n_rows);
+        }
+    }
 
     return ds;
 }
@@ -399,7 +494,9 @@ TransformedData Dataset::transform_mixed(std::size_t n_rows,
     if (n_rows == 0) {
         throw std::invalid_argument("Dataset::transform requires at least 1 row");
     }
-    if (num_cols.size() != n_num_features_) {
+    const std::size_t n_freq = freq_features_.size();
+    const std::size_t n_num_in = n_num_features_ - n_freq;
+    if (num_cols.size() != n_num_in) {
         throw std::invalid_argument("Dataset::transform numeric feature count mismatch");
     }
     if (cat_cols.size() != n_cat_features_) {
@@ -422,8 +519,7 @@ TransformedData Dataset::transform_mixed(std::size_t n_rows,
     std::uint8_t* bins_ptr = out.bins_col_major.data();
     const int n_threads = resolve_num_threads(n_jobs);
 
-    const bool par_num =
-        (n_threads > 1) && (n_num_features_ >= 2U) && (n_rows * n_num_features_ >= 50000U);
+    const bool par_num = (n_threads > 1) && (n_num_in >= 2U) && (n_rows * n_num_in >= 50000U);
     if (par_num) {
         std::exception_ptr first_exc;
 #ifdef _OPENMP
@@ -448,8 +544,8 @@ TransformedData Dataset::transform_mixed(std::size_t n_rows,
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic, 1)
 #endif
-            for (std::ptrdiff_t j_signed = 0;
-                 j_signed < static_cast<std::ptrdiff_t>(n_num_features_); ++j_signed) {
+            for (std::ptrdiff_t j_signed = 0; j_signed < static_cast<std::ptrdiff_t>(n_num_in);
+                 ++j_signed) {
                 if (!ok) {
                     continue;
                 }
@@ -479,10 +575,10 @@ TransformedData Dataset::transform_mixed(std::size_t n_rows,
         if (first_exc) {
             std::rethrow_exception(first_exc);
         }
-    } else if (n_num_features_ > 0U) {
+    } else if (n_num_in > 0U) {
         std::vector<double> col_f64(n_rows);
         std::vector<std::uint16_t> u_col(n_rows);
-        for (std::size_t j = 0; j < n_num_features_; ++j) {
+        for (std::size_t j = 0; j < n_num_in; ++j) {
             extract_numeric_column(num_cols[j], n_rows, col_f64);
             const Q16Quantizer& q = quantizers_[j];
             std::int16_t* dst_code_col = codes_ptr + j * n_rows;
@@ -503,6 +599,27 @@ TransformedData Dataset::transform_mixed(std::size_t n_rows,
             bins_ptr + f * n_rows);
     }
     fill_cat_hashes(cat_cols, n_rows, out.cat_hashes_col_major);
+
+    // FREQ features: the training counts of the rows' category hashes (0 for a category not seen
+    // in training), quantized and binned as in training.
+    if (n_freq > 0U) {
+        std::vector<double> col_f64;
+        std::vector<std::uint16_t> u_col(n_rows);
+        for (std::size_t i = 0; i < n_freq; ++i) {
+            const std::size_t sub = feature_to_sub_idx_[freq_features_[i].source];
+            const std::uint32_t* hashes = out.cat_hashes_col_major.data() + sub * n_rows;
+            freq_codes(freq_features_[i].table, hashes, n_rows, col_f64);
+            const std::size_t j = n_num_in + i;
+            const Q16Quantizer& q = quantizers_[j];
+            std::int16_t* dst_code_col = codes_ptr + j * n_rows;
+            for (std::size_t r = 0; r < n_rows; ++r) {
+                const std::uint16_t u = q.encode_u16(col_f64[r]);
+                u_col[r] = u;
+                dst_code_col[r] = Q16Quantizer::to_signed_code(u);
+            }
+            binners_[j].transform(u_col, bins_ptr + num_feature_indices_[j] * n_rows);
+        }
+    }
 
     return out;
 }

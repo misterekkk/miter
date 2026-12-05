@@ -1,5 +1,7 @@
 #pragma once
 
+#include <miter/model.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -23,6 +25,27 @@ struct DataConfig {
     int max_categories = kDefaultMaxCategories;
     int n_jobs = 1;
     QuantizerMode quantizer_mode = QuantizerMode::Linear;
+    /// FREQ: one numeric category-frequency feature per categorical feature with at least
+    /// kFreqMinDistinct distinct (non-missing) values in the training rows (FreqFeatureInfo).
+    /// Also on with the research switch MITER_EXP_FREQ=1.
+    bool freq_features = false;
+    /// IDRULE: flag id-like categorical features (Dataset::cat_id_like); the tree learners make no
+    /// categorical partition splits on them (CTRs and FREQ stay). Also on with MITER_EXP_IDRULE=1.
+    bool id_rule = false;
+};
+
+/// FREQ features only for categoricals with at least this many distinct training values.
+inline constexpr std::size_t kFreqMinDistinct = 3U;
+/// IDRULE: id-like = at least this many distinct values, distinct / non-missing above
+/// kIdLikeMinDistinctRatio and no value on more than kIdLikeMaxCount training rows.
+inline constexpr std::size_t kIdLikeMinDistinct = 20U;
+inline constexpr double kIdLikeMinDistinctRatio = 0.9;
+inline constexpr std::size_t kIdLikeMaxCount = 2U;
+
+/// A FREQ feature of a Dataset: split feature n_input_features() + i.
+struct FreqFeatureData {
+    std::size_t source = 0; // the categorical input feature
+    CtrTable table;         // training count of each category hash (FreqFeatureInfo::table)
 };
 
 struct NumericColumnView {
@@ -78,7 +101,18 @@ public:
 
     std::size_t n_rows() const noexcept { return n_rows_; }
 
+    /// Features the trees split on: the inputs, then the FREQ features (if any).
     std::size_t n_features() const noexcept { return n_features_; }
+
+    /// The caller's columns (n_features() without the FREQ features).
+    std::size_t n_input_features() const noexcept { return n_input_features_; }
+
+    const std::vector<FreqFeatureData>& freq_features() const noexcept { return freq_features_; }
+
+    /// IDRULE: whether categorical feature `feature_idx` is id-like (false when the rule is off).
+    bool cat_id_like(std::size_t feature_idx) const noexcept {
+        return feature_idx < cat_id_like_.size() && cat_id_like_[feature_idx] != 0U;
+    }
 
     std::size_t n_num_features() const noexcept { return n_num_features_; }
 
@@ -127,6 +161,7 @@ public:
 private:
     std::size_t n_rows_ = 0;
     std::size_t n_features_ = 0;
+    std::size_t n_input_features_ = 0;
     std::size_t n_num_features_ = 0;
     std::size_t n_cat_features_ = 0;
     DataConfig config_;
@@ -141,6 +176,8 @@ private:
     AlignedBuffer<std::int16_t> codes_col_major_;
     AlignedBuffer<std::uint8_t> bins_col_major_;
     AlignedBuffer<std::uint32_t> cat_hashes_col_major_;
+    std::vector<FreqFeatureData> freq_features_;
+    std::vector<std::uint8_t> cat_id_like_; // per feature; empty when IDRULE is off
 };
 
 } // namespace miter

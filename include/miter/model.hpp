@@ -133,6 +133,21 @@ struct CatFeatureInfo {
     std::vector<std::string> categories;
 };
 
+/// A category-frequency feature (FREQ, `MITER_EXP_FREQ`): a numeric feature derived from the
+/// categorical input feature `source`, whose value for a row is the number of training rows of
+/// the fit with the row's category (missing is a category of its own; a category not seen in
+/// training counts 0). The counts are stored as a one-column CTR-style hash table keyed by the
+/// category's 32-bit hash (the key CTR tables use), so miter's evaluator and lignum look them up
+/// the same way. It is quantized like any numeric feature and splits as one (axis and oblique).
+///
+/// FREQ feature `i` of a model is split feature `n_features + i`: trees index the model's inputs
+/// first, then its FREQ features. Its importance is credited to `source`.
+struct FreqFeatureInfo {
+    std::uint32_t source = 0;
+    QuantizerInfo quantizer;
+    CtrTable table; // projection unused (0), kind Counter, default_value 0
+};
+
 struct Model {
     std::string miter_version;
     Objective objective = Objective::Regression;
@@ -149,6 +164,8 @@ struct Model {
     std::vector<CatFeatureInfo> cat_features;
     std::vector<CtrProjection> ctr_projections;
     std::vector<CtrTable> ctr_tables;
+    /// FREQ features (empty unless trained with them): split features n_features + i.
+    std::vector<FreqFeatureInfo> freq_features;
     /// Boosting rounds in order. A multiclass round is either K single-output trees (class k at
     /// position round * K + k) or, for shared rounds (`multiclass_trees` shared / auto), one vector
     /// tree. A model uses one layout for all its rounds.
@@ -170,6 +187,25 @@ struct Model {
     }
     /// Complete boosting rounds stored.
     [[nodiscard]] std::size_t n_rounds() const noexcept { return trees.size() / trees_per_round(); }
+
+    /// Features a split can use: the inputs, then the FREQ features.
+    [[nodiscard]] std::size_t n_split_features() const noexcept {
+        return n_features + freq_features.size();
+    }
+    /// Whether split feature `f` is numeric (a numeric input or a FREQ feature).
+    [[nodiscard]] bool is_numeric_split_feature(std::size_t f) const noexcept {
+        return f < n_features ? (f < feature_kinds.size() && feature_kinds[f] == 0U)
+                              : f < n_split_features();
+    }
+    /// Quantizer of numeric split feature `f`.
+    [[nodiscard]] const QuantizerInfo& split_quantizer(std::size_t f) const {
+        return f < n_features ? quantizers.at(f) : freq_features.at(f - n_features).quantizer;
+    }
+    /// The input feature a split feature stands for (a FREQ feature: its categorical source).
+    [[nodiscard]] std::size_t input_of(std::size_t f) const noexcept {
+        return (f >= n_features && f < n_split_features()) ? freq_features[f - n_features].source
+                                                           : f;
+    }
 
     std::vector<std::uint64_t> feature_importances_split() const;
     std::vector<double> feature_importances_gain() const;

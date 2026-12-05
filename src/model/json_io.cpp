@@ -689,6 +689,51 @@ std::string model_to_json(const Model& model, int format_version) {
 
 namespace {
 
+void write_quantizer(std::ostream& os, const QuantizerInfo& q) {
+    os << "{\"lo\": " << q.lo << ", \"scale\": " << q.scale
+       << ", \"is_constant\": " << (q.is_constant ? "true" : "false");
+    if (!q.knots.empty()) {
+        os << ", \"knots\": [";
+        for (std::size_t ki = 0; ki < q.knots.size(); ++ki) {
+            if (ki > 0U) {
+                os << ", ";
+            }
+            os << q.knots[ki];
+        }
+        os << "]";
+    }
+    os << "}";
+}
+
+/// A CTR table's fields after its projection: kind, default value, mask, keys, slots, values.
+void write_ctr_table_body(std::ostream& os, const CtrTable& tb) {
+    os << "\"kind\": " << static_cast<unsigned int>(tb.kind)
+       << ", \"default_value\": " << static_cast<double>(tb.default_value) << ", \"mask\": \""
+       << u64_to_hex(tb.mask) << "\""
+       << ", \"keys\": [";
+    for (std::size_t j = 0; j < tb.keys.size(); ++j) {
+        if (j > 0U) {
+            os << ", ";
+        }
+        os << "\"" << u64_to_hex(tb.keys[j]) << "\"";
+    }
+    os << "], \"slots\": [";
+    for (std::size_t j = 0; j < tb.slots.size(); ++j) {
+        if (j > 0U) {
+            os << ", ";
+        }
+        os << tb.slots[j];
+    }
+    os << "], \"values\": [";
+    for (std::size_t j = 0; j < tb.values.size(); ++j) {
+        if (j > 0U) {
+            os << ", ";
+        }
+        os << static_cast<double>(tb.values[j]);
+    }
+    os << "]";
+}
+
 std::string write_model_json(const Model& model, int format_version) {
     std::ostringstream os;
     os.imbue(std::locale::classic());
@@ -823,20 +868,7 @@ std::string write_model_json(const Model& model, int format_version) {
         if (i > 0U) {
             os << ", ";
         }
-        const auto& q = model.quantizers[i];
-        os << "{\"lo\": " << q.lo << ", \"scale\": " << q.scale
-           << ", \"is_constant\": " << (q.is_constant ? "true" : "false");
-        if (!q.knots.empty()) {
-            os << ", \"knots\": [";
-            for (std::size_t ki = 0; ki < q.knots.size(); ++ki) {
-                if (ki > 0U) {
-                    os << ", ";
-                }
-                os << q.knots[ki];
-            }
-            os << "]";
-        }
-        os << "}";
+        write_quantizer(os, model.quantizers[i]);
     }
     os << "],\n";
 
@@ -879,32 +911,23 @@ std::string write_model_json(const Model& model, int format_version) {
         os << "  \"ctr_tables\": [\n";
         for (std::size_t i = 0; i < model.ctr_tables.size(); ++i) {
             const auto& tb = model.ctr_tables[i];
-            os << "    {\"projection\": " << tb.projection
-               << ", \"kind\": " << static_cast<unsigned int>(tb.kind)
-               << ", \"default_value\": " << static_cast<double>(tb.default_value)
-               << ", \"mask\": \"" << u64_to_hex(tb.mask) << "\""
-               << ", \"keys\": [";
-            for (std::size_t j = 0; j < tb.keys.size(); ++j) {
-                if (j > 0U) {
-                    os << ", ";
-                }
-                os << "\"" << u64_to_hex(tb.keys[j]) << "\"";
-            }
-            os << "], \"slots\": [";
-            for (std::size_t j = 0; j < tb.slots.size(); ++j) {
-                if (j > 0U) {
-                    os << ", ";
-                }
-                os << tb.slots[j];
-            }
-            os << "], \"values\": [";
-            for (std::size_t j = 0; j < tb.values.size(); ++j) {
-                if (j > 0U) {
-                    os << ", ";
-                }
-                os << static_cast<double>(tb.values[j]);
-            }
-            os << "]}" << (i + 1U < model.ctr_tables.size() ? "," : "") << "\n";
+            os << "    {\"projection\": " << tb.projection << ", ";
+            write_ctr_table_body(os, tb);
+            os << "}" << (i + 1U < model.ctr_tables.size() ? "," : "") << "\n";
+        }
+        os << "  ],\n";
+    }
+    // FREQ features (written only when present: older readers then refuse the file, as its
+    // trees use split features >= n_features).
+    if (!model.freq_features.empty()) {
+        os << "  \"freq_features\": [\n";
+        for (std::size_t i = 0; i < model.freq_features.size(); ++i) {
+            const FreqFeatureInfo& ff = model.freq_features[i];
+            os << "    {\"source\": " << ff.source << ", \"quantizer\": ";
+            write_quantizer(os, ff.quantizer);
+            os << ", ";
+            write_ctr_table_body(os, ff.table);
+            os << "}" << (i + 1U < model.freq_features.size() ? "," : "") << "\n";
         }
         os << "  ],\n";
     }
@@ -956,6 +979,40 @@ std::string write_model_json(const Model& model, int format_version) {
 // A CTR hash table as training writes it (lookup_ctr_table probes until an empty slot): empty, or a
 // power-of-two size with mask = size - 1, at least one empty slot and slot entries that index
 // `values`; finite values. The same rules as lignum's build_model.
+QuantizerInfo parse_quantizer(const JsonObject& qo) {
+    QuantizerInfo q;
+    q.lo = require_field(qo, "lo").as_double();
+    q.scale = require_field(qo, "scale").as_double();
+    q.is_constant = require_field(qo, "is_constant").as_bool();
+    if (const auto kn = qo.find("knots"); kn != qo.end()) {
+        const auto& karr = kn->second.as_array();
+        if (!karr.empty()) {
+            if (karr.size() < 2U || karr.size() > kMaxQuantizerKnots) {
+                throw std::runtime_error(
+                    "Quantizer knots must have size in [2, 257] in model JSON");
+            }
+            q.knots.reserve(karr.size());
+            for (const auto& kv : karr) {
+                const double val = kv.as_double();
+                if (!std::isfinite(val)) {
+                    throw std::runtime_error("Quantizer knot must be finite in model JSON");
+                }
+                if (!q.knots.empty() && val <= q.knots.back()) {
+                    throw std::runtime_error(
+                        "Quantizer knots must be strictly increasing in model JSON");
+                }
+                q.knots.push_back(val);
+            }
+        }
+    }
+    // Linear codes use lo and scale; quantile codes (knots) and constant columns do not.
+    if (!std::isfinite(q.lo) || !std::isfinite(q.scale) ||
+        (!q.is_constant && q.knots.empty() && !(q.scale > 0.0))) {
+        throw std::runtime_error("Quantizer lo/scale must be finite (scale > 0) in model JSON");
+    }
+    return q;
+}
+
 void validate_ctr_table(const CtrTable& t) {
     if (!std::isfinite(t.default_value)) {
         throw std::runtime_error("ctr_table default_value must be finite in JSON");
@@ -986,6 +1043,36 @@ void validate_ctr_table(const CtrTable& t) {
             throw std::runtime_error("ctr_table values must be finite in JSON");
         }
     }
+}
+
+/// A CTR table's fields after its projection (see write_ctr_table_body), validated.
+CtrTable parse_ctr_table_body(const JsonObject& to) {
+    CtrTable tbl;
+    const std::int64_t kd = require_field(to, "kind").as_i64();
+    if (kd != 0 && kd != 1) {
+        throw std::runtime_error("Invalid ctr_table kind in JSON");
+    }
+    tbl.kind = (kd == 0) ? CtrKind::TargetMean : CtrKind::Counter;
+    tbl.default_value = static_cast<float>(require_field(to, "default_value").as_double());
+    tbl.mask = u64_from_hex(require_field(to, "mask").as_string());
+    for (const auto& kv : require_field(to, "keys").as_array()) {
+        tbl.keys.push_back(u64_from_hex(kv.as_string()));
+    }
+    for (const auto& sv : require_field(to, "slots").as_array()) {
+        const std::int64_t slot = sv.as_i64();
+        if (slot < 0 || slot > 0xFFFFFFFFLL) {
+            throw std::runtime_error("ctr_table slot out of range in JSON");
+        }
+        tbl.slots.push_back(static_cast<std::uint32_t>(slot));
+    }
+    for (const auto& vv : require_field(to, "values").as_array()) {
+        tbl.values.push_back(static_cast<float>(vv.as_double()));
+    }
+    if (tbl.keys.size() != tbl.slots.size()) {
+        throw std::runtime_error("ctr_table keys/slots size mismatch in JSON");
+    }
+    validate_ctr_table(tbl);
+    return tbl;
 }
 
 // A tree as training writes it: node 0 is the root, children come after their parent and every
@@ -1057,13 +1144,13 @@ Node parse_node(const JsonObject& no, Tree& tree, const Model& model, std::size_
         const std::int64_t thr = require_field(no, "threshold_u16").as_i64();
         if (lc < 0 || rc < 0 || static_cast<std::size_t>(lc) >= n_nodes ||
             static_cast<std::size_t>(rc) >= n_nodes || feat < 0 ||
-            static_cast<std::size_t>(feat) >= model.n_features || thr < 0 || thr > 65535) {
+            static_cast<std::size_t>(feat) >= model.n_split_features() || thr < 0 || thr > 65535) {
             throw std::runtime_error("Out-of-bounds node indices/threshold in model JSON");
         }
-        if (model.feature_kinds[static_cast<std::size_t>(feat)] != 0U) {
+        if (!model.is_numeric_split_feature(static_cast<std::size_t>(feat))) {
             throw std::runtime_error("Axis split on a categorical feature in model JSON");
         }
-        if (model.quantizers[static_cast<std::size_t>(feat)].is_constant && thr >= 1 &&
+        if (model.split_quantizer(static_cast<std::size_t>(feat)).is_constant && thr >= 1 &&
             thr <= 65534) {
             throw std::runtime_error("Invalid threshold_u16 on constant feature in model JSON");
         }
@@ -1128,9 +1215,8 @@ Node parse_node(const JsonObject& no, Tree& tree, const Model& model, std::size_
             for (std::uint8_t q = 0; q < k; ++q) {
                 const std::int64_t fi = feats_arr[q].as_i64();
                 const std::int64_t wi = weights_arr[q].as_i64();
-                if (fi < 0 || static_cast<std::size_t>(fi) >= model.n_features ||
-                    model.feature_kinds[static_cast<std::size_t>(fi)] != 0U || wi < -16384 ||
-                    wi > 16384) {
+                if (fi < 0 || !model.is_numeric_split_feature(static_cast<std::size_t>(fi)) ||
+                    wi < -16384 || wi > 16384) {
                     throw std::runtime_error("Invalid oblique feature/weight in model JSON");
                 }
                 nd.oblique_features[q] = static_cast<std::uint32_t>(fi);
@@ -1144,9 +1230,8 @@ Node parse_node(const JsonObject& no, Tree& tree, const Model& model, std::size_
             for (std::uint8_t q = 0; q < k; ++q) {
                 const std::int64_t fi = feats_arr[q].as_i64();
                 const std::int64_t wi = weights_arr[q].as_i64();
-                if (fi < 0 || static_cast<std::size_t>(fi) >= model.n_features ||
-                    model.feature_kinds[static_cast<std::size_t>(fi)] != 0U || wi < -16384 ||
-                    wi > 16384) {
+                if (fi < 0 || !model.is_numeric_split_feature(static_cast<std::size_t>(fi)) ||
+                    wi < -16384 || wi > 16384) {
                     throw std::runtime_error("Invalid oblique feature/weight in model JSON");
                 }
                 ov.features.push_back(static_cast<std::uint32_t>(fi));
@@ -1422,38 +1507,7 @@ Model model_from_json(std::string_view json_text) {
         model.feature_kinds.push_back(static_cast<std::uint8_t>(kind_i));
     }
     for (const auto& qv : require_field(root, "quantizers").as_array()) {
-        const auto& qo = qv.as_object();
-        QuantizerInfo q;
-        q.lo = require_field(qo, "lo").as_double();
-        q.scale = require_field(qo, "scale").as_double();
-        q.is_constant = require_field(qo, "is_constant").as_bool();
-        if (const auto kn = qo.find("knots"); kn != qo.end()) {
-            const auto& karr = kn->second.as_array();
-            if (!karr.empty()) {
-                if (karr.size() < 2U || karr.size() > kMaxQuantizerKnots) {
-                    throw std::runtime_error(
-                        "Quantizer knots must have size in [2, 257] in model JSON");
-                }
-                q.knots.reserve(karr.size());
-                for (const auto& kv : karr) {
-                    const double val = kv.as_double();
-                    if (!std::isfinite(val)) {
-                        throw std::runtime_error("Quantizer knot must be finite in model JSON");
-                    }
-                    if (!q.knots.empty() && val <= q.knots.back()) {
-                        throw std::runtime_error(
-                            "Quantizer knots must be strictly increasing in model JSON");
-                    }
-                    q.knots.push_back(val);
-                }
-            }
-        }
-        // Linear codes use lo and scale; quantile codes (knots) and constant columns do not.
-        if (!std::isfinite(q.lo) || !std::isfinite(q.scale) ||
-            (!q.is_constant && q.knots.empty() && !(q.scale > 0.0))) {
-            throw std::runtime_error("Quantizer lo/scale must be finite (scale > 0) in model JSON");
-        }
-        model.quantizers.push_back(std::move(q));
+        model.quantizers.push_back(parse_quantizer(qv.as_object()));
     }
 
     if (const auto cf_it = root.find("cat_features"); cf_it != root.end()) {
@@ -1511,32 +1565,29 @@ Model model_from_json(std::string_view json_text) {
             if (pi < 0 || static_cast<std::size_t>(pi) >= model.ctr_projections.size()) {
                 throw std::runtime_error("Invalid ctr_table projection index in JSON");
             }
+            tbl = parse_ctr_table_body(to);
             tbl.projection = static_cast<std::uint32_t>(pi);
-            const std::int64_t kd = require_field(to, "kind").as_i64();
-            if (kd != 0 && kd != 1) {
-                throw std::runtime_error("Invalid ctr_table kind in JSON");
-            }
-            tbl.kind = (kd == 0) ? CtrKind::TargetMean : CtrKind::Counter;
-            tbl.default_value = static_cast<float>(require_field(to, "default_value").as_double());
-            tbl.mask = u64_from_hex(require_field(to, "mask").as_string());
-            for (const auto& kv : require_field(to, "keys").as_array()) {
-                tbl.keys.push_back(u64_from_hex(kv.as_string()));
-            }
-            for (const auto& sv : require_field(to, "slots").as_array()) {
-                const std::int64_t slot = sv.as_i64();
-                if (slot < 0 || slot > 0xFFFFFFFFLL) {
-                    throw std::runtime_error("ctr_table slot out of range in JSON");
-                }
-                tbl.slots.push_back(static_cast<std::uint32_t>(slot));
-            }
-            for (const auto& vv : require_field(to, "values").as_array()) {
-                tbl.values.push_back(static_cast<float>(vv.as_double()));
-            }
-            if (tbl.keys.size() != tbl.slots.size()) {
-                throw std::runtime_error("ctr_table keys/slots size mismatch in JSON");
-            }
-            validate_ctr_table(tbl);
             model.ctr_tables.push_back(std::move(tbl));
+        }
+    }
+
+    if (const auto ff_it = root.find("freq_features"); ff_it != root.end()) {
+        for (const auto& fv : ff_it->second.as_array()) {
+            const auto& fo = fv.as_object();
+            FreqFeatureInfo ff;
+            const std::int64_t src = require_field(fo, "source").as_i64();
+            if (src < 0 || static_cast<std::size_t>(src) >= model.n_features ||
+                model.feature_kinds[static_cast<std::size_t>(src)] != 1U) {
+                throw std::runtime_error(
+                    "FREQ feature source must be a categorical feature in JSON");
+            }
+            ff.source = static_cast<std::uint32_t>(src);
+            ff.quantizer = parse_quantizer(require_field(fo, "quantizer").as_object());
+            ff.table = parse_ctr_table_body(fo);
+            if (ff.table.kind != CtrKind::Counter || ff.table.default_value != 0.0F) {
+                throw std::runtime_error("FREQ feature table must be a count table in JSON");
+            }
+            model.freq_features.push_back(std::move(ff));
         }
     }
 

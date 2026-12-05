@@ -25,14 +25,19 @@ LignumModelMeta LignumModelMeta::from_model(const Model& model) {
     meta.n_features = model.n_features;
     meta.feature_kinds = model.feature_kinds;
     meta.cat_features = model.cat_features;
-    meta.has_ctr = !model.ctr_tables.empty();
+    meta.has_ctr = !model.ctr_tables.empty() || !model.freq_features.empty();
+    meta.n_freq = model.freq_features.size();
     return meta;
 }
 
 namespace {
 
 /// A node of a RawTree as a lignum IR node (its leaf vector, if any, is set by the caller).
-void to_lignum_node(const RawNode& r, lignum::ir::Node& n) {
+/// Numeric split features >= p (FREQ) move to lignum column feature + freq_shift.
+void to_lignum_node(const RawNode& r, lignum::ir::Node& n, std::size_t p, std::size_t freq_shift) {
+    const auto col = [&](std::uint32_t f) {
+        return f >= p ? static_cast<std::uint32_t>(f + freq_shift) : f;
+    };
     n.default_right = r.default_right;
     n.left = r.left;
     n.right = r.right;
@@ -44,6 +49,7 @@ void to_lignum_node(const RawNode& r, lignum::ir::Node& n) {
         break;
     case RawNode::Kind::Numeric:
         n.kind = lignum::ir::Node::Kind::Numeric;
+        n.feature = col(r.feature);
         n.value = r.threshold;
         break;
     case RawNode::Kind::Categorical:
@@ -54,7 +60,7 @@ void to_lignum_node(const RawNode& r, lignum::ir::Node& n) {
         n.kind = lignum::ir::Node::Kind::Oblique;
         n.oblique.k = r.k;
         for (int q = 0; q < 3; ++q) {
-            n.oblique.features[q] = r.features[q];
+            n.oblique.features[q] = col(r.features[q]);
             n.oblique.weights[q] = r.weights[q];
         }
         n.oblique.threshold = r.oblique_threshold;
@@ -72,7 +78,9 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
                         std::size_t first_round, bool keep_oblivious) {
     const RawForest raw = export_raw_forest(model, num_iteration, first_round, false);
     const std::size_t p = model.n_features;
-    const bool has_ctr = !model.ctr_tables.empty();
+    const std::size_t n_freq = model.freq_features.size();
+    // Hash columns (one per categorical feature) for CTR tables and FREQ features.
+    const bool has_ctr = !model.ctr_tables.empty() || n_freq > 0U;
     std::size_t n_cat = 0;
     std::vector<std::size_t> feature_to_cat_idx;
     if (has_ctr) {
@@ -100,12 +108,15 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
                                                            : lignum::transform::Identity;
         f.objective = (raw.objective == Objective::Binary) ? "binary" : "regression";
     }
-    f.n_features = static_cast<std::uint32_t>(p + n_cat);
+    f.n_features = static_cast<std::uint32_t>(p + n_cat + n_freq);
     f.feature_names = model.feature_names;
     if (has_ctr && !f.feature_names.empty()) {
-        f.feature_names.reserve(p + n_cat);
+        f.feature_names.reserve(p + n_cat + n_freq);
         for (std::size_t sub = 0; sub < n_cat; ++sub) {
             f.feature_names.push_back("__ctr_hash_" + std::to_string(sub));
+        }
+        for (std::size_t i = 0; i < n_freq; ++i) {
+            f.feature_names.push_back("__freq_" + std::to_string(i));
         }
     }
     f.source = lignum::model_source::Miter;
@@ -145,7 +156,7 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
             levels.resize(rt.nodes.size());
             for (std::size_t d = 0; d < levels.size(); ++d) {
                 any_oblique |= rt.nodes[d].kind == RawNode::Kind::Oblique;
-                to_lignum_node(rt.nodes[d], levels[d]);
+                to_lignum_node(rt.nodes[d], levels[d], p, n_cat);
             }
             f.trees[t].leaves = std::move(rt.leaf_values);
             continue;
@@ -158,7 +169,7 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
             const RawNode& r = rt.nodes[i];
             lignum::ir::Node& n = nodes[i];
             any_oblique |= r.kind == RawNode::Kind::Oblique;
-            to_lignum_node(r, n);
+            to_lignum_node(r, n, p, n_cat);
             if (r.kind == RawNode::Kind::Leaf && !rt.leaf_values.empty()) {
                 const double* v = rt.leaf_values.data() + (i - first_leaf) * K;
                 n.values.assign(v, v + K);
@@ -166,7 +177,7 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
         }
     }
     if (any_oblique) {
-        const std::size_t total_q = has_ctr ? (p + n_cat) : raw.quantizers.size();
+        const std::size_t total_q = has_ctr ? (p + n_cat + n_freq) : raw.quantizers.size();
         f.quantizers.resize(total_q);
         f.quantizer_constant.resize(total_q, 1U);
         f.quantizer_knots.resize(total_q);
@@ -176,9 +187,16 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
             f.quantizer_constant[j] = raw.quantizers[j].is_constant ? 1U : 0U;
             f.quantizer_knots[j] = raw.quantizers[j].knots;
         }
+        for (std::size_t i = 0; i < n_freq; ++i) {
+            const QuantizerInfo& q = model.freq_features[i].quantizer;
+            const std::size_t j = p + n_cat + i;
+            f.quantizers[j] = lignum::FeatureQuantizer{q.lo, q.scale};
+            f.quantizer_constant[j] = q.is_constant ? 1U : 0U;
+            f.quantizer_knots[j] = q.knots;
+        }
     }
     if (has_ctr) {
-        f.ctr_tables.resize(model.ctr_tables.size());
+        f.ctr_tables.resize(model.ctr_tables.size() + n_freq);
         for (std::size_t ti = 0; ti < model.ctr_tables.size(); ++ti) {
             const CtrTable& src = model.ctr_tables[ti];
             if (src.projection >= model.ctr_projections.size()) {
@@ -206,6 +224,26 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
             dst.keys = src.keys;
             dst.slots = src.slots;
             dst.values = src.values;
+        }
+        // FREQ: table n_ctr + i on the source's hash column fills lignum column p + n_cat + i.
+        for (std::size_t i = 0; i < n_freq; ++i) {
+            const FreqFeatureInfo& ff = model.freq_features[i];
+            if (ff.source >= p || model.feature_kinds[ff.source] == 0U) {
+                throw std::invalid_argument("to_lignum: FREQ source is not a categorical feature");
+            }
+            if (ff.table.mask > std::numeric_limits<std::uint32_t>::max()) {
+                throw std::invalid_argument("to_lignum: FREQ table mask overflows uint32");
+            }
+            const std::size_t ti = model.ctr_tables.size() + i;
+            lignum::ir::CtrTable& dst = f.ctr_tables[ti];
+            dst.columns = {static_cast<std::uint32_t>(p + feature_to_cat_idx[ff.source])};
+            dst.default_value = ff.table.default_value;
+            dst.mask = static_cast<std::uint32_t>(ff.table.mask);
+            dst.keys = ff.table.keys;
+            dst.slots = ff.table.slots;
+            dst.values = ff.table.values;
+            f.freq_columns.push_back(lignum::FreqColumn{static_cast<std::uint32_t>(p + n_cat + i),
+                                                        static_cast<std::uint32_t>(ti)});
         }
     }
     return lignum::build_model(std::move(f), binned);
@@ -262,7 +300,7 @@ void lignum_predict_raw(const lignum::Model& lm, const LignumModelMeta& meta, st
     if (num_cols.size() != n_num || cat_cols.size() != n_cat) {
         throw std::invalid_argument("Feature count mismatch in predict");
     }
-    const std::size_t stride = has_ctr ? (p + n_cat) : p;
+    const std::size_t stride = has_ctr ? (p + n_cat + meta.n_freq) : p;
     if (lm.n_features != stride) {
         throw std::invalid_argument("lignum model feature count mismatch");
     }
@@ -365,6 +403,9 @@ void lignum_predict_raw(const lignum::Model& lm, const LignumModelMeta& meta, st
                             dst[r] = static_cast<double>(code);
                         }
                     }
+                } else if (column - p_ >= cat_sub_to_feat_.size()) {
+                    // FREQ columns: lignum fills them from the hash columns (never read here).
+                    std::fill_n(dst, count, std::numeric_limits<double>::quiet_NaN());
                 } else {
                     const std::size_t f = cat_sub_to_feat_[column - p_];
                     const Col& c = cols_[f];
@@ -406,7 +447,9 @@ void lignum_predict_raw(const lignum::Model& lm, const LignumModelMeta& meta, st
     constexpr std::size_t kTargetBufDoubles = 524288U; // 4 MiB
     const std::size_t kBlock = std::clamp<std::size_t>(
         kTargetBufDoubles / std::max<std::size_t>(stride, 1U), 256U, 65536U);
-    std::vector<double> buf(std::min(kBlock, n_rows) * stride);
+    // FREQ columns (after the hash columns) stay NaN here: lignum fills them.
+    std::vector<double> buf(std::min(kBlock, n_rows) * stride,
+                            std::numeric_limits<double>::quiet_NaN());
     for (std::size_t base = 0; base < n_rows; base += kBlock) {
         const std::size_t blk = std::min(kBlock, n_rows - base);
         for (std::size_t f = 0; f < p; ++f) {

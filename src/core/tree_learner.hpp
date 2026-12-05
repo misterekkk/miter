@@ -49,6 +49,7 @@ struct TreeWorkspace {
     std::vector<std::uint32_t> base_active_features;
     std::vector<std::uint32_t> base_active_num_features;
     std::vector<std::uint32_t> base_active_cat_features;
+    std::vector<std::uint32_t> base_active_part_cat_features;
     std::vector<std::uint8_t> feature_selected;
     std::vector<std::uint32_t> feature_perm;
     // bagging_fraction: rows outside the bag of the current tree, and feature -> sub-indices.

@@ -241,7 +241,7 @@ bool export_split(const Model& model, const Tree& tree, const Node& n, std::uint
             return true;
         }
         if (!cache.valid || cache.feature != n.feature || cache.u16 != n.threshold_u16) {
-            cache.threshold = axis_raw_threshold(model.quantizers.at(n.feature), n.threshold_u16);
+            cache.threshold = axis_raw_threshold(model.split_quantizer(n.feature), n.threshold_u16);
             cache.feature = n.feature;
             cache.u16 = n.threshold_u16;
             cache.valid = true;

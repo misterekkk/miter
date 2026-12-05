@@ -16,6 +16,7 @@
 #include "core/symmetric_tree.hpp"
 #include "core/tree_learner.hpp"
 #include "model/evaluator.hpp"
+#include "util/exp_env.hpp"
 #include "util/threading.hpp"
 
 namespace miter {
@@ -81,6 +82,51 @@ int early_stopping_patience(const Params& params, std::size_t best_iter) {
     return std::max(params.early_stopping_rounds, clamped);
 }
 
+/// Stage-5 stopping switches (research, off by default) act on binary fits with at most this many
+/// training rows and an eval_set.
+constexpr std::size_t kSmallBinaryMaxRows = 1000U;
+
+/// 1 - AUC of `scores` for binary labels `y` (weights `w`, optional), ties counted half. 0.5 when
+/// a class has no weight. Rows are ranked by (score, index), so the result is deterministic.
+double one_minus_auc(const double* scores, std::span<const double> y, std::span<const double> w) {
+    const std::size_t m = y.size();
+    std::vector<std::uint32_t> order(m);
+    for (std::size_t i = 0; i < m; ++i) {
+        order[i] = static_cast<std::uint32_t>(i);
+    }
+    std::sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) {
+        return scores[a] < scores[b] || (scores[a] == scores[b] && a < b);
+    });
+    const bool has_w = !w.empty();
+    double neg_below = 0.0;
+    double pos_total = 0.0;
+    double neg_total = 0.0;
+    double area = 0.0;
+    for (std::size_t i = 0; i < m;) {
+        std::size_t j = i;
+        double pos_tie = 0.0;
+        double neg_tie = 0.0;
+        while (j < m && scores[order[j]] == scores[order[i]]) {
+            const double wi = has_w ? w[order[j]] : 1.0;
+            if (y[order[j]] > 0.5) {
+                pos_tie += wi;
+            } else {
+                neg_tie += wi;
+            }
+            ++j;
+        }
+        area += pos_tie * (neg_below + 0.5 * neg_tie);
+        neg_below += neg_tie;
+        pos_total += pos_tie;
+        neg_total += neg_tie;
+        i = j;
+    }
+    if (!(pos_total > 0.0) || !(neg_total > 0.0)) {
+        return 0.5;
+    }
+    return 1.0 - area / (pos_total * neg_total);
+}
+
 void prune_unused_ctr_tables(Model& model) {
     if (model.ctr_tables.empty()) {
         return;
@@ -135,6 +181,43 @@ void prune_unused_ctr_tables(Model& model) {
     }
     model.ctr_tables = std::move(kept_tables);
     model.ctr_projections = std::move(kept_projs);
+}
+
+/// The model's feature metadata from the dataset: its inputs, and its FREQ features (split
+/// features n_input + i). Returns the numeric sub-index of every split feature (validation
+/// scoring).
+std::vector<std::size_t> init_model_features(const Dataset& ds, Model& model) {
+    const std::size_t p = ds.n_input_features();
+    model.n_features = p;
+    model.feature_names.assign(ds.feature_names().begin(),
+                               ds.feature_names().begin() + static_cast<std::ptrdiff_t>(p));
+    model.feature_kinds.resize(p);
+    model.quantizers.resize(p);
+    model.cat_features.resize(p);
+    std::vector<std::size_t> feature_to_num_idx(ds.n_features(), 0U);
+
+    const auto& kinds = ds.feature_kinds();
+    for (std::size_t f = 0; f < p; ++f) {
+        model.feature_kinds[f] = (kinds[f] == FeatureKind::Categorical) ? 1U : 0U;
+    }
+    const auto& num_indices = ds.num_feature_indices();
+    for (std::size_t j = 0; j < num_indices.size(); ++j) {
+        const std::size_t f = num_indices[j];
+        const auto& q = ds.quantizer(j);
+        QuantizerInfo qi{q.lo, q.scale, q.is_constant, q.knots};
+        if (f < p) {
+            model.quantizers[f] = std::move(qi);
+        } else {
+            const FreqFeatureData& fd = ds.freq_features()[f - p];
+            model.freq_features.push_back(
+                FreqFeatureInfo{static_cast<std::uint32_t>(fd.source), std::move(qi), fd.table});
+        }
+        feature_to_num_idx[f] = j;
+    }
+    for (const std::size_t f : ds.cat_feature_indices()) {
+        model.cat_features[f].categories = ds.cat_encoder(f).categories;
+    }
+    return feature_to_num_idx;
 }
 
 void validate_params(const Params& params) {
@@ -279,7 +362,6 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
 
         const std::size_t n = ds.n_rows();
-        const std::size_t p = ds.n_features();
 
         Model model;
         model.miter_version = std::string(version());
@@ -289,29 +371,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         model.init_scores =
             compute_multiclass_init_scores(y, sample_weight, k_classes, params.n_jobs);
         model.learning_rate = params.learning_rate;
-        model.n_features = p;
         model.params = params;
         model.params.honest_min_depth = honest_min_depth;
-        model.feature_names = ds.feature_names();
-        model.feature_kinds.resize(p);
-        model.quantizers.resize(p);
-        model.cat_features.resize(p);
-        std::vector<std::size_t> feature_to_num_idx(p, 0U);
-
-        const auto& kinds = ds.feature_kinds();
-        for (std::size_t f = 0; f < p; ++f) {
-            model.feature_kinds[f] = (kinds[f] == FeatureKind::Categorical) ? 1U : 0U;
-        }
-        const auto& num_indices = ds.num_feature_indices();
-        for (std::size_t j = 0; j < num_indices.size(); ++j) {
-            const std::size_t f = num_indices[j];
-            const auto& q = ds.quantizer(j);
-            model.quantizers[f] = QuantizerInfo{q.lo, q.scale, q.is_constant, q.knots};
-            feature_to_num_idx[f] = j;
-        }
-        for (const std::size_t f : ds.cat_feature_indices()) {
-            model.cat_features[f].categories = ds.cat_encoder(f).categories;
-        }
+        const std::vector<std::size_t> feature_to_num_idx = init_model_features(ds, model);
 
         std::vector<double> scores(K * n);
         std::vector<double> valid_scores(has_valid ? K * valid_ds->n_rows : 0U);
@@ -601,36 +663,15 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     }
 
     const std::size_t n = ds.n_rows();
-    const std::size_t p = ds.n_features();
 
     Model model;
     model.miter_version = std::string(version());
     model.objective = objective;
     model.init_score = compute_init_score(objective, y, sample_weight, params.n_jobs);
     model.learning_rate = params.learning_rate;
-    model.n_features = p;
     model.params = params;
     model.params.honest_min_depth = honest_min_depth;
-    model.feature_names = ds.feature_names();
-    model.feature_kinds.resize(p);
-    model.quantizers.resize(p);
-    model.cat_features.resize(p);
-    std::vector<std::size_t> feature_to_num_idx(p, 0U);
-
-    const auto& kinds = ds.feature_kinds();
-    for (std::size_t f = 0; f < p; ++f) {
-        model.feature_kinds[f] = (kinds[f] == FeatureKind::Categorical) ? 1U : 0U;
-    }
-    const auto& num_indices = ds.num_feature_indices();
-    for (std::size_t j = 0; j < num_indices.size(); ++j) {
-        const std::size_t f = num_indices[j];
-        const auto& q = ds.quantizer(j);
-        model.quantizers[f] = QuantizerInfo{q.lo, q.scale, q.is_constant, q.knots};
-        feature_to_num_idx[f] = j;
-    }
-    for (const std::size_t f : ds.cat_feature_indices()) {
-        model.cat_features[f].categories = ds.cat_encoder(f).categories;
-    }
+    const std::vector<std::size_t> feature_to_num_idx = init_model_features(ds, model);
 
     std::vector<double> scores(n, model.init_score);
     std::vector<double> valid_scores(has_valid ? valid_ds->n_rows : 0U, model.init_score);
@@ -675,6 +716,18 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     int since_best = 0;
     const auto start_clock = std::chrono::steady_clock::now();
 
+    // Stage-5 stopping switches (binary fits with <= 1,000 training rows and an eval_set only):
+    // MITER_EXP_MINTREES=M: rounds 1..M-1 cannot be the best iteration and do not count towards
+    // the patience (it starts at round M); MITER_EXP_ESAUC=1: an improvement is a lexicographically
+    // lower (validation 1 - AUC, validation log loss), the best iteration the first round at the
+    // minimum.
+    const bool small_binary =
+        objective == Objective::Binary && has_valid && n <= kSmallBinaryMaxRows;
+    const std::size_t min_trees =
+        small_binary ? static_cast<std::size_t>(exp_int("MITER_EXP_MINTREES", 0)) : 0U;
+    const bool es_auc = small_binary && exp_flag("MITER_EXP_ESAUC");
+    double best_auc_err = std::numeric_limits<double>::infinity();
+
     for (int t = 0; t < params.n_estimators; ++t) {
         if (params.time_limit > 0.0 && t > 0) {
             const double elapsed =
@@ -714,7 +767,22 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 compute_loss(objective, valid_scores, y_valid, valid_sample_weight, params.n_jobs);
             result.valid_loss.push_back(vloss);
 
-            if (vloss < best_val - 1e-12) {
+            if (model.trees.size() < min_trees) {
+                continue;
+            }
+            bool improved = false;
+            if (es_auc) {
+                const double auc_err =
+                    one_minus_auc(valid_scores.data(), y_valid, valid_sample_weight);
+                improved =
+                    auc_err < best_auc_err || (auc_err == best_auc_err && vloss < best_val - 1e-12);
+                if (improved) {
+                    best_auc_err = auc_err;
+                }
+            } else {
+                improved = vloss < best_val - 1e-12;
+            }
+            if (improved) {
                 best_val = vloss;
                 best_iter = model.trees.size();
                 since_best = 0;

@@ -21,7 +21,10 @@ struct LignumModelMeta {
     std::size_t n_features = 0;
     std::vector<std::uint8_t> feature_kinds;
     std::vector<CatFeatureInfo> cat_features;
+    /// lignum's inputs carry the categories' hashes (CTR tables or FREQ features).
     bool has_ctr = false;
+    /// FREQ features: lignum columns after the hash columns, filled by lignum from its tables.
+    std::size_t n_freq = 0;
 
     static LignumModelMeta from_model(const Model& model);
 };
@@ -31,7 +34,9 @@ struct LignumModelMeta {
  *
  * Numeric columns are passed to lignum as raw values; categorical columns are passed as
  * miter's category codes (0..K-1, OTHER = K, MISSING = K + 1), with 32-bit string hashes appended
- * at `n_features + sub_idx` when native CTR tables are present.
+ * at `n_features + sub_idx` when native CTR tables or FREQ features are present. FREQ feature i is
+ * lignum column `n_features + n_cat + i`, a lignum freq column: lignum fills it with the count its
+ * table (after the CTR tables) gives the row's hash.
  * Raw scores equal Evaluator::predict_raw bit for bit.
  *
  * keep_oblivious: trees stored in the oblivious form go to lignum as oblivious trees, so a model

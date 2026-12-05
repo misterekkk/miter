@@ -206,6 +206,43 @@ std::uint32_t cat_hash_string(std::string_view s) noexcept {
     return static_cast<std::uint32_t>(city_hash64(s.data(), s.size()));
 }
 
+CtrTable build_count_table(const std::uint32_t* hashes, std::size_t n_rows) {
+    std::vector<std::uint64_t> keys(hashes, hashes + n_rows);
+    std::sort(keys.begin(), keys.end());
+    std::vector<std::uint64_t> uniq;
+    std::vector<std::uint32_t> counts;
+    for (std::size_t i = 0; i < keys.size();) {
+        std::size_t j = i;
+        while (j < keys.size() && keys[j] == keys[i]) {
+            ++j;
+        }
+        uniq.push_back(keys[i]);
+        counts.push_back(static_cast<std::uint32_t>(j - i));
+        i = j;
+    }
+    CtrTable t;
+    t.kind = CtrKind::Counter;
+    t.default_value = 0.0F;
+    if (uniq.empty()) {
+        return t;
+    }
+    const std::size_t cap = next_pow2_min(uniq.size() * 2U + 1U);
+    t.mask = static_cast<std::uint64_t>(cap - 1U);
+    t.keys.assign(cap, 0ULL);
+    t.slots.assign(cap, 0U);
+    t.values.resize(uniq.size());
+    for (std::size_t e = 0; e < uniq.size(); ++e) {
+        t.values[e] = static_cast<float>(counts[e]);
+        std::uint64_t idx = ctr_slot_of(uniq[e], t.mask);
+        while (t.slots[idx] != 0U) {
+            idx = (idx + 1U) & t.mask;
+        }
+        t.keys[idx] = uniq[e];
+        t.slots[idx] = static_cast<std::uint32_t>(e + 1U);
+    }
+    return t;
+}
+
 float lookup_ctr_table(const CtrTable& table, std::uint64_t key) noexcept {
     if (table.slots.empty()) {
         return table.default_value;

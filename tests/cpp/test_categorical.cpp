@@ -11,6 +11,7 @@
 
 #include "core/booster.hpp"
 #include "core/categorical.hpp"
+#include "core/ctr.hpp"
 #include "core/histogram.hpp"
 #include "data/dataset.hpp"
 #include "model/evaluator.hpp"
@@ -68,6 +69,7 @@ TEST(CategoricalTest, BruteForceFisherExactness) {
             layout.is_categorical = {1U};
             layout.active_features = {0U};
             layout.active_cat_features = {0U};
+            layout.active_part_cat_features = {0U};
             layout.total_bins = static_cast<std::size_t>(C) + 2U;
 
             miter::Params params{};
@@ -135,6 +137,7 @@ TEST(CategoricalTest, OneHotRareMergingAndDefaultDirection) {
         layout.is_categorical = {1U};
         layout.active_features = {0U};
         layout.active_cat_features = {0U};
+        layout.active_part_cat_features = {0U};
         layout.total_bins = 6U;
 
         miter::Params params{};
@@ -170,6 +173,7 @@ TEST(CategoricalTest, OneHotRareMergingAndDefaultDirection) {
         layout.is_categorical = {1U};
         layout.active_features = {0U};
         layout.active_cat_features = {0U};
+        layout.active_part_cat_features = {0U};
         layout.total_bins = 8U;
 
         miter::Params params{};
@@ -417,6 +421,73 @@ TEST(CategoricalTest, NanVsRestAxisAndObliqueBitwiseExact) {
         EXPECT_EQ(std::bit_cast<std::uint64_t>(pred_reloaded[i]),
                   std::bit_cast<std::uint64_t>(pred[i]));
     }
+}
+
+// FREQ (DataConfig::freq_features): one count feature per categorical with >= 3 distinct values,
+// counting training rows by category (missing a category of its own, unseen 0). IDRULE
+// (DataConfig::id_rule): an id-like categorical takes no partition splits but stays CTR-active.
+TEST(CategoricalTest, FreqCountTablesAndIdRule) {
+    constexpr std::size_t n = 60U;
+    std::vector<double> x_num(n);
+    std::vector<std::int32_t> lo(n);
+    std::vector<std::int32_t> two(n);
+    std::vector<std::int32_t> ids(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        x_num[i] = static_cast<double>(i);
+        lo[i] =
+            (i < 30U) ? 0 : (i < 45U ? 1 : (i < 55U ? 2 : -1)); // a: 30, b: 15, c: 10, missing: 5
+        two[i] = static_cast<std::int32_t>(i % 2U);             // 2 distinct: no FREQ
+        ids[i] = static_cast<std::int32_t>(i);                  // 60 distinct, one row each
+    }
+    const std::vector<std::string> v_lo = {"a", "b", "c"};
+    const std::vector<std::string> v_two = {"x", "y"};
+    std::vector<std::string> v_ids;
+    for (std::size_t i = 0; i < n; ++i) {
+        v_ids.push_back("id" + std::to_string(i));
+    }
+    miter::DataConfig cfg{};
+    cfg.freq_features = true;
+    cfg.id_rule = true;
+    const auto ds = miter::Dataset::fit_mixed(
+        n,
+        {miter::FeatureKind::Numeric, miter::FeatureKind::Categorical,
+         miter::FeatureKind::Categorical, miter::FeatureKind::Categorical},
+        {"num", "lo", "two", "ids"}, {{x_num.data(), nullptr, 1U}},
+        {{v_lo, lo.data()}, {v_two, two.data()}, {v_ids, ids.data()}}, cfg);
+
+    ASSERT_EQ(ds.n_input_features(), 4U);
+    ASSERT_EQ(ds.freq_features().size(), 2U);
+    EXPECT_EQ(ds.n_features(), 6U);
+    EXPECT_EQ(ds.freq_features()[0].source, 1U);
+    EXPECT_EQ(ds.freq_features()[1].source, 3U);
+    const auto& t = ds.freq_features()[0].table;
+    EXPECT_EQ(t.kind, miter::CtrKind::Counter);
+    EXPECT_EQ(miter::lookup_ctr_table(t, miter::cat_hash_string("a")), 30.0f);
+    EXPECT_EQ(miter::lookup_ctr_table(t, miter::cat_hash_string("b")), 15.0f);
+    EXPECT_EQ(miter::lookup_ctr_table(t, miter::cat_hash_string("c")), 10.0f);
+    EXPECT_EQ(miter::lookup_ctr_table(t, miter::kMissingCatHash), 5.0f);
+    EXPECT_EQ(miter::lookup_ctr_table(t, miter::cat_hash_string("never seen")), 0.0f);
+    EXPECT_EQ(miter::lookup_ctr_table(ds.freq_features()[1].table, miter::cat_hash_string("id7")),
+              1.0f);
+
+    EXPECT_FALSE(ds.cat_id_like(1U));
+    EXPECT_FALSE(ds.cat_id_like(2U));
+    EXPECT_TRUE(ds.cat_id_like(3U));
+    const auto layout = miter::FeatureHistLayout::build(ds);
+    EXPECT_EQ(layout.active_cat_features, (std::vector<std::uint32_t>{1U, 2U, 3U}));
+    EXPECT_EQ(layout.active_part_cat_features, (std::vector<std::uint32_t>{1U, 2U}));
+    // The ids' counts are all 1: a constant FREQ feature, not split on.
+    EXPECT_EQ(layout.active_num_features, (std::vector<std::uint32_t>{0U, 4U}));
+
+    // Off (the default): the inputs only, nothing id-like.
+    const auto plain = miter::Dataset::fit_mixed(
+        n,
+        {miter::FeatureKind::Numeric, miter::FeatureKind::Categorical,
+         miter::FeatureKind::Categorical, miter::FeatureKind::Categorical},
+        {"num", "lo", "two", "ids"}, {{x_num.data(), nullptr, 1U}},
+        {{v_lo, lo.data()}, {v_two, two.data()}, {v_ids, ids.data()}}, miter::DataConfig{});
+    EXPECT_EQ(plain.n_features(), 4U);
+    EXPECT_FALSE(plain.cat_id_like(3U));
 }
 
 } // namespace

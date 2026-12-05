@@ -693,17 +693,19 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
         }
 
-        // 2. Categorical K1 splits.
-        if (n_cat_act > 0U) {
-            if (n_threads > 1 && n_cat_act >= 2U && n_root * n_cat_act >= 20000U) {
-                std::vector<CatSplitCandidate> cand_res(n_cat_act);
+        // 2. Categorical K1 splits (not on id-like features, IDRULE).
+        const auto& part_cat = ws.layout.active_part_cat_features;
+        const std::size_t n_part_act = part_cat.size();
+        if (n_part_act > 0U) {
+            if (n_threads > 1 && n_part_act >= 2U && n_root * n_part_act >= 20000U) {
+                std::vector<CatSplitCandidate> cand_res(n_part_act);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1) num_threads(n_threads)
 #endif
-                for (std::ptrdiff_t idx_s = 0; idx_s < static_cast<std::ptrdiff_t>(n_cat_act);
+                for (std::ptrdiff_t idx_s = 0; idx_s < static_cast<std::ptrdiff_t>(n_part_act);
                      ++idx_s) {
                     const auto idx = static_cast<std::size_t>(idx_s);
-                    const std::uint32_t f = active_cat[idx];
+                    const std::uint32_t f = part_cat[idx];
                     const std::uint16_t nb = ws.layout.num_regular_bins[f];
 #ifdef _OPENMP
                     const auto tid = static_cast<std::size_t>(omp_get_thread_num());
@@ -731,8 +733,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 }
             } else {
                 HistBin* hist_f = sym.axis_multi_hists.data();
-                const bool allow_wave = (n_cat_act == 1U);
-                for (const std::uint32_t f : active_cat) {
+                const bool allow_wave = (n_part_act == 1U);
+                for (const std::uint32_t f : part_cat) {
                     const std::uint16_t nb = ws.layout.num_regular_bins[f];
                     HistBin* prev_f = sym.use_axis_sub
                                           ? (sym.prev_axis_hists.data() +

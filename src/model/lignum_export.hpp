@@ -58,9 +58,11 @@ struct RawForest {
     std::vector<std::uint16_t> tree_outputs; // output class per tree when Multiclass (or All)
     Objective objective = Objective::Regression;
     std::vector<QuantizerInfo> quantizers; // per input column (used by oblique splits)
-    std::vector<RawTree> trees;            // model order, truncated to the iteration count
-    std::size_t first_tree = 0;            // model index of the first exported tree
-    std::size_t n_trees = 0;               // trees in the exported range
+    // Splits index miter's split features: the inputs, then the FREQ features (n_features + i,
+    // Model::freq_features); to_lignum places the latter after the hash columns.
+    std::vector<RawTree> trees; // model order, truncated to the iteration count
+    std::size_t first_tree = 0; // model index of the first exported tree
+    std::size_t n_trees = 0;    // trees in the exported range
 };
 
 /**

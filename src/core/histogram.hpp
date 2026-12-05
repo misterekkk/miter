@@ -36,6 +36,9 @@ struct FeatureHistLayout {
     std::vector<std::uint32_t> active_features;
     std::vector<std::uint32_t> active_num_features;
     std::vector<std::uint32_t> active_cat_features;
+    /// Categorical features that may take partition (K1) splits: active_cat_features without the
+    /// id-like ones (IDRULE, Dataset::cat_id_like). CTRs use active_cat_features.
+    std::vector<std::uint32_t> active_part_cat_features;
     std::size_t total_bins = 0;
 
     static FeatureHistLayout build(const Dataset& ds);

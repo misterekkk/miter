@@ -31,6 +31,11 @@ inline std::uint64_t ctr_slot_of(std::uint64_t key, std::uint64_t mask) noexcept
 
 float lookup_ctr_table(const CtrTable& table, std::uint64_t key) noexcept;
 
+/// Table of how many of the `n_rows` hashes equal each key (keys = 32-bit category hashes; values
+/// = counts as float; unseen keys give 0). Laid out as finalize_pending_ctr_tables lays out its
+/// tables (entries in key order), so it is the same for any thread count.
+CtrTable build_count_table(const std::uint32_t* hashes, std::size_t n_rows);
+
 struct CtrScratch {
     std::vector<std::uint64_t> keys;
     std::vector<std::uint32_t> gens;

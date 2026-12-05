@@ -218,6 +218,8 @@ bool is_symmetric_tree_layout(const Tree& tree) noexcept {
 
 std::vector<std::uint64_t> Model::feature_importances_split() const {
     std::vector<std::uint64_t> counts(n_features, 0U);
+    // FREQ features (split features >= n_features) count for their categorical source.
+    const std::size_t n_split = n_split_features();
     const std::size_t n_trees = std::min(best_iteration, n_rounds()) * trees_per_round();
     // A vector tree stands for K class trees of one structure: it counts K times (as the K
     // copies of a per-class layout of the same round would).
@@ -225,8 +227,8 @@ std::vector<std::uint64_t> Model::feature_importances_split() const {
     // A symmetric tree's level is one split, written into each of its 2^d nodes: count it once.
     auto count_node = [&](const Tree& tree, const Node& node) {
         if (node.kind == NodeKind::Axis || node.kind == NodeKind::Categorical) {
-            if (node.feature < n_features) {
-                counts[node.feature] += 1U;
+            if (node.feature < n_split) {
+                counts[input_of(node.feature)] += 1U;
             }
         } else if (node.kind == NodeKind::Ctr) {
             if (node.feature < ctr_tables.size()) {
@@ -243,15 +245,15 @@ std::vector<std::uint64_t> Model::feature_importances_split() const {
             const std::uint8_t k = node.oblique_k;
             if (k <= 3U) {
                 for (std::uint8_t q = 0; q < k; ++q) {
-                    if (node.oblique_features[q] < n_features) {
-                        counts[node.oblique_features[q]] += 1U;
+                    if (node.oblique_features[q] < n_split) {
+                        counts[input_of(node.oblique_features[q])] += 1U;
                     }
                 }
             } else {
                 const auto& ov = tree.oblique_overflow[node.overflow_offset];
                 for (const std::uint32_t f : ov.features) {
-                    if (f < n_features) {
-                        counts[f] += 1U;
+                    if (f < n_split) {
+                        counts[input_of(f)] += 1U;
                     }
                 }
             }
@@ -285,6 +287,7 @@ std::vector<std::uint64_t> Model::feature_importances_split() const {
 
 std::vector<double> Model::feature_importances_gain() const {
     std::vector<double> gains(n_features, 0.0);
+    const std::size_t n_split = n_split_features();
     const std::size_t n_trees = std::min(best_iteration, n_rounds()) * trees_per_round();
     // A vector tree stands for K class trees of one structure: it counts K times (as the K
     // copies of a per-class layout of the same round would).
@@ -295,8 +298,8 @@ std::vector<double> Model::feature_importances_gain() const {
         // other nodes of a level hold gain 0, and adding 0 leaves a sum that starts at +0 as is.
         for (const Node& node : tree.nodes) {
             if (node.kind == NodeKind::Axis || node.kind == NodeKind::Categorical) {
-                if (node.feature < n_features) {
-                    gains[node.feature] += node.split_gain;
+                if (node.feature < n_split) {
+                    gains[input_of(node.feature)] += node.split_gain;
                 }
             } else if (node.kind == NodeKind::Ctr) {
                 if (node.feature < ctr_tables.size()) {
@@ -313,15 +316,15 @@ std::vector<double> Model::feature_importances_gain() const {
                 const std::uint8_t k = node.oblique_k;
                 if (k <= 3U) {
                     for (std::uint8_t q = 0; q < k; ++q) {
-                        if (node.oblique_features[q] < n_features) {
-                            gains[node.oblique_features[q]] += node.split_gain;
+                        if (node.oblique_features[q] < n_split) {
+                            gains[input_of(node.oblique_features[q])] += node.split_gain;
                         }
                     }
                 } else {
                     const auto& ov = tree.oblique_overflow[node.overflow_offset];
                     for (const std::uint32_t f : ov.features) {
-                        if (f < n_features) {
-                            gains[f] += node.split_gain;
+                        if (f < n_split) {
+                            gains[input_of(f)] += node.split_gain;
                         }
                     }
                 }
@@ -503,6 +506,10 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
     };
 
     const bool has_ctrs = !model.ctr_tables.empty();
+    // FREQ features read the categories' hashes too; their codes follow the inputs' in a row.
+    const std::size_t n_freq = model.freq_features.size();
+    const bool has_hashes = has_ctrs || n_freq > 0U;
+    const std::size_t W = p + n_freq;
     std::vector<MixedColMeta> meta(p);
     std::vector<std::size_t> feature_to_cat_idx(p, 0U);
     std::size_t n_idx = 0U;
@@ -534,18 +541,30 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
             meta[f].other_code = other;
             meta[f].missing_code = missing;
             meta[f].vocab_to_code.resize(col.vocab.size(), other);
-            if (has_ctrs) {
+            if (has_hashes) {
                 meta[f].vocab_hashes.resize(col.vocab.size());
             }
             for (std::size_t v = 0; v < col.vocab.size(); ++v) {
                 if (const auto it = map.find(std::string_view(col.vocab[v])); it != map.end()) {
                     meta[f].vocab_to_code[v] = it->second;
                 }
-                if (has_ctrs) {
+                if (has_hashes) {
                     meta[f].vocab_hashes[v] = cat_hash_string(col.vocab[v]);
                 }
             }
         }
+    }
+
+    std::vector<Q16Quantizer> freq_quant(n_freq);
+    std::vector<std::size_t> freq_sub(n_freq);
+    for (std::size_t i = 0; i < n_freq; ++i) {
+        const FreqFeatureInfo& ff = model.freq_features[i];
+        if (ff.source >= p || !meta[ff.source].is_cat) {
+            throw std::invalid_argument("Model FREQ feature source is not a categorical feature");
+        }
+        freq_sub[i] = meta[ff.source].sub_idx;
+        freq_quant[i] = Q16Quantizer{ff.quantizer.lo, ff.quantizer.scale, ff.quantizer.is_constant,
+                                     ff.quantizer.knots};
     }
 
     const std::size_t K = (model.objective == Objective::Multiclass && model.n_classes > 1U)
@@ -574,22 +593,22 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
                 if (col.f64 != nullptr) {
                     for (std::size_t r = 0; r < blk; ++r) {
                         const double x = col.f64[(base + r) * col.row_stride];
-                        block_codes[r * p + f] = m.quant.encode_u16(x);
+                        block_codes[r * W + f] = m.quant.encode_u16(x);
                     }
                 } else {
                     for (std::size_t r = 0; r < blk; ++r) {
                         const double x = static_cast<double>(col.f32[(base + r) * col.row_stride]);
-                        block_codes[r * p + f] = m.quant.encode_u16(x);
+                        block_codes[r * W + f] = m.quant.encode_u16(x);
                     }
                 }
             } else {
                 const CategoricalColumnView& col = cat_cols[m.sub_idx];
                 const std::size_t vocab_sz = m.vocab_to_code.size();
-                if (has_ctrs) {
+                if (has_hashes) {
                     for (std::size_t r = 0; r < blk; ++r) {
                         const std::int32_t idx = col.indices[base + r];
                         const bool valid = idx >= 0 && static_cast<std::size_t>(idx) < vocab_sz;
-                        block_codes[r * p + f] = static_cast<std::uint16_t>(
+                        block_codes[r * W + f] = static_cast<std::uint16_t>(
                             valid ? m.vocab_to_code[static_cast<std::size_t>(idx)]
                                   : m.missing_code);
                         block_cat_hashes[r * expected_cat + m.sub_idx] =
@@ -602,16 +621,26 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
                             (idx < 0 || static_cast<std::size_t>(idx) >= vocab_sz)
                                 ? m.missing_code
                                 : m.vocab_to_code[static_cast<std::size_t>(idx)];
-                        block_codes[r * p + f] = static_cast<std::uint16_t>(code);
+                        block_codes[r * W + f] = static_cast<std::uint16_t>(code);
                     }
                 }
+            }
+        }
+
+        // FREQ codes: the training count of the row's category (by its hash), quantized.
+        for (std::size_t i = 0; i < n_freq; ++i) {
+            const CtrTable& tbl = model.freq_features[i].table;
+            for (std::size_t r = 0; r < blk; ++r) {
+                const std::uint32_t h = block_cat_hashes[r * expected_cat + freq_sub[i]];
+                const float cnt = lookup_ctr_table(tbl, static_cast<std::uint64_t>(h));
+                block_codes[r * W + p + i] = freq_quant[i].encode_u16(static_cast<double>(cnt));
             }
         }
 
         if (K == 1U) {
             for (std::size_t r = 0; r < blk; ++r) {
                 double score = model.init_score;
-                const std::uint16_t* row_codes = block_codes + r * p;
+                const std::uint16_t* row_codes = block_codes + r * W;
                 const std::uint32_t* row_cats =
                     has_ctrs ? (block_cat_hashes + r * expected_cat) : nullptr;
                 for (std::size_t t = 0; t < n_rounds; ++t) {
@@ -622,7 +651,7 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
             }
         } else {
             for (std::size_t r = 0; r < blk; ++r) {
-                const std::uint16_t* row_codes = block_codes + r * p;
+                const std::uint16_t* row_codes = block_codes + r * W;
                 const std::uint32_t* row_cats =
                     has_ctrs ? (block_cat_hashes + r * expected_cat) : nullptr;
                 double* dst = out + (base + r) * K;
@@ -636,10 +665,10 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
         }
     };
 
-    const std::size_t cat_buf_elems = has_ctrs ? (kEvalBlockRows * expected_cat) : 0U;
+    const std::size_t cat_buf_elems = has_hashes ? (kEvalBlockRows * expected_cat) : 0U;
     if (n_threads > 1 && n_rows >= 4096U && n_blocks >= 2U) {
 #ifdef _OPENMP
-        const std::size_t block_elems = kEvalBlockRows * p;
+        const std::size_t block_elems = kEvalBlockRows * W;
         std::vector<std::uint16_t> all_block_codes(static_cast<std::size_t>(n_threads) *
                                                    block_elems);
         std::vector<std::uint32_t> all_block_cats(static_cast<std::size_t>(n_threads) *
@@ -657,7 +686,7 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
         }
 #endif
     } else {
-        std::vector<std::uint16_t> block_codes(kEvalBlockRows * p);
+        std::vector<std::uint16_t> block_codes(kEvalBlockRows * W);
         std::vector<std::uint32_t> block_cat_hashes(cat_buf_elems);
         for (std::size_t bi = 0; bi < n_blocks; ++bi) {
             eval_block(bi, block_codes.data(), block_cat_hashes.data());

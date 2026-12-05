@@ -85,6 +85,7 @@ void select_features(const Params& params, std::size_t tree_index, TreeWorkspace
     narrow(ws.base_active_features, ws.layout.active_features);
     narrow(ws.base_active_num_features, ws.layout.active_num_features);
     narrow(ws.base_active_cat_features, ws.layout.active_cat_features);
+    narrow(ws.base_active_part_cat_features, ws.layout.active_part_cat_features);
     ws.oblique.restrict_pool(ws.feature_selected, params);
 }
 
@@ -773,7 +774,7 @@ SplitChoice evaluate_leaf_splits(const Dataset& ds, LeafState& leaf, const std::
         }
     }
 
-    if (!ws.layout.active_cat_features.empty()) {
+    if (!ws.layout.active_part_cat_features.empty()) {
         choice.cat = find_best_cat_split(ws.layout, ws.pool.slot(leaf.hist_slot), leaf.g_sum,
                                          leaf.h_sum, parent_c, params);
         // Fixed tie-breaking order: axis < categorical < oblique.
@@ -808,6 +809,7 @@ void TreeWorkspace::prepare(const Dataset& ds, const Params& params) {
     base_active_features = layout.active_features;
     base_active_num_features = layout.active_num_features;
     base_active_cat_features = layout.active_cat_features;
+    base_active_part_cat_features = layout.active_part_cat_features;
     feature_selected.assign(ds.n_features(), 1U);
     feature_perm.assign(base_active_features.size(), 0U);
     feature_to_num_idx.assign(ds.n_features(), 0U);

@@ -22,7 +22,7 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
                                       double parent_g, double parent_h, std::int32_t parent_c,
                                       const Params& params) noexcept {
     CatSplitCandidate best;
-    if (layout.active_cat_features.empty() || parent_c < 2 * params.min_data_in_leaf) {
+    if (layout.active_part_cat_features.empty() || parent_c < 2 * params.min_data_in_leaf) {
         return best;
     }
 
@@ -32,7 +32,7 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
     const double min_gain = params.min_gain_to_split;
     const double parent_score = (parent_g * parent_g) / (parent_h + lam);
 
-    for (const std::uint32_t f : layout.active_cat_features) {
+    for (const std::uint32_t f : layout.active_part_cat_features) {
         const std::uint16_t nb = layout.num_regular_bins[f];
         const HistBin* fh = hist + layout.offsets[f];
 

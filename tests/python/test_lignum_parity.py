@@ -145,8 +145,11 @@ def _has_c_compiler() -> bool:
 
 @pytest.mark.parametrize(("task", "grow", "quantizer", "features"), CELLS)
 def test_saved_model_equals_miter_on_every_lignum_kernel(lignum_module, tmp_path, task, grow, quantizer, features):
-    lignum = lignum_module
     est, Xt = _fit(task, grow, quantizer, features)
+    _check_lignum_paths(lignum_module, tmp_path, est, Xt, task)
+
+
+def _check_lignum_paths(lignum, tmp_path, est, Xt, task) -> None:
     ref = _evaluator(est, Xt)
     path = tmp_path / "model.bin"
     _core.LignumPredictor(est._model, 0).save(str(path))
@@ -175,6 +178,22 @@ def test_saved_model_equals_miter_on_every_lignum_kernel(lignum_module, tmp_path
         compiled.compiled_min_rows = 0
         _same(compiled.predict(Xt, raw_score=True), ref)
         _same(np.vstack([np.atleast_2d(compiled.predict(Xt.iloc[[i]], raw_score=True)) for i in range(10)]), ref[:10])
+
+
+FREQ_CELLS = [(t, g, q) for (t, g), q in zip(itertools.product(TASKS, GROWS), itertools.cycle(QUANTIZERS))]
+
+
+@pytest.mark.filterwarnings("ignore:overflow encountered in cast:RuntimeWarning")
+@pytest.mark.parametrize(("task", "grow", "quantizer"), FREQ_CELLS)
+def test_freq_features_equal_evaluator_on_every_path(lignum_module, tmp_path, monkeypatch, task, grow, quantizer):
+    """FREQ count features (MITER_EXP_FREQ): the count tables travel with the model to every lignum path."""
+    monkeypatch.setenv("MITER_EXP_FREQ", "1")
+    est, Xt = _fit(task, grow, quantizer, "ctr", m_mult=2)
+    monkeypatch.delenv("MITER_EXP_FREQ")  # prediction never reads the switch
+    assert est._model.n_freq_features == 2
+    ref = _evaluator(est, Xt)
+    _same(est._predict_raw(Xt), ref)
+    _check_lignum_paths(lignum_module, tmp_path, est, Xt, task)
 
 
 @pytest.mark.filterwarnings("ignore:overflow encountered in cast:RuntimeWarning")

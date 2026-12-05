@@ -44,6 +44,9 @@ FeatureHistLayout FeatureHistLayout::build(const Dataset& ds) {
             const auto fi = static_cast<std::uint32_t>(f);
             layout.active_features.push_back(fi);
             layout.active_cat_features.push_back(fi);
+            if (!ds.cat_id_like(f)) {
+                layout.active_part_cat_features.push_back(fi);
+            }
             offset += static_cast<std::size_t>(nc);
         }
     }

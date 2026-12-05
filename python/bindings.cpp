@@ -638,6 +638,8 @@ NB_MODULE(_core, m) {
                      [](const miter::Model& model) { return vec_to_ndarray_1d(model.init_scores); })
         .def_ro("learning_rate", &miter::Model::learning_rate)
         .def_ro("n_features", &miter::Model::n_features)
+        .def_prop_ro("n_freq_features",
+                     [](const miter::Model& m) { return m.freq_features.size(); })
         .def_ro("best_iteration", &miter::Model::best_iteration)
         .def_prop_ro("n_trees", [](const miter::Model& m) { return m.trees.size(); })
         .def_prop_ro("shared_rounds", [](const miter::Model& m) { return m.shared_rounds(); })
@@ -680,18 +682,32 @@ NB_MODULE(_core, m) {
         .def("unsigned_codes", &make_unsigned_codes<miter::TransformedData>)
         .def("bins", &make_bins_view<miter::TransformedData>);
 
+    // The caller's columns: FREQ features (internal split features after them) are not listed;
+    // n_freq_features counts them.
     nb::class_<miter::Dataset>(m, "Dataset")
         .def_prop_ro("n_rows", &miter::Dataset::n_rows)
-        .def_prop_ro("n_features", &miter::Dataset::n_features)
-        .def_prop_ro("n_num_features", &miter::Dataset::n_num_features)
+        .def_prop_ro("n_features", &miter::Dataset::n_input_features)
+        .def_prop_ro("n_num_features",
+                     [](const miter::Dataset& ds) {
+                         return ds.n_num_features() - ds.freq_features().size();
+                     })
         .def_prop_ro("n_cat_features", &miter::Dataset::n_cat_features)
-        .def_prop_ro("feature_names", &miter::Dataset::feature_names)
+        .def_prop_ro("n_freq_features",
+                     [](const miter::Dataset& ds) { return ds.freq_features().size(); })
+        .def_prop_ro("feature_names",
+                     [](const miter::Dataset& ds) {
+                         const auto& names = ds.feature_names();
+                         return std::vector<std::string>(
+                             names.begin(),
+                             names.begin() + static_cast<std::ptrdiff_t>(ds.n_input_features()));
+                     })
         .def_prop_ro("is_categorical",
                      [](const miter::Dataset& ds) {
                          std::vector<bool> flags;
-                         flags.reserve(ds.n_features());
-                         for (const auto k : ds.feature_kinds()) {
-                             flags.push_back(k == miter::FeatureKind::Categorical);
+                         flags.reserve(ds.n_input_features());
+                         for (std::size_t f = 0; f < ds.n_input_features(); ++f) {
+                             flags.push_back(ds.feature_kinds()[f] ==
+                                             miter::FeatureKind::Categorical);
                          }
                          return flags;
                      })
