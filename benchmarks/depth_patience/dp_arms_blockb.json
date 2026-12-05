@@ -1,0 +1,75 @@
+{
+ "BASE": {
+  "params": {},
+  "rules": {
+   "": "adaptive",
+   "_P300": "p300"
+  },
+  "note": "reference (= stage-1a BASE; rerun only if the 62/62 hash gate fails)"
+ },
+ "OBL_DEB": {
+  "params": {},
+  "env": {
+   "MITER_EXP_OBL_GUARD": "deb"
+  },
+  "rules": {
+   "": "adaptive",
+   "_P300": "p300"
+  },
+  "note": "B1 (PREREG 5.2): oblique gains debiased by the within-leaf gradient variance; pilot kill 5.7 first"
+ },
+ "OBL_CONT": {
+  "params": {},
+  "env": {
+   "MITER_EXP_OBL_CONT": "100"
+  },
+  "rules": {
+   "": "adaptive",
+   "_P300": "p300"
+  },
+  "note": "B4 (PREREG 5.5): oblique only from numeric features with > 100 distinct codes; < 2 -> axis only"
+ },
+ "OBL_RIDGEGATE": {
+  "params": {},
+  "env": {
+   "MITER_EXP_OBL_RIDGEGATE": "TAU_STAR"
+  },
+  "rules": {
+   "": "adaptive",
+   "_P300": "p300"
+  },
+  "note": "B5 (PREREG 5.6): oblique iff CS50 > tau*; TAU_STAR is replaced by the launcher (TAU=...) once stage 1b fixed tau*; runs on C only"
+ },
+ "OBL_TREEFEAT": {
+  "params": {},
+  "env": {
+   "MITER_EXP_OBL_TREEFEAT": "1"
+  },
+  "rules": {
+   "": "adaptive",
+   "_P300": "p300"
+  },
+  "note": "B6 (amendment 1): 1 new feature + 1-2 features of the earlier levels of the tree; empty pool -> no oblique"
+ },
+ "OBL_HONEST": {
+  "params": {},
+  "env": {
+   "MITER_EXP_OBL_HONEST": "1"
+  },
+  "rules": {
+   "": "adaptive",
+   "_P300": "p300"
+  },
+  "note": "B7 (amendment 1): oblique chosen on half A, kept only if its half-B gain beats the best half-A axis split's"
+ },
+ "H3_ALL": {
+  "params": {
+   "honest_min_depth": 3
+  },
+  "rules": {
+   "": "adaptive",
+   "_P300": "p300"
+  },
+  "note": "amendment 1: H3 forced on every fit (all task types and sizes)"
+ }
+}
