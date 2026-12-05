@@ -55,6 +55,11 @@ All notable changes to miter. The format follows
   it now stays within 0.004. Models without bagging, or without CTR splits, are unchanged;
   how saved models predict is unchanged.
 
+- **Two saves of one model path no longer share a temporary file.** `save_model` writes to a
+  temporary file and renames it; the name came from the address of a local variable, which two
+  processes (or two saves) could share, so one could overwrite the other's half-written file
+  before the rename. The name now combines OS random bits, the clock and a counter. Audit MODEL#8.
+
 - **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
   `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was
   silently capped, so it returned the best-iteration prediction. CatBoost (which also keeps only

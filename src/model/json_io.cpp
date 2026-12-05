@@ -1,7 +1,9 @@
 #include "model/json_io.hpp"
 
+#include <atomic>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +13,7 @@
 #include <limits>
 #include <locale>
 #include <map>
+#include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -1610,12 +1613,30 @@ Model model_from_json(std::string_view json_text) {
     return model;
 }
 
+namespace {
+
+// A temporary file name next to `target` that no other save picks: the address of a local was
+// the same in two processes (or two saves of one thread), which could then write the same temp
+// file before the rename. Random bits from the OS, the clock and a process-wide counter differ
+// between processes and between calls.
+std::filesystem::path unique_temp_path(const std::filesystem::path& target) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device rd;
+    const std::uint64_t random_bits = (static_cast<std::uint64_t>(rd()) << 32U) ^ rd();
+    const auto ticks = static_cast<std::uint64_t>(
+        std::chrono::high_resolution_clock::now().time_since_epoch().count());
+    std::ostringstream name;
+    name << target.filename().string() << ".tmp." << std::hex << random_bits << '.' << ticks << '.'
+         << counter.fetch_add(1U, std::memory_order_relaxed);
+    return target.parent_path() / name.str();
+}
+
+} // namespace
+
 void save_model_json(const Model& model, const std::string& path, int format_version) {
     const std::string content = model_to_json(model, format_version);
     const std::filesystem::path target(path);
-    const std::filesystem::path tmp =
-        target.parent_path() / (target.filename().string() + ".tmp." +
-                                std::to_string(reinterpret_cast<std::uintptr_t>(&content)));
+    const std::filesystem::path tmp = unique_temp_path(target);
     try {
         {
             std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
