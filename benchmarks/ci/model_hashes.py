@@ -25,7 +25,7 @@ def normal(shape):
     return out - 6.0
 
 
-def make(n, p, task, cats=0, sparse=0, missing=0.0):
+def make(n, p, task, cats=0, sparse=0, missing=0.0, k=3):
     X = normal((n, p))
     if missing:
         X[rng.random(X.shape) < missing] = np.nan
@@ -55,7 +55,7 @@ def make(n, p, task, cats=0, sparse=0, missing=0.0):
     elif task == "bin":
         y = (z > np.median(z)).astype(int)
     else:
-        y = np.digitize(z, np.quantile(z, [0.33, 0.66]))
+        y = np.digitize(z, np.quantile(z, [0.33, 0.66])) if k == 3 else np.digitize(z, np.quantile(z, np.arange(1, k) / k))
     return df, y
 
 DATA = {
@@ -67,6 +67,9 @@ DATA = {
     "one_num": make(3000, 1, "multi", cats=3),
     "two_num": make(4000, 2, "reg", cats=1, missing=0.03),
     "wide": make(40000, 60, "reg", missing=0.01),
+    # shared multiclass rounds (4+ classes) with CTR-eligible categoricals (12 and 17 levels)
+    "multi4": make(3000, 5, "multi", cats=2, k=4),
+    "multi8": make(4000, 5, "multi", cats=2, k=8, missing=0.02),
 }
 
 CONFIGS = [
@@ -83,6 +86,7 @@ CONFIGS = [
     ("two_num", {}), ("multi", {"bagging_fraction": 0.7, "max_ctr_complexity": 2}),
     ("wide", {}), ("wide", {"bagging_fraction": 0.6}), ("wide", {"k_proj": 3}),
     ("wide", {"oblique_sample_rows": 0, "max_depth": 8}), ("big", {"bagging_fraction": 0.5}),
+    ("multi4", {}), ("multi8", {}), ("multi8", {"multiclass_trees": "per_class"}),
 ]
 
 out = []
