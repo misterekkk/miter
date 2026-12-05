@@ -91,6 +91,11 @@ All notable changes to miter. The format follows
   In C++, a file without `honest_min_depth` now loads as off (`kHonestOff`), as the fit used,
   instead of `kHonestAuto`. Predictions do not change. Audit MODEL#4.
 
+- **Two saves of one model path no longer share a temporary file.** `save_model` writes to a
+  temporary file and renames it; the name came from the address of a local variable, which two
+  processes (or two saves) could share, so one could overwrite the other's half-written file
+  before the rename. The name now combines OS random bits, the clock and a counter. Audit MODEL#8.
+
 - **`load_model` restores a classifier's class labels.** The model file kept only the number of
   classes, so after `save_model` / `load_model` a classifier trained on labels other than 0..K-1
   predicted the codes instead: `'cat'`, `'dog'` came back as 0, 1, and `{-1, 1}` or `{1, 2}` as

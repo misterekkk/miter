@@ -1,11 +1,15 @@
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <gtest/gtest.h>
 #include <limits>
 #include <random>
 #include <set>
 #include <stdexcept>
+#include <string>
+#include <thread>
 #include <vector>
 
 #include "core/booster.hpp"
@@ -359,6 +363,56 @@ TEST(QuantizerTest, LoadedModelWithoutHonestKeyIsOff) {
     const miter::Model loaded = miter::model_from_json(j);
     EXPECT_EQ(loaded.estimator_params, r.model.estimator_params);
     EXPECT_EQ(miter::model_to_json(loaded), j);
+}
+
+TEST(ModelJsonTest, ConcurrentSavesOfOnePathLeaveOneValidFile) {
+    // Audit MODEL#8: the temp file of an atomic save was named after a stack address, which two
+    // savers could share. Each save now has its own temp file; the last rename wins.
+    std::vector<double> X(100);
+    std::vector<double> y(100);
+    for (std::size_t i = 0; i < 100U; ++i) {
+        X[i] = static_cast<double>(i);
+        y[i] = static_cast<double>(i % 7U);
+    }
+    const auto ds = miter::Dataset::fit_numeric(X.data(), 100U, 1U, false, {}, {"x"});
+    miter::Params p{};
+    p.n_estimators = 3;
+    p.early_stopping_rounds = 0;
+    p.n_jobs = 1;
+    const auto r = miter::fit_booster(ds, miter::Objective::Regression, y, {}, nullptr, {}, {}, p);
+    const std::string expected = miter::model_to_json(r.model);
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("miter_concurrent_save_" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(dir);
+    const std::string path = (dir / "m.json").string();
+    std::vector<std::thread> threads;
+    std::atomic<int> failures{0};
+    for (int t = 0; t < 8; ++t) {
+        threads.emplace_back([&] {
+            for (int i = 0; i < 20; ++i) {
+                try {
+                    miter::save_model_json(r.model, path, 0);
+                } catch (...) {
+                    failures.fetch_add(1);
+                }
+            }
+        });
+    }
+    for (auto& th : threads) {
+        th.join();
+    }
+#ifndef _WIN32
+    // Windows may refuse a rename onto a file another rename is replacing at that moment.
+    EXPECT_EQ(failures.load(), 0);
+#endif
+    EXPECT_EQ(miter::model_to_json(miter::load_model_json(path)), expected);
+    std::size_t n_files = 0U;
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+        (void)entry;
+        ++n_files;
+    }
+    EXPECT_EQ(n_files, 1U); // no temp file left behind
+    std::filesystem::remove_all(dir);
 }
 
 } // namespace
