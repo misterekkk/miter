@@ -36,6 +36,31 @@ inline std::int64_t oblique_bin_threshold(std::int64_t pmin, std::int64_t range,
                    static_cast<std::int64_t>(kObliqueBins));
 }
 
+/// MITER_EXP_OBL_QBINS (research switch, off by default): equal-count bin edges for an oblique
+/// projection instead of kObliqueBins equal-width bins. `sorted` holds the node's v >= 1 valid
+/// projections in ascending order. Edge i (1..kObliqueBins-1) is sorted[i * v / kObliqueBins], kept
+/// when it is above the minimum and the previous edge (ties collapse); the rest are `pad` (> every
+/// value). A value p falls in bin upper_bound(edges, p), so a split after bin b is "p < edges[b]",
+/// the same threshold form as the equal-width bins: the model stores it unchanged.
+inline void oblique_equal_count_edges(const std::int64_t* sorted, std::size_t v, std::int64_t pad,
+                                      std::int64_t* edges) noexcept {
+    std::size_t ne = 0U;
+    for (std::size_t i = 1U; i < static_cast<std::size_t>(kObliqueBins); ++i) {
+        const std::int64_t e = sorted[(i * v) / static_cast<std::size_t>(kObliqueBins)];
+        if (e > sorted[0] && (ne == 0U || e > edges[ne - 1U])) {
+            edges[ne++] = e;
+        }
+    }
+    for (; ne < static_cast<std::size_t>(kObliqueBins - 1); ++ne) {
+        edges[ne] = pad;
+    }
+}
+
+inline std::uint8_t oblique_qbin_index(const std::int64_t* edges, std::int64_t p) noexcept {
+    return static_cast<std::uint8_t>(std::upper_bound(edges, edges + (kObliqueBins - 1), p) -
+                                     edges);
+}
+
 struct ObliqueSplitCandidate {
     double gain = -std::numeric_limits<double>::infinity();
     std::uint8_t k = 0;
