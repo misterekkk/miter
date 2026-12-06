@@ -593,6 +593,9 @@ def _exp_step_attributes(est: Any, result: _core.TrainResult) -> None:
     otherwise) and ``still_improving_at_limit_`` whether it is above the one-sided 2.5 % bar; then
     one warning suggests a larger round budget or learning rate. MITER_EXP_STEP=snr: ``step_lr_`` is
     the learning rate of every round trained (MITER_EXP_STEP=refit: see ``_fit_impl``).
+    MITER_EXP_STEP=ladder: ``step_lr_`` (the step of every round on the final path) and
+    ``step_rounds_`` (rounds trained, including those a rollback discarded). MITER_EXP_PROBE=k:
+    ``step_rounds_``, ``probe_count_`` and ``probe_found_`` (probes that found a new best).
     MITER_EXP_ESPICK=auc: a binary fit with a validation set and early stopping keeps the round with
     the best validation AUC up to the stop (the stop rule stays on the log-loss; with
     MITER_EXP_STEP=refit the pick is on the refit's curve). ``best_iteration_metric_`` names the
@@ -615,6 +618,17 @@ def _exp_step_attributes(est: Any, result: _core.TrainResult) -> None:
             )
     if os.environ.get("MITER_EXP_STEP", "") == "snr":
         est.step_lr_ = list(result.step_lr)
+    if os.environ.get("MITER_EXP_STEP", "") == "ladder":
+        # The step of every round on the final path (rolled-back rounds removed) and the rounds
+        # trained in all (empty / 0 without a validation set or early stopping).
+        est.step_lr_ = list(result.step_lr)
+        est.step_rounds_ = int(result.step_rounds)
+    if os.environ.get("MITER_EXP_PROBE", "") not in ("", "0"):
+        # Rounds trained in all (probe rounds and rolled-back ones included), probes started and
+        # probes that found a new best (0 without a validation set or early stopping).
+        est.step_rounds_ = int(result.step_rounds)
+        est.probe_count_ = int(result.probe_count)
+        est.probe_found_ = int(result.probe_found)
     if os.environ.get("MITER_EXP_ESPICK", "") not in ("", "0"):
         est.best_iteration_metric_ = result.best_iteration_metric or None
         est.val_auc_ = list(result.valid_auc)

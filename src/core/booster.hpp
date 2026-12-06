@@ -27,6 +27,12 @@ struct TrainResult {
     std::size_t es_limit_window = 0U;
     /// MITER_EXP_STEP (research switch): the learning rate of every round trained; empty when off.
     std::vector<double> step_lr;
+    /// MITER_EXP_STEP=ladder / MITER_EXP_PROBE (research switches): rounds trained in all,
+    /// including the rounds a rollback discarded and those after the best round; 0 when off.
+    std::size_t step_rounds = 0U;
+    /// MITER_EXP_PROBE: probes started, and those that found a new best (and were rolled back).
+    std::size_t probe_count = 0U;
+    std::size_t probe_found = 0U;
     /// MITER_EXP_ESPICK=auc (research switch, binary with early stopping): the validation AUC of
     /// every round trained (NaN at rounds off the AUC schedule or when undefined); empty when off.
     std::vector<double> valid_auc;

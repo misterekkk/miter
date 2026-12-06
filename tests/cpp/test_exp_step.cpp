@@ -14,7 +14,9 @@
 namespace {
 
 using miter::exp_step::AucPick;
+using miter::exp_step::Ladder;
 using miter::exp_step::PairedWindow;
+using miter::exp_step::Probe;
 using miter::exp_step::StepController;
 using miter::exp_step::StepMode;
 
@@ -161,6 +163,63 @@ TEST(ExpStepTest, AucPickKeepsTheEarliestBestAndSkipsUndefined) {
     const AucPick q(5U * AucPick::kRowsPerRound);
     EXPECT_TRUE(q.is_eval_round(10U));
     EXPECT_FALSE(q.is_eval_round(11U));
+}
+
+TEST(ExpStepTest, ProbeWindowSchedule) {
+    Probe off(0);
+    EXPECT_FALSE(off.on());
+    EXPECT_FALSE(off.should_start(100, 300));
+    Probe p(4);
+    // Patience 300: the probe starts after ceil(300 / 4) = 75 rounds without a new best ...
+    EXPECT_FALSE(p.should_start(74, 300));
+    EXPECT_TRUE(p.should_start(75, 300));
+    EXPECT_FALSE(p.should_start(300, 300));
+    // ... and searches the remaining 225 rounds' travel in ceil(225 / 4) = 57 rounds at 4x.
+    p.start(120, 75, 300);
+    EXPECT_TRUE(p.active());
+    EXPECT_EQ(p.start_rounds(), 120U);
+    EXPECT_EQ(p.saved_since(), 75);
+    EXPECT_EQ(p.multiple(), 4.0);
+    int rounds = 0;
+    bool done = false;
+    while (!done) {
+        ++rounds;
+        done = p.tick();
+    }
+    EXPECT_EQ(rounds, 57);
+    // A probe that found a new best: no second probe until a new best at the fit's own step.
+    Probe q(4);
+    q.start(10, 75, 300);
+    q.found();
+    EXPECT_FALSE(q.active());
+    EXPECT_FALSE(q.should_start(80, 300));
+    q.new_best();
+    EXPECT_TRUE(q.should_start(80, 300));
+    EXPECT_EQ(q.probes(), 1U);
+    EXPECT_EQ(q.found_count(), 1U);
+}
+
+TEST(ExpStepTest, LadderTravelAndRollback) {
+    Ladder l(true, 0.05, 8);
+    EXPECT_DOUBLE_EQ(l.eta(), 0.4);
+    EXPECT_FALSE(l.at_base());
+    l.after_round(true);  // tau 8, best
+    l.after_round(false); // tau 16
+    l.after_round(false); // tau 24
+    EXPECT_DOUBLE_EQ(l.since_best(), 16.0);
+    EXPECT_EQ(l.best_effective(), 8U);
+    l.rollback_and_halve(1U);
+    EXPECT_DOUBLE_EQ(l.eta(), 0.2);
+    EXPECT_DOUBLE_EQ(l.since_best(), 0.0);
+    EXPECT_EQ(l.lr().size(), 1U);
+    l.rollback_and_halve(1U);
+    l.rollback_and_halve(1U);
+    EXPECT_TRUE(l.at_base());
+    EXPECT_EQ(l.eta(), 0.05); // exact: halvings of a power-of-2 multiple
+    EXPECT_EQ(l.halvings(), 3U);
+    Ladder off(false, 0.05, 8);
+    EXPECT_TRUE(off.at_base());
+    EXPECT_EQ(off.eta(), 0.05);
 }
 
 } // namespace

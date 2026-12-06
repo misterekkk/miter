@@ -120,6 +120,9 @@ class TrainResult:
     es_limit_z: float
     es_limit_window: int
     step_lr: list[float]
+    step_rounds: int
+    probe_count: int
+    probe_found: int
     valid_auc: list[float]
     best_iteration_metric: str
     def final_train_scores(self) -> NDArray[np.float64]: ...

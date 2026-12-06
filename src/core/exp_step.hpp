@@ -3,6 +3,9 @@
 // Research switches of the booster loop (off by default; exp/step):
 //   MITER_EXP_ES=pz0   paired-window early stop + "still improving at the round limit" signal.
 //   MITER_EXP_STEP=... adaptive model step size (the learning rate of each round).
+//   MITER_EXP_LADDER_TOP=m  STEP=ladder's first step, m x learning_rate (power of 2, default 8).
+//   MITER_EXP_PROBE=k  the tail of the early-stopping patience window is searched at k x the
+//                      step (class Probe).
 //   MITER_EXP_STEP_LOG=path  diagnostic: one line per round (round, step, signal, total, val loss).
 //   MITER_EXP_ESPICK=auc  binary objective: keep the round with the best validation AUC (the stop
 //                      rule stays on the log-loss; exp/aucpick).
@@ -126,10 +129,11 @@ private:
 };
 
 /// Off; Snr: the per-round rule of StepController; Refit: no per-round change, the Python estimator
-/// refits once at twice the learning rate when the fit was still improving at the round limit.
-enum class StepMode : int { Off = 0, Snr = 1, Refit = 2 };
+/// refits once at twice the learning rate when the fit was still improving at the round limit;
+/// Ladder: the descending warm-started step ladder of class Ladder.
+enum class StepMode : int { Off = 0, Snr = 1, Refit = 2, Ladder = 3 };
 
-/// MITER_EXP_STEP: Off (unset, "" or "0"), "snr" or "refit".
+/// MITER_EXP_STEP: Off (unset, "" or "0"), "snr", "refit" or "ladder".
 inline StepMode step_mode_from_env() {
     const char* v = std::getenv("MITER_EXP_STEP"); // NOLINT(concurrency-mt-unsafe)
     if (v == nullptr || *v == '\0' || std::string(v) == "0") {
@@ -141,8 +145,156 @@ inline StepMode step_mode_from_env() {
     if (std::string(v) == "refit") {
         return StepMode::Refit;
     }
-    throw std::invalid_argument("MITER_EXP_STEP: expected 0, snr or refit, got " + std::string(v));
+    if (std::string(v) == "ladder") {
+        return StepMode::Ladder;
+    }
+    throw std::invalid_argument("MITER_EXP_STEP: expected 0, snr, refit or ladder, got " +
+                                std::string(v));
 }
+
+/// MITER_EXP_LADDER_TOP: the ladder's first step as a multiple of the learning rate (1, 2, 4, 8,
+/// 16, ...; default 8).
+inline int ladder_top_from_env() {
+    const char* v = std::getenv("MITER_EXP_LADDER_TOP"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0') {
+        return 8;
+    }
+    const int m = std::atoi(v);
+    if (m < 1 || m > 1024 || (m & (m - 1)) != 0) {
+        throw std::invalid_argument(
+            "MITER_EXP_LADDER_TOP: expected a power of 2 in [1, 1024], got " + std::string(v));
+    }
+    return m;
+}
+
+/// MITER_EXP_STEP=ladder: a descending, warm-started step ladder within one fit.
+///
+/// Rungs eta = base * 2^j from base * top down to base. Progress is counted in travel,
+/// tau = sum_t eta_t / base ("effective rounds" at the base step: the regulariser of boosting is
+/// the travel, Zhang & Yu 2005, Raskutti et al. 2014), and so is the patience: the early-stopping
+/// condition "travel since the best round >= patience(travel at the best round)" (today's adaptive
+/// patience, in effective rounds). At an upper rung that condition does not stop the fit: the model
+/// rolls back to the best round (its trees, training and validation scores; the caller keeps a
+/// snapshot at each new best) and the step halves. The validation plateau is an honest test (no
+/// split-selection optimism) of "a step of this size no longer pays"; the rollback makes a rung
+/// that went wrong cost CPU only. At the base rung (one round = one effective round) the condition
+/// is today's stop rule exactly, and the model is cut at the best round as today.
+class Ladder {
+public:
+    Ladder(bool on, double base_lr, int top)
+        : on_(on), base_(base_lr), eta_(on ? base_lr * static_cast<double>(top) : base_lr) {}
+
+    [[nodiscard]] bool on() const { return on_; }
+    [[nodiscard]] double eta() const { return eta_; }
+    /// Exact: the rungs are base * 2^j, so the halvings land on base bit for bit.
+    [[nodiscard]] bool at_base() const { return !on_ || eta_ <= base_; }
+
+    /// After a round trained at eta(); `improved`: a new best validation loss.
+    void after_round(bool improved) {
+        tau_ += eta_ / base_;
+        lr_.push_back(eta_);
+        if (improved) {
+            tau_best_ = tau_;
+        }
+    }
+    /// Travel since the best round, in effective rounds.
+    [[nodiscard]] double since_best() const { return tau_ - tau_best_; }
+    /// Travel at the best round, in effective rounds (integer-valued: sums of powers of 2).
+    [[nodiscard]] std::size_t best_effective() const {
+        return static_cast<std::size_t>(std::llround(tau_best_));
+    }
+    /// Back to the best round (rounds_kept of them) at half the step.
+    void rollback_and_halve(std::size_t rounds_kept) {
+        tau_ = tau_best_;
+        lr_.resize(rounds_kept);
+        eta_ *= 0.5;
+        ++halvings_;
+    }
+    [[nodiscard]] const std::vector<double>& lr() const { return lr_; }
+    [[nodiscard]] std::size_t halvings() const { return halvings_; }
+
+private:
+    bool on_;
+    double base_;
+    double eta_;
+    double tau_ = 0.0;
+    double tau_best_ = 0.0;
+    std::size_t halvings_ = 0U;
+    std::vector<double> lr_;
+};
+
+/// MITER_EXP_PROBE: 0 = off (unset, "" or "0"), else the probe's step multiple k (an integer >= 2).
+inline int probe_from_env() {
+    const char* v = std::getenv("MITER_EXP_PROBE"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
+        return 0;
+    }
+    const int k = std::atoi(v);
+    if (k < 2 || k > 64) {
+        throw std::invalid_argument("MITER_EXP_PROBE: expected 0 or an integer in [2, 64], got " +
+                                    std::string(v));
+    }
+    return k;
+}
+
+/// MITER_EXP_PROBE=k: a cheaper search of the early-stopping patience window.
+///
+/// Today's stop waits P rounds (the adaptive patience of the best round) for a new validation best;
+/// most of the rounds a fit trains on small data are this wait. With the probe, the first ceil(P/k)
+/// rounds of the window run as today; then the remaining travel of the window, P - s rounds' worth
+/// of steps, is searched at k times the step in ceil((P - s)/k) rounds from a snapshot of the
+/// training and validation scores. A new best during the probe means there is improvement ahead:
+/// the fit rolls back to the snapshot and continues at its own step exactly as today (no second
+/// probe before a new best). No new best: the fit stops and is cut at the best round, the model
+/// today's rule keeps whenever it, too, finds no new best in the window. The probe is a coarse but
+/// honest (validation) look-ahead; its only failure is to miss a late, shallow improvement that the
+/// small step would have found.
+class Probe {
+public:
+    explicit Probe(int k) : k_(k) {}
+
+    [[nodiscard]] bool on() const { return k_ > 0; }
+    [[nodiscard]] bool active() const { return active_; }
+    [[nodiscard]] double multiple() const { return static_cast<double>(k_); }
+
+    /// After a normal round with no new best, s rounds since the best, patience p.
+    [[nodiscard]] bool should_start(int s, int p) const {
+        return on() && !active_ && !used_ && s < p && s >= (p + k_ - 1) / k_;
+    }
+    /// Starts a probe with `rounds_now` rounds in the model.
+    void start(std::size_t rounds_now, int s, int p) {
+        active_ = true;
+        start_rounds_ = rounds_now;
+        saved_since_ = s;
+        left_ = (p - s + k_ - 1) / k_;
+        ++probes_;
+    }
+    /// After a probe round without a new best: true when the probe is used up (stop).
+    [[nodiscard]] bool tick() { return --left_ <= 0; }
+    /// The probe found a new best: the caller rolls back to start_rounds().
+    void found() {
+        active_ = false;
+        used_ = true;
+        ++found_;
+    }
+    /// A new best at the fit's own step: probing is allowed again.
+    void new_best() { used_ = false; }
+
+    [[nodiscard]] std::size_t start_rounds() const { return start_rounds_; }
+    [[nodiscard]] int saved_since() const { return saved_since_; }
+    [[nodiscard]] std::size_t probes() const { return probes_; }
+    [[nodiscard]] std::size_t found_count() const { return found_; }
+
+private:
+    int k_;
+    bool active_ = false;
+    bool used_ = false;
+    std::size_t start_rounds_ = 0U;
+    int saved_since_ = 0;
+    int left_ = 0;
+    std::size_t probes_ = 0U;
+    std::size_t found_ = 0U;
+};
 
 /// Per-row loss of the validation rows (the terms whose weighted mean is compute_loss /
 /// compute_multiclass_loss), as float. scores: n values (regression, binary) or class-major K x n.

@@ -690,6 +690,9 @@ NB_MODULE(_core, m) {
         .def_ro("es_limit_z", &miter::TrainResult::es_limit_z)
         .def_ro("es_limit_window", &miter::TrainResult::es_limit_window)
         .def_ro("step_lr", &miter::TrainResult::step_lr)
+        .def_ro("step_rounds", &miter::TrainResult::step_rounds)
+        .def_ro("probe_count", &miter::TrainResult::probe_count)
+        .def_ro("probe_found", &miter::TrainResult::probe_found)
         .def_ro("valid_auc", &miter::TrainResult::valid_auc)
         .def_ro("best_iteration_metric", &miter::TrainResult::best_iteration_metric)
         .def("final_train_scores", [](const miter::TrainResult& tr) {
