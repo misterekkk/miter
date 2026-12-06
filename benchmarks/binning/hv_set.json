@@ -1,0 +1,223 @@
+{
+ "version": "qb-hv-1",
+ "seed": 20261205,
+ "problems": [
+  {
+   "entry": {
+    "row": {
+     "source": "openml",
+     "did": 1520,
+     "target": "Class",
+     "name": "robot-failures-lp5",
+     "k_meta": 5,
+     "n_meta": 164,
+     "n": 164,
+     "p": 90,
+     "p_cat": 0,
+     "k": 5,
+     "min_class": 21,
+     "stratum": "very_small",
+     "k_band": "4-5"
+    },
+    "loader": "e24a",
+    "kind": "mc",
+    "name": "robot-failures-lp5",
+    "src": "e24a_set.json"
+   },
+   "kind": "mc",
+   "name": "robot-failures-lp5",
+   "n_src": 164,
+   "role": "hv",
+   "bin": "hv",
+   "pid": 200,
+   "form": "natural",
+   "outer_folds": 3
+  },
+  {
+   "entry": {
+    "row": {
+     "did": 43071,
+     "name": "MIP-2016-regression",
+     "kind": "reg",
+     "n": 1090,
+     "src": "e13",
+     "stratum": "small",
+     "n_loaded": 1090,
+     "p": 144
+    },
+    "loader": "e25",
+    "kind": "reg",
+    "name": "MIP-2016-regression",
+    "src": "e25_dev_set.json"
+   },
+   "kind": "reg",
+   "name": "MIP-2016-regression",
+   "n_src": 1090,
+   "role": "hv",
+   "bin": "hv",
+   "pid": 210,
+   "form": "natural",
+   "outer_folds": 3
+  },
+  {
+   "entry": {
+    "row": {
+     "source": "openml",
+     "did": 41671,
+     "target": "class",
+     "name": "microaggregation2",
+     "want": "cls",
+     "kind_meta": "mc",
+     "n_meta": 20000,
+     "tier": 2,
+     "kind": "mc",
+     "n": 20000,
+     "p": 20,
+     "k": 5,
+     "stratum": ">10k",
+     "fp": [
+      20000,
+      20,
+      5
+     ],
+     "old_alias": true,
+     "tier_used": 2,
+     "idx": 19
+    },
+    "loader": "e26",
+    "kind": "mc",
+    "name": "microaggregation2",
+    "src": "e27_set.json"
+   },
+   "kind": "mc",
+   "name": "microaggregation2",
+   "n_src": 20000,
+   "role": "hv",
+   "bin": "hv",
+   "pid": 221,
+   "form": "sub",
+   "n_train": 1000,
+   "draws": 3,
+   "n_test_cap": 20000
+  },
+  {
+   "entry": {
+    "row": {
+     "source": "openml",
+     "did": 41671,
+     "target": "class",
+     "name": "microaggregation2",
+     "want": "cls",
+     "kind_meta": "mc",
+     "n_meta": 20000,
+     "tier": 2,
+     "kind": "mc",
+     "n": 20000,
+     "p": 20,
+     "k": 5,
+     "stratum": ">10k",
+     "fp": [
+      20000,
+      20,
+      5
+     ],
+     "old_alias": true,
+     "tier_used": 2,
+     "idx": 19
+    },
+    "loader": "e26",
+    "kind": "mc",
+    "name": "microaggregation2",
+    "src": "e27_set.json"
+   },
+   "kind": "mc",
+   "name": "microaggregation2",
+   "n_src": 20000,
+   "role": "hv",
+   "bin": "hv",
+   "pid": 222,
+   "form": "sub",
+   "n_train": 3000,
+   "draws": 3,
+   "n_test_cap": 20000
+  },
+  {
+   "entry": {
+    "row": {
+     "did": 1038,
+     "name": "gina_agnostic",
+     "kind": "clf",
+     "n": 3468,
+     "src": "e20_set.json",
+     "stratum": "small",
+     "n_loaded": 3468,
+     "p": 970
+    },
+    "loader": "e25",
+    "kind": "clf",
+    "name": "gina_agnostic",
+    "src": "e25_dev_set.json"
+   },
+   "kind": "clf",
+   "name": "gina_agnostic",
+   "n_src": 3468,
+   "role": "hv",
+   "bin": "hv",
+   "pid": 230,
+   "form": "natural",
+   "outer_folds": 3
+  },
+  {
+   "entry": {
+    "row": {
+     "did": 1063,
+     "name": "kc2",
+     "kind": "clf",
+     "n": 522,
+     "src": "e13",
+     "stratum": "tiny",
+     "n_loaded": 522,
+     "p": 21
+    },
+    "loader": "e25",
+    "kind": "clf",
+    "name": "kc2",
+    "src": "e25_dev_set.json"
+   },
+   "kind": "clf",
+   "name": "kc2",
+   "n_src": 522,
+   "role": "hv",
+   "bin": "hv",
+   "pid": 240,
+   "form": "natural",
+   "outer_folds": 3
+  },
+  {
+   "entry": {
+    "row": {
+     "did": 1443,
+     "name": "PizzaCutter1",
+     "kind": "clf",
+     "n": 661,
+     "src": "e16_set.json",
+     "stratum": "tiny",
+     "n_loaded": 661,
+     "p": 37
+    },
+    "loader": "e25",
+    "kind": "clf",
+    "name": "PizzaCutter1",
+    "src": "e25_dev_set.json"
+   },
+   "kind": "clf",
+   "name": "PizzaCutter1",
+   "n_src": 661,
+   "role": "hv",
+   "bin": "hv",
+   "pid": 250,
+   "form": "natural",
+   "outer_folds": 3
+  }
+ ]
+}

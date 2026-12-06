@@ -106,3 +106,115 @@ def test_auto_dataset_round_trips_through_json(tmp_path: Path) -> None:
     m2 = MiterClassifier.load_model(str(path))
     assert m2.quantizer == "auto_dataset"
     np.testing.assert_array_equal(m.predict_proba(Xh), m2.predict_proba(Xh))
+
+
+def _qb_data(seed: int = 0, n: int = 900):
+    """Four heavy-tailed columns (per-row scale over five orders of magnitude, as hill-valley), two
+    light-tailed ones, one with few distinct values."""
+    rng = np.random.default_rng(seed)
+    scale = 10.0 ** rng.uniform(0.0, 5.0, size=n)
+    heavy = scale[:, None] * (1.0 + 0.1 * rng.normal(size=(n, 4)))
+    light = rng.normal(size=(n, 2))
+    few = rng.lognormal(0.0, 3.0, size=(n, 1)).round(0).clip(0, 40)
+    X = np.column_stack([heavy, light, few])
+    X[rng.choice(n, 30, replace=False), 0] = np.nan
+    y = ((heavy[:, 1] > heavy[:, 0]) ^ (light[:, 0] > 0)).astype(int)
+    return X, y
+
+
+def _qb_fit(X, y, n_jobs: int = 1, **kw):
+    return MiterClassifier(n_estimators=15, early_stopping_rounds=None, n_jobs=n_jobs, random_state=0, **kw).fit(X, y)
+
+
+def test_exp_qb_per_feature_choice(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    X, y = _qb_data()
+    monkeypatch.delenv("MITER_EXP_QB", raising=False)
+    base = _qb_fit(X, y)
+    assert base._model.n_quantile_features == 0
+    monkeypatch.setenv("MITER_EXP_QB", "0")
+    assert _core.model_to_json(_qb_fit(X, y)._model) == _core.model_to_json(base._model)
+
+    monkeypatch.setenv("MITER_EXP_QB", "1")
+    m = _qb_fit(X, y)
+    assert m._model.n_quantile_features == 4  # the heavy columns only
+    # 1 thread == 4 threads, also on the parallel column path (rows x features >= 50,000).
+    Xl, yl = _qb_data(seed=2, n=8000)
+    pl = _qb_fit(Xl, yl).predict_proba(Xl)
+    np.testing.assert_array_equal(_qb_fit(Xl, yl, n_jobs=4).predict_proba(Xl), pl)
+    assert _qb_fit(Xl, yl, n_jobs=4)._model.n_quantile_features == 4
+    p = m.predict_proba(X)
+    assert not np.array_equal(p, base.predict_proba(X))
+    path = tmp_path / "qb.json"
+    m.save_model(str(path))
+    monkeypatch.delenv("MITER_EXP_QB")
+    np.testing.assert_array_equal(MiterClassifier.load_model(str(path)).predict_proba(X), p)
+    np.testing.assert_array_equal(pickle.loads(pickle.dumps(m)).predict_proba(X), p)
+
+    # An explicit non-linear quantizer is never overridden.
+    monkeypatch.setenv("MITER_EXP_QB", "1")
+    q_on = _core.model_to_json(_qb_fit(X, y, quantizer="auto")._model)
+    monkeypatch.delenv("MITER_EXP_QB")
+    assert q_on == _core.model_to_json(_qb_fit(X, y, quantizer="auto")._model)
+
+
+def test_exp_qb_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    X, y = _qb_data(seed=1)
+    monkeypatch.setenv("MITER_EXP_QB", "tau=0")
+    assert _qb_fit(X, y)._model.n_quantile_features == 0
+    monkeypatch.setenv("MITER_EXP_QB", "tau=1,min_distinct=2")
+    assert _qb_fit(X, y)._model.n_quantile_features == 7
+    monkeypatch.setenv("MITER_EXP_QB", "tau=1")
+    assert _qb_fit(X, y)._model.n_quantile_features == 6  # the 41-value column stays linear
+    monkeypatch.setenv("MITER_EXP_QB", "bogus=1")
+    with pytest.raises(ValueError, match="MITER_EXP_QB"):
+        _qb_fit(X, y)
+
+
+def _raw_evaluator(m, X) -> np.ndarray:
+    return np.asarray(_core.predict_raw_f64(m._model, np.ascontiguousarray(X, dtype=np.float64), 0))
+
+
+def test_exp_obl_qbins(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """MITER_EXP_OBL_QBINS: equal-count oblique bins in training only; the model format is unchanged."""
+    X, y = _qb_data(seed=3)
+    X = np.nan_to_num(X, nan=1.0)
+    monkeypatch.delenv("MITER_EXP_QB", raising=False)
+    monkeypatch.delenv("MITER_EXP_OBL_QBINS", raising=False)
+    base = _qb_fit(X, y)
+    monkeypatch.setenv("MITER_EXP_OBL_QBINS", "0")
+    assert _core.model_to_json(_qb_fit(X, y)._model) == _core.model_to_json(base._model)
+    monkeypatch.setenv("MITER_EXP_OBL_QBINS", "1")
+    m = _qb_fit(X, y)
+    assert m._model.n_quantile_features == 0  # axis/codes untouched
+    p = m.predict_proba(X)
+    assert not np.array_equal(p, base.predict_proba(X))
+    np.testing.assert_array_equal(m._predict_raw(X), _raw_evaluator(m, X))  # lignum == evaluator
+    Xl, yl = _qb_data(seed=4, n=8000)
+    Xl = np.nan_to_num(Xl, nan=1.0)
+    pl = _qb_fit(Xl, yl).predict_proba(Xl)
+    np.testing.assert_array_equal(_qb_fit(Xl, yl, n_jobs=4).predict_proba(Xl), pl)
+    path = tmp_path / "obl.json"
+    m.save_model(str(path))
+    monkeypatch.delenv("MITER_EXP_OBL_QBINS")
+    np.testing.assert_array_equal(MiterClassifier.load_model(str(path)).predict_proba(X), p)
+    np.testing.assert_array_equal(pickle.loads(pickle.dumps(m)).predict_proba(X), p)
+
+
+def test_exp_obl_qbins_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MITER_EXP_OBL_QBINS takes 0 or 1; with MITER_EXP_UGAIN its oblique path uses the same edges."""
+    X, y = _qb_data(seed=3)
+    monkeypatch.delenv("MITER_EXP_UGAIN", raising=False)
+    monkeypatch.setenv("MITER_EXP_OBL_QBINS", "2")
+    with pytest.raises(ValueError, match="MITER_EXP_OBL_QBINS"):
+        _qb_fit(X, y)
+    X = np.nan_to_num(X, nan=1.0)
+    for ug in ("1", "pq"):
+        monkeypatch.setenv("MITER_EXP_UGAIN", ug)
+        monkeypatch.delenv("MITER_EXP_OBL_QBINS")
+        p_ug = _qb_fit(X, y).predict_proba(X)
+        monkeypatch.setenv("MITER_EXP_OBL_QBINS", "1")
+        p = _qb_fit(X, y).predict_proba(X)
+        assert np.isfinite(p).all()
+        assert not np.array_equal(p, p_ug)  # the oblique bins changed under UGAIN too
+        np.testing.assert_array_equal(_qb_fit(X, y, n_jobs=4).predict_proba(X), p)
+    monkeypatch.delenv("MITER_EXP_UGAIN")

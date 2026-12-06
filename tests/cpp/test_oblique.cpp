@@ -346,3 +346,71 @@ TEST(ObliqueTest, PresetsDepthLimitAndZeroMult) {
 }
 
 } // namespace
+
+TEST(ObliqueTest, EqualCountEdgesForQbins) {
+    // MITER_EXP_OBL_QBINS: 64 equal-count bins on heavy-tailed distinct projections.
+    std::vector<std::int64_t> v(6400);
+    for (std::size_t i = 0; i < v.size(); ++i) {
+        const double x = static_cast<double>(i) / 6400.0;
+        v[i] = static_cast<std::int64_t>(std::exp(18.0 * x)) + static_cast<std::int64_t>(i);
+    }
+    std::sort(v.begin(), v.end());
+    std::int64_t edges[miter::kObliqueBins - 1];
+    miter::oblique_equal_count_edges(v.data(), v.size(), v.back() + 1, edges);
+    std::vector<int> counts(miter::kObliqueBins, 0);
+    for (const std::int64_t p : v) {
+        ++counts[miter::oblique_qbin_index(edges, p)];
+    }
+    for (const int c : counts) {
+        EXPECT_EQ(c, 100);
+    }
+    // Ties collapse; unused edges are the pad, above every value.
+    std::vector<std::int64_t> t(640, 5);
+    for (std::size_t i = 320; i < t.size(); ++i) {
+        t[i] = 9;
+    }
+    miter::oblique_equal_count_edges(t.data(), t.size(), 10, edges);
+    EXPECT_EQ(edges[0], 9);
+    for (int i = 1; i < miter::kObliqueBins - 1; ++i) {
+        EXPECT_EQ(edges[i], 10);
+    }
+    EXPECT_EQ(miter::oblique_qbin_index(edges, 5), 0);
+    EXPECT_EQ(miter::oblique_qbin_index(edges, 9), 1);
+}
+
+TEST(ObliqueTest, QbinsFastPathMatchesReference) {
+    // MITER_EXP_OBL_QBINS fast path: edges by radix selection == edges from the sorted values, and
+    // the branchless bin index == upper_bound, for sizes around kObliqueBins (pad edges), around
+    // the radix cut-off (64) and with heavy ties and wide ranges.
+    std::mt19937_64 rng(7);
+    for (const std::size_t v :
+         {1U, 2U, 5U, 63U, 64U, 65U, 127U, 256U, 257U, 1000U, 4097U, 70000U}) {
+        for (const int ties : {0, 1, 2, 3}) {
+            std::vector<std::int64_t> vals(v);
+            for (auto& x : vals) {
+                const auto r = static_cast<std::int64_t>(rng() % 1000000U);
+                x = (ties == 0)   ? r - 500000
+                    : (ties == 1) ? r % 7
+                    : (ties == 2) ? (r % 10 < 8 ? 3 : r)
+                                  : (r % 2 == 0 ? r : r * 4096 * 4096); // heavy tail
+            }
+            std::vector<std::int64_t> sorted = vals;
+            std::sort(sorted.begin(), sorted.end());
+            std::int64_t e[miter::kObliqueBins] = {};
+            miter::oblique_equal_count_edges(sorted.data(), v, sorted.back() + 1, e);
+            e[miter::kObliqueBins - 1] = sorted.back() + 1;
+            std::vector<std::int64_t> work = vals;
+            std::vector<std::int64_t> tmp(v);
+            std::int64_t e_sel[miter::kObliqueBins - 1];
+            miter::oblique_equal_count_edges_unsorted(work.data(), tmp.data(), v, sorted.front(),
+                                                      sorted.back(), sorted.back() + 1, e_sel);
+            for (int i = 0; i < miter::kObliqueBins - 1; ++i) {
+                EXPECT_EQ(e_sel[i], e[i]) << "v=" << v << " ties=" << ties << " i=" << i;
+            }
+            for (const std::int64_t p : vals) {
+                EXPECT_EQ(miter::oblique_qbin_index64(e, p), miter::oblique_qbin_index(e, p))
+                    << "v=" << v << " ties=" << ties << " p=" << p;
+            }
+        }
+    }
+}
