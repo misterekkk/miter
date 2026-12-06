@@ -354,11 +354,17 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     // Previous-level histograms for subtraction, up to 256 MiB (was 2M bins = 48 MiB, which turned
     // subtraction off from about 245 features x 255 bins at depth 6).
     constexpr std::size_t kAxisPrevBytes = std::size_t{256} << 20U;
-    // MITER_EXP_UGAIN: no histogram subtraction (the Q histograms are built from the rows).
-    use_axis_sub = (ucfg.mode == 0) && (max_prev_leaves > 0U) && (prev_axis_total_bins > 0U) &&
-                   (prev_axis_total_bins * max_prev_leaves * sizeof(HistBin) <= kAxisPrevBytes);
+    // MITER_EXP_UGAIN keeps a second set (the Q histograms) within the same budget.
+    const std::size_t prev_sets = (ucfg.mode > 0) ? 2U : 1U;
+    use_axis_sub =
+        (max_prev_leaves > 0U) && (prev_axis_total_bins > 0U) &&
+        (prev_sets * prev_axis_total_bins * max_prev_leaves * sizeof(HistBin) <= kAxisPrevBytes);
+    ug_qprev.clear();
     if (use_axis_sub) {
         prev_axis_hists.resize(prev_axis_total_bins * max_prev_leaves);
+        if (ucfg.mode > 0) {
+            ug_qprev.resize(prev_axis_total_bins * max_prev_leaves);
+        }
         const std::size_t max_small = n / 2U + 1U;
         small_rows.resize(max_small);
         small_pairs.resize(max_small);
@@ -619,6 +625,31 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             n_small = collect_small_pair_rows(leaf_ids, rows, n_root, is_contiguous, g_seq, h_seq,
                                               leaf_c, n_leaves, n_threads, sym, small_bit);
         }
+        // MITER_EXP_UGAIN: feature f's Q histogram into qh. With histogram subtraction (d >= 1)
+        // only the small children are summed and each large child = parent - small, as for G and
+        // H; the level is kept in ug_qprev for the next one.
+        const auto ug_build_q = [&](std::uint32_t f, const std::uint8_t* col, std::size_t stride,
+                                    HistBin* qh) noexcept {
+            HistBin* qprev =
+                sym.use_axis_sub
+                    ? (sym.ug_qprev.data() + sym.prev_axis_offsets[f] * sym.max_prev_leaves)
+                    : nullptr;
+            const std::size_t n_pairs = n_leaves / 2U;
+            if (qprev != nullptr && d >= 1U) {
+                sym_detail::ugain_build_qhist_small(col, sym.small_rows.data(),
+                                                    sym.small_pairs.data(), sym.small_g.data(),
+                                                    n_small, n_pairs, stride, qh);
+                sym_detail::reconstruct_sym_hist_from_small(qh, qprev, small_bit, n_pairs, stride,
+                                                            leaf_c);
+            } else {
+                sym_detail::ugain_build_qhist(col, rows, n_root, is_contiguous, leaf_ids, ug_g2,
+                                              n_leaves, stride, qh);
+            }
+            if (qprev != nullptr && d + 1U < depth_limit) {
+                std::memcpy(static_cast<void*>(qprev), static_cast<const void*>(qh),
+                            n_leaves * stride * sizeof(HistBin));
+            }
+        };
 
         // 1. Axis-aligned numeric splits (bundled features first: one pass per bundle).
         if (n_num_act > 0U && !sym.efb_bundles.empty()) {
@@ -665,8 +696,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 HistBin* qh_f = nullptr;
                 if (ug_mode > 0) {
                     qh_f = sym.ug_qhist.data();
-                    sym_detail::ugain_build_qhist(col, rows, n_root, is_contiguous, leaf_ids, ug_g2,
-                                                  n_leaves, stride, qh_f);
+                    ug_build_q(f, col, stride, qh_f);
                 }
                 const AxisSplitCandidate c = scan_sym_axis_feature(
                     ds, f, nb, has_nan, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, parent_score,
@@ -740,8 +770,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     if (ug_mode > 0) {
                         qh_f = sym.ug_qhist.data() + (bufs - sym.axis_multi_hists.data()) +
                                gi * hist_cap;
-                        sym_detail::ugain_build_qhist(cols[gi], rows, n_root, is_contiguous,
-                                                      leaf_ids, ug_g2, n_leaves, strides[gi], qh_f);
+                        ug_build_q(f, cols[gi], strides[gi], qh_f);
                     }
                     const AxisSplitCandidate c = scan_sym_axis_feature(
                         ds, f, ws.layout.num_regular_bins[f], ws.layout.has_nan[f] != 0U, n_leaves,
@@ -819,8 +848,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     HistBin* qh_f = nullptr;
                     if (ug_mode > 0) {
                         qh_f = sym.ug_qhist.data() + tid * 4U * sym.max_level_leaves * 256U;
-                        sym_detail::ugain_build_qhist(col, rows, n_root, is_contiguous, leaf_ids,
-                                                      ug_g2, n_leaves, nb, qh_f);
+                        ug_build_q(f, col, nb, qh_f);
                     }
                     cand_res[idx] = scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h,
                                                          leaf_c, total_h, lam, min_h, min_c,
@@ -847,8 +875,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     HistBin* qh_f = nullptr;
                     if (ug_mode > 0) {
                         qh_f = sym.ug_qhist.data();
-                        sym_detail::ugain_build_qhist(col, rows, n_root, is_contiguous, leaf_ids,
-                                                      ug_g2, n_leaves, nb, qh_f);
+                        ug_build_q(f, col, nb, qh_f);
                     }
                     const CatSplitCandidate c = scan_sym_cat_feature(
                         f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,

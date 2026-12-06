@@ -206,6 +206,24 @@ inline void ugain_build_qhist(const std::uint8_t* col, const std::uint32_t* rows
     }
 }
 
+// MITER_EXP_UGAIN with histogram subtraction: the Q histograms of the small children only, one
+// per pair p at [p * stride, (p + 1) * stride), from the small-row buffers
+// (collect_small_pair_rows, row order). g^2 is formed in float from small_g, the same value ug_g2
+// holds for that row. reconstruct_sym_hist_from_small then places them and sets each large child =
+// parent - small.
+inline void ugain_build_qhist_small(const std::uint8_t* col, const std::uint32_t* small_rows,
+                                    const std::uint8_t* small_pairs, const float* small_g,
+                                    std::size_t n_small, std::size_t n_pairs, std::size_t stride,
+                                    HistBin* qh) noexcept {
+    std::memset(static_cast<void*>(qh), 0, n_pairs * stride * sizeof(HistBin));
+    for (std::size_t s = 0; s < n_small; ++s) {
+        const float gv = small_g[s];
+        const float g2 = gv * gv;
+        qh[static_cast<std::size_t>(small_pairs[s]) * stride + col[small_rows[s]]].g +=
+            static_cast<double>(g2);
+    }
+}
+
 // Packed QBin -> HistBin for the leaves with rows (all when leaf_c is null): c = count field,
 // g = gradient field * q_gs, h = hessian field * q_hs (the count with unit hessians). Exact:
 // integer sums below 2^53 times powers of two, equal to the double kernels' sums of the dequantized

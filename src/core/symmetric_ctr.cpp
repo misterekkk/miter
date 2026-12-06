@@ -549,8 +549,8 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                 sym.ctr_cur[live[j0 + k]].hist.assign(hists[k], hists[k] + n_leaves * strides[k]);
             }
         }
-        // MITER_EXP_UGAIN: a Q histogram (.g = sum of g^2) per job (never the subtraction path:
-        // histogram subtraction is off while the switch is on).
+        // MITER_EXP_UGAIN: a Q histogram (.g = sum of g^2) per job, always from all rows (the
+        // CTR jobs keep no previous-level Q histograms; G and H may come from subtraction).
         const bool ug = sym.ucfg.mode > 0;
         std::vector<HistBin> qbufs[kGroup];
         if (ug) {
