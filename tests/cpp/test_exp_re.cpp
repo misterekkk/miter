@@ -13,6 +13,18 @@
 
 namespace {
 
+void set_env(const char* key, const char* value) {
+#ifdef _WIN32
+    (void)_putenv_s(key, value == nullptr ? "" : value);
+#else
+    if (value == nullptr) {
+        (void)unsetenv(key); // NOLINT(concurrency-mt-unsafe)
+    } else {
+        (void)setenv(key, value, 1); // NOLINT(concurrency-mt-unsafe)
+    }
+#endif
+}
+
 using miter::exp_re::Mode;
 using miter::exp_re::RandomEffects;
 
@@ -42,15 +54,15 @@ Sim simulate(std::uint32_t K, std::uint32_t m, double tau2, double phi, std::uin
 }
 
 TEST(ExpRe, ModeFromEnv) {
-    ::unsetenv("MITER_EXP_GT_M5");
+    set_env("MITER_EXP_GT_M5", nullptr);
     EXPECT_EQ(miter::exp_re::mode_from_env(), Mode::Off);
-    ::setenv("MITER_EXP_GT_M5", "whiten", 1);
+    set_env("MITER_EXP_GT_M5", "whiten");
     EXPECT_EQ(miter::exp_re::mode_from_env(), Mode::Whiten);
-    ::setenv("MITER_EXP_GT_M5", "schur", 1);
+    set_env("MITER_EXP_GT_M5", "schur");
     EXPECT_EQ(miter::exp_re::mode_from_env(), Mode::Schur);
-    ::setenv("MITER_EXP_GT_M5", "wihten", 1);
+    set_env("MITER_EXP_GT_M5", "wihten");
     EXPECT_THROW((void)miter::exp_re::mode_from_env(), std::invalid_argument);
-    ::unsetenv("MITER_EXP_GT_M5");
+    set_env("MITER_EXP_GT_M5", nullptr);
 }
 
 TEST(ExpRe, EmRecoversVarianceComponentsAndBlup) {
