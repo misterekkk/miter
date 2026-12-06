@@ -152,6 +152,13 @@ inline StepMode step_mode_from_env() {
                                 std::string(v));
 }
 
+/// A whole decimal integer (optional sign, nothing after it), else `bad`.
+inline long parse_int_or(const char* v, long bad) {
+    char* end = nullptr;
+    const long x = std::strtol(v, &end, 10);
+    return (end == v || *end != '\0') ? bad : x;
+}
+
 /// MITER_EXP_LADDER_TOP: the ladder's first step as a multiple of the learning rate (1, 2, 4, 8,
 /// 16, ...; default 8).
 inline int ladder_top_from_env() {
@@ -159,12 +166,12 @@ inline int ladder_top_from_env() {
     if (v == nullptr || *v == '\0') {
         return 8;
     }
-    const int m = std::atoi(v);
+    const long m = parse_int_or(v, 0);
     if (m < 1 || m > 1024 || (m & (m - 1)) != 0) {
         throw std::invalid_argument(
             "MITER_EXP_LADDER_TOP: expected a power of 2 in [1, 1024], got " + std::string(v));
     }
-    return m;
+    return static_cast<int>(m);
 }
 
 /// MITER_EXP_STEP=ladder: a descending, warm-started step ladder within one fit.
@@ -229,12 +236,12 @@ inline int probe_from_env() {
     if (v == nullptr || *v == '\0' || std::string(v) == "0") {
         return 0;
     }
-    const int k = std::atoi(v);
+    const long k = parse_int_or(v, 0);
     if (k < 2 || k > 64) {
         throw std::invalid_argument("MITER_EXP_PROBE: expected 0 or an integer in [2, 64], got " +
                                     std::string(v));
     }
-    return k;
+    return static_cast<int>(k);
 }
 
 /// MITER_EXP_PROBE=k: a cheaper search of the early-stopping patience window.
