@@ -397,8 +397,8 @@ AxisSplitCandidate scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std
                                          const std::int32_t* leaf_c, const double* parent_score,
                                          double total_h, double lam, double min_h,
                                          std::int32_t min_c, double min_gain, const Params& params,
-                                         std::size_t tree_index, int level,
-                                         double gain_floor) noexcept {
+                                         std::size_t tree_index, int level, double gain_floor,
+                                         const HistBin* qh, const double* leaf_q) noexcept {
     AxisSplitCandidate cand;
     if (nb < 2U && !has_nan) {
         return cand;
@@ -425,7 +425,7 @@ AxisSplitCandidate scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std
     const std::size_t T = (nb > 0U) ? static_cast<std::size_t>(nb - 1U) : 0U;
     SymScanAccum acc;
     acc.run(fh, stride, n_leaves, T, nb, active_nan, leaf_g, leaf_h, leaf_c, parent_score, lam,
-            min_h, min_c);
+            min_h, min_c, qh, leaf_q);
 
     if (params.extra_trees) {
         struct Pos {
@@ -540,7 +540,8 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                                        const HistBin* fh, const double* leaf_g,
                                        const double* leaf_h, const std::int32_t* leaf_c,
                                        double total_h, double lam, double min_h, std::int32_t min_c,
-                                       double min_gain, const Params& params) noexcept {
+                                       double min_gain, const Params& params, const HistBin* qh,
+                                       const double* leaf_q) noexcept {
     CatSplitCandidate cand;
     double tot_g[256] = {};
     double tot_h[256] = {};
@@ -566,13 +567,18 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
 
     if (n_used <= params.max_cat_to_onehot) {
         double pscore[kSymMaxLeaves] = {};
-        for (std::size_t l = 0; l < n_leaves; ++l) {
-            pscore[l] = (leaf_c[l] > 0 && (leaf_h[l] + lam) > 0.0)
-                            ? (leaf_g[l] * leaf_g[l]) / (leaf_h[l] + lam)
-                            : 0.0;
+        if (qh != nullptr) {
+            ugain_parent_scores(leaf_g, leaf_h, leaf_c, leaf_q, n_leaves, lam, pscore);
+        } else {
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                pscore[l] = (leaf_c[l] > 0 && (leaf_h[l] + lam) > 0.0)
+                                ? (leaf_g[l] * leaf_g[l]) / (leaf_h[l] + lam)
+                                : 0.0;
+            }
         }
         double gl[kSymMaxLeaves];
         double hl[kSymMaxLeaves];
+        double ql[kSymMaxLeaves];
         std::int32_t cl[kSymMaxLeaves];
         std::int32_t best_b = -1;
         double best_hl = 0.0;
@@ -586,16 +592,22 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                     gl[l] = hb.g;
                     hl[l] = hb.h;
                     cl[l] = hb.c;
+                    ql[l] = (qh != nullptr) ? qh[l * nb + b].g : 0.0;
                 } else {
                     gl[l] = 0.0;
                     hl[l] = 0.0;
                     cl[l] = 0;
+                    ql[l] = 0.0;
                 }
             }
             double gain = 0.0;
-            if (eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, pscore, n_leaves, lam,
-                                     min_h, min_c, min_gain, gain) &&
-                gain > cand.gain) {
+            const bool ok =
+                (qh != nullptr)
+                    ? eval_multi_leaf_gain_ug(gl, hl, cl, ql, leaf_g, leaf_h, leaf_c, leaf_q,
+                                              pscore, n_leaves, lam, min_h, min_c, min_gain, gain)
+                    : eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, pscore, n_leaves,
+                                           lam, min_h, min_c, min_gain, gain);
+            if (ok && gain > cand.gain) {
                 cand.gain = gain;
                 best_b = static_cast<std::int32_t>(b);
                 best_hl = tot_h[b];
@@ -657,10 +669,14 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
 
     const double lam2 = lam + params.cat_l2;
     double pscore2[kSymMaxLeaves] = {};
-    for (std::size_t l = 0; l < n_leaves; ++l) {
-        pscore2[l] = (leaf_c[l] > 0 && (leaf_h[l] + lam2) > 0.0)
-                         ? (leaf_g[l] * leaf_g[l]) / (leaf_h[l] + lam2)
-                         : 0.0;
+    if (qh != nullptr) {
+        ugain_parent_scores(leaf_g, leaf_h, leaf_c, leaf_q, n_leaves, lam2, pscore2);
+    } else {
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            pscore2[l] = (leaf_c[l] > 0 && (leaf_h[l] + lam2) > 0.0)
+                             ? (leaf_g[l] * leaf_g[l]) / (leaf_h[l] + lam2)
+                             : 0.0;
+        }
     }
 
     const int lim = std::min(std::max(params.max_cat_threshold, 1), n_groups - 1);
@@ -671,6 +687,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     for (int dir = 0; dir < 2; ++dir) {
         double gl[kSymMaxLeaves] = {};
         double hl[kSymMaxLeaves] = {};
+        double ql[kSymMaxLeaves] = {};
         std::int32_t cl[kSymMaxLeaves] = {};
         double cum_hl = 0.0;
         for (int t = 1; t <= lim; ++t) {
@@ -683,6 +700,9 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                         gl[l] += hb.g;
                         hl[l] += hb.h;
                         cl[l] += hb.c;
+                        if (qh != nullptr) {
+                            ql[l] += qh[l * nb + static_cast<std::size_t>(bin)].g;
+                        }
                     }
                 }
                 cum_hl += groups[q].h;
@@ -695,6 +715,9 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                                 gl[l] += hb.g;
                                 hl[l] += hb.h;
                                 cl[l] += hb.c;
+                                if (qh != nullptr) {
+                                    ql[l] += qh[l * nb + b].g;
+                                }
                             }
                         }
                     }
@@ -702,9 +725,13 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                 cum_hl += rare_h;
             }
             double gain = 0.0;
-            if (eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, pscore2, n_leaves, lam2,
-                                     min_h, min_c, min_gain, gain) &&
-                gain > cand.gain) {
+            const bool ok =
+                (qh != nullptr)
+                    ? eval_multi_leaf_gain_ug(gl, hl, cl, ql, leaf_g, leaf_h, leaf_c, leaf_q,
+                                              pscore2, n_leaves, lam2, min_h, min_c, min_gain, gain)
+                    : eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, pscore2, n_leaves,
+                                           lam2, min_h, min_c, min_gain, gain);
+            if (ok && gain > cand.gain) {
                 cand.gain = gain;
                 best_dir = dir;
                 best_t = t;

@@ -4,6 +4,7 @@
 #include <miter/params.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -137,8 +138,69 @@ struct SymmetricWorkspace {
     std::vector<float> honest_h;
     std::vector<std::uint8_t> honest_b;
 
+    // MITER_EXP_UGAIN (research switch, off by default): the debiased all-pairs gain. Each
+    // child's Newton score G^2 / (H + lambda) becomes (G^2 - Q) / (H + lambda), where Q is the
+    // sum of g^2 over its rows (the rows' self-fit). With mode 1 a level is kept only when its
+    // best debiased gain is > min_gain_to_split (0 by default). Mode 2 also requires the lower
+    // bound gain - z * SE > 0. Symmetric trees only. EFB and oblique_sample_rows are not used
+    // while it is on; MITER_EXP_QHIST cannot be combined. Histogram subtraction stays on: Q is
+    // additive like G and H, so the large child's Q histogram is parent - small (ug_qprev).
+    struct UGainConfig {
+        int mode = 0;   // 0 = off, 1 = debiased gain + stop at <= 0, 2 = also the LCB stop
+        double z = 1.0; // MITER_EXP_UGAIN_Z (mode 2)
+        // MITER_EXP_UGAIN_NOSUB=1 (test hook, read only while UGAIN is on): no histogram
+        // subtraction, every Q / G / H histogram summed from the rows. Same model up to the last
+        // bit of the sums; the tests compare the two paths.
+        bool nosub = false;
+    } ucfg;
+    std::vector<float> ug_g2;          // g^2 per row, in the order of g_seq
+    std::vector<HistBin> ug_qhist;     // Q histograms (.g = sum of g^2), mirrors axis_multi_hists
+    std::vector<HistBin> ug_qprev;     // previous level's Q histograms, mirrors prev_axis_hists
+    std::vector<HistBin> ug_qobl;      // Q histograms, mirrors oblique_thread_hists
+    std::vector<std::int64_t> ug_proj; // oblique projections, n rows per thread
+    const double* ug_leaf_q = nullptr; // Q per leaf of the current level (during the search)
+
+    // MITER_EXP_LOO_F (research switch, off by default): the training scores move by each row's
+    // leave-one-out leaf value; the stored leaves (prediction, validation) are unchanged.
+    bool loo_f = false;
+
+    // MITER_EXP_A2 (research switch, off by default): each leaf value is shrunk by the factor
+    // a2_leaf_factor(a2, G, Q), Q = sum of g^2 over the leaf's rows (the same g whose sum is G).
+    // 0 = off, 1 = hard (1 - Q / G^2)_+, 2 = soft G^2 / (G^2 + Q). The tree structure is
+    // unchanged. Symmetric trees only.
+    int a2 = 0;
+
     void prepare(const Dataset& ds, const Params& params);
 };
+
+// Reads and validates MITER_EXP_UGAIN (with _Z, _NOSUB), MITER_EXP_LOO_F and MITER_EXP_A2; throws
+// std::invalid_argument on a bad value. Called for every grow policy: leaf-wise trees ignore valid
+// values (the Python estimator warns once per fit) but reject invalid ones like symmetric trees.
+void validate_exp_switches_from_env();
+
+// MITER_EXP_A2: the leaf value's shrink factor in [0, 1] for a leaf with gradient sum G and
+// Q = sum of g_i^2 over its rows (Wiener / James-Stein: 1 - Q / G^2 estimates the leaf's share of
+// signal, with G^2 - Q the unbiased all-pairs estimate that MITER_EXP_UGAIN scores). mode 1 =
+// (1 - Q / G^2)_+, mode 2 = G^2 / (G^2 + Q). Guards: G = 0 gives 1 (the value is 0 anyway); Q =
+// +inf gives 0 in both forms; any other non-finite ratio (G^2 overflow) gives 1 (no change). No
+// row floor: by Cauchy-Schwarz Q >= G^2 / n, so a one-row
+// leaf gets 0 (hard) or 1/2 (soft), a two-row leaf at most 1/2 (hard): the factor itself shrinks
+// small leaves hardest.
+inline double a2_leaf_factor(int mode, double G, double Q) noexcept {
+    const double g2 = G * G;
+    if (!(g2 > 0.0)) {
+        return 1.0;
+    }
+    const double q = (Q > 0.0) ? Q : 0.0;
+    if (!std::isfinite(q)) {
+        return 0.0;
+    }
+    const double f = (mode == 1) ? 1.0 - q / g2 : g2 / (g2 + q);
+    if (!std::isfinite(f) || f > 1.0) {
+        return 1.0;
+    }
+    return (f > 0.0) ? f : 0.0;
+}
 
 Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, const Params& params,
                          std::size_t tree_index, TreeWorkspace& ws, std::size_t n_root,

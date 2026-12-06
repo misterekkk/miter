@@ -630,13 +630,14 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
                            const double* parent_score, double lam, double min_h, std::int32_t min_c,
                            double min_gain, std::int64_t pmin, std::int64_t range, bool check_nan,
                            double& best_gain, std::int64_t& best_thr, bool& best_nan_left,
-                           bool& found) noexcept {
+                           bool& found, const HistBin* qh = nullptr,
+                           const double* leaf_q = nullptr) noexcept {
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
     constexpr std::size_t kT = static_cast<std::size_t>(kObliqueBins - 1);
     constexpr std::size_t kNanBin = static_cast<std::size_t>(kObliqueBins);
     SymScanAccum acc;
     acc.run(hist, kStride, n_leaves, kT, kNanBin, check_nan, leaf_g, leaf_h, leaf_c, parent_score,
-            lam, min_h, min_c);
+            lam, min_h, min_c, qh, leaf_q);
 
     if (!check_nan) {
         int best_b = -1;
@@ -832,6 +833,114 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
         std::min(resolve_num_threads(params.n_jobs), static_cast<int>(sym.max_threads));
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
     const std::size_t hist_elems = n_leaves * kStride;
+
+    if (sym.ucfg.mode > 0) {
+        // MITER_EXP_UGAIN: every candidate through the exact int64 projection (the same bins and
+        // thresholds as the fast paths), with a Q histogram next to each histogram.
+#ifdef _OPENMP
+        const int nt = ((n_threads > 1) && (m >= 2U) && (n_root * m >= 32768U)) ? n_threads : 1;
+#endif
+        const float* g2 = sym.ug_g2.data();
+        const double* leaf_q = sym.ug_leaf_q;
+        std::vector<ObliqueSplitCandidate> cands(m);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 1) num_threads(nt) if (nt > 1)
+#endif
+        for (std::ptrdiff_t js = 0; js < static_cast<std::ptrdiff_t>(m); ++js) {
+            const auto j = static_cast<std::size_t>(js);
+            const std::uint8_t k = scratch.cand_k[j];
+            if (k < 2U) {
+                continue;
+            }
+            const std::uint32_t* fn = scratch.cand_num_idx.data() + j * kObliqueMaxK;
+            const std::uint32_t* fg = scratch.cand_feat.data() + j * kObliqueMaxK;
+            const std::int16_t* w = scratch.cand_w.data() + j * kObliqueMaxK;
+#ifdef _OPENMP
+            const auto tid = (nt > 1) ? static_cast<std::size_t>(omp_get_thread_num()) : 0U;
+#else
+            const std::size_t tid = 0U;
+#endif
+            // Pass 1: each row's projection (kMissing where a code is missing), min and max.
+            constexpr std::int64_t kMissing = std::numeric_limits<std::int64_t>::min();
+            std::int64_t* proj = sym.ug_proj.data() + tid * n_rows;
+            std::int64_t pmin = std::numeric_limits<std::int64_t>::max();
+            std::int64_t pmax = std::numeric_limits<std::int64_t>::min();
+            std::int32_t vcnt = 0;
+            const std::int16_t* col[kObliqueMaxK] = {};
+            for (std::uint8_t q = 0; q < k; ++q) {
+                col[q] = codes + static_cast<std::size_t>(fn[q]) * n_rows;
+            }
+            for (std::size_t t = 0; t < n_root; ++t) {
+                const std::size_t idx = is_contiguous ? t : leaf_rows[t];
+                std::int64_t acc = 0;
+                bool miss = false;
+                for (std::uint8_t q = 0; q < k; ++q) {
+                    const std::int16_t c = col[q][idx];
+                    miss = miss || (c == kQ16SignedNanCode);
+                    acc += static_cast<std::int64_t>(w[q]) * static_cast<std::int64_t>(c);
+                }
+                if (miss) {
+                    proj[t] = kMissing;
+                } else {
+                    proj[t] = acc;
+                    pmin = std::min(pmin, acc);
+                    pmax = std::max(pmax, acc);
+                    ++vcnt;
+                }
+            }
+            const std::int32_t c_nan_tot = static_cast<std::int32_t>(n_root) - vcnt;
+            if (vcnt < 1 || (pmin >= pmax && c_nan_tot == 0)) {
+                continue;
+            }
+            const std::int64_t range = pmax - pmin + 1;
+            FastDiv64 div;
+            div.prepare(static_cast<std::uint64_t>(range));
+            HistBin* hist = sym.oblique_thread_hists.data() + tid * sym.max_level_leaves * kStride;
+            HistBin* qhist = sym.ug_qobl.data() + tid * sym.max_level_leaves * kStride;
+            std::memset(static_cast<void*>(hist), 0, hist_elems * sizeof(HistBin));
+            std::memset(static_cast<void*>(qhist), 0, hist_elems * sizeof(HistBin));
+            // Pass 2: bins (the fast paths' floor((p - pmin) * 64 / range)) and the four sums.
+            for (std::size_t t = 0; t < n_root; ++t) {
+                const std::int64_t pv = proj[t];
+                const std::uint8_t b = (pv == kMissing)
+                                           ? kMissingBinSentinel
+                                           : static_cast<std::uint8_t>(
+                                                 div.div(static_cast<std::uint64_t>(pv - pmin) *
+                                                         static_cast<std::uint64_t>(kObliqueBins)));
+                const std::size_t cell = static_cast<std::size_t>(leaf_ids[t]) * kStride + b;
+                hist[cell].g += static_cast<double>(g_seq[t]);
+                hist[cell].h += static_cast<double>(h_seq[t]);
+                hist[cell].c += 1;
+                qhist[cell].g += static_cast<double>(g2[t]);
+            }
+            double cg = -std::numeric_limits<double>::infinity();
+            std::int64_t thr = 0;
+            bool nl = true;
+            bool found = false;
+            scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h,
+                                  min_c, min_gain, pmin, range, c_nan_tot > 0, cg, thr, nl, found,
+                                  qhist, leaf_q);
+            if (found) {
+                ObliqueSplitCandidate& cand = cands[j];
+                cand.gain = cg;
+                cand.k = k;
+                for (std::uint8_t q = 0; q < k; ++q) {
+                    cand.features[q] = fg[q];
+                    cand.num_indices[q] = fn[q];
+                    cand.weights[q] = w[q];
+                }
+                cand.threshold = thr;
+                cand.nan_go_left = nl;
+                cand.valid = true;
+            }
+        }
+        for (std::size_t j = 0; j < m; ++j) {
+            if (cands[j].valid && cands[j].gain > best.gain) {
+                best = cands[j];
+            }
+        }
+        return best;
+    }
 
     if (!all_k_le3) {
         // Fallback exact int64 projection path for k_proj > 3.

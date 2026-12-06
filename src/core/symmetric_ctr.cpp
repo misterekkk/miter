@@ -551,6 +551,17 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                 sym.ctr_cur[live[j0 + k]].hist.assign(hists[k], hists[k] + n_leaves * strides[k]);
             }
         }
+        // MITER_EXP_UGAIN: a Q histogram (.g = sum of g^2) per job, always from all rows (the
+        // CTR jobs keep no previous-level Q histograms; G and H may come from subtraction).
+        const bool ug = sym.ucfg.mode > 0;
+        std::vector<HistBin> qbufs[kGroup];
+        if (ug) {
+            for (std::size_t k = 0; k < ng; ++k) {
+                qbufs[k].resize(n_leaves * strides[k]);
+                ugain_build_qhist(bins[k], rows, n_root, is_contiguous, leaf_ids, sym.ug_g2.data(),
+                                  n_leaves, strides[k], qbufs[k].data());
+            }
+        }
         for (std::size_t k = 0; k < ng; ++k) {
             const std::size_t ji = live[j0 + k];
             const CtrScoreJob& job = jobs[ji];
@@ -577,6 +588,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
 
             double gl_arr[kSymMaxLeaves] = {};
             double hl_arr[kSymMaxLeaves] = {};
+            double ql_arr[kSymMaxLeaves] = {};
             std::int32_t cl_arr[kSymMaxLeaves] = {};
             CtrSplitCandidate cand;
             for (std::uint16_t b = 0U; b < nb; ++b) {
@@ -587,9 +599,20 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                     cl_arr[l] += hb.c;
                 }
                 double raw_gain = 0.0;
-                if (eval_multi_leaf_gain(gl_arr, hl_arr, cl_arr, leaf_g, leaf_h, leaf_c,
-                                         parent_score, n_leaves, lam, min_h, min_c, min_gain,
-                                         raw_gain)) {
+                bool ok = false;
+                if (ug) {
+                    for (std::size_t l = 0; l < n_leaves; ++l) {
+                        ql_arr[l] += qbufs[k][l * stride + b].g;
+                    }
+                    ok = eval_multi_leaf_gain_ug(gl_arr, hl_arr, cl_arr, ql_arr, leaf_g, leaf_h,
+                                                 leaf_c, sym.ug_leaf_q, parent_score, n_leaves, lam,
+                                                 min_h, min_c, min_gain, raw_gain);
+                } else {
+                    ok = eval_multi_leaf_gain(gl_arr, hl_arr, cl_arr, leaf_g, leaf_h, leaf_c,
+                                              parent_score, n_leaves, lam, min_h, min_c, min_gain,
+                                              raw_gain);
+                }
+                if (ok) {
                     const double scored_gain = raw_gain / denom;
                     if (scored_gain > min_gain && (!cand.valid || scored_gain > cand.gain)) {
                         cand.valid = true;

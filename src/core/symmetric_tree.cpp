@@ -161,6 +161,78 @@ SymmetricWorkspace::QHistConfig qhist_config_from_env() {
     return cfg;
 }
 
+// MITER_EXP_UGAIN: unset / "0" = off, "1" = debiased gain + stop at <= 0, "2" = also the LCB stop
+// (gain - z * SE <= 0 stops the level). MITER_EXP_UGAIN_Z: z for mode 2 (default 1, > 0).
+SymmetricWorkspace::UGainConfig ugain_config_from_env() {
+    SymmetricWorkspace::UGainConfig cfg;
+    const char* v = std::getenv("MITER_EXP_UGAIN"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0') {
+        return cfg;
+    }
+    const std::string s(v);
+    if (s == "0") {
+        return cfg;
+    }
+    if (s == "1") {
+        cfg.mode = 1;
+    } else if (s == "2") {
+        cfg.mode = 2;
+    } else {
+        throw std::invalid_argument("MITER_EXP_UGAIN: expected 0, 1 or 2, got " + s);
+    }
+    const char* zv = std::getenv("MITER_EXP_UGAIN_Z"); // NOLINT(concurrency-mt-unsafe)
+    if (zv != nullptr && *zv != '\0') {
+        char* end = nullptr;
+        const double z = std::strtod(zv, &end);
+        if (end == zv || *end != '\0' || !std::isfinite(z) || !(z > 0.0)) {
+            throw std::invalid_argument("MITER_EXP_UGAIN_Z: expected a finite number > 0");
+        }
+        cfg.z = z;
+    }
+    const char* nv = std::getenv("MITER_EXP_UGAIN_NOSUB"); // NOLINT(concurrency-mt-unsafe)
+    if (nv != nullptr && *nv != '\0') {
+        const std::string ns(nv);
+        if (ns == "1") {
+            cfg.nosub = true;
+        } else if (ns != "0") {
+            throw std::invalid_argument("MITER_EXP_UGAIN_NOSUB: expected 0 or 1, got " + ns);
+        }
+    }
+    return cfg;
+}
+
+// MITER_EXP_LOO_F: unset / "0" = off, "1" = leave-one-out training-score update.
+bool loo_f_from_env() {
+    const char* v = std::getenv("MITER_EXP_LOO_F"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
+        return false;
+    }
+    if (std::string(v) == "1") {
+        return true;
+    }
+    throw std::invalid_argument("MITER_EXP_LOO_F: expected 0 or 1, got " + std::string(v));
+}
+
+// MITER_EXP_A2: unset / "0" = off, "1" = hard leaf shrink (1 - Q / G^2)_+, "soft" = G^2 / (G^2 +
+// Q).
+int a2_from_env() {
+    const char* v = std::getenv("MITER_EXP_A2"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0') {
+        return 0;
+    }
+    const std::string s(v);
+    if (s == "0") {
+        return 0;
+    }
+    if (s == "1") {
+        return 1;
+    }
+    if (s == "soft") {
+        return 2;
+    }
+    throw std::invalid_argument("MITER_EXP_A2: expected 0, 1 or soft, got " + s);
+}
+
 // Uniform in [0, 1) from (seed, tree, row): the stochastic rounding of row `row` in tree `tree`.
 inline double qhist_uniform(std::uint64_t key, std::uint64_t row) noexcept {
     std::uint64_t z = key ^ (row * 0x9e3779b97f4a7c15ULL);
@@ -265,6 +337,12 @@ void qhist_quantize(SymmetricWorkspace& sym, const float* g_seq, const float* h_
 
 } // namespace
 
+void validate_exp_switches_from_env() {
+    (void)ugain_config_from_env();
+    (void)loo_f_from_env();
+    (void)a2_from_env();
+}
+
 void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     const std::size_t n = ds.n_rows();
     samp_codes.clear();
@@ -287,10 +365,17 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     const std::size_t wave_slots = (max_chunks > 1U) ? std::min(max_chunks, kWaveChunks) : 0U;
     wave_hists.resize(wave_slots * max_level_leaves * 256U);
 
+    ucfg = ugain_config_from_env();
     // Build EFB bundles FIRST so bundled member features do not reserve unused slots in
-    // prev_axis_hists.
+    // prev_axis_hists. MITER_EXP_UGAIN: no bundles (an expanded member has no Q histogram).
     std::size_t total_bins = 0U;
-    build_efb_bundles(ds, params, *this, total_bins);
+    if (ucfg.mode > 0) {
+        Params no_efb = params;
+        no_efb.efb = false;
+        build_efb_bundles(ds, no_efb, *this, total_bins);
+    } else {
+        build_efb_bundles(ds, params, *this, total_bins);
+    }
 
     const std::size_t p_feat = ds.n_features();
     prev_axis_offsets.assign(p_feat, 0U);
@@ -316,10 +401,17 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     // Previous-level histograms for subtraction, up to 256 MiB (was 2M bins = 48 MiB, which turned
     // subtraction off from about 245 features x 255 bins at depth 6).
     constexpr std::size_t kAxisPrevBytes = std::size_t{256} << 20U;
-    use_axis_sub = (max_prev_leaves > 0U) && (prev_axis_total_bins > 0U) &&
-                   (prev_axis_total_bins * max_prev_leaves * sizeof(HistBin) <= kAxisPrevBytes);
+    // MITER_EXP_UGAIN keeps a second set (the Q histograms) within the same budget.
+    const std::size_t prev_sets = (ucfg.mode > 0) ? 2U : 1U;
+    use_axis_sub =
+        !(ucfg.mode > 0 && ucfg.nosub) && (max_prev_leaves > 0U) && (prev_axis_total_bins > 0U) &&
+        (prev_sets * prev_axis_total_bins * max_prev_leaves * sizeof(HistBin) <= kAxisPrevBytes);
+    ug_qprev.clear();
     if (use_axis_sub) {
         prev_axis_hists.resize(prev_axis_total_bins * max_prev_leaves);
+        if (ucfg.mode > 0) {
+            ug_qprev.resize(prev_axis_total_bins * max_prev_leaves);
+        }
         const std::size_t max_small = n / 2U + 1U;
         small_rows.resize(max_small);
         small_pairs.resize(max_small);
@@ -339,6 +431,29 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
 
     qcfg = qhist_config_from_env();
     q_int = false;
+    loo_f = loo_f_from_env();
+    a2 = a2_from_env();
+    if (loo_f && qcfg.bits > 0) {
+        throw std::invalid_argument("MITER_EXP_LOO_F cannot be combined with MITER_EXP_QHIST");
+    }
+    if (a2 > 0 && qcfg.bits > 0) {
+        throw std::invalid_argument("MITER_EXP_A2 cannot be combined with MITER_EXP_QHIST");
+    }
+    if (ucfg.mode > 0) {
+        if (qcfg.bits > 0) {
+            throw std::invalid_argument("MITER_EXP_UGAIN cannot be combined with MITER_EXP_QHIST");
+        }
+        ug_qhist.resize(axis_multi_hists.size());
+        ug_qobl.resize(oblique_thread_hists.size());
+        ug_proj.resize(max_threads * n);
+        ug_g2.resize(n);
+    } else {
+        ug_qhist.clear();
+        ug_qobl.clear();
+        ug_proj.clear();
+        ug_g2.clear();
+    }
+    ug_leaf_q = nullptr;
     if (qcfg.bits > 0) {
         q_axis.resize(axis_multi_hists.size());
         q_prev.resize(prev_axis_hists.size());
@@ -404,6 +519,15 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             std::min(resolve_num_threads(params.n_jobs), static_cast<int>(sym.max_threads)));
         g_seq = sym.q_g.data();
         h_seq = sym.q_h.data();
+    }
+    // MITER_EXP_UGAIN: g^2 of the rows the search sees (H3's half A when honest).
+    const int ug_mode = sym.ucfg.mode;
+    float* ug_g2 = nullptr;
+    if (ug_mode > 0) {
+        ug_g2 = sym.ug_g2.data();
+        for (std::size_t t = 0; t < n_root; ++t) {
+            ug_g2[t] = g_seq[t] * g_seq[t];
+        }
     }
 
     std::uint8_t* leaf_ids = sym.leaf_ids.data();
@@ -494,6 +618,17 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     if (honest) {
         honest_leaf_stats(1U);
     }
+    // MITER_EXP_UGAIN: Q = sum of g^2 per leaf of the current level.
+    double leaf_q[kSymMaxLeaves] = {};
+    auto ug_leaf_q_sums = [&](std::size_t n_lv) {
+        std::fill(leaf_q, leaf_q + n_lv, 0.0);
+        for (std::size_t t = 0; t < n_root; ++t) {
+            leaf_q[leaf_ids[t]] += static_cast<double>(ug_g2[t]);
+        }
+    };
+    if (ug_mode > 0) {
+        ug_leaf_q_sums(1U);
+    }
 
     const std::uint8_t* bins_base = ds.bins_col_major().data();
     const std::size_t p_num = ds.n_num_features();
@@ -525,6 +660,14 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 parent_score[l] = (leaf_g[l] * leaf_g[l]) / (leaf_h[l] + lam);
             }
         }
+        // MITER_EXP_UGAIN: the searches score children (G^2 - Q) / (H + lam) against these.
+        const double* ug_lq = nullptr;
+        if (ug_mode > 0) {
+            sym_detail::ugain_parent_scores(leaf_g, leaf_h, leaf_c, leaf_q, n_leaves, lam,
+                                            parent_score);
+            sym.ug_leaf_q = leaf_q;
+            ug_lq = leaf_q;
+        }
 
         SymSplitChoice choice;
         const auto& active_num = ws.layout.active_num_features;
@@ -537,6 +680,31 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             n_small = collect_small_pair_rows(leaf_ids, rows, n_root, is_contiguous, g_seq, h_seq,
                                               leaf_c, n_leaves, n_threads, sym, small_bit);
         }
+        // MITER_EXP_UGAIN: feature f's Q histogram into qh. With histogram subtraction (d >= 1)
+        // only the small children are summed and each large child = parent - small, as for G and
+        // H; the level is kept in ug_qprev for the next one.
+        const auto ug_build_q = [&](std::uint32_t f, const std::uint8_t* col, std::size_t stride,
+                                    HistBin* qh) noexcept {
+            HistBin* qprev =
+                sym.use_axis_sub
+                    ? (sym.ug_qprev.data() + sym.prev_axis_offsets[f] * sym.max_prev_leaves)
+                    : nullptr;
+            const std::size_t n_pairs = n_leaves / 2U;
+            if (qprev != nullptr && d >= 1U) {
+                sym_detail::ugain_build_qhist_small(col, sym.small_rows.data(),
+                                                    sym.small_pairs.data(), sym.small_g.data(),
+                                                    n_small, n_pairs, stride, qh);
+                sym_detail::reconstruct_sym_hist_from_small(qh, qprev, small_bit, n_pairs, stride,
+                                                            leaf_c);
+            } else {
+                sym_detail::ugain_build_qhist(col, rows, n_root, is_contiguous, leaf_ids, ug_g2,
+                                              n_leaves, stride, qh);
+            }
+            if (qprev != nullptr && d + 1U < depth_limit) {
+                std::memcpy(static_cast<void*>(qprev), static_cast<const void*>(qh),
+                            n_leaves * stride * sizeof(HistBin));
+            }
+        };
 
         // 1. Axis-aligned numeric splits (bundled features first: one pass per bundle).
         if (n_num_act > 0U && !sym.efb_bundles.empty()) {
@@ -580,10 +748,15 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                            d, depth_limit, n_leaves, stride, allow_wave, n_threads,
                                            n_small, small_bit, sym, hist_f, prev_f, leaf_c);
                 }
+                HistBin* qh_f = nullptr;
+                if (ug_mode > 0) {
+                    qh_f = sym.ug_qhist.data();
+                    ug_build_q(f, col, stride, qh_f);
+                }
                 const AxisSplitCandidate c = scan_sym_axis_feature(
                     ds, f, nb, has_nan, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, parent_score,
                     total_h, lam, min_h, min_c, min_gain, params, tree_index, static_cast<int>(d),
-                    choice.axis.gain);
+                    choice.axis.gain, qh_f, ug_lq);
                 if (c.valid && c.gain > choice.axis.gain) {
                     choice.axis = c;
                 }
@@ -648,10 +821,17 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 }
                 for (std::size_t gi = 0; gi < len; ++gi) {
                     const std::uint32_t f = active_num[i0 + gi];
+                    HistBin* qh_f = nullptr;
+                    if (ug_mode > 0) {
+                        qh_f = sym.ug_qhist.data() + (bufs - sym.axis_multi_hists.data()) +
+                               gi * hist_cap;
+                        ug_build_q(f, cols[gi], strides[gi], qh_f);
+                    }
                     const AxisSplitCandidate c = scan_sym_axis_feature(
                         ds, f, ws.layout.num_regular_bins[f], ws.layout.has_nan[f] != 0U, n_leaves,
                         hist_fs[gi], leaf_g, leaf_h, leaf_c, parent_score, total_h, lam, min_h,
-                        min_c, min_gain, params, tree_index, static_cast<int>(d), floor_gain);
+                        min_c, min_gain, params, tree_index, static_cast<int>(d), floor_gain, qh_f,
+                        ug_lq);
                     cand_res[i0 + gi] = c;
                     if (!par && c.valid && c.gain > floor_gain) {
                         floor_gain = c.gain;
@@ -720,9 +900,14 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     build_sym_feature_hist(col, rows, n_root, is_contiguous, leaf_ids, g_seq, h_seq,
                                            d, depth_limit, n_leaves, nb, false, 1, n_small,
                                            small_bit, sym, hist_f, prev_f, leaf_c);
-                    cand_res[idx] =
-                        scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c,
-                                             total_h, lam, min_h, min_c, min_gain, params);
+                    HistBin* qh_f = nullptr;
+                    if (ug_mode > 0) {
+                        qh_f = sym.ug_qhist.data() + tid * 4U * sym.max_level_leaves * 256U;
+                        ug_build_q(f, col, nb, qh_f);
+                    }
+                    cand_res[idx] = scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h,
+                                                         leaf_c, total_h, lam, min_h, min_c,
+                                                         min_gain, params, qh_f, ug_lq);
                 }
                 for (const CatSplitCandidate& c : cand_res) {
                     if (c.valid && c.gain > choice.cat.gain) {
@@ -742,9 +927,14 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     build_sym_feature_hist(col, rows, n_root, is_contiguous, leaf_ids, g_seq, h_seq,
                                            d, depth_limit, n_leaves, nb, allow_wave, n_threads,
                                            n_small, small_bit, sym, hist_f, prev_f, leaf_c);
-                    const CatSplitCandidate c =
-                        scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c,
-                                             total_h, lam, min_h, min_c, min_gain, params);
+                    HistBin* qh_f = nullptr;
+                    if (ug_mode > 0) {
+                        qh_f = sym.ug_qhist.data();
+                        ug_build_q(f, col, nb, qh_f);
+                    }
+                    const CatSplitCandidate c = scan_sym_cat_feature(
+                        f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
+                        min_gain, params, qh_f, ug_lq);
                     if (c.valid && c.gain > choice.cat.gain) {
                         choice.cat = c;
                     }
@@ -763,7 +953,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             (params.oblique_max_depth < 0 || static_cast<int>(d) <= params.oblique_max_depth) &&
             (ws.oblique.cur_m > 0U);
         if (allow_oblique) {
-            const bool sampled = params.oblique_sample_rows > 0 &&
+            // MITER_EXP_UGAIN searches every row (no oblique_sample_rows sample).
+            const bool sampled = ug_mode == 0 && params.oblique_sample_rows > 0 &&
                                  n_root > static_cast<std::size_t>(params.oblique_sample_rows);
             choice.oblique =
                 sampled
@@ -830,6 +1021,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         std::int32_t honest_pc[kSymMaxLeaves / 2U] = {};
         if (honest) {
             honest_parent = honest_score(n_leaves, leaf_g, leaf_c);
+        }
+        if (honest || ug_mode == 2) {
+            // The parents, to undo the level (H3's check, MITER_EXP_UGAIN's LCB check).
             std::copy(leaf_g, leaf_g + n_leaves, honest_pg);
             std::copy(leaf_h, leaf_h + n_leaves, honest_ph);
             std::copy(leaf_c, leaf_c + n_leaves, honest_pc);
@@ -923,6 +1117,54 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         }
                         return acc < thr;
                     });
+            }
+        }
+        if (ug_mode > 0) {
+            ug_leaf_q_sums(next_leaves);
+            if (ug_mode == 2) {
+                // LCB of the chosen split's debiased gain D = sum_i d_i, where row i of child c
+                // (parent p) has d_i = g_i * ((G_c - g_i) / (H_c + lam) - (G_p - g_i) / (H_p +
+                // lam)). SE^2 = sum d_i^2 - D^2 / n over the rows the search saw. Not kept when
+                // D - z * SE <= 0.
+                double ua[kSymMaxLeaves] = {};
+                double ub[kSymMaxLeaves] = {};
+                for (std::size_t c = 0; c < next_leaves; ++c) {
+                    const std::size_t pl = c >> 1U;
+                    const double hc = leaf_h[c] + lam;
+                    const double hp = honest_ph[pl] + lam;
+                    if (leaf_c[c] > 0 && hc > 0.0 && hp > 0.0) {
+                        ua[c] = leaf_g[c] / hc - honest_pg[pl] / hp;
+                        ub[c] = 1.0 / hc - 1.0 / hp;
+                    }
+                }
+                double sum_d = 0.0;
+                double sum_d2 = 0.0;
+                std::size_t n_eff = 0U;
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    const auto gv = static_cast<double>(g_seq[t]);
+                    if (gv == 0.0 && h_seq[t] == 0.0F) {
+                        continue; // H3's half B (or a zero-weight row): not seen by the search
+                    }
+                    const std::uint8_t c = leaf_ids[t];
+                    const double di = gv * (ua[c] - gv * ub[c]);
+                    sum_d += di;
+                    sum_d2 += di * di;
+                    ++n_eff;
+                }
+                const double var =
+                    (n_eff > 0U)
+                        ? std::max(0.0, sum_d2 - (sum_d * sum_d) / static_cast<double>(n_eff))
+                        : 0.0;
+                if (sum_d - sym.ucfg.z * std::sqrt(var) <= 0.0) {
+                    for (std::size_t t = 0; t < n_root; ++t) {
+                        leaf_ids[t] = static_cast<std::uint8_t>(leaf_ids[t] >> 1U);
+                    }
+                    std::copy(honest_pg, honest_pg + n_leaves, leaf_g);
+                    std::copy(honest_ph, honest_ph + n_leaves, leaf_h);
+                    std::copy(honest_pc, honest_pc + n_leaves, leaf_c);
+                    actual_depth = d;
+                    break;
+                }
             }
         }
         if (honest) {
@@ -1053,11 +1295,26 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
     }
 
+    // MITER_EXP_A2: Q = sum of g^2 per final leaf over the rows whose g the leaf value sums (all
+    // rows when honest; MITER_EXP_QHIST cannot be combined, so g_exact is that g). Serial, in row
+    // order: thread-count independent.
+    const int a2 = sym.a2;
+    double leaf_q2[kSymMaxLeaves] = {};
+    if (a2 > 0) {
+        for (std::size_t t = 0; t < n_root; ++t) {
+            const auto gv = static_cast<double>(g_exact[t]);
+            leaf_q2[leaf_ids[t]] += gv * gv;
+        }
+    }
+
     double leaf_vals[kSymMaxLeaves] = {};
     const double lr = params.learning_rate;
     for (std::size_t l = 0; l < n_final_leaves; ++l) {
         const double denom = leaf_h[l] + lam;
-        const double val = (leaf_c[l] > 0 && denom > 0.0) ? (lr * (-leaf_g[l] / denom)) : 0.0;
+        double val = (leaf_c[l] > 0 && denom > 0.0) ? (lr * (-leaf_g[l] / denom)) : 0.0;
+        if (a2 > 0 && val != 0.0) {
+            val = lr * ((-leaf_g[l] / denom) * a2_leaf_factor(a2, leaf_g[l], leaf_q2[l]));
+        }
         leaf_vals[l] = val;
         if (!compact) {
             Node& ln = tree.nodes[(n_final_leaves - 1U) + l];
@@ -1069,8 +1326,27 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         tree.leaf_values.assign(leaf_vals, leaf_vals + n_final_leaves);
     }
 
+    if (train_scores != nullptr && sym.loo_f) {
+        // MITER_EXP_LOO_F: each training row moves by its leave-one-out leaf value,
+        // -lr (G_l - g_i) / (H_l - h_i + lambda), with G_l, H_l the leaf's sums over all rows (the
+        // same sums as the stored leaf value); with MITER_EXP_A2 times the leave-one-out factor
+        // a2_leaf_factor(G_l - g_i, Q_l - g_i^2). The model's leaves are unchanged. Per row, no
+        // reduction: thread-count independent.
+        for (std::size_t t = 0; t < n_root; ++t) {
+            const std::uint8_t l = leaf_ids[t];
+            const auto gi = static_cast<double>(g_exact[t]);
+            const double denom = leaf_h[l] - static_cast<double>(h_exact[t]) + lam;
+            double v = (leaf_c[l] > 0 && denom > 0.0) ? lr * (-(leaf_g[l] - gi) / denom) : 0.0;
+            if (a2 > 0 && v != 0.0) {
+                v = lr * ((-(leaf_g[l] - gi) / denom) *
+                          a2_leaf_factor(a2, leaf_g[l] - gi, leaf_q2[l] - gi * gi));
+            }
+            train_scores[bagging ? rows[t] : t] += v;
+        }
+    }
     if (train_scores != nullptr) {
-        if (!bagging) {
+        // MITER_EXP_LOO_F: in-bag rows were moved above; out-of-bag rows use the normal leaves.
+        if (!sym.loo_f && !bagging) {
             if (n_threads > 1 && n_root >= 32768U) {
                 const std::size_t n_chunks = (n_root + kDetChunkRows - 1U) / kDetChunkRows;
 #ifdef _OPENMP
@@ -1088,9 +1364,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     train_scores[t] += leaf_vals[leaf_ids[t]];
                 }
             }
-        } else {
-            for (std::size_t t = 0; t < n_root; ++t) {
-                train_scores[rows[t]] += leaf_vals[leaf_ids[t]];
+        }
+        if (bagging) {
+            if (!sym.loo_f) {
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    train_scores[rows[t]] += leaf_vals[leaf_ids[t]];
+                }
             }
             if (!ws.oob_rows.empty()) {
                 if (allow_ctr) {
