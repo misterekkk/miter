@@ -353,6 +353,69 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     chunk_leaf_c.resize(max_chunks * final_leaves);
 }
 
+namespace {
+
+/// Adds the finished symmetric tree's leaf value to the training score of each out-of-bag row,
+/// routing CTR levels by the rows' ordered-CTR sides (`oob_ctr_bits`) and every other level with
+/// the evaluator's predicates on the quantized codes. Rows are independent: the result does not
+/// depend on the thread count.
+void add_oob_scores_ordered_ctr(const Dataset& ds, const Tree& tree, const TreeWorkspace& ws,
+                                std::size_t depth, const double* leaf_vals, double* train_scores) {
+    const std::size_t n = ds.n_rows();
+    // Axis and oblique levels exist only with numeric features, so the codes are there.
+    const std::int16_t* codes = ds.codes_col_major().data();
+    const std::uint8_t* bins = ds.bins_col_major().data();
+    const std::uint8_t* ctr_bits = ws.oob_ctr_bits.data();
+    const auto& f2n = ws.feature_to_num_idx;
+    for (const std::uint32_t r : ws.oob_rows) {
+        std::size_t leaf = 0U;
+        for (std::size_t d = 0U; d < depth; ++d) {
+            // The level's split: node d (oblivious form) or the level's first node (full form).
+            const Node& nd = tree.nodes[tree.oblivious ? d : (std::size_t{1} << d) - 1U];
+            std::size_t right = 0U;
+            if (nd.kind == NodeKind::Axis) {
+                const std::uint16_t u =
+                    Q16Quantizer::to_unsigned_code(codes[f2n[nd.feature] * n + r]);
+                right = (u == kQ16NanCode) ? (nd.nan_go_left ? 0U : 1U)
+                                           : static_cast<std::size_t>(u >= nd.threshold_u16);
+            } else if (nd.kind == NodeKind::Ctr) {
+                right = (ctr_bits[r] >> d) & 1U;
+            } else if (nd.kind == NodeKind::Categorical) {
+                const std::uint8_t code = bins[static_cast<std::size_t>(nd.feature) * n + r];
+                right = cat_bitset_test(tree.cat_bitsets[nd.cat_bitset_offset], code) ? 0U : 1U;
+            } else if (nd.oblique_k <= 3U) {
+                std::int32_t acc = 0;
+                bool miss = false;
+                for (std::uint8_t q = 0U; q < nd.oblique_k; ++q) {
+                    const std::int16_t c = codes[f2n[nd.oblique_features[q]] * n + r];
+                    miss = miss || c == kQ16SignedNanCode;
+                    acc += nd.oblique_weights[q] * static_cast<std::int32_t>(c);
+                }
+                right = miss ? (nd.nan_go_left ? 0U : 1U)
+                             : static_cast<std::size_t>(acc >= nd.threshold_i32);
+            } else {
+                const auto& ov = tree.oblique_overflow[nd.overflow_offset];
+                std::int64_t acc = 0;
+                bool miss = false;
+                for (std::size_t q = 0U; q < ov.features.size(); ++q) {
+                    const std::int16_t c = codes[f2n[ov.features[q]] * n + r];
+                    if (c == kQ16SignedNanCode) {
+                        miss = true;
+                        break;
+                    }
+                    acc += static_cast<std::int64_t>(ov.weights[q]) * static_cast<std::int64_t>(c);
+                }
+                right = miss ? (nd.nan_go_left ? 0U : 1U)
+                             : static_cast<std::size_t>(acc >= ov.threshold_i64);
+            }
+            leaf = (leaf << 1U) | right;
+        }
+        train_scores[r] += leaf_vals[leaf];
+    }
+}
+
+} // namespace
+
 Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, const Params& params,
                          std::size_t tree_index, TreeWorkspace& ws, std::size_t n_root,
                          bool bagging, double* train_scores, const CtrGrowContext* ctr_ctx) {
@@ -504,6 +567,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     const bool allow_ctr =
         (ctr_ctx != nullptr && ctr_ctx->state != nullptr && ctr_ctx->model != nullptr &&
          ctr_ctx->state->effective_max_complexity > 0 && ds.n_cat_features() > 0U);
+    // Out-of-bag rows under bagging follow the CTR splits by their ordered CTR (see oob_ctr_bits).
+    const bool ctr_oob = bagging && allow_ctr && train_scores != nullptr && !ws.oob_rows.empty();
+    bool oob_ctr_used = false;
     std::size_t actual_depth = 0U;
     const double lam = params.lambda_l2;
     const double min_h = params.min_sum_hessian_in_leaf;
@@ -868,6 +934,17 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         } else if (choice.kind == NodeKind::Ctr) {
             const std::uint8_t* win_bins = ctr_ctx->state->win_ctr_bins.data();
             const std::uint8_t win_b = ctr_ctx->state->win_ctr_bin_idx;
+            if (ctr_oob) {
+                if (!oob_ctr_used) {
+                    ws.oob_ctr_bits.assign(n, 0U);
+                    oob_ctr_used = true;
+                }
+                std::uint8_t* bits = ws.oob_ctr_bits.data();
+                const auto bit = static_cast<std::uint8_t>(1U << d);
+                for (const std::uint32_t r : ws.oob_rows) {
+                    bits[r] |= (win_bins[r] <= win_b) ? std::uint8_t{0} : bit;
+                }
+            }
             advance_sym_leaves(choice, leaf_ids, n_root, next_leaves, params.n_jobs, sym, g_seq,
                                h_seq, leaf_g, leaf_h, leaf_c,
                                [win_bins, rows, is_contiguous, win_b](std::size_t t) noexcept {
@@ -1092,7 +1169,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             for (std::size_t t = 0; t < n_root; ++t) {
                 train_scores[rows[t]] += leaf_vals[leaf_ids[t]];
             }
-            if (!ws.oob_rows.empty()) {
+            if (oob_ctr_used) {
+                // The booster finalizes the CTR tables after the tree, as without bagging.
+                add_oob_scores_ordered_ctr(ds, tree, ws, actual_depth, leaf_vals, train_scores);
+            } else if (!ws.oob_rows.empty()) {
                 if (allow_ctr) {
                     finalize_pending_ctr_tables(ds, *ctr_ctx->state, ctr_ctx->target_y,
                                                 ctr_ctx->prior, ctr_ctx->sample_weight,
