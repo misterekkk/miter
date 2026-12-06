@@ -161,7 +161,9 @@ def _noise_bits(n: int = 200, p: int = 3) -> tuple[pd.DataFrame, np.ndarray]:
 def test_b2_prunes_noise_and_logs(tmp_path: Path) -> None:
     X, y = _noise_bits()
     log = tmp_path / "b2.log"
-    kw: dict[str, Any] = dict(n_estimators=8, random_state=0, n_jobs=1, early_stopping_rounds=None)
+    kw: dict[str, Any] = dict(
+        n_estimators=8, random_state=0, n_jobs=1, early_stopping_rounds=None, max_depth=6
+    )
     with _env(b2="1", b2_log=str(log)):
         m = MiterRegressor(**kw).fit(X, y)
     lines = [ln.split() for ln in log.read_text().splitlines()]
@@ -384,6 +386,7 @@ def test_b2_pen_with_a1_does_not_prune_a_strong_signal(tmp_path: Path) -> None:
             random_state=0,
             n_jobs=1,
             honest_min_depth="off",
+            max_depth=6,  # the default depth rule would give this 1,000-row fit depth 5
         ).fit(X, y)
     rows = [ln.split() for ln in log.read_text().splitlines()]
     grown = np.array([int(r[3].split("=")[1]) for r in rows])

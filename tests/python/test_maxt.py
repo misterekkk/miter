@@ -60,7 +60,8 @@ def _data(kind: str, n: int) -> tuple[pd.DataFrame, np.ndarray, Any]:
 def _fit(kind: str, n: int, maxt: str | None = None, psel: str | None = None, **kw: Any) -> Any:
     X, y, est = _data(kind, n)
     log = kw.pop("log", None)
-    params: dict[str, Any] = dict(n_estimators=25, random_state=3, n_jobs=1)
+    # max_depth=6 pinned: the default depth rule gives these small fits depth 5.
+    params: dict[str, Any] = dict(n_estimators=25, random_state=3, n_jobs=1, max_depth=6)
     params.update(kw)
     with _env(maxt, psel, log):
         return est(**params).fit(X, y)
@@ -125,7 +126,9 @@ def test_noise_stops_early_signal_does_not(tmp_path: Path) -> None:
     y_noise = rng.integers(0, 2, size=n)
     s = 2 * X["x0"] + np.sin(2 * X["x1"]) + X["x2"] * X["x3"]
     y_sig = (s + 0.3 * rng.normal(size=n) > 0).astype(int).to_numpy()
-    kw: dict[str, Any] = dict(n_estimators=30, random_state=1, n_jobs=1, honest_min_depth="off")
+    kw: dict[str, Any] = dict(
+        n_estimators=30, random_state=1, n_jobs=1, honest_min_depth="off", max_depth=6
+    )
     with _env("kappa=1,floor=0"):
         d_noise = _depths(MiterClassifier(**kw).fit(X, y_noise), tmp_path)
         d_sig = _depths(MiterClassifier(**kw).fit(X, y_sig), tmp_path)
