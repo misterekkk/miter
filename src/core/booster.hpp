@@ -33,6 +33,8 @@ struct TrainResult {
     /// MITER_EXP_PROBE: probes started, and those that found a new best (and were rolled back).
     std::size_t probe_count = 0U;
     std::size_t probe_found = 0U;
+    /// MITER_EXP_PROBE=zk: probes without a new best whose end was not significantly worse.
+    std::size_t probe_inconclusive = 0U;
     /// MITER_EXP_ESPICK=auc (research switch, binary with early stopping): the validation AUC of
     /// every round trained (NaN at rounds off the AUC schedule or when undefined); empty when off.
     std::vector<double> valid_auc;

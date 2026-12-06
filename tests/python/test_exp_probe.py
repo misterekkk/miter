@@ -83,10 +83,14 @@ def test_off_is_unchanged(kind: str) -> None:
 
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("es", [None, "pz0"])
-def test_probe_keeps_todays_path_and_can_only_stop_earlier(kind: str, es: str | None) -> None:
+@pytest.mark.parametrize("pv", ["4", "z4"])
+def test_probe_keeps_todays_path_and_can_only_stop_earlier(kind: str, es: str | None, pv: str) -> None:
     base = _fit(kind, {"MITER_EXP_ES": es})
-    m = _fit(kind, {"MITER_EXP_ES": es, "MITER_EXP_PROBE": "4"})
+    m = _fit(kind, {"MITER_EXP_ES": es, "MITER_EXP_PROBE": pv})
     assert m.probe_count_ >= 1
+    assert m.probe_found_ + m.probe_inconclusive_ <= m.probe_count_
+    if pv == "4":
+        assert m.probe_inconclusive_ == 0
     # Every kept round is today's round (a rollback replays today's rounds exactly): the model is
     # today's model cut at the same or an earlier best round.
     b = m.best_iteration_
@@ -95,8 +99,29 @@ def test_probe_keeps_todays_path_and_can_only_stop_earlier(kind: str, es: str | 
     assert m.step_rounds_ <= len(base.val_loss_) + m.step_rounds_ - len(m.val_loss_)
     if b == base.best_iteration_:
         np.testing.assert_array_equal(_pred(base, kind), _pred(m, kind))
-    if m.probe_found_ == 0:
+    if m.probe_found_ + m.probe_inconclusive_ == 0:
         assert m.step_rounds_ <= len(base.val_loss_)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_probe_z_stops_no_earlier_than_probe(kind: str) -> None:
+    # z mode stops only where the plain probe stops too (and the end is significantly worse); an
+    # inconclusive probe rolls back and the fit goes on at its own step, as today.
+    base = _fit(kind, {})
+    p = _fit(kind, {"MITER_EXP_PROBE": "4"})
+    z = _fit(kind, {"MITER_EXP_PROBE": "z4"})
+    assert p.best_iteration_ <= z.best_iteration_ <= base.best_iteration_
+    if z.probe_inconclusive_ == 0:
+        assert z.val_loss_ == p.val_loss_ and z.step_rounds_ == p.step_rounds_
+
+
+def test_probe_z_inconclusive_with_a_flat_tail() -> None:
+    # Tiny step: the probe's end is within noise of the best round, so a z probe never stops
+    # the fit; it ends by today's rule, with today's best round.
+    base = _fit("reg", {}, learning_rate=0.002, n_estimators=400)
+    z = _fit("reg", {"MITER_EXP_PROBE": "z4"}, learning_rate=0.002, n_estimators=400)
+    assert z.best_iteration_ == base.best_iteration_
+    np.testing.assert_array_equal(_pred(base, "reg"), _pred(z, "reg"))
 
 
 def test_probe_rounds_follow_the_patience_window() -> None:
@@ -167,6 +192,7 @@ def test_ladder_descends_to_the_base_step(kind: str) -> None:
 
 
 @pytest.mark.parametrize("var,val", [("MITER_EXP_PROBE", "1"), ("MITER_EXP_PROBE", "x"),
+                                     ("MITER_EXP_PROBE", "z1"), ("MITER_EXP_PROBE", "z"),
                                      ("MITER_EXP_LADDER_TOP", "3"), ("MITER_EXP_STEP", "ladders")])
 def test_bad_values_raise(var: str, val: str) -> None:
     env = {var: val}

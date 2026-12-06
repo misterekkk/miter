@@ -693,6 +693,7 @@ NB_MODULE(_core, m) {
         .def_ro("step_rounds", &miter::TrainResult::step_rounds)
         .def_ro("probe_count", &miter::TrainResult::probe_count)
         .def_ro("probe_found", &miter::TrainResult::probe_found)
+        .def_ro("probe_inconclusive", &miter::TrainResult::probe_inconclusive)
         .def_ro("valid_auc", &miter::TrainResult::valid_auc)
         .def_ro("best_iteration_metric", &miter::TrainResult::best_iteration_metric)
         .def("final_train_scores", [](const miter::TrainResult& tr) {

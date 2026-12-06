@@ -5,7 +5,8 @@
 //   MITER_EXP_STEP=... adaptive model step size (the learning rate of each round).
 //   MITER_EXP_LADDER_TOP=m  STEP=ladder's first step, m x learning_rate (power of 2, default 8).
 //   MITER_EXP_PROBE=k  the tail of the early-stopping patience window is searched at k x the
-//                      step (class Probe).
+//                      step (class Probe). "zk": a probe without a new best stops the fit only
+//                      when its end is significantly worse than the best round (paired z).
 //   MITER_EXP_STEP_LOG=path  diagnostic: one line per round (round, step, signal, total, val loss).
 //   MITER_EXP_ESPICK=auc  binary objective: keep the round with the best validation AUC (the stop
 //                      rule stays on the log-loss; exp/aucpick).
@@ -230,18 +231,27 @@ private:
     std::vector<double> lr_;
 };
 
-/// MITER_EXP_PROBE: 0 = off (unset, "" or "0"), else the probe's step multiple k (an integer >= 2).
+/// MITER_EXP_PROBE: 0 = off (unset, "" or "0"), else the probe's step multiple k (an integer >= 2),
+/// written "k" or "zk" (see probe_z_from_env).
 inline int probe_from_env() {
     const char* v = std::getenv("MITER_EXP_PROBE"); // NOLINT(concurrency-mt-unsafe)
     if (v == nullptr || *v == '\0' || std::string(v) == "0") {
         return 0;
     }
-    const long k = parse_int_or(v, 0);
+    const long k = parse_int_or(*v == 'z' ? v + 1 : v, 0);
     if (k < 2 || k > 64) {
         throw std::invalid_argument("MITER_EXP_PROBE: expected 0 or an integer in [2, 64], got " +
                                     std::string(v));
     }
     return static_cast<int>(k);
+}
+
+/// MITER_EXP_PROBE=zk: a probe that finds no new best stops the fit only when the validation loss
+/// at its end is significantly worse than at the best round (paired per-row z <= -kLimitZ);
+/// otherwise it is inconclusive and handled like a probe that found one (roll back, go on).
+inline bool probe_z_from_env() {
+    const char* v = std::getenv("MITER_EXP_PROBE"); // NOLINT(concurrency-mt-unsafe)
+    return v != nullptr && *v == 'z';
 }
 
 /// MITER_EXP_PROBE=k: a cheaper search of the early-stopping patience window.
@@ -258,11 +268,14 @@ inline int probe_from_env() {
 /// small step would have found.
 class Probe {
 public:
-    explicit Probe(int k) : k_(k) {}
+    explicit Probe(int k, bool z = false) : k_(k), z_(z) {}
 
     [[nodiscard]] bool on() const { return k_ > 0; }
     [[nodiscard]] bool active() const { return active_; }
     [[nodiscard]] double multiple() const { return static_cast<double>(k_); }
+    /// MITER_EXP_PROBE=zk: the stop needs a significant paired z (the caller keeps the best
+    /// round's validation scores).
+    [[nodiscard]] bool z_mode() const { return on() && z_; }
 
     /// After a normal round with no new best, s rounds since the best, patience p.
     [[nodiscard]] bool should_start(int s, int p) const {
@@ -284,6 +297,13 @@ public:
         used_ = true;
         ++found_;
     }
+    /// z mode: the probe found no new best, but its end is not significantly worse than the best
+    /// round; the caller rolls back to start_rounds() as for found().
+    void inconclusive() {
+        active_ = false;
+        used_ = true;
+        ++inconclusive_;
+    }
     /// A new best at the fit's own step: probing is allowed again.
     void new_best() { used_ = false; }
 
@@ -291,9 +311,11 @@ public:
     [[nodiscard]] int saved_since() const { return saved_since_; }
     [[nodiscard]] std::size_t probes() const { return probes_; }
     [[nodiscard]] std::size_t found_count() const { return found_; }
+    [[nodiscard]] std::size_t inconclusive_count() const { return inconclusive_; }
 
 private:
     int k_;
+    bool z_;
     bool active_ = false;
     bool used_ = false;
     std::size_t start_rounds_ = 0U;
@@ -301,6 +323,7 @@ private:
     int left_ = 0;
     std::size_t probes_ = 0U;
     std::size_t found_ = 0U;
+    std::size_t inconclusive_ = 0U;
 };
 
 /// Per-row loss of the validation rows (the terms whose weighted mean is compute_loss /

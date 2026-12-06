@@ -483,7 +483,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         // MITER_EXP_PROBE (exp_step.hpp, class Probe): needs a validation set and early stopping.
         exp_step::Probe probe(has_valid && params.early_stopping_rounds > 0 && !ladder_on
                                   ? exp_step::probe_from_env()
-                                  : (static_cast<void>(exp_step::probe_from_env()), 0));
+                                  : (static_cast<void>(exp_step::probe_from_env()), 0),
+                              exp_step::probe_z_from_env());
+        std::vector<double> best_valid; // MITER_EXP_PROBE=zk: validation scores at the best round
+        std::vector<float> pw_best;
         int n_iter_limit = params.n_estimators; // + rounds a probe rollback discarded
         std::vector<double> cls_sig(step_stats ? K : 0U);
         std::vector<double> cls_tot(step_stats ? K : 0U);
@@ -781,7 +784,22 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 }
                 if (probe.active()) {
                     // MITER_EXP_PROBE: as in the single-output loop below.
-                    if (vloss < best_val - 1e-12) {
+                    bool back = vloss < best_val - 1e-12;
+                    bool inconclusive = false;
+                    if (!back && probe.tick()) {
+                        if (!probe.z_mode()) {
+                            break;
+                        }
+                        exp_step::row_losses(Objective::Multiclass, best_valid.data(),
+                                             valid_ds->n_rows, k_classes, y_valid, pw_best);
+                        exp_step::row_losses(Objective::Multiclass, valid_scores.data(),
+                                             valid_ds->n_rows, k_classes, y_valid, pw_loss);
+                        if (pw.z(pw_best, pw_loss) <= -exp_step::kLimitZ) {
+                            break;
+                        }
+                        back = inconclusive = true;
+                    }
+                    if (back) {
                         const std::size_t keep = probe.start_rounds();
                         n_iter_limit += static_cast<int>(model.n_rounds() - keep);
                         model.trees.resize(keep * model.trees_per_round());
@@ -792,9 +810,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                             result.train_loss.resize(keep);
                         }
                         since_best = probe.saved_since();
-                        probe.found();
-                    } else if (probe.tick()) {
-                        break;
+                        if (inconclusive) {
+                            probe.inconclusive();
+                        } else {
+                            probe.found();
+                        }
                     }
                     continue;
                 }
@@ -803,6 +823,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     best_iter = model.n_rounds();
                     since_best = 0;
                     probe.new_best();
+                    if (probe.z_mode()) {
+                        best_valid = valid_scores;
+                    }
                 } else {
                     ++since_best;
                     if (params.early_stopping_rounds > 0 &&
@@ -850,6 +873,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             result.step_rounds = trained;
             result.probe_count = probe.probes();
             result.probe_found = probe.found_count();
+            result.probe_inconclusive = probe.inconclusive_count();
         }
 
         if (has_valid && params.early_stopping_rounds > 0 && best_iter > 0U) {
@@ -1008,7 +1032,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     // MITER_EXP_PROBE (exp_step.hpp, class Probe): needs a validation set and early stopping.
     exp_step::Probe probe(has_valid && params.early_stopping_rounds > 0 && !ladder_on
                               ? exp_step::probe_from_env()
-                              : (static_cast<void>(exp_step::probe_from_env()), 0));
+                              : (static_cast<void>(exp_step::probe_from_env()), 0),
+                          exp_step::probe_z_from_env());
+    std::vector<double> best_valid; // MITER_EXP_PROBE=zk: validation scores at the best round
+    std::vector<float> pw_best;
     int n_iter_limit = params.n_estimators; // + rounds a probe rollback discarded
 
     for (int t = 0; t < n_iter_limit; ++t) {
@@ -1116,7 +1143,23 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             }
             if (probe.active()) {
                 // MITER_EXP_PROBE: a look-ahead round at k x the step (exp_step.hpp, Probe).
-                if (vloss < best_val - 1e-12) {
+                bool back = vloss < best_val - 1e-12;
+                bool inconclusive = false;
+                if (!back && probe.tick()) {
+                    if (!probe.z_mode()) {
+                        break;
+                    }
+                    // MITER_EXP_PROBE=zk: stop only on a significantly worse end.
+                    exp_step::row_losses(objective, best_valid.data(), valid_ds->n_rows, 0U,
+                                         y_valid, pw_best);
+                    exp_step::row_losses(objective, valid_scores.data(), valid_ds->n_rows, 0U,
+                                         y_valid, pw_loss);
+                    if (pw.z(pw_best, pw_loss) <= -exp_step::kLimitZ) {
+                        break;
+                    }
+                    back = inconclusive = true;
+                }
+                if (back) {
                     // Improvement ahead: back to the probe's start, on at the fit's own step.
                     const std::size_t keep = probe.start_rounds();
                     n_iter_limit += static_cast<int>(model.trees.size() - keep);
@@ -1131,9 +1174,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         result.valid_auc.resize(keep);
                     }
                     since_best = probe.saved_since();
-                    probe.found();
-                } else if (probe.tick()) {
-                    break;
+                    if (inconclusive) {
+                        probe.inconclusive();
+                    } else {
+                        probe.found();
+                    }
                 }
                 continue;
             }
@@ -1142,6 +1187,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 best_iter = model.trees.size();
                 since_best = 0;
                 probe.new_best();
+                if (probe.z_mode()) {
+                    best_valid = valid_scores;
+                }
             } else {
                 ++since_best;
                 if (params.early_stopping_rounds > 0 &&
@@ -1187,6 +1235,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         result.step_rounds = trained;
         result.probe_count = probe.probes();
         result.probe_found = probe.found_count();
+        result.probe_inconclusive = probe.inconclusive_count();
     }
 
     if (has_valid && params.early_stopping_rounds > 0 && best_iter > 0U) {

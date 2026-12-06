@@ -123,6 +123,7 @@ class TrainResult:
     step_rounds: int
     probe_count: int
     probe_found: int
+    probe_inconclusive: int
     valid_auc: list[float]
     best_iteration_metric: str
     def final_train_scores(self) -> NDArray[np.float64]: ...
