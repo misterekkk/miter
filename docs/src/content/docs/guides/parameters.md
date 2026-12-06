@@ -17,7 +17,6 @@ leaf-wise trees take 20, 1.0 and 2.
 | `learning_rate` | 0.05 | shrinkage of every tree |
 | `early_stopping_rounds` | 50 | stop when `eval_set` has not improved for this many rounds (`None` = off; `"adaptive"` = AutoGluon's rule for its GBDTs: 300 rounds up to 10,000 training rows, fewer above, growing as 0.3 × best round + 20) |
 | `early_stopping_rate`, `early_stopping_offset` | 0, 0 | adaptive patience: wait max(`early_stopping_rounds`, round(rate × best round + offset)) rounds; AutoGluon uses 0.3 and 20 for its GBDTs (rate 0 = fixed patience) |
-| `early_stopping_tolerance` | 0.001 | also stop when, over the last `patience` rounds, the best validation loss fell by at most this fraction of the improvement so far (initial loss − best loss); 0 = patience only. Stops fits whose loss improves by ever smaller steps forever (separable data); where the patience rule ends the fit first, the model is unchanged |
 | `time_limit` | `None` | stop adding trees after this many seconds |
 | `record_train_loss` | `False` | compute the training loss after every tree (`train_loss_`); off saves one pass over the training rows per tree |
 | `random_state` | 0 | seed; the same seed gives the same model for any `n_jobs` |

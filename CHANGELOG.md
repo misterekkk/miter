@@ -83,18 +83,6 @@ All notable changes to miter. The format follows
   CTR target meets every permutation). Binary and regression models are unchanged. (audit
   2026-12-05, CTR#2)
 
-- **Early stopping now ends fits whose validation loss only creeps down (new
-  `early_stopping_tolerance`, default 0.001).** On separable data (e.g. BeyondArena micro_mass) the
-  validation log-loss falls by ever smaller amounts every round, so the patience rule never fired and
-  the fit ran to `n_estimators` (10,000 rounds, 2.4 GB per bagged child). Training now also stops
-  when, over the last `patience` rounds, the best validation loss fell by at most this fraction of
-  the improvement so far (initial loss - best loss); the trees after the best iteration are cut as
-  before. Where the patience rule ends a fit first, the model is unchanged (only rounds that would
-  never be kept are skipped). `0` restores the patience-only rule. Rule in the spirit of
-  scikit-learn's `tol` / `n_iter_no_change` and LightGBM/XGBoost `min_delta`, made relative so it
-  needs no per-metric scale. Saved in model files only when not the default. (audit 2026-12-05,
-  BOOST B1)
-
 - **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
   `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was
   silently capped, so it returned the best-iteration prediction. CatBoost (which also keeps only

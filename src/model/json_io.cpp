@@ -747,9 +747,6 @@ std::string write_model_json(const Model& model, int format_version) {
         os << ", \"early_stopping_rate\": " << model.params.early_stopping_rate
            << ", \"early_stopping_offset\": " << model.params.early_stopping_offset;
     }
-    if (model.params.early_stopping_tolerance != Params{}.early_stopping_tolerance) {
-        os << ", \"early_stopping_tolerance\": " << model.params.early_stopping_tolerance;
-    }
     if (model.params.feature_fraction != 1.0) {
         os << ", \"feature_fraction\": " << model.params.feature_fraction;
     }
@@ -1309,9 +1306,6 @@ Model model_from_json(std::string_view json_text) {
         }
         if (const auto eso = p.find("early_stopping_offset"); eso != p.end()) {
             model.params.early_stopping_offset = static_cast<int>(eso->second.as_i64());
-        }
-        if (const auto est = p.find("early_stopping_tolerance"); est != p.end()) {
-            model.params.early_stopping_tolerance = est->second.as_double();
         }
         model.params.time_limit = require_field(p, "time_limit").as_double();
         model.params.n_jobs = static_cast<int>(require_field(p, "n_jobs").as_i64());

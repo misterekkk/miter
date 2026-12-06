@@ -56,7 +56,6 @@ class Params:
     early_stopping_rounds: int
     early_stopping_rate: float
     early_stopping_offset: int
-    early_stopping_tolerance: float
     time_limit: float
     record_train_loss: bool
     n_jobs: int

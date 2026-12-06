@@ -75,10 +75,6 @@ struct Params {
     /// rounds without improvement, best_round counted from 0. Rate 0 keeps the fixed patience.
     double early_stopping_rate = 0.0;
     int early_stopping_offset = 0;
-    /// Also stop when the best validation loss fell by at most this fraction of the total
-    /// improvement so far (initial loss - best loss) over the last `patience` rounds; 0 = off
-    /// (patience only). Catches fits whose loss improves by ever smaller amounts forever.
-    double early_stopping_tolerance = 1e-3;
     double time_limit = 0.0;
     /// Compute the training-set loss after every round (TrainResult::train_loss). Off: the list
     /// stays empty and each round skips one pass over the training rows. Training itself is the

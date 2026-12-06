@@ -81,71 +81,6 @@ int early_stopping_patience(const Params& params, std::size_t best_iter) {
     return std::max(params.early_stopping_rounds, clamped);
 }
 
-/// Early-stopping bookkeeping shared by the boosting loops. A round is a new best when its
-/// validation loss is below the best by more than 1e-12; best_iter is that round (1-based).
-/// Two rules stop training:
-///  - patience: early_stopping_patience() rounds without a new best;
-///  - tolerance (early_stopping_tolerance > 0): the best loss fell by at most
-///    tolerance * (initial loss - best loss) over the last `patience` rounds. On separable data
-///    the validation loss falls a little every round forever (scores grow without bound), so the
-///    patience rule alone never fires (audit 2026-12-05, BOOST B1; micro_mass ran 10,000 rounds).
-/// The trees after best_iter are cut either way, and rounds never depend on later rounds, so the
-/// tolerance rule changes a model only when it stops before a round that would have set a new
-/// best; where the patience rule ends the fit first, the model is the same.
-class EarlyStopper {
-public:
-    EarlyStopper(const Params& params, double initial_loss)
-        : params_(params), initial_loss_(initial_loss),
-          use_tolerance_(params.early_stopping_rounds > 0 &&
-                         params.early_stopping_tolerance > 0.0 && std::isfinite(initial_loss)) {
-        if (use_tolerance_) {
-            best_hist_.reserve(static_cast<std::size_t>(std::max(params.n_estimators, 0)) + 1U);
-            best_hist_.push_back(initial_loss);
-        }
-    }
-
-    /// Records the validation loss after `rounds` rounds; returns true when training stops.
-    bool update(double vloss, std::size_t rounds) {
-        if (vloss < best_val_ - 1e-12) {
-            best_val_ = vloss;
-            best_iter_ = rounds;
-            since_best_ = 0;
-        } else {
-            ++since_best_;
-        }
-        if (params_.early_stopping_rounds <= 0) {
-            return false;
-        }
-        const int patience = early_stopping_patience(params_, best_iter_);
-        if (since_best_ > 0 && since_best_ >= patience) {
-            return true;
-        }
-        if (!use_tolerance_) {
-            return false;
-        }
-        best_hist_.push_back(std::min(best_val_, best_hist_.back()));
-        const std::size_t done = best_hist_.size() - 1U;
-        const auto window = static_cast<std::size_t>(std::max(patience, 1));
-        const double gain = initial_loss_ - best_val_;
-        if (done < window || !(gain > 0.0)) {
-            return false;
-        }
-        const double recent = best_hist_[done - window] - best_val_;
-        return recent <= params_.early_stopping_tolerance * gain;
-    }
-
-    std::size_t best_iter() const noexcept { return best_iter_; }
-
-private:
-    const Params& params_;
-    double initial_loss_;
-    bool use_tolerance_;
-    double best_val_ = std::numeric_limits<double>::infinity();
-    std::size_t best_iter_ = 0U;
-    int since_best_ = 0;
-    std::vector<double> best_hist_; // best loss after 0, 1, 2, ... rounds (tolerance rule only)
-};
-
 void prune_unused_ctr_tables(Model& model) {
     if (model.ctr_tables.empty()) {
         return;
@@ -286,9 +221,6 @@ void validate_params(const Params& params) {
     }
     if (params.ctr_n_permutations < 1) {
         throw std::invalid_argument("ctr_n_permutations must be >= 1");
-    }
-    if (!std::isfinite(params.early_stopping_tolerance) || params.early_stopping_tolerance < 0.0) {
-        throw std::invalid_argument("early_stopping_tolerance must be finite and >= 0");
     }
     if (params.ctr_max_borders < 1 || params.ctr_max_borders > 255) {
         throw std::invalid_argument("ctr_max_borders must be in [1, 255]");
@@ -450,13 +382,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             result.valid_loss.reserve(static_cast<std::size_t>(params.n_estimators));
         }
 
-        const bool es_tolerance =
-            has_valid && params.early_stopping_rounds > 0 && params.early_stopping_tolerance > 0.0;
-        EarlyStopper stopper(
-            params, es_tolerance
-                        ? compute_multiclass_loss(valid_scores.data(), valid_ds->n_rows, k_classes,
-                                                  y_valid, valid_sample_weight, params.n_jobs)
-                        : 0.0);
+        double best_val = std::numeric_limits<double>::infinity();
+        std::size_t best_iter = 0U;
+        int since_best = 0;
         const auto start_clock = std::chrono::steady_clock::now();
 
         for (int t = 0; t < params.n_estimators; ++t) {
@@ -625,13 +553,20 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                                             y_valid, valid_sample_weight, params.n_jobs);
                 result.valid_loss.push_back(vloss);
 
-                if (stopper.update(vloss, model.n_rounds())) {
-                    break;
+                if (vloss < best_val - 1e-12) {
+                    best_val = vloss;
+                    best_iter = model.n_rounds();
+                    since_best = 0;
+                } else {
+                    ++since_best;
+                    if (params.early_stopping_rounds > 0 &&
+                        since_best >= early_stopping_patience(params, best_iter)) {
+                        break;
+                    }
                 }
             }
         }
 
-        const std::size_t best_iter = stopper.best_iter();
         if (has_valid && params.early_stopping_rounds > 0 && best_iter > 0U) {
             model.best_iteration = best_iter;
             model.trees.resize(best_iter * model.trees_per_round());
@@ -739,11 +674,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         result.valid_loss.reserve(static_cast<std::size_t>(params.n_estimators));
     }
 
-    const bool es_tolerance =
-        has_valid && params.early_stopping_rounds > 0 && params.early_stopping_tolerance > 0.0;
-    EarlyStopper stopper(params, es_tolerance ? compute_loss(objective, valid_scores, y_valid,
-                                                             valid_sample_weight, params.n_jobs)
-                                              : 0.0);
+    double best_val = std::numeric_limits<double>::infinity();
+    std::size_t best_iter = 0U;
+    int since_best = 0;
     const auto start_clock = std::chrono::steady_clock::now();
 
     for (int t = 0; t < params.n_estimators; ++t) {
@@ -785,13 +718,20 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 compute_loss(objective, valid_scores, y_valid, valid_sample_weight, params.n_jobs);
             result.valid_loss.push_back(vloss);
 
-            if (stopper.update(vloss, model.trees.size())) {
-                break;
+            if (vloss < best_val - 1e-12) {
+                best_val = vloss;
+                best_iter = model.trees.size();
+                since_best = 0;
+            } else {
+                ++since_best;
+                if (params.early_stopping_rounds > 0 &&
+                    since_best >= early_stopping_patience(params, best_iter)) {
+                    break;
+                }
             }
         }
     }
 
-    const std::size_t best_iter = stopper.best_iter();
     if (has_valid && params.early_stopping_rounds > 0 && best_iter > 0U) {
         model.best_iteration = best_iter;
         model.trees.resize(best_iter);
