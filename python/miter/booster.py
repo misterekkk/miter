@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+import json
 import os
 import threading
 import warnings
@@ -48,6 +50,7 @@ from miter.data import (
     _factorize_categorical_values,
     _is_pandas_dataframe,
     _numeric_frame_to_numpy,
+    _numeric_matrix_f64,
     _prepare_numeric_1d,
     _try_zero_copy_df_2d,
 )
@@ -165,7 +168,7 @@ def _extract_mixed_predict_inputs(
                 cat_vocabs.append(vocab)
                 cat_indices.append(codes)
             else:
-                num_cols.append(_prepare_numeric_1d(col, is_pandas=True))
+                num_cols.append(_prepare_numeric_1d(col, is_pandas=True, name=expected_feature_names[j]))
         return n_rows, num_cols, cat_vocabs, cat_indices
 
     arr = np.asarray(X)
@@ -186,7 +189,7 @@ def _extract_mixed_predict_inputs(
             cat_vocabs.append(vocab)
             cat_indices.append(codes)
         else:
-            num_cols.append(_prepare_numeric_1d(col, is_pandas=False))
+            num_cols.append(_prepare_numeric_1d(col, is_pandas=False, name=expected_feature_names[j], index=j))
     return n_rows, num_cols, cat_vocabs, cat_indices
 
 
@@ -224,7 +227,7 @@ def _to_numeric_matrix_view(
         return arr
     if arr.dtype == np.float32 and (n_rows <= 1 or arr.strides[0] > 0) and (n_features <= 1 or arr.strides[1] > 0):
         return arr
-    return np.ascontiguousarray(arr, dtype=np.float64)
+    return _numeric_matrix_f64(arr, expected_feature_names)
 
 
 
@@ -250,7 +253,7 @@ def _lignum_kb_per_tree(model: Any) -> float:
 def _lignum_parts(model: Any, n_iter: int) -> list[tuple[int, int]] | None:
     """Ranges of rounds [first, last) to build one at a time, or None when the model fits the
     budget (env MITER_LIGNUM_MAX_MB, default 512; 0 = never split)."""
-    budget_mb = int(os.environ.get("MITER_LIGNUM_MAX_MB", "512"))
+    budget_mb = _lignum_budget_mb()
     k = model.n_classes if (model.objective == _core.Objective.Multiclass and model.n_classes > 1) else 1
     rounds = min(model.best_iteration if n_iter == 0 else n_iter, model.n_rounds)
     built_per_round = 1 if model.shared_rounds else k
@@ -293,22 +296,28 @@ def _prepare_predict_inputs(
 
 
 def _eval_raw(
-    model: Any, mixed: _MixedInputs | None, dense: _DenseInputs | None, n_iter: int
+    model: Any,
+    mixed: _MixedInputs | None,
+    dense: _DenseInputs | None,
+    n_iter: int,
+    n_jobs: int | None = None,
 ) -> NDArray[np.float64]:
+    """Raw scores from miter's own evaluator; n_jobs None = the model's n_jobs."""
     if mixed is not None:
         n_rows, num_cols, cat_vocabs, cat_indices = mixed
-        return _core.predict_raw_mixed(model, n_rows, num_cols, cat_vocabs, cat_indices, n_iter)
+        return _core.predict_raw_mixed(model, n_rows, num_cols, cat_vocabs, cat_indices, n_iter, n_jobs)
     assert dense is not None
     if dense.dtype == np.float32:
-        return _core.predict_raw_f32(model, cast(NDArray[np.float32], dense), n_iter)
-    return _core.predict_raw_f64(model, cast(NDArray[np.float64], dense), n_iter)
+        return _core.predict_raw_f32(model, cast(NDArray[np.float32], dense), n_iter, n_jobs)
+    return _core.predict_raw_f64(model, cast(NDArray[np.float64], dense), n_iter, n_jobs)
 
 
 def _resolve_honest_min_depth(value: Any) -> int:
     """honest_min_depth -> the core value: -1 off, -2 auto, 0..8 on.
 
-    "auto" (the default; None means the same) is stage 4's H3: honest split selection from
-    depth 3 for binary fits of symmetric trees with at most 1,000 training rows, off elsewhere.
+    "auto" (the default) is stage 4's H3: honest split selection from depth 3 for binary fits of
+    symmetric trees with at most 1,000 training rows, off elsewhere. None means "auto" too (the
+    default), not "off" as for early_stopping_rounds and time_limit: pass "off" to turn it off.
     """
     if value is None:
         value = "auto"
@@ -319,6 +328,225 @@ def _resolve_honest_min_depth(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or not 0 <= int(value) <= 8:
         raise ValueError(f"honest_min_depth must be None, 'off', 'auto' or an int in [0, 8], got {value!r}")
     return int(value)
+
+
+_INT32_MIN, _INT32_MAX = -(2**31), 2**31 - 1
+# Oblique direction search on fewer sampled rows is close to random (1 row: no oblique split).
+_MIN_OBLIQUE_SAMPLE_ROWS = 64
+
+
+def _int_param(name: str, value: Any, lo: int = _INT32_MIN, hi: int = _INT32_MAX) -> int:
+    """An integer parameter: an int (or an integral float such as 100.0) in [lo, hi]. Bools,
+    fractional floats and strings are refused (int() would turn True into 1 and 2.7 into 2)."""
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{name} must be an int, got {value!r}")
+    if isinstance(value, (int, np.integer)):
+        v = int(value)
+    elif isinstance(value, (float, np.floating)) and float(value).is_integer():
+        v = int(value)
+    else:
+        raise ValueError(f"{name} must be an int, got {value!r}")
+    if not lo <= v <= hi:
+        raise ValueError(f"{name} must be in [{lo}, {hi}], got {value!r}")
+    return v
+
+
+def _bool_param(name: str, value: Any) -> bool:
+    if not isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{name} must be a bool, got {value!r}")
+    return bool(value)
+
+
+def _lignum_budget_mb() -> float:
+    """MITER_LIGNUM_MAX_MB (default 512; 0 or less = never split), as a number of MB."""
+    text = os.environ.get("MITER_LIGNUM_MAX_MB", "512")
+    try:
+        value = float(text)
+    except ValueError:
+        raise ValueError(f"MITER_LIGNUM_MAX_MB must be a number of MB, got {text!r}") from None
+    if not np.isfinite(value):
+        raise ValueError(f"MITER_LIGNUM_MAX_MB must be a finite number of MB, got {text!r}")
+    return value
+
+
+def _default_feature_names(n_features: int) -> list[str]:
+    """The names a model fitted on an array gets (a DataFrame's are its column names)."""
+    return [f"f{j}" for j in range(n_features)]
+
+
+def _class_labels_to_text(classes: NDArray[Any]) -> tuple[str, list[str]] | None:
+    """(numpy dtype string, labels as text) that the model file keeps for `load_model`.
+
+    ("", []) for the labels 0..K-1 as integers, which a model file without labels means; None
+    for labels whose type cannot be written back exactly (they load as 0..K-1).
+    """
+    kind = classes.dtype.kind
+    if kind in "iu" and np.array_equal(classes, np.arange(len(classes))):
+        return "", []
+    if kind == "b":
+        return classes.dtype.str, ["True" if bool(v) else "False" for v in classes]
+    if kind in "iu":
+        return classes.dtype.str, [str(int(v)) for v in classes]
+    if kind == "f" and classes.dtype.itemsize <= 8:
+        return classes.dtype.str, [repr(float(v)) for v in classes]
+    if kind == "U":
+        return classes.dtype.str, [str(v) for v in classes]
+    if kind == "O" and all(isinstance(v, str) for v in classes):
+        return "object", [str(v) for v in classes]
+    return None
+
+
+def _class_labels_from_text(type_str: str, values: list[str]) -> NDArray[Any]:
+    """Inverse of _class_labels_to_text."""
+    if type_str == "object":
+        return np.array(values, dtype=object)
+    dtype = np.dtype(type_str)
+    if dtype.kind == "b":
+        return np.array([v == "True" for v in values], dtype=dtype)
+    return np.array(values).astype(dtype)
+
+
+def _warn_feature_names(est: Any, X: Any) -> None:
+    """scikit-learn's warnings when fit and predict disagree on DataFrame versus array input
+    (column names are checked only when both are DataFrames)."""
+    is_df = _is_pandas_dataframe(X)
+    fitted_on_df = getattr(est, "_fitted_on_dataframe", False)
+    if fitted_on_df and not is_df:
+        warnings.warn(
+            f"X does not have valid feature names, but {type(est).__name__} was fitted with "
+            "feature names",
+            UserWarning,
+            stacklevel=4,
+        )
+    elif is_df and not fitted_on_df:
+        warnings.warn(
+            f"X has feature names, but {type(est).__name__} was fitted without feature names",
+            UserWarning,
+            stacklevel=4,
+        )
+
+
+def _estimator_params_from_core(model: _core.Model) -> dict[str, Any]:
+    """Estimator parameters read back from the fitted core parameters of `model`.
+
+    The core holds the values the fit used. Where a default resolves to them, the default is
+    given back: None for the tree-shape defaults (min_data_in_leaf, lambda_l2, m_mult) when they
+    equal the shape's value, and "auto" for honest_min_depth when it is off or 3 on a binary
+    symmetric fit. What this cannot recover is stored with the model (`_stored_estimator_params`).
+    """
+    p = model.params
+    symmetric = p.grow_policy == _core.GrowPolicy.Symmetric
+
+    def shape_default(value: Any, sym_value: Any, lw_value: Any) -> Any:
+        return None if value == (sym_value if symmetric else lw_value) else value
+
+    honest: int | str = p.honest_min_depth
+    if p.honest_min_depth < 0 or (
+        p.honest_min_depth == 3 and symmetric and model.objective == _core.Objective.Binary
+    ):
+        honest = "auto"
+    return dict(
+        n_estimators=p.n_estimators,
+        learning_rate=p.learning_rate,
+        num_leaves=p.num_leaves,
+        max_depth=p.max_depth,
+        grow_policy="symmetric" if p.grow_policy == _core.GrowPolicy.Symmetric else "leafwise",
+        min_data_in_leaf=shape_default(p.min_data_in_leaf, 1, 20),
+        min_sum_hessian_in_leaf=p.min_sum_hessian_in_leaf,
+        lambda_l2=shape_default(p.lambda_l2, 3.0, 1.0),
+        min_gain_to_split=p.min_gain_to_split,
+        max_bin=p.max_bin,
+        max_cat_to_onehot=p.max_cat_to_onehot,
+        min_data_per_group=p.min_data_per_group,
+        max_categories=p.max_categories,
+        cat_smooth=p.cat_smooth,
+        cat_l2=p.cat_l2,
+        max_cat_threshold=p.max_cat_threshold,
+        m_mult=shape_default(p.m_mult, 4, 2),
+        k_proj=p.k_proj,
+        early_stopping_rounds=None if p.early_stopping_rounds == 0 else p.early_stopping_rounds,
+        early_stopping_rate=p.early_stopping_rate,
+        early_stopping_offset=p.early_stopping_offset,
+        time_limit=None if p.time_limit <= 0.0 else p.time_limit,
+        n_jobs=p.n_jobs,
+        random_state=p.random_state,
+        feature_fraction=p.feature_fraction,
+        bagging_fraction=p.bagging_fraction,
+        extra_trees=p.extra_trees,
+        oblique_sample_rows=p.oblique_sample_rows,
+        efb=p.efb,
+        max_ctr_complexity=("auto" if p.max_ctr_complexity == -1 else p.max_ctr_complexity),
+        ctr_prior_weight=p.ctr_prior_weight,
+        ctr_n_permutations=p.ctr_n_permutations,
+        ctr_max_borders=p.ctr_max_borders,
+        ctr_min_cardinality=p.ctr_min_cardinality,
+        ctr_model_size_reg=p.ctr_model_size_reg,
+        ctr_max_combo_partners=p.ctr_max_combo_partners,
+        ctr_combo_min_rows=p.ctr_combo_min_rows,
+        quantizer={
+            _core.QuantizerMode.Quantile: "quantile",
+            _core.QuantizerMode.Auto: "auto",
+            _core.QuantizerMode.AutoDataset: "auto_dataset",
+        }.get(p.quantizer_mode, "linear"),
+        multiclass_trees={
+            _core.MulticlassTrees.PerClass: "per_class",
+            _core.MulticlassTrees.Shared: "shared",
+        }.get(p.multiclass_trees, "auto"),
+        honest_min_depth=honest,
+        record_train_loss=False,
+    )
+
+
+def _jsonable_param(value: Any) -> Any:
+    """A parameter value as a JSON scalar, or a ValueError if it has none."""
+    if value is None or isinstance(value, (bool, str)):
+        return value
+    if isinstance(value, np.bool_):
+        return bool(value)
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating)) and np.isfinite(value):
+        return float(value)
+    raise ValueError(f"not a JSON scalar: {value!r}")
+
+
+def _estimator_params_to_store(est: Any, model: _core.Model) -> str:
+    """JSON of the estimator's parameters that the core parameters do not give back (empty when
+    all do, so the model file of such a fit is unchanged): "auto" and "adaptive" settings that
+    resolved to other values, an explicit value equal to a default. record_train_loss is not
+    stored: it changes no model, and its model files stay identical."""
+    from_core = _estimator_params_from_core(model)
+    stored: dict[str, Any] = {}
+    for name, value in est.get_params().items():
+        if name == "record_train_loss" or (name in from_core and _same_param(value, from_core[name])):
+            continue
+        try:
+            stored[name] = _jsonable_param(value)
+        except ValueError:
+            continue
+    return json.dumps(stored, sort_keys=True) if stored else ""
+
+
+def _same_param(a: Any, b: Any) -> bool:
+    if isinstance(a, str) or isinstance(b, str) or a is None or b is None:
+        return type(a) is type(b) and a == b
+    return bool(a == b) and isinstance(a, (bool, np.bool_)) == isinstance(b, (bool, np.bool_))
+
+
+def _stored_estimator_params(model: _core.Model) -> dict[str, Any]:
+    """The parameters stored with `model` (see `_estimator_params_to_store`); unknown names, from
+    a newer miter, are skipped."""
+    text = model.estimator_params
+    if not text:
+        return {}
+    try:
+        stored = json.loads(text)
+    except ValueError:
+        warnings.warn("The model file's estimator_params are not valid JSON; ignored", UserWarning, stacklevel=3)
+        return {}
+    if not isinstance(stored, dict):
+        return {}
+    return {k: v for k, v in stored.items() if k in _ESTIMATOR_PARAM_NAMES}
 
 
 class _BaseMiterEstimator(_SklearnBase):
@@ -419,10 +647,13 @@ class _BaseMiterEstimator(_SklearnBase):
             if not (0.0 < value <= 1.0):  # also rejects NaN
                 raise ValueError(f"{name} must be in (0, 1], got {getattr(self, name)!r}")
         p = _core.Params()
-        p.n_estimators = int(self.n_estimators)
+        p.n_estimators = _int_param("n_estimators", self.n_estimators)
         p.learning_rate = float(self.learning_rate)
-        p.num_leaves = int(self.num_leaves)
-        p.max_depth = int(self.max_depth)
+        p.num_leaves = _int_param("num_leaves", self.num_leaves)
+        p.max_depth = _int_param("max_depth", self.max_depth)
+        if p.max_depth == 0 or p.max_depth < -1:
+            # 0 and other negatives silently meant 6 (symmetric) or no split (leaf-wise).
+            raise ValueError(f"max_depth must be -1 (the default depth: 6 for symmetric trees, no limit for leaf-wise) or >= 1, got {self.max_depth!r}")
         if self.grow_policy == "leafwise":
             p.grow_policy = _core.GrowPolicy.Leafwise
         elif self.grow_policy == "symmetric":
@@ -434,20 +665,24 @@ class _BaseMiterEstimator(_SklearnBase):
         # None = the default of the tree shape: symmetric trees (the default) use the
         # S6_M4 setting (min_data_in_leaf 1, lambda_l2 3, m_mult 4); leaf-wise trees keep 20 / 1 / 2.
         symmetric = self.grow_policy == "symmetric"
-        p.min_data_in_leaf = (1 if symmetric else 20) if self.min_data_in_leaf is None else int(self.min_data_in_leaf)
+        p.min_data_in_leaf = (
+            (1 if symmetric else 20)
+            if self.min_data_in_leaf is None
+            else _int_param("min_data_in_leaf", self.min_data_in_leaf)
+        )
         p.min_sum_hessian_in_leaf = float(self.min_sum_hessian_in_leaf)
         p.lambda_l2 = (3.0 if symmetric else 1.0) if self.lambda_l2 is None else float(self.lambda_l2)
         p.min_gain_to_split = float(self.min_gain_to_split)
-        p.max_bin = int(self.max_bin)
-        p.max_cat_to_onehot = int(self.max_cat_to_onehot)
-        p.min_data_per_group = int(self.min_data_per_group)
-        p.max_categories = int(self.max_categories)
+        p.max_bin = _int_param("max_bin", self.max_bin)
+        p.max_cat_to_onehot = _int_param("max_cat_to_onehot", self.max_cat_to_onehot)
+        p.min_data_per_group = _int_param("min_data_per_group", self.min_data_per_group)
+        p.max_categories = _int_param("max_categories", self.max_categories)
         p.cat_smooth = float(self.cat_smooth)
         p.cat_l2 = float(self.cat_l2)
-        p.max_cat_threshold = int(self.max_cat_threshold)
-        p.m_mult = (4 if symmetric else 2) if self.m_mult is None else int(self.m_mult)
+        p.max_cat_threshold = _int_param("max_cat_threshold", self.max_cat_threshold)
+        p.m_mult = (4 if symmetric else 2) if self.m_mult is None else _int_param("m_mult", self.m_mult)
         p.oblique_max_depth = -1
-        if isinstance(self.k_proj, bool) or int(self.k_proj) not in (0, 2, 3):
+        if isinstance(self.k_proj, (bool, np.bool_)) or self.k_proj not in (0, 2, 3):
             raise ValueError(f"k_proj must be 0 (2 or 3 at random), 2 or 3, got {self.k_proj!r}")
         p.k_proj = int(self.k_proj)
         if self.early_stopping_rounds == "adaptive":
@@ -455,34 +690,38 @@ class _BaseMiterEstimator(_SklearnBase):
         elif isinstance(self.early_stopping_rounds, str):
             raise ValueError(f"early_stopping_rounds must be an int, None or 'adaptive', got {self.early_stopping_rounds!r}")
         else:
-            p.early_stopping_rounds = 0 if self.early_stopping_rounds is None else int(self.early_stopping_rounds)
+            p.early_stopping_rounds = (
+                0
+                if self.early_stopping_rounds is None
+                else _int_param("early_stopping_rounds", self.early_stopping_rounds)
+            )
         if not (np.isfinite(self.early_stopping_rate) and self.early_stopping_rate >= 0.0):
             raise ValueError(f"early_stopping_rate must be finite and >= 0, got {self.early_stopping_rate!r}")
-        if isinstance(self.early_stopping_offset, bool) or int(self.early_stopping_offset) < 0:
-            raise ValueError(f"early_stopping_offset must be an int >= 0, got {self.early_stopping_offset!r}")
         p.early_stopping_rate = float(self.early_stopping_rate)
-        p.early_stopping_offset = int(self.early_stopping_offset)
-        p.time_limit = 0.0 if self.time_limit is None else float(self.time_limit)
+        p.early_stopping_offset = _int_param("early_stopping_offset", self.early_stopping_offset, lo=0)
+        if self.time_limit is None:
+            p.time_limit = 0.0
+        else:
+            tl = float(self.time_limit)
+            if isinstance(self.time_limit, bool) or not (np.isfinite(tl) and tl >= 0.0):
+                # inf / nan cannot be written to the model file (it could not be loaded again).
+                raise ValueError(f"time_limit must be None or a finite number >= 0, got {self.time_limit!r}")
+            p.time_limit = tl
         if not isinstance(self.record_train_loss, (bool, np.bool_)):
             raise ValueError(f"record_train_loss must be a bool, got {self.record_train_loss!r}")
         p.record_train_loss = bool(self.record_train_loss)
-        p.n_jobs = int(self.n_jobs)
-        if isinstance(self.random_state, bool) or int(self.random_state) < 0:
-            raise ValueError(f"random_state must be a non-negative integer, got {self.random_state!r}")
-        p.random_state = int(self.random_state)
+        p.n_jobs = _int_param("n_jobs", self.n_jobs)
+        p.random_state = _int_param("random_state", self.random_state, lo=0, hi=2**64 - 1)
         p.feature_fraction = float(self.feature_fraction)
         p.bagging_fraction = float(self.bagging_fraction)
-        p.extra_trees = bool(self.extra_trees)
-        if (
-            isinstance(self.oblique_sample_rows, bool)
-            or not isinstance(self.oblique_sample_rows, (int, np.integer))
-            or int(self.oblique_sample_rows) < 0
-        ):
-            raise ValueError(f"oblique_sample_rows must be an int >= 0, got {self.oblique_sample_rows!r}")
-        p.oblique_sample_rows = int(self.oblique_sample_rows)
-        if not isinstance(self.efb, (bool, np.bool_)):
-            raise ValueError(f"efb must be a bool, got {self.efb!r}")
-        p.efb = bool(self.efb)
+        p.extra_trees = _bool_param("extra_trees", self.extra_trees)  # bool("False") is True
+        osr = _int_param("oblique_sample_rows", self.oblique_sample_rows, lo=0)
+        if 0 < osr < _MIN_OBLIQUE_SAMPLE_ROWS:
+            raise ValueError(
+                f"oblique_sample_rows must be 0 (off) or >= {_MIN_OBLIQUE_SAMPLE_ROWS}, got {self.oblique_sample_rows!r}"
+            )
+        p.oblique_sample_rows = osr
+        p.efb = _bool_param("efb", self.efb)
         if isinstance(self.max_ctr_complexity, str):
             if self.max_ctr_complexity != "auto":
                 raise ValueError(
@@ -503,23 +742,17 @@ class _BaseMiterEstimator(_SklearnBase):
                 raise ValueError(f"max_ctr_complexity must be -1 (auto) or in [0, 3], got {mcc}")
             p.max_ctr_complexity = mcc
         p.ctr_prior_weight = float(self.ctr_prior_weight)
-        p.ctr_n_permutations = int(self.ctr_n_permutations)
-        p.ctr_max_borders = int(self.ctr_max_borders)
-        if isinstance(self.ctr_min_cardinality, bool) or int(self.ctr_min_cardinality) < 0:
-            raise ValueError(f"ctr_min_cardinality must be an int >= 0, got {self.ctr_min_cardinality!r}")
-        p.ctr_min_cardinality = int(self.ctr_min_cardinality)
+        p.ctr_n_permutations = _int_param("ctr_n_permutations", self.ctr_n_permutations)
+        p.ctr_max_borders = _int_param("ctr_max_borders", self.ctr_max_borders)
+        p.ctr_min_cardinality = _int_param("ctr_min_cardinality", self.ctr_min_cardinality, lo=0)
         reg = float(self.ctr_model_size_reg)
         if not np.isfinite(reg) or reg < 0.0:
             raise ValueError(
                 f"ctr_model_size_reg must be finite and >= 0, got {self.ctr_model_size_reg!r}"
             )
         p.ctr_model_size_reg = reg
-        if isinstance(self.ctr_max_combo_partners, bool) or int(self.ctr_max_combo_partners) < 0:
-            raise ValueError(f"ctr_max_combo_partners must be an int >= 0, got {self.ctr_max_combo_partners!r}")
-        p.ctr_max_combo_partners = int(self.ctr_max_combo_partners)
-        if isinstance(self.ctr_combo_min_rows, bool) or int(self.ctr_combo_min_rows) < 0:
-            raise ValueError(f"ctr_combo_min_rows must be an int >= 0, got {self.ctr_combo_min_rows!r}")
-        p.ctr_combo_min_rows = int(self.ctr_combo_min_rows)
+        p.ctr_max_combo_partners = _int_param("ctr_max_combo_partners", self.ctr_max_combo_partners, lo=0)
+        p.ctr_combo_min_rows = _int_param("ctr_combo_min_rows", self.ctr_combo_min_rows, lo=0)
         if self.quantizer == "linear":
             p.quantizer_mode = _core.QuantizerMode.Linear
         elif self.quantizer == "quantile":
@@ -578,6 +811,13 @@ class _BaseMiterEstimator(_SklearnBase):
         y = _check_target(y, n_rows, name=name)
         sw_arr = _check_sample_weight(sample_weight, n_rows)
         self._fitted_on_dataframe = _is_pandas_dataframe(X)
+        if self._fitted_on_dataframe:
+            cols = [str(c) for c in X.columns]
+            if len(set(cols)) != len(cols):
+                dup = sorted({c for c in cols if cols.count(c) > 1})
+                # Columns are matched by name at predict: duplicates would let two of them swap
+                # places unnoticed.
+                raise ValueError(f"Feature names must be unique, got duplicates {dup}")
         if sw_arr is not None and not np.all(sw_arr > 0.0):
             # A row with weight 0 is the same as no row: it must not shape the bins, the
             # categories kept, the CTR statistics, the row counts of min_data_in_leaf or the
@@ -606,6 +846,16 @@ class _BaseMiterEstimator(_SklearnBase):
             quantizer_mode=self.quantizer,
         )
 
+        if not eval_set and params.early_stopping_rounds > 0:
+            warnings.warn(
+                f"early_stopping_rounds={self.early_stopping_rounds!r} has no effect without an "
+                f"eval_set: all n_estimators={self.n_estimators} rounds are built (or until "
+                "time_limit). Pass eval_set=[(X_val, y_val)] to stop early, or "
+                "early_stopping_rounds=None to train every round without this warning.",
+                UserWarning,
+                stacklevel=3,
+            )
+
         valid_ds_inner = None
         y_val_arr = None
         if eval_set:
@@ -628,6 +878,9 @@ class _BaseMiterEstimator(_SklearnBase):
             params,
         )
         self._model = result.model
+        # The parameters the model file cannot give back otherwise ("auto" settings and the like),
+        # so that load_model restores this estimator's configuration; usually none.
+        self._model.estimator_params = _estimator_params_to_store(self, result.model)
         self._lignum_cache: dict[int, _core.LignumPredictor | None] = {}
         self._lignum_lock = threading.Lock()
         self.best_iteration_ = result.model.best_iteration
@@ -640,7 +893,9 @@ class _BaseMiterEstimator(_SklearnBase):
         self.feature_importances_gain_ = result.model.feature_importances_gain()
         self.train_loss_ = list(result.train_loss)
         self.val_loss_ = list(result.valid_loss)
-        self._train_scores_ = result.final_train_scores()
+        # The training scores (result.final_train_scores(), n x K floats) are not kept: they were
+        # pickled with every estimator (4 MB for 50k rows x 10 classes, per AutoGluon bagged
+        # child) and, after early stopping, included the rounds that were cut.
         return result
 
     def _lignum(self, n_iter: int) -> _core.LignumPredictor | None:
@@ -699,24 +954,27 @@ class _BaseMiterEstimator(_SklearnBase):
                 f"the rounds up to the best iteration); use a value <= {model.n_rounds}, or "
                 "num_iteration=None for the best iteration"
             )
+        _warn_feature_names(self, X)
+        # The estimator's current n_jobs (set_params after fit or load), not the one in the model.
+        n_jobs = int(self.n_jobs)
         parts = _lignum_parts(model, n_iter)
         fitted_on_df = getattr(self, "_fitted_on_dataframe", False)
         if parts is not None:
-            return self._predict_raw_parts(model, X, parts, n_iter, fitted_on_df)
+            return self._predict_raw_parts(model, X, parts, n_iter, fitted_on_df, n_jobs)
         mixed, dense = _prepare_predict_inputs(model, X, fitted_on_df)
         predictor = self._lignum(n_iter)
         if predictor is None:
-            return _eval_raw(model, mixed, dense, n_iter)
+            return _eval_raw(model, mixed, dense, n_iter, n_jobs)
         if mixed is not None:
             n_rows, num_cols, cat_vocabs, cat_indices = mixed
-            return predictor.predict_raw_mixed(n_rows, num_cols, cat_vocabs, cat_indices)
+            return predictor.predict_raw_mixed(n_rows, num_cols, cat_vocabs, cat_indices, n_jobs=n_jobs)
         assert dense is not None
         if dense.dtype == np.float32:
-            return predictor.predict_raw_f32(cast(NDArray[np.float32], dense))
-        return predictor.predict_raw_f64(cast(NDArray[np.float64], dense))
+            return predictor.predict_raw_f32(cast(NDArray[np.float32], dense), n_jobs=n_jobs)
+        return predictor.predict_raw_f64(cast(NDArray[np.float64], dense), n_jobs=n_jobs)
 
     def _predict_raw_parts(
-        self, model: Any, X: Any, parts: list[tuple[int, int]], n_iter: int, fitted_on_df: bool
+        self, model: Any, X: Any, parts: list[tuple[int, int]], n_iter: int, fitted_on_df: bool, n_jobs: int
     ) -> NDArray[np.float64]:
         """Raw scores of a model too large to hold built in lignum at once (see _lignum_parts):
         each range of rounds is built, predicted and freed in turn. Each range adds its trees to
@@ -728,17 +986,17 @@ class _BaseMiterEstimator(_SklearnBase):
             try:
                 lp = _core.LignumPredictor(model, last, first)
             except ValueError:
-                return _eval_raw(model, mixed, dense, n_iter)
+                return _eval_raw(model, mixed, dense, n_iter, n_jobs)
             start = None if total is None else np.ascontiguousarray(total).reshape(-1)
             if mixed is not None:
                 n_rows, num_cols, cat_vocabs, cat_indices = mixed
-                total = lp.predict_raw_mixed(n_rows, num_cols, cat_vocabs, cat_indices, from_raw=start)
+                total = lp.predict_raw_mixed(n_rows, num_cols, cat_vocabs, cat_indices, from_raw=start, n_jobs=n_jobs)
             else:
                 assert dense is not None
                 if dense.dtype == np.float32:
-                    total = lp.predict_raw_f32(cast(NDArray[np.float32], dense), from_raw=start)
+                    total = lp.predict_raw_f32(cast(NDArray[np.float32], dense), from_raw=start, n_jobs=n_jobs)
                 else:
-                    total = lp.predict_raw_f64(cast(NDArray[np.float64], dense), from_raw=start)
+                    total = lp.predict_raw_f64(cast(NDArray[np.float64], dense), from_raw=start, n_jobs=n_jobs)
             del lp
         assert total is not None
         return total
@@ -756,6 +1014,7 @@ class _BaseMiterEstimator(_SklearnBase):
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         state = dict(state)
+        state.pop("_train_scores_", None)  # held by pickles of earlier versions; no longer kept
         model_json = state.pop("_model_json", None)
         base = getattr(super(), "__setstate__", None)
         if _HAS_SKLEARN and base is not None:
@@ -795,68 +1054,27 @@ class _BaseMiterEstimator(_SklearnBase):
 
     @classmethod
     def _from_core_model(cls, model: _core.Model) -> Any:
-        p = model.params
-        est = cls(
-            n_estimators=p.n_estimators,
-            learning_rate=p.learning_rate,
-            num_leaves=p.num_leaves,
-            max_depth=p.max_depth,
-            grow_policy="symmetric" if p.grow_policy == _core.GrowPolicy.Symmetric else "leafwise",
-            min_data_in_leaf=p.min_data_in_leaf,
-            min_sum_hessian_in_leaf=p.min_sum_hessian_in_leaf,
-            lambda_l2=p.lambda_l2,
-            min_gain_to_split=p.min_gain_to_split,
-            max_bin=p.max_bin,
-            max_cat_to_onehot=p.max_cat_to_onehot,
-            min_data_per_group=p.min_data_per_group,
-            max_categories=p.max_categories,
-            cat_smooth=p.cat_smooth,
-            cat_l2=p.cat_l2,
-            max_cat_threshold=p.max_cat_threshold,
-            m_mult=p.m_mult,
-            k_proj=p.k_proj,
-            early_stopping_rounds=None if p.early_stopping_rounds == 0 else p.early_stopping_rounds,
-            early_stopping_rate=p.early_stopping_rate,
-            early_stopping_offset=p.early_stopping_offset,
-            time_limit=None if p.time_limit <= 0.0 else p.time_limit,
-            n_jobs=p.n_jobs,
-            random_state=p.random_state,
-            feature_fraction=p.feature_fraction,
-            bagging_fraction=p.bagging_fraction,
-            extra_trees=p.extra_trees,
-            oblique_sample_rows=p.oblique_sample_rows,
-            efb=p.efb,
-            max_ctr_complexity=("auto" if p.max_ctr_complexity == -1 else p.max_ctr_complexity),
-            ctr_prior_weight=p.ctr_prior_weight,
-            ctr_n_permutations=p.ctr_n_permutations,
-            ctr_max_borders=p.ctr_max_borders,
-            ctr_min_cardinality=p.ctr_min_cardinality,
-            ctr_model_size_reg=p.ctr_model_size_reg,
-            ctr_max_combo_partners=p.ctr_max_combo_partners,
-            ctr_combo_min_rows=p.ctr_combo_min_rows,
-            quantizer={
-                _core.QuantizerMode.Quantile: "quantile",
-                _core.QuantizerMode.Auto: "auto",
-                _core.QuantizerMode.AutoDataset: "auto_dataset",
-            }.get(p.quantizer_mode, "linear"),
-            multiclass_trees={
-                _core.MulticlassTrees.PerClass: "per_class",
-                _core.MulticlassTrees.Shared: "shared",
-            }.get(p.multiclass_trees, "auto"),
-            honest_min_depth="off" if p.honest_min_depth < 0 else p.honest_min_depth,
-        )
+        kwargs = _estimator_params_from_core(model)
+        kwargs.update(_stored_estimator_params(model))
+        est = cls(**kwargs)
         est._model = model
         est._lignum_cache = {}
         est._lignum_lock = threading.Lock()
-        est._fitted_on_dataframe = False
+        # A model fitted on a DataFrame keeps its column names; one fitted on an array has the
+        # names f0, f1, ... (a DataFrame with exactly those column names loads as array-fitted).
+        names = list(model.feature_names)
+        est._fitted_on_dataframe = names != _default_feature_names(len(names))
+        if est._fitted_on_dataframe:
+            est.feature_names_in_ = np.array(names, dtype=object)
         est.best_iteration_ = model.best_iteration
         est.n_features_in_ = model.n_features
         est.feature_importances_ = model.feature_importances_split()
         est.feature_importances_gain_ = model.feature_importances_gain()
         return est
 
+_ESTIMATOR_PARAM_NAMES = frozenset(inspect.signature(_BaseMiterEstimator.__init__).parameters) - {"self"}
+
 if not _HAS_SKLEARN:  # pragma: no cover - minimal parameter API without scikit-learn
-    import inspect
 
     _PARAM_NAMES = [n for n in inspect.signature(_BaseMiterEstimator.__init__).parameters if n != "self"]
 
@@ -886,8 +1104,89 @@ def adaptive_early_stopping(n_train: int) -> tuple[int, float, int]:
     return int(rounds), 0.3, 20
 
 
+_CLASS_DOC = """{summary}
+
+    Symmetric (oblivious) trees of depth 6 with oblique splits by default; leaf-wise trees with
+    ``grow_policy="leafwise"``. Categorical features (pandas ``category`` columns, or
+    ``categorical_feature`` in ``fit``) are handled natively, missing values (NaN) need no
+    imputation, and the model is the same for any ``n_jobs``.
+
+    The parameters most worth setting: ``n_estimators`` (5000) with ``eval_set`` in ``fit`` and
+    ``early_stopping_rounds`` (50); ``learning_rate`` (0.05); ``max_depth`` (-1: 6 for symmetric
+    trees); ``grow_policy``; ``n_jobs`` (-1: all cores); ``random_state``. Every parameter is
+    listed in the Parameters guide (https://misterekkk.github.io/miter/guides/parameters/).
+
+    Attributes (after ``fit``)
+    --------------------------
+{attributes}    best_iteration_ : int
+        Rounds used by ``predict`` (the best round with early stopping, else all rounds).
+    n_features_in_ : int
+    feature_names_in_ : ndarray of str
+        Column names, when fitted on a DataFrame.
+    feature_importances_ : ndarray
+        Number of splits on each feature; ``feature_importances_gain_`` sums their gains.
+    val_loss_, train_loss_ : list of float
+        Loss per round on ``eval_set``; on the training rows only with ``record_train_loss``.
+
+    Examples
+    --------
+    >>> est = {name}().fit(X_train, y_train, eval_set=[(X_val, y_val)])  # doctest: +SKIP
+    >>> est.{predict_method}(X_test)  # doctest: +SKIP
+    """
+
+_FIT_DOC = """Fit the model.
+
+        Parameters
+        ----------
+        X : array-like or pandas DataFrame of shape (n_samples, n_features)
+            Numeric columns (NaN = missing; nullable and datetime columns are read as numbers) and
+            categorical columns. A string column must be marked as categorical
+            (``categorical_feature`` or ``astype("category")``).
+        y : array-like of shape (n_samples,)
+            {target}
+        sample_weight : array-like of shape (n_samples,), optional
+            Non-negative row weights, used as given (not normalised). Rows of weight 0 are dropped.
+        eval_set : list of one (X_val, y_val) pair, optional
+            Validation data for early stopping (``early_stopping_rounds``) and ``val_loss_``.
+            Without it every one of ``n_estimators`` rounds is built, and ``fit`` warns if
+            ``early_stopping_rounds`` is set.
+        categorical_feature : "auto", list of int or str, or None
+            "auto": pandas ``category`` columns; a list: those columns (by index or name); None:
+            no categorical feature.
+
+        Returns
+        -------
+        self
+        """
+
+_PREDICT_DOC = """{summary}
+
+        Parameters
+        ----------
+        X : array-like or pandas DataFrame of shape (n_samples, n_features)
+            Same columns as in ``fit`` (by name for a DataFrame fit).
+        num_iteration : int, optional
+            Use the first ``num_iteration`` rounds; None or 0: ``best_iteration_``.
+
+        Returns
+        -------
+        {returns}
+        """
+
+_LOAD_DOC = """Load a model saved with ``save_model`` (JSON) as a fitted {name}.
+
+        Predictions equal the saved model's bit for bit; ``get_params()`` gives the parameters it
+        was fitted with{labels}.
+        """
+
+
 class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
-    """Gradient-boosted decision tree regressor (L2 loss)."""
+    __doc__ = _CLASS_DOC.format(
+        summary="Gradient-boosted decision tree regressor (squared error).",
+        attributes="",
+        name="MiterRegressor",
+        predict_method="predict",
+    )
 
     _objective = _core.Objective.Regression
 
@@ -909,8 +1208,14 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
         )
         return self
 
+    fit.__doc__ = _FIT_DOC.format(target="Target values (finite).")
+
     def predict(self, X: Any, num_iteration: int | None = None) -> NDArray[np.float64]:
         return self._predict_raw(X, num_iteration=num_iteration)
+
+    predict.__doc__ = _PREDICT_DOC.format(
+        summary="Predicted values.", returns="ndarray of shape (n_samples,)"
+    )
 
     @classmethod
     def load_model(cls, path: str) -> MiterRegressor:
@@ -920,9 +1225,16 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
         est: MiterRegressor = cls._from_core_model(model)
         return est
 
+    load_model.__func__.__doc__ = _LOAD_DOC.format(name="MiterRegressor", labels="")  # type: ignore[attr-defined]
+
 
 class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
-    """Gradient-boosted decision tree classifier (binary log-loss and multiclass softmax)."""
+    __doc__ = _CLASS_DOC.format(
+        summary="Gradient-boosted decision tree classifier (binary log-loss, multiclass softmax).",
+        attributes="    classes_ : ndarray\n        The class labels, sorted.\n",
+        name="MiterClassifier",
+        predict_method="predict_proba",
+    )
 
     def __sklearn_tags__(self) -> Any:
         tags = super().__sklearn_tags__()
@@ -988,9 +1300,47 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
             eval_set=eval_set,
             categorical_feature=categorical_feature,
         )
+        # The class labels go into the model file, so that load_model restores classes_.
+        labels = _class_labels_to_text(np.asarray(self.classes_))
+        if labels is not None:
+            self._model.class_label_type, self._model.class_labels = labels
         return self
 
+    fit.__doc__ = _FIT_DOC.format(target="Class labels (integers, strings, booleans; at least 2 classes).")
+
+    def save_model(self, path: str, format_version: int | None = None) -> None:
+        model = self._check_fitted()
+        classes = getattr(self, "classes_", None)
+        if (
+            classes is not None
+            and not model.class_labels
+            and not np.array_equal(classes, np.arange(len(classes)))
+        ):
+            warnings.warn(
+                f"The class labels {classes!r} cannot be stored in the model file (labels of dtype "
+                f"{np.asarray(classes).dtype}); load_model gives the labels 0..{len(classes) - 1} "
+                "in their place. Pickle keeps them.",
+                UserWarning,
+                stacklevel=2,
+            )
+        super().save_model(path, format_version)
+
+    save_model.__doc__ = _BaseMiterEstimator.save_model.__doc__
+
     def predict_proba(self, X: Any, num_iteration: int | None = None) -> NDArray[np.float64]:
+        """Class probabilities, one column per class of ``classes_``.
+
+        Parameters
+        ----------
+        X : array-like or pandas DataFrame of shape (n_samples, n_features)
+            Same columns as in ``fit`` (by name for a DataFrame fit).
+        num_iteration : int, optional
+            Use the first ``num_iteration`` rounds; None or 0: ``best_iteration_``.
+
+        Returns
+        -------
+        ndarray of shape (n_samples, n_classes)
+        """
         # Raw scores through lignum; transformed via miter sigmoid or softmax.
         model = self._check_fitted()
         raw = self._predict_raw(X, num_iteration=num_iteration)
@@ -1003,6 +1353,10 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
         classes = getattr(self, "classes_", np.arange(proba.shape[1]))
         return classes[np.argmax(proba, axis=1)]
 
+    predict.__doc__ = _PREDICT_DOC.format(
+        summary="Predicted class labels (the most probable class).", returns="ndarray of shape (n_samples,)"
+    )
+
     @classmethod
     def load_model(cls, path: str) -> MiterClassifier:
         model = _core.load_model_json(str(path))
@@ -1011,5 +1365,11 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
         est: MiterClassifier = cls._from_core_model(model)
         est._objective = model.objective
         k = int(model.n_classes) if model.objective == _core.Objective.Multiclass else 2
-        est.classes_ = np.arange(k)
+        # Files written before the labels were stored, or for the labels 0..K-1, hold none.
+        labels = list(model.class_labels)
+        est.classes_ = _class_labels_from_text(model.class_label_type, labels) if labels else np.arange(k)
         return est
+
+    load_model.__func__.__doc__ = _LOAD_DOC.format(  # type: ignore[attr-defined]
+        name="MiterClassifier", labels=", and ``classes_`` the labels it was trained on"
+    )

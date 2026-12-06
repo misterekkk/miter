@@ -15,6 +15,7 @@
 
 #include "core/ctr.hpp"
 #include "model/lignum_export.hpp"
+#include "util/threading.hpp"
 
 namespace miter {
 
@@ -217,9 +218,9 @@ void lignum_predict_raw(const lignum::Model& lm, const LignumModelMeta& meta, st
                         bool from_out) {
     const auto predict_matrix = [&](const double* X, std::size_t n, std::size_t cols, double* dst) {
         if (from_out) {
-            lm.predict_raw_from(X, n, cols, dst, n_jobs);
+            lm.predict_raw_from(X, n, cols, dst, resolve_num_threads(n_jobs));
         } else {
-            lm.predict_raw(X, n, cols, dst, n_jobs);
+            lm.predict_raw(X, n, cols, dst, resolve_num_threads(n_jobs));
         }
     };
     const std::size_t p = meta.n_features;
@@ -393,10 +394,11 @@ void lignum_predict_raw(const lignum::Model& lm, const LignumModelMeta& meta, st
 
         const MiterColumnSource source(p, cols, cat_sub_to_feat, num_cols, cat_cols);
         if (from_out) {
-            lignum::predict_columns_raw_from(lm, source, n_rows, stride, out, n_jobs);
+            lignum::predict_columns_raw_from(lm, source, n_rows, stride, out,
+                                             resolve_num_threads(n_jobs));
         } else {
-            lignum::predict_columns(lm, source, n_rows, stride, out, true, n_jobs,
-                                    lignum::Strategy::Auto);
+            lignum::predict_columns(lm, source, n_rows, stride, out, true,
+                                    resolve_num_threads(n_jobs), lignum::Strategy::Auto);
         }
         return;
     }

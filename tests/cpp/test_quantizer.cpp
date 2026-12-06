@@ -1,11 +1,15 @@
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <gtest/gtest.h>
 #include <limits>
 #include <random>
 #include <set>
 #include <stdexcept>
+#include <string>
+#include <thread>
 #include <vector>
 
 #include "core/booster.hpp"
@@ -293,6 +297,122 @@ TEST(QuantizerTest, QuantileBoosterJsonRoundTripAndEvaluatorBitExact) {
         EXPECT_EQ(std::bit_cast<std::uint64_t>(pred_orig[i]),
                   std::bit_cast<std::uint64_t>(rob1.final_train_scores[i]));
     }
+}
+
+TEST(QuantizerTest, ExtremeSpansAreNotConstant) {
+    // Audit BUGS B2 / DATA#7: a span below kQ16MaxCode / DBL_MAX overflowed the scale, and a span
+    // above DBL_MAX overflowed hi - lo; both made the column constant.
+    std::vector<double> tiny;
+    std::vector<double> huge;
+    for (int i = 0; i < 200; ++i) {
+        tiny.push_back(static_cast<double>(i - 100) * 1e-310);
+        huge.push_back(static_cast<double>(i - 100) * 1.7e306);
+    }
+    for (const auto mode : {miter::QuantizerMode::Linear, miter::QuantizerMode::Quantile,
+                            miter::QuantizerMode::Auto}) {
+        const auto qt = miter::Q16Quantizer::fit(tiny, mode);
+        EXPECT_FALSE(qt.is_constant);
+        EXPECT_EQ(qt.encode_u16(tiny.front()), 0);
+        EXPECT_EQ(qt.encode_u16(tiny.back()), miter::kQ16MaxCode);
+        EXPECT_LT(qt.encode_u16(-1e-310), qt.encode_u16(1e-310));
+        const auto qh = miter::Q16Quantizer::fit(huge, mode);
+        EXPECT_FALSE(qh.is_constant);
+        EXPECT_LT(qh.encode_u16(-1e306), qh.encode_u16(1e306));
+        EXPECT_EQ(qh.encode_u16(huge.back()), miter::kQ16MaxCode);
+    }
+    const std::vector<double> two{-1.7e308, 1.7e308};
+    const auto q_two = miter::Q16Quantizer::fit(two);
+    EXPECT_FALSE(q_two.is_constant);
+    EXPECT_EQ(q_two.encode_u16(-1.7e308), 0);
+    EXPECT_EQ(q_two.encode_u16(1.7e308), miter::kQ16MaxCode);
+    // The type-7 interpolation no longer overflows between values near -+DBL_MAX.
+    const std::vector<double> sorted{-1.7e308, 1.7e308};
+    EXPECT_TRUE(std::isfinite(miter::quantile_type7_sorted(sorted, 0.5)));
+}
+
+TEST(QuantizerTest, LoadedModelWithoutHonestKeyIsOff) {
+    // Audit MODEL#4: a file without honest_min_depth (honest selection was off) loaded as
+    // kHonestAuto; it now loads as kHonestOff, and a value that was on stays.
+    std::vector<double> X(200);
+    std::vector<double> y(200);
+    for (std::size_t i = 0; i < 200U; ++i) {
+        X[i] = static_cast<double>(i);
+        y[i] = (i % 3U == 0U) ? 1.0 : 0.0;
+    }
+    const auto ds = miter::Dataset::fit_numeric(X.data(), 200U, 1U, false, {}, {"x"});
+    miter::Params p{};
+    p.n_estimators = 3;
+    p.m_mult = 0;
+    p.early_stopping_rounds = 0;
+    p.n_jobs = 1;
+    p.grow_policy = miter::GrowPolicy::Symmetric;
+    for (const int honest : {miter::kHonestOff, 2}) {
+        p.honest_min_depth = honest;
+        const auto r = miter::fit_booster(ds, miter::Objective::Binary, y, {}, nullptr, {}, {}, p);
+        const std::string j = miter::model_to_json(r.model);
+        const miter::Model loaded = miter::model_from_json(j);
+        EXPECT_EQ(loaded.params.honest_min_depth, honest);
+        EXPECT_EQ(miter::model_to_json(loaded), j);
+        EXPECT_EQ(j.find("estimator_params"), std::string::npos);
+    }
+    // estimator_params: opaque text, written only when set, read back unchanged.
+    auto r = miter::fit_booster(ds, miter::Objective::Binary, y, {}, nullptr, {}, {}, p);
+    r.model.estimator_params = R"({"honest_min_depth": "off", "note": "a \"quoted\" value"})";
+    const std::string j = miter::model_to_json(r.model);
+    EXPECT_NE(j.find("\"estimator_params\": "), std::string::npos);
+    const miter::Model loaded = miter::model_from_json(j);
+    EXPECT_EQ(loaded.estimator_params, r.model.estimator_params);
+    EXPECT_EQ(miter::model_to_json(loaded), j);
+}
+
+TEST(ModelJsonTest, ConcurrentSavesOfOnePathLeaveOneValidFile) {
+    // Audit MODEL#8: the temp file of an atomic save was named after a stack address, which two
+    // savers could share. Each save now has its own temp file; the last rename wins.
+    std::vector<double> X(100);
+    std::vector<double> y(100);
+    for (std::size_t i = 0; i < 100U; ++i) {
+        X[i] = static_cast<double>(i);
+        y[i] = static_cast<double>(i % 7U);
+    }
+    const auto ds = miter::Dataset::fit_numeric(X.data(), 100U, 1U, false, {}, {"x"});
+    miter::Params p{};
+    p.n_estimators = 3;
+    p.early_stopping_rounds = 0;
+    p.n_jobs = 1;
+    const auto r = miter::fit_booster(ds, miter::Objective::Regression, y, {}, nullptr, {}, {}, p);
+    const std::string expected = miter::model_to_json(r.model);
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("miter_concurrent_save_" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(dir);
+    const std::string path = (dir / "m.json").string();
+    std::vector<std::thread> threads;
+    std::atomic<int> failures{0};
+    for (int t = 0; t < 8; ++t) {
+        threads.emplace_back([&] {
+            for (int i = 0; i < 20; ++i) {
+                try {
+                    miter::save_model_json(r.model, path, 0);
+                } catch (...) {
+                    failures.fetch_add(1);
+                }
+            }
+        });
+    }
+    for (auto& th : threads) {
+        th.join();
+    }
+#ifndef _WIN32
+    // Windows may refuse a rename onto a file another rename is replacing at that moment.
+    EXPECT_EQ(failures.load(), 0);
+#endif
+    EXPECT_EQ(miter::model_to_json(miter::load_model_json(path)), expected);
+    std::size_t n_files = 0U;
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+        (void)entry;
+        ++n_files;
+    }
+    EXPECT_EQ(n_files, 1U); // no temp file left behind
+    std::filesystem::remove_all(dir);
 }
 
 } // namespace

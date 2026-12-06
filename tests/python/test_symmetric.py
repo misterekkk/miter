@@ -142,7 +142,8 @@ def test_symmetric_large_n_thread_invariance() -> None:
         early_stopping_rounds=None,
         n_jobs=1,
         random_state=17,
-    ).fit(df, y)
+    )
+    train_scores1 = m1._fit_impl(df, y).final_train_scores()  # the estimator does not keep them
     m4 = MiterRegressor(
         grow_policy="symmetric",
         max_depth=6,
@@ -156,7 +157,7 @@ def test_symmetric_large_n_thread_invariance() -> None:
         "params": {**json.loads(_core.model_to_json(m4._model))["params"], "n_jobs": 1},
     }
     np.testing.assert_array_equal(m1.predict(df), m4.predict(df))
-    np.testing.assert_array_equal(m1._train_scores_, m1.predict(df))
+    np.testing.assert_array_equal(train_scores1, m1.predict(df))
 
 
 def test_min_sum_hessian_in_leaf_applies_with_l2() -> None:

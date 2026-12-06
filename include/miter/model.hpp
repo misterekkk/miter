@@ -144,6 +144,17 @@ struct Model {
     std::size_t best_iteration = 0;
     Params params;
     std::vector<std::string> feature_names;
+    /// A classifier's class labels as text, one per class in class order, and how to read them
+    /// back (`class_label_type`, a numpy dtype string such as "<U3", "<i8", "|b1" or "object").
+    /// Set by the Python estimator so that a loaded model predicts the labels it was trained on;
+    /// empty (and not written to JSON) for the labels 0..K-1, which a model without them uses.
+    /// Training and prediction ignore them.
+    std::vector<std::string> class_labels;
+    std::string class_label_type;
+    /// The Python estimator's settings that `params` cannot give back (such as "auto" values that
+    /// resolved at fit time), as a JSON object text; empty, and not written to JSON, when there
+    /// are none. Opaque here: training and prediction ignore it.
+    std::string estimator_params;
     std::vector<std::uint8_t> feature_kinds; // 0 = Numeric, 1 = Categorical
     std::vector<QuantizerInfo> quantizers;
     std::vector<CatFeatureInfo> cat_features;

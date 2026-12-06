@@ -310,7 +310,9 @@ void qreconstruct_from_small(QBin* hist_f, const QBin* prev_f, const std::uint8_
         const QBin* src_small = hist_f + pp * stride;
         const QBin* __restrict src_prev = prev_f + pp * stride;
         QBin* dst_small = hist_f + small_l * stride;
-        QBin* __restrict dst_large = hist_f + large_l * stride;
+        // Not __restrict: for pair 0 with the small child on the right, dst_large is hist_f + 0,
+        // the same slot as src_small (each element is read before it is written).
+        QBin* dst_large = hist_f + large_l * stride;
         for (std::size_t b = 0U; b < stride; ++b) {
             const QBin sh = src_small[b];
             const QBin ph = src_prev[b];
@@ -370,7 +372,9 @@ void reconstruct_sym_hist_from_small(HistBin* hist_f, const HistBin* prev_f,
         const HistBin* src_small = hist_f + pp * stride;
         const HistBin* __restrict src_prev = prev_f + pp * stride;
         HistBin* dst_small = hist_f + small_l * stride;
-        HistBin* __restrict dst_large = hist_f + large_l * stride;
+        // Not __restrict: for pair 0 with the small child on the right, dst_large is hist_f + 0,
+        // the same slot as src_small (each element is read before it is written).
+        HistBin* dst_large = hist_f + large_l * stride;
         for (std::size_t b = 0U; b < stride; ++b) {
             const HistBin sh = src_small[b];
             const HistBin ph = src_prev[b];

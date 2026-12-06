@@ -15,13 +15,12 @@ def test_regressor_bitwise_exactness_and_json_roundtrip(tmp_path: Path) -> None:
     X[1, 0] = 6.0
     y = 2.5 * X[:, 0] - np.nan_to_num(X[:, 2], nan=1.0) + 0.1 * rng.normal(size=200)
 
-    reg = MiterRegressor(
-        n_estimators=40, learning_rate=0.15, num_leaves=8, min_data_in_leaf=5
-    ).fit(X, y)
+    reg = MiterRegressor(n_estimators=40, learning_rate=0.15, num_leaves=8, min_data_in_leaf=5)
+    train_scores = reg._fit_impl(X, y).final_train_scores()  # the estimator does not keep them
 
     pred_c = reg.predict(np.ascontiguousarray(X))
     pred_f = reg.predict(np.asfortranarray(X))
-    np.testing.assert_array_equal(pred_c, reg._train_scores_)
+    np.testing.assert_array_equal(pred_c, train_scores)
     np.testing.assert_array_equal(pred_c, pred_f)
     assert np.sqrt(np.mean((pred_c - y) ** 2)) < 0.4 * np.std(y)
 
@@ -77,8 +76,8 @@ def test_pandas_feature_name_validation_and_sample_weight() -> None:
     w = np.array([1.0, 2.0, 2.0, 1.0])
 
     reg = miter.MiterRegressor(n_estimators=5, learning_rate=0.5, num_leaves=2, min_data_in_leaf=1)
-    reg.fit(df, y, sample_weight=w)
-    np.testing.assert_array_equal(reg.predict(df), reg._train_scores_)
+    train_scores = reg._fit_impl(df, y, sample_weight=w).final_train_scores()
+    np.testing.assert_array_equal(reg.predict(df), train_scores)
 
     with pytest.raises(ValueError, match="Feature names mismatch"):
         reg.predict(df.rename(columns={"b": "z"}))

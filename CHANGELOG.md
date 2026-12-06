@@ -30,6 +30,18 @@ All notable changes to miter. The format follows
   categorical features all have at most 4 or more than 16 categories are unchanged.
   `ctr_min_cardinality=16` restores the old models.
 
+- **`fit` without an `eval_set` warns that `early_stopping_rounds` has no effect.** With the
+  default `early_stopping_rounds=50` and no `eval_set`, all `n_estimators` (5000) rounds were built
+  silently. The model is unchanged; the `UserWarning` says so and points to
+  `eval_set=[(X_val, y_val)]`, or `early_stopping_rounds=None` to train every round without it.
+  An automatic validation split is not part of this change. The AutoGluon adapter, which already
+  warns when no validation row is usable, turns early stopping off in that case instead of warning
+  twice.
+
+- **Docstrings for the estimators.** `help(MiterClassifier)` and `help(MiterRegressor)` describe the
+  model, the parameters most worth setting (with a link to the Parameters guide) and the fitted
+  attributes; `fit`, `predict`, `predict_proba` and `load_model` document their arguments.
+
 - **`train_loss_` is empty unless `record_train_loss=True`.** Computing the training-set loss
   after every tree was one extra pass over the training rows per round (with `exp`/`log1p` for
   classification), up to about a fifth of the fit time for multiclass, and only filled
@@ -38,6 +50,158 @@ All notable changes to miter. The format follows
   `best_iteration_`, or `len(val_loss_)` with an `eval_set`, to count the trees built.
 
 ### Fixed
+
+- **`lambda_l2=0` together with `min_sum_hessian_in_leaf=0`: models with this (non-default)
+  combination change.** A leaf side holding rows but no hessian (rows of the honest half B only,
+  with `honest_min_depth`) gave 0/0 = NaN in the level gain, which dropped the whole candidate,
+  so a worse split won (example: 0.976 chosen where 3.333 was available). Such a side now counts
+  as empty, as it already did with a positive hessian floor. Every other setting, including the
+  defaults and all `lambda_l2 > 0` or `min_sum_hessian_in_leaf > 0` fits, gives the same models
+  (all 62 `model_hashes` configurations unchanged).
+
+- **Columns of extreme magnitude keep their signal: models of such columns change.** A numeric
+  column whose central span was below about 3.6e-304 (values near 1e-305 or subnormal) overflowed
+  the linear scale, and one whose span exceeded DBL_MAX (values near +-1.7e308) overflowed
+  `hi - lo`; either way the column was treated as constant, in every `quantizer` mode (a clean
+  sign signal at 1e-305: MAE 0.47 instead of 0.11). A huge span now gets a linear scale computed
+  without the overflow; a tiny span, which has no finite linear scale, gets quantile knots. The
+  type-7 quantile no longer overflows between values near -+DBL_MAX, and model files load
+  subnormal numbers (libc++ refused them). Columns with an ordinary span are unchanged (all 62
+  `model_hashes` configurations identical). Audit BUGS B2 / DATA#7.
+
+- **A string column gives an error that names it and the fix; datetimes are read reliably.**
+  A plain string column (`object`, or pandas' `string` / `str` dtype, the default for text in
+  pandas 3) failed with `could not convert string to float: 'b'`, naming neither the column nor
+  the fix. The `ValueError` now names the column and its dtype and suggests
+  `categorical_feature=[...]` or `.astype("category")` (for arrays: the column index); period and
+  other object columns get the same message as a `TypeError` (the class of the conversion error,
+  as scikit-learn expects), at fit and at predict. Datetime and timedelta columns
+  were read through a plain float cast: `NaT` became -9.2e18 instead of missing, and the value
+  depended on the unit (`datetime64[s]` gave seconds, `[ns]` nanoseconds), so a model fitted on one
+  unit predicted wrongly on another. They are now nanoseconds whatever the unit (tz-aware: UTC),
+  with `NaT` as NaN; `datetime64[ns]` columns without `NaT` give the same values, and models, as
+  before. Nullable `Int64` / `Float64` / `boolean` columns were already numeric with `pd.NA` as
+  missing; now tested and documented. Audit BUGS B6, UX review items 2 and 4.
+
+- **`load_model` gives back the parameters the estimator was fitted with,** so
+  `sklearn.base.clone(loaded)` refits with the original configuration. A loaded model's
+  `get_params()` showed the values the fit resolved: `None` defaults as numbers,
+  `honest_min_depth="auto"` as 3 or `"off"`, `early_stopping_rounds="adaptive"` as 300 / 0.3 / 20.
+  Defaults are now read back where the stored values allow it, and the settings that cannot be
+  read back (for example `honest_min_depth="off"`, an explicit `3`, `"adaptive"`, or an explicit
+  value equal to a default) are stored in a new optional `"estimator_params"` entry, written only
+  when needed: model files of other fits are byte-identical (all 62 `model_hashes`
+  configurations), and older miter versions ignore the entry. `record_train_loss` is not stored.
+  In C++, a file without `honest_min_depth` now loads as off (`kHonestOff`), as the fit used,
+  instead of `kHonestAuto`. Predictions do not change. Audit MODEL#4.
+
+- **Two saves of one model path no longer share a temporary file.** `save_model` writes to a
+  temporary file and renames it; the name came from the address of a local variable, which two
+  processes (or two saves) could share, so one could overwrite the other's half-written file
+  before the rename. The name now combines OS random bits, the clock and a counter. Audit MODEL#8.
+
+- **`n_jobs=-2` means all cores but one,** as in scikit-learn and joblib (`-k`: all but `k - 1`,
+  at least 1). Every value at or below 0 used all cores. `-1` and `0` still do. Models do not
+  depend on `n_jobs`. Audit BOOST B7.
+
+- **`load_model` restores a classifier's class labels.** The model file kept only the number of
+  classes, so after `save_model` / `load_model` a classifier trained on labels other than 0..K-1
+  predicted the codes instead: `'cat'`, `'dog'` came back as 0, 1, and `{-1, 1}` or `{1, 2}` as
+  `{0, 1}` (`predict_proba` was right; pickle was not affected). Model files now hold the labels
+  and their dtype (`"class_labels"`, written only for labels other than the integers 0..K-1, so
+  other model files are byte-identical); files without them load as before. Labels of a type that
+  cannot be written back exactly (an object array of non-strings) still load as 0..K-1, and
+  `save_model` warns. C++ `Model::class_labels` / `class_label_type`.
+
+- **Column names are checked after `load_model`, and DataFrame versus array input warns.**
+  - **After loading:** a model fitted on a DataFrame and reloaded with `load_model` accepted a
+    DataFrame with its columns in another order and predicted wrong values; the fitted estimator
+    and a pickle raise "Feature names mismatch". `load_model` now restores `feature_names_in_` and
+    the check from the names in the file. A model fitted on an array (names `f0`, `f1`, ...) loads
+    without them, as before.
+  - **Mixed input:** predicting on an array with a model fitted on a DataFrame, or the reverse,
+    now gives scikit-learn's `UserWarning`s ("X does not have valid feature names, but ... was
+    fitted with feature names" / "X has feature names, but ... was fitted without feature names").
+    Column names are still compared only when both are DataFrames.
+  - **Duplicate column names** are rejected at `fit` (`ValueError`): with them, two columns of the
+    same name could swap places at predict unnoticed.
+  - Models and predictions do not change.
+
+- **`time_limit` must be finite and >= 0.** `time_limit=float("inf")` (or `nan`) was accepted,
+  and the model file then held a bare `inf`, which no JSON reader accepts: the model could be
+  saved and pickled but never loaded again (joblib, AutoGluon). A negative value silently meant no
+  limit. Both now raise `ValueError` (`None` or 0 still mean no limit; C++ `validate_params` too),
+  and the model writer refuses any non-finite parameter instead of writing an unreadable file.
+  The AutoGluon adapter passes a negative remaining time as no limit, as before.
+
+- **Prediction uses the estimator's current `n_jobs`.** It used the `n_jobs` stored in the model
+  at fit time, so `set_params(n_jobs=...)` after `fit` had no effect on `predict`, and a loaded
+  model predicted with the setting of the process that trained it (default -1: all cores), which
+  oversubscribes when many models predict in parallel processes. Predictions are unchanged (they
+  do not depend on the thread count). The AutoGluon / TabArena adapter still fits with
+  AutoGluon's `num_cpus` but now predicts with all cores (`n_jobs=-1`), as AutoGluon does for
+  LightGBM, XGBoost and CatBoost: it predicted on 1 thread before (all-core predict was 1.5 to
+  6.7 times faster on 7 TabArena tasks, bitwise equal). The `_core` predict functions and
+  `LignumPredictor.predict_raw_*` take an optional `n_jobs` (None = the model's, as before).
+
+- **Fitted estimators no longer keep the training scores (`_train_scores_`), so pickles are
+  smaller.** The private n x K array of raw training scores was kept on every estimator and
+  pickled with it: 4.0 MB of a 4.02 MB pickle for 50,000 rows and 10 classes, once per AutoGluon
+  bagged child. After early stopping it also included the rounds that were cut, so it did not
+  equal `predict(X_train)`. It was read only by tests. Pickles of earlier versions load and drop
+  it. Models and predictions do not change.
+
+- **AutoGluon / TabArena adapter, multiclass edge cases.**
+  - **A class whose rows all have weight 0:** `MiterClassifier` drops such rows and the class with
+    them, but the adapter took the classes from all rows, so it returned too few probability
+    columns (or failed) and kept that class's validation rows (which raise "unseen class labels").
+    It now takes the classes from the rows of positive weight and the probability columns from
+    the fitted model's `classes_`.
+  - **No usable validation row:** when no validation row belongs to a class of the training fold,
+    the adapter trained without early stopping silently (up to `n_estimators`, 10,000 by default,
+    or the time limit); it now warns.
+  - Other fits are unchanged.
+
+- **AutoGluon / TabArena adapter: fits use all physical cores by default,** as AutoGluon's
+  LightGBM, CatBoost and XGBoost models do. `_get_default_resources` returned 1 CPU, so when
+  nothing else set the resources (for example sequential fold fitting) miter trained
+  single-threaded while the other GBDTs used every core. Folds fitted in parallel still get their
+  share from AutoGluon. Only time changes, not models. Audit PIPE#11.
+
+- **`_core.Model.init_scores` works.** The property always raised `RuntimeError`
+  ("reference_internal policy cannot be applied (ndarray already has an owner)"); it now returns
+  a copy of the multiclass initial scores (empty for other objectives).
+
+- **Stricter parameter checks: values that were silently reinterpreted now raise `ValueError`.**
+  - `max_depth` 0 or below -1 meant 6 for symmetric trees (and no split at all for leaf-wise)
+    while the error text said "-1 or in [1, 8]"; it must now be -1 or >= 1 (also in C++).
+  - Integer parameters refuse bools, fractional floats and strings (`n_estimators=True` trained 1
+    tree, `n_estimators=2.7` trained 2); integral floats such as `100.0` are still accepted. Values
+    outside the C++ range (`random_state=2**64`, `num_leaves=2**40`) give a `ValueError`, not a
+    `TypeError`.
+  - `extra_trees` must be a bool: `extra_trees="False"` turned extra trees on.
+  - `oblique_sample_rows` must be 0 (off) or at least 64 (also in C++): 1 silently removed every
+    oblique split on levels with more rows, and a few rows gave near-random directions.
+  - `MITER_LIGNUM_MAX_MB` accepts fractional megabytes ("1.5" made every predict raise) and names
+    itself in the error for a value that is not a number.
+  - `honest_min_depth=None` keeps its meaning, `"auto"` (the default), now documented: it is not
+    "off" as for `early_stopping_rounds` and `time_limit`.
+  - Models trained with valid parameters do not change.
+
+- **Formal undefined behaviour removed from the histogram subtraction of symmetric trees.**
+  `reconstruct_sym_hist_from_small` declared the large child's histogram `__restrict` although, for
+  the first pair with the small child on the right, it is the same memory as the small child's
+  histogram being read. The code worked (each element is read before it is written), but a
+  compiler was allowed to break it. The qualifier is gone; the built library is byte-identical
+  on Apple clang (arm64), so there is no speed change there.
+
+- **No CTR buffers when no CTR is possible.** With an explicit `max_ctr_complexity` (the default
+  2) the per-thread CTR hash buffers, sized by the row count, were allocated even when no
+  categorical column has more than `max(max_cat_to_onehot, ctr_min_cardinality)` categories and
+  no pair of columns can form: about 1 KB per row at 8 threads (300,000 rows, one 3-level column:
+  peak memory 578 MB -> 262 MB). They are now skipped then. Models do not change (60 fits with
+  low-cardinality columns over all tasks and CTR settings, and the 62 `model_hashes`
+  configurations, give identical model files).
 
 - **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
   `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was

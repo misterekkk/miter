@@ -341,6 +341,21 @@ void CtrTrainingState::prepare(const Dataset& ds, const Params& params, std::siz
 
     effective_max_complexity =
         resolve_effective_ctr_complexity(ds, cat_cardinalities, params, n_classes);
+    if (effective_max_complexity > 0) {
+        // No CTR candidate can ever exist when no feature passes the single-feature cardinality
+        // gate of find_sym_ctr_split and combinations are impossible (complexity 1, or fewer than
+        // two categorical features): skip the per-thread buffers (about 1 KB per row at 8
+        // threads). The model is the same.
+        const std::size_t min_card = std::max<std::size_t>(
+            static_cast<std::size_t>(std::max(params.max_cat_to_onehot, 0)),
+            static_cast<std::size_t>(std::max(params.ctr_min_cardinality, 0)));
+        const bool any_single = std::any_of(cat_cardinalities.begin(), cat_cardinalities.end(),
+                                            [&](std::size_t card) { return card > min_card; });
+        const bool combos = effective_max_complexity >= 2 && ds.n_cat_features() >= 2U;
+        if (!any_single && !combos) {
+            effective_max_complexity = 0;
+        }
+    }
     if (effective_max_complexity == 0) {
         scratch = CtrScratch{};
         perms.clear();

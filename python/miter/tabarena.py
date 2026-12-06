@@ -19,6 +19,8 @@ Multiclass uses miter's native C++20 softmax objective (vector leaves).
 
 from __future__ import annotations
 
+import os
+import warnings
 from typing import Any
 
 import numpy as np
@@ -144,7 +146,9 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
             **kwargs,
             **(self._early_stopping(params.get("early_stopping_rounds"), n_train) if has_val
                else {"early_stopping_rounds": None}),
-            time_limit=time_limit,
+            # miter rejects a negative time_limit; AutoGluon's (rare) negative remaining time keeps
+            # its old meaning here, no limit (0).
+            time_limit=None if time_limit is None else max(float(time_limit), 0.0),
             n_jobs=n_jobs,
             random_state=int(self.random_seed or 0),
         )
@@ -170,12 +174,13 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
         has_val = X_val is not None
         if self.problem_type == MULTICLASS:
             y_arr = np.asarray(y, dtype=np.int64)
-            present = np.unique(y_arr)
-            n_total_classes = int(getattr(self, "num_classes", None) or (int(np.max(y_arr)) + 1))
-            if len(present) == n_total_classes and np.array_equal(present, np.arange(n_total_classes)):
-                self._present_classes: Any = None
+            # MiterClassifier drops rows of weight 0 before training, and with them a class seen
+            # only in such rows: the classes of the model are those with positive weight.
+            if sample_weight is not None:
+                present = np.unique(y_arr[np.asarray(sample_weight, dtype=np.float64) > 0.0])
             else:
-                self._present_classes = present
+                present = np.unique(y_arr)
+            n_total_classes = int(getattr(self, "num_classes", None) or (int(np.max(y_arr)) + 1))
             self.model = self._estimator(params, has_val=has_val, time_limit=time_limit, n_jobs=int(num_cpus), n_train=len(X))
             fit_kwargs: dict[str, Any] = {}
             if sample_weight is not None:
@@ -183,15 +188,30 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
             if has_val:
                 Xv = self._prep(self.preprocess(X_val))
                 yv = np.asarray(y_val, dtype=np.int64)
-                if self._present_classes is not None:
-                    mask = np.isin(yv, self._present_classes)
-                    if np.any(mask):
-                        Xv_sub = Xv.iloc[mask] if hasattr(Xv, "iloc") else Xv[mask]
-                        fit_kwargs["eval_set"] = [(Xv_sub, yv[mask])]
-                else:
+                mask = np.isin(yv, present)
+                if np.all(mask):
                     fit_kwargs["eval_set"] = [(Xv, yv)]
+                elif np.any(mask):
+                    Xv_sub = Xv.iloc[mask] if hasattr(Xv, "iloc") else Xv[mask]
+                    fit_kwargs["eval_set"] = [(Xv_sub, yv[mask])]
+                else:
+                    warnings.warn(
+                        "miter: no validation row belongs to a class of the training data; training "
+                        f"without early stopping (up to n_estimators={self.model.n_estimators} rounds "
+                        "or the time limit)",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+                    self.model.set_params(early_stopping_rounds=None)
             self.model.fit(X, y_arr, **fit_kwargs)
+            # Columns of predict_proba: the classes of the fitted model.
+            classes = np.asarray(self.model.classes_, dtype=np.int64)
+            if np.array_equal(classes, np.arange(n_total_classes)):
+                self._present_classes: Any = None
+            else:
+                self._present_classes = classes
             self.params_trained["n_estimators"] = int(self.model.best_iteration_)
+            self._predict_with_all_cores()
             return
         self.model = self._estimator(params, has_val=has_val, time_limit=time_limit, n_jobs=int(num_cpus), n_train=len(X))
         fit_kwargs = {}
@@ -201,6 +221,13 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
             fit_kwargs["eval_set"] = [(self._prep(self.preprocess(X_val)), np.asarray(y_val, dtype=np.float64))]
         self.model.fit(X, np.asarray(y, dtype=np.float64), **fit_kwargs)
         self.params_trained["n_estimators"] = int(self.model.best_iteration_)
+        self._predict_with_all_cores()
+
+    def _predict_with_all_cores(self) -> None:
+        """Fit used AutoGluon's num_cpus; predict with all cores, as AutoGluon predicts its other
+        GBDTs (LightGBM, XGBoost, CatBoost). Predictions do not depend on the thread count, and
+        the model file keeps the fit's n_jobs."""
+        self.model.set_params(n_jobs=-1)
 
     def _predict_proba(self, X: Any, **kwargs: Any) -> Any:
         X = self._prep(self.preprocess(X, **kwargs))
@@ -217,14 +244,34 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
             return self.model.predict(X)
         return self.model.predict_proba(X)[:, 1]  # AutoGluon expects P(class 1) for binary
 
+    # AutoGluon >= 1.5 reads this; older versions call _get_default_resources below.
+    default_resources_physical_cores_only = True
+
     def _get_default_resources(self) -> tuple[int, int]:
-        return 1, 0
+        # As AutoGluon's LightGBM, CatBoost and XGBoost models: all physical cores, no GPU. It is
+        # the default when nothing else is set (for example sequential fold fitting); folds fitted
+        # in parallel get their share of the cores from AutoGluon. It was 1, so miter fitted
+        # single-threaded where the other GBDTs used every core. Models do not depend on it.
+        return _physical_cpu_count(), 0
 
     def get_minimum_resources(self, is_gpu_available: bool = False) -> dict[str, int]:
         return {"num_cpus": 1, "num_gpus": 0}
 
     def _more_tags(self) -> dict[str, Any]:
         return {"valid_oof": True, "can_refit_full": True}
+
+
+def _physical_cpu_count() -> int:
+    """Physical CPU cores, as AutoGluon counts them for its GBDTs (at least 1)."""
+    try:
+        from autogluon.common.utils.resource_utils import ResourceManager
+    except ImportError:
+        return max(1, os.cpu_count() or 1)
+    try:
+        n = ResourceManager.get_cpu_count(only_physical_cores=True)
+    except TypeError:  # older AutoGluon: no only_physical_cores argument
+        n = ResourceManager.get_cpu_count_psutil(logical=False)  # None if psutil cannot tell
+    return max(1, int(n or os.cpu_count() or 1))
 
 
 def generate_configs_miter(num_random_configs: int = 200, seed: int = 1234) -> list[dict[str, Any]]:

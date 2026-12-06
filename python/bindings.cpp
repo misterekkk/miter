@@ -338,6 +338,12 @@ miter::TrainResult fit_axis_booster_py(const miter::Dataset& ds, miter::Objectiv
                           std::move(valid_sample_weight), ax);
 }
 
+/// Threads for a prediction: the caller's n_jobs (the estimator's current value) when given,
+/// else the n_jobs the model was trained with.
+inline int predict_threads(const miter::Model& model, std::optional<int> n_jobs) noexcept {
+    return n_jobs.has_value() ? *n_jobs : model.params.n_jobs;
+}
+
 inline std::uint32_t model_output_width(const miter::Model& model) noexcept {
     return (model.objective == miter::Objective::Multiclass && model.n_classes > 1U)
                ? model.n_classes
@@ -348,7 +354,7 @@ template <typename FloatT>
 nb::ndarray<nb::numpy, double>
 predict_raw_py(const miter::Model& model,
                const nb::ndarray<const FloatT, nb::ndim<2>, nb::device::cpu>& arr,
-               std::size_t num_iteration) {
+               std::size_t num_iteration, std::optional<int> n_jobs) {
     const std::size_t n_rows = arr.shape(0);
     const std::size_t n_cols = arr.shape(1);
     if (n_cols != model.n_features) {
@@ -360,7 +366,7 @@ predict_raw_py(const miter::Model& model,
     {
         nb::gil_scoped_release release;
         miter::Evaluator::predict_raw_views(model, n_rows, views, out.data(), num_iteration,
-                                            model.params.n_jobs);
+                                            predict_threads(model, n_jobs));
     }
     return vec_to_ndarray_outputs(std::move(out), n_rows, k_out);
 }
@@ -369,7 +375,7 @@ template <typename FloatT>
 nb::ndarray<nb::numpy, double, nb::ndim<2>>
 predict_proba_py(const miter::Model& model,
                  const nb::ndarray<const FloatT, nb::ndim<2>, nb::device::cpu>& arr,
-                 std::size_t num_iteration) {
+                 std::size_t num_iteration, std::optional<int> n_jobs) {
     const std::size_t n_rows = arr.shape(0);
     const std::size_t n_cols = arr.shape(1);
     if (n_cols != model.n_features) {
@@ -383,7 +389,7 @@ predict_proba_py(const miter::Model& model,
     {
         nb::gil_scoped_release release;
         miter::Evaluator::predict_raw_views(model, n_rows, views, raw.data(), num_iteration,
-                                            model.params.n_jobs);
+                                            predict_threads(model, n_jobs));
         if (k_out > 1U) {
             miter::Evaluator::predict_proba_softmax(raw.data(), n_rows, k_out, proba.data());
         } else {
@@ -398,7 +404,7 @@ nb::ndarray<nb::numpy, double> predict_raw_mixed_py(
     std::vector<std::vector<std::string>> cat_vocabs,
     const std::vector<nb::ndarray<const std::int32_t, nb::ndim<1>, nb::c_contig, nb::device::cpu>>&
         cat_indices,
-    std::size_t num_iteration) {
+    std::size_t num_iteration, std::optional<int> n_jobs) {
     auto num_views = extract_num_col_views(num_cols, n_rows);
     auto cat_views = extract_cat_col_views(std::move(cat_vocabs), cat_indices, n_rows);
     const std::uint32_t k_out = model_output_width(model);
@@ -406,7 +412,7 @@ nb::ndarray<nb::numpy, double> predict_raw_mixed_py(
     {
         nb::gil_scoped_release release;
         miter::Evaluator::predict_raw_mixed(model, n_rows, num_views, cat_views, out.data(),
-                                            num_iteration, model.params.n_jobs);
+                                            num_iteration, predict_threads(model, n_jobs));
     }
     return vec_to_ndarray_outputs(std::move(out), n_rows, k_out);
 }
@@ -416,7 +422,7 @@ nb::ndarray<nb::numpy, double, nb::ndim<2>> predict_proba_mixed_py(
     std::vector<std::vector<std::string>> cat_vocabs,
     const std::vector<nb::ndarray<const std::int32_t, nb::ndim<1>, nb::c_contig, nb::device::cpu>>&
         cat_indices,
-    std::size_t num_iteration) {
+    std::size_t num_iteration, std::optional<int> n_jobs) {
     auto num_views = extract_num_col_views(num_cols, n_rows);
     auto cat_views = extract_cat_col_views(std::move(cat_vocabs), cat_indices, n_rows);
     const std::uint32_t k_out = model_output_width(model);
@@ -426,7 +432,7 @@ nb::ndarray<nb::numpy, double, nb::ndim<2>> predict_proba_mixed_py(
     {
         nb::gil_scoped_release release;
         miter::Evaluator::predict_raw_mixed(model, n_rows, num_views, cat_views, raw.data(),
-                                            num_iteration, model.params.n_jobs);
+                                            num_iteration, predict_threads(model, n_jobs));
         if (k_out > 1U) {
             miter::Evaluator::predict_proba_softmax(raw.data(), n_rows, k_out, proba.data());
         } else {
@@ -474,7 +480,7 @@ template <typename FloatT>
 nb::ndarray<nb::numpy, double>
 lignum_predict_raw_py(const LignumPredictor& lp,
                       const nb::ndarray<const FloatT, nb::ndim<2>, nb::device::cpu>& arr,
-                      const RawInit& from) {
+                      const RawInit& from, std::optional<int> n_jobs) {
     const std::size_t n_rows = arr.shape(0);
     if (arr.shape(1) != lp.meta.n_features) {
         throw std::invalid_argument("Feature count mismatch in predict");
@@ -484,8 +490,8 @@ lignum_predict_raw_py(const LignumPredictor& lp,
     std::vector<double> out = raw_start(from, n_rows * static_cast<std::size_t>(k_out));
     {
         nb::gil_scoped_release release;
-        miter::lignum_predict_raw(lp.lm, lp.meta, n_rows, views, {}, out.data(), lp.n_jobs,
-                                  from.has_value());
+        miter::lignum_predict_raw(lp.lm, lp.meta, n_rows, views, {}, out.data(),
+                                  n_jobs.value_or(lp.n_jobs), from.has_value());
     }
     return vec_to_ndarray_outputs(std::move(out), n_rows, k_out);
 }
@@ -495,7 +501,7 @@ nb::ndarray<nb::numpy, double> lignum_predict_raw_mixed_py(
     std::vector<std::vector<std::string>> cat_vocabs,
     const std::vector<nb::ndarray<const std::int32_t, nb::ndim<1>, nb::c_contig, nb::device::cpu>>&
         cat_indices,
-    const RawInit& from) {
+    const RawInit& from, std::optional<int> n_jobs) {
     auto num_views = extract_num_col_views(num_cols, n_rows);
     auto cat_views = extract_cat_col_views(std::move(cat_vocabs), cat_indices, n_rows);
     const std::uint32_t k_out = meta_output_width(lp.meta);
@@ -503,7 +509,7 @@ nb::ndarray<nb::numpy, double> lignum_predict_raw_mixed_py(
     {
         nb::gil_scoped_release release;
         miter::lignum_predict_raw(lp.lm, lp.meta, n_rows, num_views, cat_views, out.data(),
-                                  lp.n_jobs, from.has_value());
+                                  n_jobs.value_or(lp.n_jobs), from.has_value());
     }
     return vec_to_ndarray_outputs(std::move(out), n_rows, k_out);
 }
@@ -634,8 +640,12 @@ NB_MODULE(_core, m) {
                          }
                          return count;
                      })
-        .def_prop_ro("init_scores",
-                     [](const miter::Model& model) { return vec_to_ndarray_1d(model.init_scores); })
+        // A new array that owns its copy: the property's default policy (reference_internal)
+        // refuses an ndarray that already has an owner, so every access raised.
+        .def_prop_ro(
+            "init_scores",
+            [](const miter::Model& model) { return vec_to_ndarray_1d(model.init_scores); },
+            nb::rv_policy::move)
         .def_ro("learning_rate", &miter::Model::learning_rate)
         .def_ro("n_features", &miter::Model::n_features)
         .def_ro("best_iteration", &miter::Model::best_iteration)
@@ -644,6 +654,9 @@ NB_MODULE(_core, m) {
         .def_prop_ro("n_rounds", [](const miter::Model& m) { return m.n_rounds(); })
         .def_ro("params", &miter::Model::params)
         .def_ro("feature_names", &miter::Model::feature_names)
+        .def_rw("class_labels", &miter::Model::class_labels)
+        .def_rw("class_label_type", &miter::Model::class_label_type)
+        .def_rw("estimator_params", &miter::Model::estimator_params)
         .def_prop_ro("is_categorical",
                      [](const miter::Model& model) {
                          std::vector<bool> flags;
@@ -838,30 +851,31 @@ NB_MODULE(_core, m) {
         .def_prop_ro("symmetric_only",
                      [](const LignumPredictor& lp) { return lp.lm.symmetric_only; })
         .def("predict_raw_f64", &lignum_predict_raw_py<double>, nb::arg("arr").noconvert(),
-             nb::arg("from_raw") = nb::none())
+             nb::arg("from_raw") = nb::none(), nb::arg("n_jobs") = nb::none())
         .def("predict_raw_f32", &lignum_predict_raw_py<float>, nb::arg("arr").noconvert(),
-             nb::arg("from_raw") = nb::none())
+             nb::arg("from_raw") = nb::none(), nb::arg("n_jobs") = nb::none())
         .def("predict_raw_mixed", &lignum_predict_raw_mixed_py, nb::arg("n_rows"),
              nb::arg("num_cols"), nb::arg("cat_vocabs"), nb::arg("cat_indices"),
-             nb::arg("from_raw") = nb::none());
+             nb::arg("from_raw") = nb::none(), nb::arg("n_jobs") = nb::none());
     m.def("proba_from_raw", &proba_from_raw_py, nb::arg("raw"),
           "Class probabilities [1 - p, p] from raw scores (miter's sigmoid).");
     m.def("proba_softmax_from_raw", &proba_softmax_from_raw_py, nb::arg("raw").noconvert(),
           "Multiclass probabilities from raw margin matrix (n_rows, n_classes) via softmax.");
+    // n_jobs: threads for this call; None = the n_jobs the model was trained with.
     m.def("predict_raw_f64", &predict_raw_py<double>, nb::arg("model"), nb::arg("arr").noconvert(),
-          nb::arg("num_iteration") = 0);
+          nb::arg("num_iteration") = 0, nb::arg("n_jobs") = nb::none());
     m.def("predict_raw_f32", &predict_raw_py<float>, nb::arg("model"), nb::arg("arr").noconvert(),
-          nb::arg("num_iteration") = 0);
+          nb::arg("num_iteration") = 0, nb::arg("n_jobs") = nb::none());
     m.def("predict_proba_f64", &predict_proba_py<double>, nb::arg("model"),
-          nb::arg("arr").noconvert(), nb::arg("num_iteration") = 0);
+          nb::arg("arr").noconvert(), nb::arg("num_iteration") = 0, nb::arg("n_jobs") = nb::none());
     m.def("predict_proba_f32", &predict_proba_py<float>, nb::arg("model"),
-          nb::arg("arr").noconvert(), nb::arg("num_iteration") = 0);
+          nb::arg("arr").noconvert(), nb::arg("num_iteration") = 0, nb::arg("n_jobs") = nb::none());
     m.def("predict_raw_mixed", &predict_raw_mixed_py, nb::arg("model"), nb::arg("n_rows"),
           nb::arg("num_cols"), nb::arg("cat_vocabs"), nb::arg("cat_indices"),
-          nb::arg("num_iteration") = 0);
+          nb::arg("num_iteration") = 0, nb::arg("n_jobs") = nb::none());
     m.def("predict_proba_mixed", &predict_proba_mixed_py, nb::arg("model"), nb::arg("n_rows"),
           nb::arg("num_cols"), nb::arg("cat_vocabs"), nb::arg("cat_indices"),
-          nb::arg("num_iteration") = 0);
+          nb::arg("num_iteration") = 0, nb::arg("n_jobs") = nb::none());
 
     m.def("model_to_json", &miter::model_to_json, nb::arg("model"), nb::arg("format_version") = 0);
     m.def("model_from_json", &miter::model_from_json, nb::arg("json_text"));

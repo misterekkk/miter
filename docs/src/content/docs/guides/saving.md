@@ -32,7 +32,17 @@ clf.save_model("old.json", format_version=1)  # a file older miter can read (ful
 - **Opt-out (one release):** the environment variable `MITER_EXP_COMPACT_TREES=0`, set before a
   fit or a load, keeps full trees in memory and saves formats 1 and 2 as before.
 - **Exactness:** predictions after loading equal the original bit for bit.
-- **Labels:** `load_model` restores the model and its parameters but not a classifier's original
-  labels. Labels come back as `0..K-1`. Use pickle if you need them.
+- **Labels:** a classifier's labels (`classes_`: strings, integers, floats or booleans) are stored
+  in the file and restored by `load_model`. Files written before they were stored, and labels of
+  other types (an object array of non-strings; `save_model` warns), load as `0..K-1`; pickle keeps
+  any labels.
+- **Parameters after `load_model`:** `get_params()` of a loaded model gives the parameters the
+  estimator was fitted with, so `sklearn.base.clone(loaded)` refits with the same configuration.
+  The file holds the values the fit used (`params`); settings those cannot give back, such as
+  `honest_min_depth="off"` or `early_stopping_rounds="adaptive"`, are added under
+  `"estimator_params"`, which is written only when needed (other files are unchanged).
+  `record_train_loss` is not stored and loads as `False`.
+  Files written before it load with the defaults where the values allow them (`None` for a
+  tree-shape default, `"auto"` for `honest_min_depth`).
 - **Security:** as with any pickle, unpickle only data you trust. A JSON file is data and safe to
   read.

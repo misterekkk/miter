@@ -14,6 +14,8 @@ struct TrainResult {
     Model model;
     std::vector<double> train_loss;
     std::vector<double> valid_loss;
+    /// Raw scores of the training rows after every round trained (row-major n x K), including
+    /// the rounds after best_iteration that early stopping cut from `model`.
     std::vector<double> final_train_scores;
 };
 

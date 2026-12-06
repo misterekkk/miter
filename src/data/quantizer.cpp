@@ -9,6 +9,26 @@ namespace miter {
 
 namespace {
 
+// kQ16MaxCode / (hi - lo) for hi > lo. When hi - lo overflows (finite values near +-DBL_MAX),
+// the span is halved first, so the column keeps a linear scale instead of becoming constant.
+// Finite spans take the plain division, unchanged.
+double linear_scale(double lo, double hi) noexcept {
+    const double span = hi - lo;
+    if (std::isfinite(span)) {
+        return static_cast<double>(kQ16MaxCode) / span;
+    }
+    return (0.5 * static_cast<double>(kQ16MaxCode)) / ((0.5 * hi) - (0.5 * lo));
+}
+
+bool knot_gaps_finite(const std::vector<double>& knots) noexcept {
+    for (std::size_t i = 1U; i < knots.size(); ++i) {
+        if (!std::isfinite(knots[i] - knots[i - 1U])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 template <typename FloatT>
 Q16Quantizer fit_strided_impl(const FloatT* data, std::size_t n, std::size_t stride,
                               QuantizerMode mode) {
@@ -52,17 +72,17 @@ Q16Quantizer fit_strided_impl(const FloatT* data, std::size_t n, std::size_t str
         return Q16Quantizer{lo, 0.0, true, {}};
     }
 
-    const double span = hi - lo;
-    const double scale = static_cast<double>(kQ16MaxCode) / span;
-    if (!std::isfinite(scale) || scale <= 0.0) {
-        return Q16Quantizer{lo, 0.0, true, {}};
-    }
+    const double scale = linear_scale(lo, hi);
+    // A span below about kQ16MaxCode / DBL_MAX (values near 1e-304 or smaller) has no finite
+    // linear scale; such a column takes quantile knots, whose gaps stay finite, instead of
+    // being treated as constant.
+    const bool linear_ok = std::isfinite(scale) && scale > 0.0;
 
-    Q16Quantizer linear{lo, scale, false, {}};
-    if (mode == QuantizerMode::Linear) {
+    Q16Quantizer linear{lo, linear_ok ? scale : 0.0, false, {}};
+    if (linear_ok && mode == QuantizerMode::Linear) {
         return linear;
     }
-    if (mode == QuantizerMode::Auto) {
+    if (linear_ok && mode == QuantizerMode::Auto) {
         if (vals.size() < 64U) {
             return linear;
         }
@@ -95,15 +115,21 @@ Q16Quantizer fit_strided_impl(const FloatT* data, std::size_t n, std::size_t str
         }
     }
     if (knots.size() <= 2U) {
-        const double k_span = knots.back() - knots.front();
-        if (k_span <= 0.0) {
+        if (!(knots.back() > knots.front())) {
             return Q16Quantizer{knots.front(), 0.0, true, {}};
         }
-        const double k_scale = static_cast<double>(kQ16MaxCode) / k_span;
+        const double k_scale = linear_scale(knots.front(), knots.back());
         if (!std::isfinite(k_scale) || k_scale <= 0.0) {
+            if (knots.size() == 2U && knot_gaps_finite(knots)) {
+                return Q16Quantizer{knots.front(), 0.0, false, std::move(knots)};
+            }
             return Q16Quantizer{knots.front(), 0.0, true, {}};
         }
         return Q16Quantizer{knots.front(), k_scale, false, {}};
+    }
+    if (!knot_gaps_finite(knots)) {
+        // Neighbouring knots further apart than DBL_MAX: the linear scale handles that range.
+        return linear_ok ? linear : Q16Quantizer{knots.front(), 0.0, true, {}};
     }
     return Q16Quantizer{knots.front(), 0.0, false, std::move(knots)};
 }
@@ -130,7 +156,12 @@ double quantile_type7_sorted(std::span<const double> sorted, double q) {
     if (a == b || frac == 0.0) {
         return a;
     }
-    return a + frac * (b - a);
+    const double gap = b - a;
+    if (!std::isfinite(gap)) {
+        // b - a overflows only for finite values near +-DBL_MAX; interpolate without it.
+        return (a * (1.0 - frac)) + (b * frac);
+    }
+    return a + frac * gap;
 }
 
 Q16Quantizer Q16Quantizer::fit(std::span<const double> values, QuantizerMode mode) {

@@ -1,16 +1,20 @@
 #include "model/json_io.hpp"
 
+#include <atomic>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <limits>
 #include <locale>
 #include <map>
+#include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -396,7 +400,19 @@ private:
         iss.imbue(std::locale::classic());
         double val = 0.0;
         iss >> val;
-        if (iss.fail() || !iss.eof() || !std::isfinite(val)) {
+        if (iss.fail() || !iss.eof()) {
+            // Some standard libraries (libc++) fail the stream on a subnormal value such as
+            // 1e-310, which a quantizer of a tiny-magnitude column can hold. strtod parses it;
+            // the whole token must be consumed, so a locale with another decimal point still
+            // fails rather than misreading.
+            const std::string text(token);
+            char* end = nullptr;
+            val = std::strtod(text.c_str(), &end);
+            if (end != text.c_str() + text.size()) {
+                throw std::runtime_error("Failed to parse finite JSON number");
+            }
+        }
+        if (!std::isfinite(val)) {
             throw std::runtime_error("Failed to parse finite JSON number");
         }
         JsonNumber res;
@@ -722,36 +738,44 @@ std::string write_model_json(const Model& model, int format_version) {
     os << "  \"n_features\": " << model.n_features << ",\n";
     os << "  \"best_iteration\": " << model.best_iteration << ",\n";
 
+    // Doubles go through write_finite_double: JSON has no inf or nan, and a file holding one
+    // could be written but never read back.
+    const auto param_double = [&os](const char* name, double v) {
+        os << ", \"" << name << "\": ";
+        write_finite_double(os, v, name);
+    };
     os << "  \"params\": {"
-       << "\"n_estimators\": " << model.params.n_estimators
-       << ", \"learning_rate\": " << model.params.learning_rate
-       << ", \"num_leaves\": " << model.params.num_leaves
+       << "\"n_estimators\": " << model.params.n_estimators;
+    param_double("learning_rate", model.params.learning_rate);
+    os << ", \"num_leaves\": " << model.params.num_leaves
        << ", \"max_depth\": " << model.params.max_depth
-       << ", \"min_data_in_leaf\": " << model.params.min_data_in_leaf
-       << ", \"min_sum_hessian_in_leaf\": " << model.params.min_sum_hessian_in_leaf
-       << ", \"lambda_l2\": " << model.params.lambda_l2
-       << ", \"min_gain_to_split\": " << model.params.min_gain_to_split
-       << ", \"max_bin\": " << model.params.max_bin
+       << ", \"min_data_in_leaf\": " << model.params.min_data_in_leaf;
+    param_double("min_sum_hessian_in_leaf", model.params.min_sum_hessian_in_leaf);
+    param_double("lambda_l2", model.params.lambda_l2);
+    param_double("min_gain_to_split", model.params.min_gain_to_split);
+    os << ", \"max_bin\": " << model.params.max_bin
        << ", \"max_cat_to_onehot\": " << model.params.max_cat_to_onehot
        << ", \"min_data_per_group\": " << model.params.min_data_per_group
-       << ", \"max_categories\": " << model.params.max_categories
-       << ", \"cat_smooth\": " << model.params.cat_smooth << ", \"cat_l2\": " << model.params.cat_l2
-       << ", \"max_cat_threshold\": " << model.params.max_cat_threshold
+       << ", \"max_categories\": " << model.params.max_categories;
+    param_double("cat_smooth", model.params.cat_smooth);
+    param_double("cat_l2", model.params.cat_l2);
+    os << ", \"max_cat_threshold\": " << model.params.max_cat_threshold
        << ", \"m_mult\": " << model.params.m_mult << ", \"k_proj\": " << model.params.k_proj
        << ", \"oblique_max_depth\": " << model.params.oblique_max_depth
-       << ", \"early_stopping_rounds\": " << model.params.early_stopping_rounds
-       << ", \"time_limit\": " << model.params.time_limit << ", \"n_jobs\": " << model.params.n_jobs
+       << ", \"early_stopping_rounds\": " << model.params.early_stopping_rounds;
+    param_double("time_limit", model.params.time_limit);
+    os << ", \"n_jobs\": " << model.params.n_jobs
        << ", \"random_state\": " << model.params.random_state;
     // Written only when set, so models trained with defaults keep byte-identical JSON.
     if (model.params.early_stopping_rate != 0.0 || model.params.early_stopping_offset != 0) {
-        os << ", \"early_stopping_rate\": " << model.params.early_stopping_rate
-           << ", \"early_stopping_offset\": " << model.params.early_stopping_offset;
+        param_double("early_stopping_rate", model.params.early_stopping_rate);
+        os << ", \"early_stopping_offset\": " << model.params.early_stopping_offset;
     }
     if (model.params.feature_fraction != 1.0) {
-        os << ", \"feature_fraction\": " << model.params.feature_fraction;
+        param_double("feature_fraction", model.params.feature_fraction);
     }
     if (model.params.bagging_fraction != 1.0) {
-        os << ", \"bagging_fraction\": " << model.params.bagging_fraction;
+        param_double("bagging_fraction", model.params.bagging_fraction);
     }
     if (model.params.extra_trees) {
         os << ", \"extra_trees\": 1";
@@ -771,14 +795,14 @@ std::string write_model_json(const Model& model, int format_version) {
        << ", \"ctr_n_permutations\": " << model.params.ctr_n_permutations
        << ", \"ctr_min_cardinality\": " << model.params.ctr_min_cardinality;
     if (model.params.max_ctr_complexity != 0) {
-        os << ", \"ctr_prior_weight\": " << model.params.ctr_prior_weight
-           << ", \"ctr_max_borders\": " << model.params.ctr_max_borders;
+        param_double("ctr_prior_weight", model.params.ctr_prior_weight);
+        os << ", \"ctr_max_borders\": " << model.params.ctr_max_borders;
     }
     // Always written: absent means the behaviour before E18 (no bound, no row gate).
     os << ", \"ctr_max_combo_partners\": " << model.params.ctr_max_combo_partners
        << ", \"ctr_combo_min_rows\": " << model.params.ctr_combo_min_rows;
     if (model.params.ctr_model_size_reg != 0.5) {
-        os << ", \"ctr_model_size_reg\": " << model.params.ctr_model_size_reg;
+        param_double("ctr_model_size_reg", model.params.ctr_model_size_reg);
     }
     if (model.params.quantizer_mode == QuantizerMode::Quantile) {
         os << ", \"quantizer_mode\": \"quantile\"";
@@ -809,6 +833,26 @@ std::string write_model_json(const Model& model, int format_version) {
     }
     os << "],\n";
 
+    // Written only when set (labels other than 0..K-1), so other models keep byte-identical JSON.
+    if (!model.class_labels.empty()) {
+        os << "  \"class_labels\": {\"type\": ";
+        write_escaped_string(os, model.class_label_type);
+        os << ", \"values\": [";
+        for (std::size_t i = 0; i < model.class_labels.size(); ++i) {
+            if (i > 0U) {
+                os << ", ";
+            }
+            write_escaped_string(os, model.class_labels[i]);
+        }
+        os << "]},\n";
+    }
+    // Also written only when set: estimator settings the params above cannot give back.
+    if (!model.estimator_params.empty()) {
+        os << "  \"estimator_params\": ";
+        write_escaped_string(os, model.estimator_params);
+        os << ",\n";
+    }
+
     os << "  \"feature_kinds\": [";
     for (std::size_t i = 0; i < model.feature_kinds.size(); ++i) {
         if (i > 0U) {
@@ -824,15 +868,18 @@ std::string write_model_json(const Model& model, int format_version) {
             os << ", ";
         }
         const auto& q = model.quantizers[i];
-        os << "{\"lo\": " << q.lo << ", \"scale\": " << q.scale
-           << ", \"is_constant\": " << (q.is_constant ? "true" : "false");
+        os << "{\"lo\": ";
+        write_finite_double(os, q.lo, "quantizer lo");
+        os << ", \"scale\": ";
+        write_finite_double(os, q.scale, "quantizer scale");
+        os << ", \"is_constant\": " << (q.is_constant ? "true" : "false");
         if (!q.knots.empty()) {
             os << ", \"knots\": [";
             for (std::size_t ki = 0; ki < q.knots.size(); ++ki) {
                 if (ki > 0U) {
                     os << ", ";
                 }
-                os << q.knots[ki];
+                write_finite_double(os, q.knots[ki], "quantizer knots");
             }
             os << "]";
         }
@@ -1263,6 +1310,9 @@ Model model_from_json(std::string_view json_text) {
     model.n_features = static_cast<std::size_t>(n_feat_i64);
     model.best_iteration = static_cast<std::size_t>(best_iter_i64);
 
+    // A file holds the honest_min_depth the fit used, and only when honest selection was on: a
+    // missing value means it was off (whether set "off" or resolved from "auto"), not "auto".
+    model.params.honest_min_depth = kHonestOff;
     if (const auto it = root.find("params"); it != root.end()) {
         const auto& p = it->second.as_object();
         model.params.n_estimators = static_cast<int>(require_field(p, "n_estimators").as_i64());
@@ -1486,6 +1536,25 @@ Model model_from_json(std::string_view json_text) {
         throw std::runtime_error("Feature metadata size mismatch in model JSON");
     }
 
+    if (const auto cl_it = root.find("class_labels"); cl_it != root.end()) {
+        const auto& clo = cl_it->second.as_object();
+        model.class_label_type = require_field(clo, "type").as_string();
+        for (const auto& lv : require_field(clo, "values").as_array()) {
+            model.class_labels.push_back(lv.as_string());
+        }
+        const std::size_t k_labels = (model.objective == Objective::Multiclass)
+                                         ? static_cast<std::size_t>(model.n_classes)
+                                         : std::size_t{2};
+        if (model.objective == Objective::Regression || model.class_labels.size() != k_labels ||
+            model.class_label_type.empty()) {
+            throw std::runtime_error(
+                "class_labels in model JSON must hold one label per class and a type");
+        }
+    }
+    if (const auto ep_it = root.find("estimator_params"); ep_it != root.end()) {
+        model.estimator_params = ep_it->second.as_string();
+    }
+
     if (const auto cp_it = root.find("ctr_projections"); cp_it != root.end()) {
         for (const auto& pv : cp_it->second.as_array()) {
             CtrProjection proj;
@@ -1610,12 +1679,30 @@ Model model_from_json(std::string_view json_text) {
     return model;
 }
 
+namespace {
+
+// A temporary file name next to `target` that no other save picks: the address of a local was
+// the same in two processes (or two saves of one thread), which could then write the same temp
+// file before the rename. Random bits from the OS, the clock and a process-wide counter differ
+// between processes and between calls.
+std::filesystem::path unique_temp_path(const std::filesystem::path& target) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device rd;
+    const std::uint64_t random_bits = (static_cast<std::uint64_t>(rd()) << 32U) ^ rd();
+    const auto ticks = static_cast<std::uint64_t>(
+        std::chrono::high_resolution_clock::now().time_since_epoch().count());
+    std::ostringstream name;
+    name << target.filename().string() << ".tmp." << std::hex << random_bits << '.' << ticks << '.'
+         << counter.fetch_add(1U, std::memory_order_relaxed);
+    return target.parent_path() / name.str();
+}
+
+} // namespace
+
 void save_model_json(const Model& model, const std::string& path, int format_version) {
     const std::string content = model_to_json(model, format_version);
     const std::filesystem::path target(path);
-    const std::filesystem::path tmp =
-        target.parent_path() / (target.filename().string() + ".tmp." +
-                                std::to_string(reinterpret_cast<std::uintptr_t>(&content)));
+    const std::filesystem::path tmp = unique_temp_path(target);
     try {
         {
             std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);

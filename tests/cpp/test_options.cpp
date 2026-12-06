@@ -14,6 +14,7 @@
 #include "data/dataset.hpp"
 #include "model/evaluator.hpp"
 #include "model/json_io.hpp"
+#include "util/threading.hpp"
 
 namespace {
 
@@ -333,4 +334,63 @@ TEST(OptionsTest, HonestMinDepthRejectsInvalid) {
         prm.honest_min_depth = v;
         EXPECT_THROW(fit(ds, d, prm), std::invalid_argument) << v;
     }
+}
+
+TEST(OptionsTest, TimeLimitMustBeFiniteAndNonNegative) {
+    // inf or nan was accepted, and the model JSON then held a bare inf / nan that no reader
+    // accepts (audit 2026-12-05, MODEL#2).
+    const Data d = make_data(300, 4, 14);
+    const auto ds = miter::Dataset::fit_numeric(d.X.data(), d.n, d.p, false);
+    for (const double v : {std::numeric_limits<double>::infinity(),
+                           std::numeric_limits<double>::quiet_NaN(), -1.0}) {
+        auto prm = base_params();
+        prm.time_limit = v;
+        EXPECT_THROW(fit(ds, d, prm), std::invalid_argument) << v;
+    }
+    auto prm = base_params();
+    prm.time_limit = 1000.0;
+    auto res = fit(ds, d, prm);
+    EXPECT_EQ(miter::model_from_json(miter::model_to_json(res.model)).params.time_limit, 1000.0);
+    // A non-finite parameter that reaches the writer is an error, not an unreadable file.
+    res.model.params.time_limit = std::numeric_limits<double>::infinity();
+    EXPECT_THROW((void)miter::model_to_json(res.model), std::runtime_error);
+    res.model.params.time_limit = 0.0;
+    res.model.params.lambda_l2 = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_THROW((void)miter::model_to_json(res.model), std::runtime_error);
+}
+
+TEST(OptionsTest, MaxDepthAndObliqueSampleRowsValidated) {
+    // max_depth 0 or below -1 silently meant 6 (symmetric) or no split (leaf-wise); a 1-row
+    // oblique sample found no oblique split at all (audit 2026-12-05, ORACLE#2, OBLIQUE#3).
+    const Data d = make_data(300, 4, 15);
+    const auto ds = miter::Dataset::fit_numeric(d.X.data(), d.n, d.p, false);
+    for (const auto gp : {miter::GrowPolicy::Leafwise, miter::GrowPolicy::Symmetric}) {
+        for (const int md : {0, -2, -5}) {
+            auto prm = base_params();
+            prm.grow_policy = gp;
+            prm.max_depth = md;
+            EXPECT_THROW(fit(ds, d, prm), std::invalid_argument) << md;
+        }
+    }
+    for (const int osr : {-1, 1, 8, miter::kMinObliqueSampleRows - 1}) {
+        auto prm = base_params();
+        prm.oblique_sample_rows = osr;
+        EXPECT_THROW(fit(ds, d, prm), std::invalid_argument) << osr;
+    }
+    for (const int osr : {0, miter::kMinObliqueSampleRows}) {
+        auto prm = base_params();
+        prm.oblique_sample_rows = osr;
+        EXPECT_NO_THROW(fit(ds, d, prm)) << osr;
+    }
+}
+
+TEST(OptionsTest, NegativeNJobsFollowScikitLearn) {
+    // Audit BOOST B7: -2 is "all but one" (joblib), not "all".
+    const int all = miter::resolve_num_threads(-1);
+    EXPECT_EQ(miter::resolve_num_threads(0), all);
+    EXPECT_EQ(miter::resolve_num_threads(1), 1);
+    EXPECT_EQ(miter::resolve_num_threads(-2), std::max(all - 1, 1));
+    EXPECT_EQ(miter::resolve_num_threads(-all), 1);
+    EXPECT_EQ(miter::resolve_num_threads(std::numeric_limits<int>::min()), 1);
+    EXPECT_EQ(miter::resolve_num_threads(all + 5), all);
 }

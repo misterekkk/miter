@@ -135,12 +135,71 @@ def _resolve_categorical_indices(
     return sorted(resolved)
 
 
+def _not_numeric_error(name: str, dtype: Any, exc: BaseException, *, index: int | None) -> Exception:
+    """The error of a column that cannot be read as numbers, naming it and the fix.
+
+    Same class as the conversion error (ValueError for strings, TypeError for other objects such
+    as periods), with its message kept. `index` is the column index for array input, None for a
+    DataFrame column."""
+    if index is None:
+        fix = (
+            f"pass categorical_feature=[{name!r}] or convert the column with "
+            f"X[{name!r}].astype('category')"
+        )
+    else:
+        fix = f"pass categorical_feature=[{index}] (its column index)"
+    cls = TypeError if isinstance(exc, TypeError) else ValueError
+    return cls(
+        f"Column {name!r} (dtype {dtype}) is not numeric and cannot be converted to float "
+        f"({type(exc).__name__}: {exc}). Only pandas 'category' columns are treated as categorical "
+        f"automatically: for a categorical feature, {fix}; otherwise encode it as numbers."
+    )
+
+
+def _datetime_to_float(values: Any) -> NDArray[np.float64]:
+    """datetime64 / timedelta64 values (any unit) as float64 nanoseconds; NaT becomes NaN."""
+    arr = np.asarray(values)
+    arr = arr.astype("datetime64[ns]" if arr.dtype.kind == "M" else "timedelta64[ns]")
+    out = arr.view(np.int64).astype(np.float64)
+    out[np.isnat(arr)] = np.nan
+    return out
+
+
+def _pandas_datetime_to_float(col: Any) -> NDArray[np.float64]:
+    """A pandas datetime (naive or tz-aware, as UTC) or timedelta column as float64 nanoseconds."""
+    dtype = col.dtype
+    if dtype.kind == "M":
+        if getattr(dtype, "tz", None) is not None:
+            col = col.dt.tz_convert("UTC").dt.tz_localize(None)
+        return _datetime_to_float(col.to_numpy(dtype="datetime64[ns]"))
+    return _datetime_to_float(col.to_numpy(dtype="timedelta64[ns]"))
+
+
 def _numeric_frame_to_numpy(X: Any) -> NDArray[Any]:
     """A numeric DataFrame as a 2D array. Float frames convert as before; nullable and other
-    non-float columns (Int64, Float64, boolean with pd.NA) become float64 with NA as NaN."""
+    non-float columns (Int64, Float64, boolean with pd.NA) become float64 with NA as NaN,
+    datetimes float64 nanoseconds."""
     if all(dt == np.float64 or dt == np.float32 for dt in X.dtypes):
         return np.asarray(X.to_numpy())
-    return np.asarray(X.to_numpy(dtype=np.float64, na_value=np.nan))
+    cols = [_prepare_numeric_1d(X.iloc[:, j], is_pandas=True, name=str(X.columns[j])) for j in range(X.shape[1])]
+    return np.ascontiguousarray(np.column_stack(cols), dtype=np.float64)
+
+
+def _numeric_matrix_f64(arr: NDArray[Any], names: Sequence[str] | None = None) -> NDArray[np.float64]:
+    """A 2D array as contiguous float64. datetime64 / timedelta64 become nanoseconds (NaT = NaN);
+    a column that cannot be converted raises a ValueError naming it."""
+    if arr.dtype.kind in "Mm":
+        return np.ascontiguousarray(_datetime_to_float(arr.reshape(-1)).reshape(arr.shape))
+    try:
+        return np.ascontiguousarray(arr, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        for j in range(arr.shape[1]):
+            try:
+                np.asarray(arr[:, j], dtype=np.float64)
+            except (TypeError, ValueError) as col_exc:
+                name = names[j] if names is not None else f"f{j}"
+                raise _not_numeric_error(name, arr.dtype, col_exc, index=j) from exc
+        raise
 
 
 def _try_zero_copy_df_2d(X: Any) -> NDArray[np.float64] | NDArray[np.float32] | None:
@@ -159,16 +218,29 @@ def _try_zero_copy_df_2d(X: Any) -> NDArray[np.float64] | NDArray[np.float32] | 
     return None
 
 
-def _prepare_numeric_1d(col: Any, *, is_pandas: bool) -> NDArray[np.float64] | NDArray[np.float32]:
+def _prepare_numeric_1d(
+    col: Any, *, is_pandas: bool, name: str | None = None, index: int | None = None
+) -> NDArray[np.float64] | NDArray[np.float32]:
+    label = name if name is not None else (str(col.name) if is_pandas else "?")
     if is_pandas and col.dtype != np.float64 and col.dtype != np.float32:
+        if getattr(col.dtype, "kind", None) in ("M", "m"):
+            return _pandas_datetime_to_float(col)
         # Nullable and other non-float columns (Int64, Float64, boolean with pd.NA): NA is NaN.
-        return np.ascontiguousarray(col.to_numpy(dtype=np.float64, na_value=np.nan))
+        try:
+            return np.ascontiguousarray(col.to_numpy(dtype=np.float64, na_value=np.nan))
+        except (TypeError, ValueError) as exc:
+            raise _not_numeric_error(label, col.dtype, exc, index=None) from exc
     arr = col.to_numpy() if is_pandas else np.asarray(col)
     if arr.dtype == np.float64 or arr.dtype == np.float32:
         if arr.ndim == 1 and (len(arr) <= 1 or arr.strides[0] > 0):
             return arr
         return np.ascontiguousarray(arr)
-    return np.ascontiguousarray(arr, dtype=np.float64)
+    if arr.dtype.kind in "Mm":
+        return _datetime_to_float(arr)
+    try:
+        return np.ascontiguousarray(arr, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise _not_numeric_error(label, arr.dtype, exc, index=None if is_pandas else index) from exc
 
 
 def _parse_quantizer_mode(mode: str | _core.QuantizerMode) -> _core.QuantizerMode:
@@ -263,7 +335,10 @@ class Dataset:
                         )
                     return
                 # Several blocks or dtypes: one view per column instead of a 2D copy of the frame.
-                num_cols_only = [_prepare_numeric_1d(X.iloc[:, j], is_pandas=True) for j in range(n_features)]
+                num_cols_only = [
+                    _prepare_numeric_1d(X.iloc[:, j], is_pandas=True, name=resolved_names[j])
+                    for j in range(n_features)
+                ]
                 self._inner = _core.fit_mixed(
                     n_rows, [False] * n_features, resolved_names, num_cols_only, [], [], max_bin,
                     min_data_per_group, max_categories, self._n_jobs, qmode,
@@ -282,7 +357,7 @@ class Dataset:
                     cat_vocabs.append(vocab)
                     cat_indices.append(codes)
                 else:
-                    num_cols.append(_prepare_numeric_1d(col, is_pandas=True))
+                    num_cols.append(_prepare_numeric_1d(col, is_pandas=True, name=resolved_names[j]))
             self._inner = _core.fit_mixed(
                 n_rows,
                 is_cat,
@@ -317,7 +392,7 @@ class Dataset:
             elif arr.dtype == np.float32 and (n_rows <= 1 or arr.strides[0] > 0) and (n_features <= 1 or arr.strides[1] > 0):
                 self._inner = _core.fit_numeric_f32(arr, max_bin, resolved_names, self._n_jobs, qmode)
             else:
-                arr_f64 = np.ascontiguousarray(arr, dtype=np.float64)
+                arr_f64 = _numeric_matrix_f64(arr, resolved_names)
                 self._inner = _core.fit_numeric_f64(arr_f64, max_bin, resolved_names, self._n_jobs, qmode)
             return
 
@@ -333,7 +408,7 @@ class Dataset:
                 cat_vocabs.append(vocab)
                 cat_indices.append(codes)
             else:
-                num_cols.append(_prepare_numeric_1d(col, is_pandas=False))
+                num_cols.append(_prepare_numeric_1d(col, is_pandas=False, name=resolved_names[j], index=j))
         self._inner = _core.fit_mixed(
             n_rows,
             is_cat,
@@ -423,7 +498,10 @@ class Dataset:
                     return TransformedData(
                         self._inner.transform_numeric_f32(cast(NDArray[np.float32], arr_zc), self._n_jobs)
                     )
-                num_cols_only = [_prepare_numeric_1d(X.iloc[:, j], is_pandas=True) for j in range(n_features)]
+                num_cols_only = [
+                    _prepare_numeric_1d(X.iloc[:, j], is_pandas=True, name=self.feature_names[j])
+                    for j in range(n_features)
+                ]
                 return TransformedData(self._inner.transform_mixed(n_rows, num_cols_only, [], [], self._n_jobs))
 
             is_cat = self.is_categorical
@@ -437,7 +515,7 @@ class Dataset:
                     cat_vocabs.append(vocab)
                     cat_indices.append(codes)
                 else:
-                    num_cols.append(_prepare_numeric_1d(col, is_pandas=True))
+                    num_cols.append(_prepare_numeric_1d(col, is_pandas=True, name=self.feature_names[j]))
             return TransformedData(
                 self._inner.transform_mixed(n_rows, num_cols, cat_vocabs, cat_indices, self._n_jobs)
             )
@@ -454,7 +532,7 @@ class Dataset:
             if arr.dtype == np.float32 and (n_rows <= 1 or arr.strides[0] > 0) and (n_features <= 1 or arr.strides[1] > 0):
                 return TransformedData(self._inner.transform_numeric_f32(arr, self._n_jobs))
             return TransformedData(
-                self._inner.transform_numeric_f64(np.ascontiguousarray(arr, dtype=np.float64), self._n_jobs)
+                self._inner.transform_numeric_f64(_numeric_matrix_f64(arr, self.feature_names), self._n_jobs)
             )
 
         is_cat = self.is_categorical
@@ -468,7 +546,7 @@ class Dataset:
                 cat_vocabs.append(vocab)
                 cat_indices.append(codes)
             else:
-                num_cols.append(_prepare_numeric_1d(col, is_pandas=False))
+                num_cols.append(_prepare_numeric_1d(col, is_pandas=False, name=self.feature_names[j], index=j))
         return TransformedData(
             self._inner.transform_mixed(n_rows, num_cols, cat_vocabs, cat_indices, self._n_jobs)
         )

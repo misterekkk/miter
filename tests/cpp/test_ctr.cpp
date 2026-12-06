@@ -695,3 +695,45 @@ TEST(CtrTest, AutoComplexityJsonAndThreadDeterminism) {
 }
 
 } // namespace
+
+TEST(CtrTest, NoBuffersWhenNoCtrIsPossible) {
+    // Audit 2026-12-05, CTR#3: with an explicit max_ctr_complexity the per-thread hash scratches
+    // (sized by the row count) were allocated even when no column can ever get a CTR.
+    constexpr std::size_t kN = 3000U;
+    std::vector<std::int32_t> c3(kN);
+    std::vector<std::int32_t> c4(kN);
+    std::vector<std::int32_t> c9(kN);
+    for (std::size_t i = 0; i < kN; ++i) {
+        c3[i] = static_cast<std::int32_t>(i % 3U);
+        c4[i] = static_cast<std::int32_t>((i / 7U) % 4U);
+        c9[i] = static_cast<std::int32_t>((i / 3U) % 9U);
+    }
+    const miter::CategoricalColumnView v3{{"a", "b", "c"}, c3.data()};
+    const miter::CategoricalColumnView v4{{"p", "q", "r", "s"}, c4.data()};
+    const miter::CategoricalColumnView v9{{"0", "1", "2", "3", "4", "5", "6", "7", "8"}, c9.data()};
+    const auto cat = miter::FeatureKind::Categorical;
+    miter::Params prm{};
+    prm.grow_policy = miter::GrowPolicy::Symmetric;
+    prm.max_ctr_complexity = 2;
+    prm.n_jobs = 4;
+    const auto prepared = [&](const miter::Dataset& ds, int complexity) {
+        auto p = prm;
+        p.max_ctr_complexity = complexity;
+        miter::CtrTrainingState state;
+        state.prepare(ds, p);
+        return std::make_pair(state.effective_max_complexity, state.thread_scratches.size());
+    };
+    // One low-cardinality column: no single CTR (3 levels <= 4) and no partner for a pair.
+    const auto one_low = miter::Dataset::fit_mixed(kN, {cat}, {"c3"}, {}, {v3});
+    EXPECT_EQ(prepared(one_low, 2), std::make_pair(0, std::size_t{0}));
+    EXPECT_EQ(prepared(one_low, 1), std::make_pair(0, std::size_t{0}));
+    // Two low-cardinality columns: complexity 1 allows nothing, 2 allows a pair.
+    const auto two_low = miter::Dataset::fit_mixed(kN, {cat, cat}, {"c3", "c4"}, {}, {v3, v4});
+    EXPECT_EQ(prepared(two_low, 1).first, 0);
+    EXPECT_EQ(prepared(two_low, 2).first, 2);
+    EXPECT_GT(prepared(two_low, 2).second, 0U);
+    // A column above the gate keeps CTRs on.
+    const auto high = miter::Dataset::fit_mixed(kN, {cat}, {"c9"}, {}, {v9});
+    EXPECT_EQ(prepared(high, 2).first, 2);
+    EXPECT_EQ(prepared(high, 1).first, 1);
+}
