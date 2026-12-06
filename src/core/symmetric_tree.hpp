@@ -91,8 +91,16 @@ struct SymmetricWorkspace {
         double eps = 0.0; // expected selection regret allowed, as a share of the level gain
         std::size_t floor = 4096U; // smallest sample searched
         bool probe = false;        // diagnostic: log the sampled picks of strides 2..32 (no effect)
+        bool topk = false;         // diagnostic: per-candidate exact and sampled gains (with probe)
         std::string log;           // diagnostic: per-level / per-tree statistics appended here
     } osrq;
+    // Diagnostic (topk probe): 1 / 2 = search only the even / odd half of the sampled rows;
+    // probe_no_refit returns the sampled pick (sample-scale gain) without the exact refit.
+    int probe_half = 0;
+    // MITER_EXP_OSR_TOPK: "F" (k = ceil(m / F)) or "k=N"; unset = off (one-direction refit).
+    double osr_topk_f = 0.0;
+    std::size_t osr_topk_k = 0U;
+    bool probe_no_refit = false;
     struct OsrqCodes {
         std::size_t stride = 0;
         std::vector<std::int16_t> codes;

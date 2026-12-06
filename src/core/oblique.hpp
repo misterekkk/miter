@@ -62,6 +62,14 @@ struct ObliqueScratch {
     std::size_t max_m = 0;
     // Candidates drawn per node in the current tree (== max_m unless feature_fraction < 1).
     std::size_t cur_m = 0;
+    // Diagnostic (MITER_EXP_OSRQ topk probe): >= 0 searches only candidate probe_only (the other
+    // directions are drawn from their own counters, so the searched one is unchanged).
+    std::int64_t probe_only = -1;
+    // MITER_EXP_OSR_TOPK: cand_mask (size m) non-empty = search only the candidates marked 1;
+    // record_gains = store every candidate's best gain in cand_gain (-inf if none).
+    std::vector<std::uint8_t> cand_mask;
+    bool record_gains = false;
+    std::vector<double> cand_gain;
     // Full eligible pool (set once in prepare); eligible_* above is the per-tree view.
     std::vector<std::uint32_t> all_eligible_features;
     std::vector<std::uint32_t> all_eligible_num_indices;

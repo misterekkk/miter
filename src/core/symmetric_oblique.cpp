@@ -758,6 +758,12 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
     std::size_t n_used = 0U;
 
     for (std::size_t j = 0; j < m; ++j) {
+        if ((scratch.probe_only >= 0 && j != static_cast<std::size_t>(scratch.probe_only)) ||
+            (!scratch.cand_mask.empty() && scratch.cand_mask[j] == 0U)) {
+            scratch.cand_k[j] = 0U;
+            scratch.cand_meta[j].k = 0U;
+            continue;
+        }
         CounterRng rng(params.random_state, static_cast<std::uint64_t>(tree_index),
                        static_cast<std::uint64_t>(level), static_cast<std::uint64_t>(j), 0ULL);
         int k =
@@ -933,6 +939,9 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             }
             for (std::size_t j = 0; j < m; ++j) {
                 const ObliqueSplitCandidate& c = scratch.i64_candidates[j];
+                if (scratch.record_gains && c.valid) {
+                    scratch.cand_gain[j] = c.gain;
+                }
                 if (c.valid && c.gain > best.gain) {
                     best = c;
                 }
@@ -999,13 +1008,17 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 dst.h += static_cast<double>(h_seq[t]);
                 dst.c += 1;
             }
-            double cg = best.gain;
+            const bool rec = scratch.record_gains;
+            double cg = rec ? -std::numeric_limits<double>::infinity() : best.gain;
             std::int64_t thr = 0;
             bool nl = true;
             bool found = false;
             scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h,
                                   min_c, min_gain, pmin, range, c_nan_tot > 0, cg, thr, nl, found);
-            if (found) {
+            if (rec && found) {
+                scratch.cand_gain[j] = cg;
+            }
+            if (found && (!rec || cg > best.gain)) {
                 best.gain = cg;
                 best.k = k;
                 for (std::uint8_t q = 0; q < k; ++q) {
@@ -1190,6 +1203,9 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
         }
         for (std::size_t a = 0; a < n_active; ++a) {
             const ObliqueSplitCandidate& cand = scratch.i64_candidates[a];
+            if (scratch.record_gains && cand.valid) {
+                scratch.cand_gain[scratch.active_cands[a]] = cand.gain;
+            }
             if (cand.valid && cand.gain > best.gain) {
                 best = cand;
             }
@@ -1312,14 +1328,18 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             }
         }
 
-        double cg = best.gain;
+        const bool rec = scratch.record_gains;
+        double cg = rec ? -std::numeric_limits<double>::infinity() : best.gain;
         std::int64_t thr = 0;
         bool nl = true;
         bool found = false;
         scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h,
                               min_c, min_gain, static_cast<std::int64_t>(scratch.cand_pmin[j]),
                               scratch.active_ranges[a], check_nan, cg, thr, nl, found);
-        if (found) {
+        if (rec && found) {
+            scratch.cand_gain[j] = cg;
+        }
+        if (found && (!rec || cg > best.gain)) {
             best.gain = cg;
             best.k = cm.k;
             const std::uint32_t* fg = scratch.cand_feat.data() + j * kObliqueMaxK;
@@ -1352,7 +1372,10 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     const auto target = static_cast<std::size_t>(params.oblique_sample_rows);
     const std::size_t stride =
         (stride_override > 0U) ? stride_override : (n_root + target - 1U) / target;
-    const std::size_t n_s = (n_root + stride - 1U) / stride;
+    const std::size_t n_full_s = (n_root + stride - 1U) / stride;
+    // topk probe: only the even (probe_half 1) or odd (2) sampled rows.
+    const std::size_t half = (sym.probe_half > 0) ? static_cast<std::size_t>(sym.probe_half) : 0U;
+    const std::size_t n_s = (half == 0U) ? n_full_s : (n_full_s + 2U - half) / 2U;
     sym.samp_rows.resize(n_s);
     sym.samp_g.resize(n_s);
     sym.samp_h.resize(n_s);
@@ -1365,7 +1388,8 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     std::int32_t sc[kSymMaxLeaves] = {};
     double sps[kSymMaxLeaves] = {};
     for (std::size_t t = 0; t < n_s; ++t) {
-        const std::size_t i = sample_row_index(t, stride, n_root);
+        const std::size_t i =
+            sample_row_index((half == 0U) ? t : 2U * t + (half - 1U), stride, n_root);
         sym.samp_rows[t] = is_contiguous ? static_cast<std::uint32_t>(i) : rows[i];
         sym.samp_g[t] = g_seq[i];
         sym.samp_h[t] = h_seq[i];
@@ -1394,7 +1418,8 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     const std::size_t n_all = ds.n_rows();
     const std::size_t n_num = (n_all > 0U) ? ds.codes_col_major().size() / n_all : 0U;
     constexpr std::size_t kMaxSampCodes = std::size_t{1} << 26U;
-    bool materialize = is_contiguous && n_root == n_all && n_num * n_s <= kMaxSampCodes;
+    bool materialize =
+        is_contiguous && n_root == n_all && n_num * n_s <= kMaxSampCodes && half == 0U;
     const std::int16_t* samp_codes = sym.samp_codes.data();
     if (materialize && stride_override > 0U) {
         // MITER_EXP_OSRQ: one cached matrix per (power-of-two) stride, all within kMaxSampCodes.
@@ -1434,6 +1459,13 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
         sym.samp_codes_stride = stride;
         samp_codes = sym.samp_codes.data();
     }
+    // MITER_EXP_OSR_TOPK: the sample ranks every candidate (gains recorded); the top k are then
+    // scored exactly on all rows by the exact search restricted to them (replaces the refit).
+    const bool topk = (sym.osr_topk_f > 0.0 || sym.osr_topk_k > 0U) && !sym.probe_no_refit;
+    if (topk) {
+        scratch.record_gains = true;
+        scratch.cand_gain.assign(scratch.cur_m, -std::numeric_limits<double>::infinity());
+    }
     const ObliqueSplitCandidate pick =
         materialize
             ? find_sym_oblique_split(ds, sym.samp_rows.data(), n_s, true, sym.samp_leaf.data(),
@@ -1442,8 +1474,36 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
             : find_sym_oblique_split(ds, sym.samp_rows.data(), n_s, false, sym.samp_leaf.data(),
                                      n_leaves, sym.samp_g.data(), sym.samp_h.data(), sg, sh, sc,
                                      sps, tree_index, level, ps, scratch, sym);
+    scratch.record_gains = false;
     ObliqueSplitCandidate best;
-    if (!pick.valid) {
+    if (!pick.valid || sym.probe_no_refit) {
+        return sym.probe_no_refit ? pick : best;
+    }
+    if (topk) {
+        const std::size_t m = scratch.cur_m;
+        std::size_t k =
+            (sym.osr_topk_k > 0U)
+                ? sym.osr_topk_k
+                : static_cast<std::size_t>(std::ceil(static_cast<double>(m) / sym.osr_topk_f));
+        k = std::clamp<std::size_t>(k, 1U, m);
+        std::vector<std::uint32_t> order;
+        order.reserve(m);
+        for (std::size_t j = 0; j < m; ++j) {
+            if (scratch.cand_gain[j] > -std::numeric_limits<double>::infinity()) {
+                order.push_back(static_cast<std::uint32_t>(j));
+            }
+        }
+        std::stable_sort(order.begin(), order.end(), [&](std::uint32_t x, std::uint32_t y) {
+            return scratch.cand_gain[x] > scratch.cand_gain[y];
+        });
+        scratch.cand_mask.assign(m, 0U);
+        for (std::size_t i = 0; i < std::min(k, order.size()); ++i) {
+            scratch.cand_mask[order[i]] = 1U;
+        }
+        best = find_sym_oblique_split(ds, rows, n_root, is_contiguous, leaf_ids, n_leaves, g_seq,
+                                      h_seq, leaf_g, leaf_h, leaf_c, parent_score, tree_index,
+                                      level, params, scratch, sym);
+        scratch.cand_mask.clear();
         return best;
     }
 

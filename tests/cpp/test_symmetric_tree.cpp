@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <gtest/gtest.h>
 #include <limits>
 #include <random>
@@ -468,3 +469,93 @@ TEST(SymmetricTreeTest, ObliqueFastBinExactness) {
 }
 
 } // namespace
+
+// Portable setenv / unsetenv for the MITER_EXP_* switches read at workspace preparation.
+namespace {
+void set_topk_test_env(const char* key, const char* value) {
+#ifdef _WIN32
+    (void)_putenv_s(key, value == nullptr ? "" : value);
+#else
+    if (value == nullptr) {
+        (void)unsetenv(key); // NOLINT(concurrency-mt-unsafe)
+    } else {
+        (void)setenv(key, value, 1); // NOLINT(concurrency-mt-unsafe)
+    }
+#endif
+}
+
+void expect_same_tree(const miter::Tree& a, const miter::Tree& b, const char* what) {
+    ASSERT_EQ(a.nodes.size(), b.nodes.size()) << what;
+    for (std::size_t i = 0; i < a.nodes.size(); ++i) {
+        const miter::Node& x = a.nodes[i];
+        const miter::Node& y = b.nodes[i];
+        EXPECT_EQ(x.kind, y.kind) << what << " node " << i;
+        EXPECT_EQ(x.feature, y.feature) << what << " node " << i;
+        EXPECT_EQ(x.threshold_u16, y.threshold_u16) << what << " node " << i;
+        EXPECT_EQ(x.threshold_i32, y.threshold_i32) << what << " node " << i;
+        EXPECT_EQ(x.oblique_weights[0], y.oblique_weights[0]) << what << " node " << i;
+        EXPECT_EQ(x.oblique_weights[1], y.oblique_weights[1]) << what << " node " << i;
+        EXPECT_EQ(x.nan_go_left, y.nan_go_left) << what << " node " << i;
+        EXPECT_EQ(x.leaf_value, y.leaf_value) << what << " node " << i;
+    }
+}
+} // namespace
+
+// MITER_EXP_OSR_TOPK: the sample ranks the candidates and the top k are scored exactly on all
+// rows. k = 1 keeps only the sample's pick, so it must give today's sampled tree (exact search of
+// one direction == the refit); k = all candidates must give the exact search's tree; n_jobs must
+// not change the result.
+TEST(SymmetricTree, OsrTopkEndpointsMatchSampledAndExactSearch) {
+    constexpr std::size_t kN = 6000U;
+    constexpr std::size_t kP = 8U;
+    std::mt19937_64 rng(23U);
+    std::normal_distribution<double> nd(0.0, 1.0);
+    std::vector<double> X(kN * kP);
+    std::vector<double> y(kN);
+    for (std::size_t i = 0; i < kN; ++i) {
+        for (std::size_t j = 0; j < kP; ++j) {
+            X[i * kP + j] = nd(rng);
+        }
+        // ridges on 3-feature directions: many near-equal oblique candidates
+        y[i] = std::tanh(X[i * kP] - X[i * kP + 1] + 0.7 * X[i * kP + 2]) +
+               std::tanh(X[i * kP + 3] + X[i * kP + 4] - X[i * kP + 5]) + 1.2 * nd(rng);
+    }
+    const auto ds = miter::Dataset::fit_numeric(X.data(), kN, kP, false);
+    std::vector<float> g(kN);
+    std::vector<float> h(kN, 1.0F);
+    for (std::size_t i = 0; i < kN; ++i) {
+        g[i] = static_cast<float>(-y[i]);
+    }
+    miter::Params prm{};
+    prm.grow_policy = miter::GrowPolicy::Symmetric;
+    prm.max_depth = 4;
+    prm.m_mult = 4;
+    const auto grow = [&](int sample_rows, const char* topk, int n_jobs) {
+        set_topk_test_env("MITER_EXP_OSR_TOPK", topk);
+        prm.oblique_sample_rows = sample_rows;
+        prm.n_jobs = n_jobs;
+        miter::TreeWorkspace ws;
+        ws.prepare(ds, prm);
+        std::vector<double> scores(kN, 0.0);
+        return miter::grow_tree(ds, g.data(), h.data(), prm, 0U, ws, scores.data());
+    };
+    const miter::Tree exact = grow(0, nullptr, 1);
+    const miter::Tree samp = grow(300, nullptr, 1);
+    std::size_t n_obl = 0U;
+    for (const auto& nd_ : exact.nodes) {
+        n_obl += (nd_.kind == miter::NodeKind::Oblique) ? 1U : 0U;
+    }
+    EXPECT_GT(n_obl, 0U) << "no oblique split to compare";
+    bool samp_differs = samp.nodes.size() != exact.nodes.size();
+    for (std::size_t i = 0; !samp_differs && i < exact.nodes.size(); ++i) {
+        samp_differs = samp.nodes[i].oblique_weights[0] != exact.nodes[i].oblique_weights[0] ||
+                       samp.nodes[i].threshold_i32 != exact.nodes[i].threshold_i32 ||
+                       samp.nodes[i].leaf_value != exact.nodes[i].leaf_value;
+    }
+    EXPECT_TRUE(samp_differs) << "the sample picks the exact directions here: k checks are vacuous";
+    expect_same_tree(samp, grow(300, "k=1", 1), "k=1 vs sampled");
+    expect_same_tree(exact, grow(300, "k=1000", 1), "k=all vs exact");
+    expect_same_tree(grow(300, "3", 1), grow(300, "3", 4), "F=3 n_jobs 1 vs 4");
+    EXPECT_THROW(grow(300, "0", 1), std::invalid_argument);
+    set_topk_test_env("MITER_EXP_OSR_TOPK", nullptr);
+}

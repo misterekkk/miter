@@ -194,6 +194,8 @@ SymmetricWorkspace::OsrqConfig osrq_config_from_env() {
                 cfg.floor = static_cast<std::size_t>(std::strtoull(val.c_str(), nullptr, 10));
             } else if (key == "probe") {
                 cfg.probe = std::strtol(val.c_str(), nullptr, 10) != 0;
+            } else if (key == "topk") {
+                cfg.topk = std::strtol(val.c_str(), nullptr, 10) != 0;
             } else if (key == "log") {
                 cfg.log = val;
             } else {
@@ -457,6 +459,20 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     qcfg = qhist_config_from_env();
     osrq = osrq_config_from_env();
     osrq_codes.clear();
+    osr_topk_f = 0.0;
+    osr_topk_k = 0U;
+    if (const char* tk = std::getenv("MITER_EXP_OSR_TOPK"); // NOLINT(concurrency-mt-unsafe)
+        tk != nullptr && *tk != '\0') {
+        const std::string tks(tk);
+        if (tks.rfind("k=", 0) == 0) {
+            osr_topk_k = static_cast<std::size_t>(std::strtoull(tks.c_str() + 2, nullptr, 10));
+        } else {
+            osr_topk_f = std::strtod(tks.c_str(), nullptr);
+        }
+        if (osr_topk_k == 0U && !(osr_topk_f > 0.0)) {
+            throw std::invalid_argument("MITER_EXP_OSR_TOPK: F > 0 or k=N (N >= 1)");
+        }
+    }
     q_int = false;
     if (qcfg.bits > 0) {
         q_axis.resize(axis_multi_hists.size());
@@ -885,6 +901,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
 
         // 3. Oblique R_uni splits.
         std::string osrq_line; // MITER_EXP_OSRQ log: this level's line (diagnostic only)
+        std::string osrq_cand; // topk probe: per-candidate lines after it
         const bool allow_oblique =
             (params.m_mult > 0) &&
             (params.oblique_max_depth < 0 || static_cast<int>(d) <= params.oblique_max_depth) &&
@@ -959,6 +976,43 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         std::snprintf(pb, sizeof(pb), " %zu:%.9g", st, pr.valid ? pr.gain : -1.0);
                         extra += pb;
                     }
+                    if (sym.osrq.topk) {
+                        // Per candidate j: exact gain on all rows, then per stride s the gain on
+                        // the sample and on its even / odd halves (sample scale; no refit).
+                        for (std::size_t j = 0; j < ws.oblique.cur_m; ++j) {
+                            ws.oblique.probe_only = static_cast<std::int64_t>(j);
+                            const ObliqueSplitCandidate ex = find_sym_oblique_split(
+                                ds, rows, n_root, is_contiguous, leaf_ids, n_leaves, g_seq, h_seq,
+                                leaf_g, leaf_h, leaf_c, parent_score, tree_index,
+                                static_cast<int>(d), params, ws.oblique, sym);
+                            char cb[96];
+                            std::snprintf(cb, sizeof(cb), "C %zu %zu %zu %.9g", tree_index, d, j,
+                                          ex.valid ? ex.gain : -1.0);
+                            osrq_cand += cb;
+                            sym.probe_no_refit = true;
+                            for (const std::size_t st : {2U, 3U, 4U, 6U, 8U}) {
+                                if (n_root / st < 2048U) {
+                                    break;
+                                }
+                                double gs[3] = {-1.0, -1.0, -1.0};
+                                for (int hf = 0; hf < 3; ++hf) {
+                                    sym.probe_half = hf;
+                                    const ObliqueSplitCandidate pr = find_sym_oblique_split_sampled(
+                                        ds, rows, n_root, is_contiguous, leaf_ids, n_leaves, g_seq,
+                                        h_seq, leaf_g, leaf_h, leaf_c, parent_score, tree_index,
+                                        static_cast<int>(d), params, ws.oblique, sym, st);
+                                    gs[hf] = pr.valid ? pr.gain : -1.0;
+                                }
+                                std::snprintf(cb, sizeof(cb), " %zu:%.9g:%.9g:%.9g", st, gs[0],
+                                              gs[1], gs[2]);
+                                osrq_cand += cb;
+                            }
+                            osrq_cand += '\n';
+                            sym.probe_half = 0;
+                            sym.probe_no_refit = false;
+                        }
+                        ws.oblique.probe_only = -1;
+                    }
                     choice.oblique = keep;
                 }
                 if (len > 0) {
@@ -994,6 +1048,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                           choice.valid ? choice.gain : -1.0);
             osrq_log.buf += osrq_line;
             osrq_log.buf += tail;
+            osrq_log.buf += osrq_cand;
         }
         if (!choice.valid) {
             break;
