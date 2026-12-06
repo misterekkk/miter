@@ -84,19 +84,21 @@ def test_unb_changes_model_and_is_thread_independent(ebcat: str) -> None:
     assert np.array_equal(a, fit(n_jobs=4, **kv))
 
 
-@pytest.mark.parametrize(
-    "ebcat", ["full,pool,tot", "full,pool,tot,unb", "full,pool,totg"]
-)
+@pytest.mark.parametrize("ebcat", ["full,pool,tot", "full,pool,tot,unb"])
 def test_tot_changes_model_and_is_thread_independent(ebcat: str) -> None:
     kv = dict(FULL, MITER_EXP_EBCAT=ebcat)
     a = fit(**kv)
     assert not np.array_equal(
         a,
-        fit(
-            **dict(FULL, MITER_EXP_EBCAT=ebcat.replace(",totg", "").replace(",tot", ""))
-        ),
+        fit(**dict(FULL, MITER_EXP_EBCAT=ebcat.replace(",tot", ""))),
     )
     assert np.array_equal(a, fit(n_jobs=4, **kv))
+
+
+def test_totg_is_thread_independent() -> None:
+    # On this small fit totg may equal pool (tau_g^2 = 0 either way); the C++ test checks its maths.
+    kv = dict(FULL, MITER_EXP_EBCAT="full,pool,totg")
+    assert np.array_equal(fit(**kv), fit(n_jobs=4, **kv))
 
 
 def test_tot_without_pool_is_a_no_op() -> None:
