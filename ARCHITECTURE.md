@@ -43,7 +43,11 @@ feed axis splits, oblique splits and CTRs, in training and in prediction.
   quantiles (type 7). `u = clamp(floor((x − lo) · scale + 0.5), 0, 65534)` with
   `scale = 65534 / (hi − lo)`; NaN is 65535. `floor(v + 0.5)` is written out so the result does not
   depend on the rounding mode. Values outside `[lo, hi]` saturate, which makes the codes robust to
-  outliers.
+  outliers. Below 10,000 rows the 0.01%/99.99% quantiles clip nothing, so an outlier guard follows:
+  the bulk is the values between the k-th smallest and k-th largest (k = max(1, floor(1% of n))),
+  values more than 32 bulk widths beyond it are outliers, and a range end past such a fence moves to
+  the most extreme inside value plus 1/64 of the inside range (the outliers saturate). Columns
+  without such outliers keep exactly the codes above.
 - **Quantile.** 257 quantile knots, piecewise linear between them, for heavily skewed features.
 - **Auto.** Per feature: Linear, unless some 1/16 quantile slice of the data gets fewer than 32
   linear codes (strong skew), then Quantile.
@@ -59,7 +63,9 @@ All candidates of a node are scored with the usual second-order gain
 
 ### Axis (src/data/axis_binner.*, src/core/histogram.*)
 
-Up to `max_bin = 255` quantile bins per feature, built on the codes, plus a NaN bin. Histograms hold
+Up to `max_bin = 255` quantile bins per feature, built on the codes, plus a NaN bin. A feature with at most `max_bin`
+distinct codes also gets a border at each distinct code that the quantiles skipped, when both sides
+keep at least 3 rows (LightGBM's rule), so rare values such as a 0.3% flag keep their own bin. Histograms hold
 `(G, H, count)` per bin. The smaller child's histogram is built and the larger one is obtained by
 subtraction from the parent. NaN is tried on both sides and the better side is stored as the
 default direction.

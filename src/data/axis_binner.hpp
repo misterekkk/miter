@@ -11,8 +11,11 @@ namespace miter {
  *
  * Research rule (prototype `histree` `_fit_binning`, T7): thresholds are
  * `unique(ceil(np.quantile(u, linspace(0, 1, max_bin + 1)[1:-1])))` over the non-NaN codes, with
- * numpy's linear quantile reproduced bit for bit. Rare tail values are therefore merged, not given
- * their own bins. Stores strictly increasing uint16 thresholds `edges` (at most `max_bin - 1`). A
+ * numpy's linear quantile reproduced bit for bit, which merges values held by fewer than about
+ * 1/max_bin of the rows. Columns with at most `max_bin` distinct codes then also get a border at
+ * each distinct code that has none, when both sides keep at least 3 rows (LightGBM's rule; audit
+ * 2026-12-05 DATA#2: a rare 0/1 flag had one bin). Stores strictly increasing uint16 thresholds
+ * `edges` (at most `max_bin - 1`). A
  * non-NaN code `u` maps to `bin(u) = upper_bound(edges, u)` in `[0, num_bins - 1]`, so row goes
  * right iff `u >= edges[b]` (`bin(u) <= b <=> u < edges[b]`). NaN (`kQ16NanCode = 65535`) always
  * maps to `nan_bin() = num_bins` (`<= 255`).

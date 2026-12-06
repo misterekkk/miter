@@ -203,6 +203,50 @@ All notable changes to miter. The format follows
   low-cardinality columns over all tasks and CTR settings, and the 62 `model_hashes`
   configurations, give identical model files).
 
+- **`max_ctr_complexity="auto"` follows `ctr_min_cardinality`.** Its small-sample guard (under
+  1,500 rows or 300 rows per class) turned CTRs on only for a feature with more than 16 categories,
+  a constant from before `ctr_min_cardinality`; it now uses the CTR candidate bound,
+  max(`max_cat_to_onehot`, `ctr_min_cardinality`) (default 4). Only the non-default "auto" mode
+  changes. (audit 2026-12-05, CTR#6)
+- **A category is the same category whatever dtype it arrives in.** Categories are matched by
+  their text, and the text depended on the dtype: 0.1 fitted as float64 and predicted as float32
+  (or a Categorical of float32 values) became "0.10000000149011612", so every row was an unseen
+  category, with no warning; a datetime64 column and a Categorical of dates gave different texts;
+  in numpy object columns float32 NaN, `pd.NA` and `NaT` were the categories "nan", "<NA>", "NaT"
+  instead of missing (the pandas path treats them as missing). Floats that float32 holds exactly
+  now print with float32's shortest digits ("0.1"), dates print as pandas Timestamp does, and those
+  NaN-like objects are missing in every path. Models saved before keep predicting exactly as before:
+  at predict, a row whose new text the model does not know takes the old text when the model knows
+  it (old float texts also answer to the new ones, so an old model accepts float64 as well).
+  New: `Model.cat_feature_categories(feature_idx)`. (audit 2026-12-05, BUGS B3, DATA#5, DATA#6)
+- **One outlier no longer erases a numeric feature below 10,000 rows.** The linear
+  quantizer clips at the 0.01% / 99.99% quantiles, which exclude nothing below 10,000 rows, so one
+  extreme value (e.g. a 999999 sentinel) set the scale and every other row shared one or two codes:
+  the feature disappeared for axis and oblique splits (y = 10x with one corrupted x: a flat
+  prediction). Now values more than 32 bulk widths beyond the bulk (the values between the k-th
+  smallest and k-th largest, k = max(1, 1% of rows)) count as outliers, and a range end past them
+  moves to the most extreme inside value plus 1/64 of the inside range; the outliers saturate in the
+  end code. Columns without such outliers keep exactly their codes. Unlike `quantizer="auto"` (which
+  switches skewed columns to quantile codes), the coding stays linear. (audit 2026-12-05, DATA#1 /
+  OBLIQUE#1)
+
+- **Rare values of low-cardinality numeric features get their own bin.** Axis bins sit at
+  quantiles of the codes, so a value held by fewer than about 1/255 of the rows had no border: a
+  0/1 flag on 0.3% of the rows got one bin and no axis split could use it (a regressor on such a
+  flag predicted the same value for 0 and 1). Features with at most `max_bin` distinct codes now
+  also get a border at each distinct code the quantiles skipped, when both sides keep at least 3
+  rows (LightGBM's `min_data_in_bin`). Existing borders are kept, so features whose values were
+  already apart, and features with more than `max_bin` distinct codes, are unchanged. (audit
+  2026-12-05, DATA#2)
+
+- **Multiclass CTR splits now use every CTR permutation.** The permutation was
+  `tree_index % ctr_n_permutations` with multiclass tree index `t * K (+ k)`: shared rounds with `K`
+  a multiple of 4 (the default from 4 classes up) always used permutation 0, so
+  `ctr_n_permutations=4` acted as 1, and per-class trees used permutation `k` for class `k` for the
+  whole fit. Per-class trees of round `t` now use `t % P`, shared rounds `(t // K) % P` (each class's
+  CTR target meets every permutation). Binary and regression models are unchanged. (audit
+  2026-12-05, CTR#2)
+
 - **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
   `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was
   silently capped, so it returned the best-iteration prediction. CatBoost (which also keeps only

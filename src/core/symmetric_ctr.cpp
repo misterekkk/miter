@@ -245,7 +245,9 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
     }
 
     const std::size_t n_projs = cand_projs.size();
-    const auto perm_idx = static_cast<std::uint32_t>(tree_index % state.n_perms);
+    const std::size_t perm_seq =
+        ctr_ctx.perm_seq == CtrGrowContext::kPermSeqTree ? tree_index : ctr_ctx.perm_seq;
+    const auto perm_idx = static_cast<std::uint32_t>(perm_seq % state.n_perms);
     const auto& perm = state.perms[perm_idx];
     const std::size_t n_priors = ctr_ctx.is_unit_target ? 3U : 1U;
     constexpr std::array<double, 3> kUnitPriors = {0.0, 0.5, 1.0};
@@ -428,7 +430,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
         }
     }
     // Previous level's histogram of each job (same projection, kind, prior and bins: the CTR
-    // column is fixed within a tree, since the permutation is tree_index % n_perms). Jobs with one
+    // column is fixed within a tree, since the permutation is fixed per tree). Jobs with one
     // are built from the small children only, the large = parent - small. Jobs are grouped apart.
     const std::size_t n_pairs = n_leaves / 2U;
     std::vector<const HistBin*> prev_of(jobs.size(), nullptr);

@@ -450,6 +450,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         sample_weight.empty() ? nullptr : sample_weight.data();
                     shared_ctx.target_id = static_cast<std::uint32_t>(ctr_k);
                     shared_ctx.is_unit_target = true;
+                    // The target cycles over the classes every round and the permutation every
+                    // K rounds, so each class's CTRs use every permutation in turn.
+                    shared_ctx.perm_seq = static_cast<std::size_t>(t) / K;
                 }
                 Tree shape = grow_tree(ds, sketch_g.data(), sketch_h.data(), params,
                                        static_cast<std::size_t>(t) * K, ws, nullptr,
@@ -522,6 +525,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                             sample_weight.empty() ? nullptr : sample_weight.data();
                         ctr_ctx.target_id = static_cast<std::uint32_t>(k);
                         ctr_ctx.is_unit_target = true;
+                        ctr_ctx.perm_seq = static_cast<std::size_t>(t); // one per round
                     }
                     Tree tree = grow_tree(ds, g.data() + k * n, h.data() + k * n, params,
                                           static_cast<std::size_t>(t) * K + k, ws,

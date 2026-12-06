@@ -21,6 +21,21 @@ def _reference_q16r(X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         if hi <= lo:
             u_out[:, j] = np.where(np.isnan(col), 65535, 0).astype(np.uint16)
             continue
+        # Outlier guard (2026-12-05): values more than 32 bulk widths beyond the bulk (k-th smallest
+        # to k-th largest, k = max(1, floor(0.01 n))) are outliers; a range end past such a fence
+        # moves to the most extreme inside value plus 1/64 of the inside range.
+        srt = np.sort(finite)
+        k = max(1, int(np.floor(0.01 * srt.size)))
+        if srt.size >= 2 * k + 2 and srt[-1 - k] > srt[k]:
+            w = srt[-1 - k] - srt[k]
+            f_lo, f_hi = srt[k] - 32.0 * w, srt[-1 - k] + 32.0 * w
+            cut_lo, cut_hi = lo < f_lo, hi > f_hi
+            if cut_lo or cut_hi:
+                in_lo = float(srt[srt >= f_lo][0]) if cut_lo else lo
+                in_hi = float(srt[srt <= f_hi][-1]) if cut_hi else hi
+                margin = (in_hi - in_lo) / 64.0
+                lo = in_lo - margin if cut_lo else lo
+                hi = in_hi + margin if cut_hi else hi
         scale = 65534.0 / (hi - lo)
         for i in range(n):
             x = float(col[i])

@@ -666,6 +666,15 @@ NB_MODULE(_core, m) {
                          }
                          return flags;
                      })
+        .def(
+            "cat_feature_categories",
+            [](const miter::Model& model, std::size_t feature_idx) {
+                if (feature_idx >= model.cat_features.size()) {
+                    throw nb::index_error("feature index out of range");
+                }
+                return model.cat_features[feature_idx].categories;
+            },
+            nb::arg("feature_idx"))
         .def("feature_importances_split",
              [](const miter::Model& model) {
                  return vec_to_ndarray_1d(model.feature_importances_split());
