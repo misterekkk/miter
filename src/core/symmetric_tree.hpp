@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "core/ctr.hpp"
@@ -159,6 +160,46 @@ struct SymmetricWorkspace {
     std::vector<HistBin> ug_qobl;      // Q histograms, mirrors oblique_thread_hists
     std::vector<std::int64_t> ug_proj; // oblique projections, n rows per thread
     const double* ug_leaf_q = nullptr; // Q per leaf of the current level (during the search)
+    // MITER_EXP_MAXT / MITER_EXP_PSEL (research switches, off by default; exp/maxt,
+    // notes/maxt/PREREG.md). MAXT keeps a level at depth d >= floor only if its best gain is
+    // > kappa * tau_d * nu_d, where nu_d = s^2 * rho is the level's null scale (pooled within-leaf
+    // gradient variance per unit hessian, times the mean lambda shrink of a child) and tau_d is
+    // calibrated once per fit by SFLIP: `reps` shadow growths of the fit's first tree on
+    // sign-flipped gradients (a separate hash stream, so the fit's own random draws are
+    // untouched), tau_d = mean over the shadows of (best gain at depth d) / nu_d. PSEL ranks the
+    // split families (an axis feature, a categorical feature, the oblique winner, the CTR winner)
+    // by gain - nu_d * pen(family), pen = 2 ln m_eff from a frozen table (notes/maxt).
+    struct MaxtConfig {
+        bool on = false;         // MITER_EXP_MAXT set
+        double kappa = 1.0;      // keep iff best gain > kappa * tau_d * nu_d
+        int floor = 3;           // levels d < floor are never stopped by MAXT
+        int reps = 16;           // SFLIP shadow growths
+        bool replace_h3 = false; // h3=replace: honest_min_depth is ignored while MAXT is on
+        bool psel = false;       // MITER_EXP_PSEL set
+    } maxt;
+    bool maxt_in_cal = false;     // a SFLIP shadow growth is running
+    bool maxt_calibrated = false; // tau_d known for this fit
+    std::array<double, 8> maxt_tau{};
+    std::array<double, 8> maxt_raw{}; // mean best gain of the shadows (diagnostic)
+    std::array<double, 8> maxt_nu{};  // mean nu_d of the shadows (diagnostic)
+    std::array<int, 8> maxt_cnt{};    // shadows that reached depth d with a valid split
+    std::vector<float> maxt_gflip;
+
+    // MITER_EXP_A1 / MITER_EXP_B2 (research switches, off by default; exp/ugain2-b,
+    // notes/ugain2/IMPL_B.md). A1 ranks the split families like PSEL, with the penalty
+    // nu * 2 ln T, T = a closed-form look-elsewhere trial factor (core/exp_lookelsewhere.hpp);
+    // mode 2 ("q") takes nu from MITER_EXP_UGAIN's Q channel. B2 grows every symmetric tree to
+    // max_depth (no stop at gain <= min_gain_to_split) and then removes whole levels from the
+    // bottom while the summed debiased gain sum (G^2 - Q) / (H + lambda), children minus parents,
+    // of the removed levels is <= 0 (mode 2, "pen": minus each level's family penalty).
+    struct U2Config {
+        int a1 = 0;         // 0 = off, 1 = nu from the level (PSEL's), 2 = nu from the Q channel
+        int b2 = 0;         // 0 = off, 1 = debiased gain, 2 = debiased gain minus the penalty
+        std::string b2_log; // MITER_EXP_B2_LOG: one line per tree (diagnostic)
+    } u2;
+    // A1: per feature, the bin codes present in the fit's data (numeric: not counting NaN), i.e.
+    // cutpoints + 1 of an axis scan, or the categories of a categorical.
+    std::vector<double> a1_codes;
 
     // MITER_EXP_LOO_F (research switch, off by default): the training scores move by each row's
     // leave-one-out leaf value; the stored leaves (prediction, validation) are unchanged.
@@ -173,7 +214,8 @@ struct SymmetricWorkspace {
     void prepare(const Dataset& ds, const Params& params);
 };
 
-// Reads and validates MITER_EXP_UGAIN (with _Z, _NOSUB), MITER_EXP_LOO_F and MITER_EXP_A2; throws
+// Reads and validates MITER_EXP_UGAIN (with _Z, _NOSUB), MITER_EXP_LOO_F, MITER_EXP_A2,
+// MITER_EXP_MAXT / _PSEL and MITER_EXP_A1 / _B2; throws
 // std::invalid_argument on a bad value. Called for every grow policy: leaf-wise trees ignore valid
 // values (the Python estimator warns once per fit) but reject invalid ones like symmetric trees.
 void validate_exp_switches_from_env();
@@ -200,6 +242,22 @@ inline double a2_leaf_factor(int mode, double G, double Q) noexcept {
         return 1.0;
     }
     return (f > 0.0) ? f : 0.0;
+}
+
+// MITER_EXP_B2: the depth K in [0, grown] that maximises the summed debiased gain of the kept
+// levels, sum_{j < K} gain[j]; ties go to the shallower depth.
+inline std::size_t b2_keep_depth(const double* gain, std::size_t grown) noexcept {
+    std::size_t keep = 0U;
+    double best = 0.0;
+    double prefix = 0.0;
+    for (std::size_t k = 1U; k <= grown; ++k) {
+        prefix += gain[k - 1U];
+        if (prefix > best) {
+            best = prefix;
+            keep = k;
+        }
+    }
+    return keep;
 }
 
 Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, const Params& params,

@@ -554,7 +554,15 @@ def _stored_estimator_params(model: _core.Model) -> dict[str, Any]:
     return {k: v for k, v in stored.items() if k in _ESTIMATOR_PARAM_NAMES}
 
 
-_EXP_SYMMETRIC_SWITCHES = ("MITER_EXP_UGAIN", "MITER_EXP_A2", "MITER_EXP_LOO_F")
+_EXP_SYMMETRIC_SWITCHES = (
+    "MITER_EXP_UGAIN",
+    "MITER_EXP_A2",
+    "MITER_EXP_LOO_F",
+    "MITER_EXP_MAXT",
+    "MITER_EXP_PSEL",
+    "MITER_EXP_A1",
+    "MITER_EXP_B2",
+)
 
 
 def _warn_exp_switches_leafwise() -> None:
@@ -566,7 +574,7 @@ def _warn_exp_switches_leafwise() -> None:
             f"{', '.join(on)} set but grow_policy='leafwise': these research switches act on symmetric "
             "trees only and are ignored for this fit",
             RuntimeWarning,
-            stacklevel=3,
+            stacklevel=4,  # _warn -> _fit_impl -> fit -> caller
         )
 
 

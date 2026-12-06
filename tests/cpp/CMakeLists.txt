@@ -17,6 +17,7 @@ add_executable(miter_tests
     test_lignum_export.cpp
     test_oblivious.cpp
     test_exp_switches.cpp
+    test_exp_u2b.cpp
 )
 
 target_include_directories(miter_tests PRIVATE

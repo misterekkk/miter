@@ -1,0 +1,16 @@
+{
+ "BASE": {"lib": "miter", "env": {}, "params": {},
+  "note": "main 524cad7 bit for bit (switches unset, 62/62); H3 = honest_min_depth auto (binary fits <= 1,000 rows)"},
+ "MAXT1_SF": {"lib": "miter", "env": {"MITER_EXP_MAXT": "kappa=1"}, "params": {},
+  "note": "levels d >= 3 kept only if best gain > 1 x tau_d x nu_d (tau_d from 16 SFLIP shadows of tree 1); H3 auto stays on (stack)"},
+ "MAXT2_SF": {"lib": "miter", "env": {"MITER_EXP_MAXT": "kappa=2"}, "params": {},
+  "note": "as MAXT1_SF with kappa 2 (Cp / covariance-penalty bar)"},
+ "PSEL": {"lib": "miter", "env": {"MITER_EXP_PSEL": "1"}, "params": {},
+  "note": "families ranked by gain - nu_d x 2 ln m_eff (frozen table, notes/maxt/scripts); H3 auto stays on"},
+ "MAXT1_SF_PSEL": {"lib": "miter", "env": {"MITER_EXP_MAXT": "kappa=1", "MITER_EXP_PSEL": "1"}, "params": {},
+  "note": "MAXT1_SF and PSEL together (SFLIP shadows also select with PSEL)"},
+ "NOH3": {"lib": "miter", "env": {}, "params": {"honest_min_depth": "off"}, "kinds": ["clf"],
+  "note": "reference: BASE without H3 (binary only)"},
+ "MAXT1_SF_NOH3": {"lib": "miter", "env": {"MITER_EXP_MAXT": "kappa=1"}, "params": {"honest_min_depth": "off"},
+  "kinds": ["clf"], "note": "reference: MAXT1_SF without H3 = h3=replace (binary only): can MAXT replace H3?"}
+}

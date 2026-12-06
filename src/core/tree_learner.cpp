@@ -855,8 +855,8 @@ void TreeWorkspace::prepare(const Dataset& ds, const Params& params) {
         return;
     }
 
-    // The research switches (MITER_EXP_UGAIN / _LOO_F / _A2) act on symmetric trees only; their
-    // values are still validated here so a typo raises for every grow policy.
+    // The research switches act on symmetric trees only; their values are still validated here
+    // so a typo raises for every grow policy.
     validate_exp_switches_from_env();
     const std::size_t slots = static_cast<std::size_t>(std::max(params.num_leaves, 1)) + 1U;
     pool.reset(slots, layout.total_bins);
