@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "core/ctr.hpp"
@@ -82,6 +83,21 @@ struct SymmetricWorkspace {
     std::vector<std::int64_t> samp_chunk_max;
     std::vector<std::int16_t> samp_codes; // sampled rows' codes, column-major (no bagging only)
     std::size_t samp_codes_stride = 0;    // row stride samp_codes was built for; 0 = none
+    // MITER_EXP_OSRQ (research switch, off by default): the oblique sample size of each level is
+    // chosen from the gain noise (see osrq_config_from_env) instead of the fixed
+    // oblique_sample_rows. eps = 0 = off. Strides are powers of two; their sampled codes are cached
+    // per stride (osrq_codes, bounded like samp_codes).
+    struct OsrqConfig {
+        double eps = 0.0; // expected selection regret allowed, as a share of the level gain
+        std::size_t floor = 4096U; // smallest sample searched
+        bool probe = false;        // diagnostic: log the sampled picks of strides 2..32 (no effect)
+        std::string log;           // diagnostic: per-level / per-tree statistics appended here
+    } osrq;
+    struct OsrqCodes {
+        std::size_t stride = 0;
+        std::vector<std::int16_t> codes;
+    };
+    std::vector<OsrqCodes> osrq_codes;
     // efb: bundles of mutually exclusive numeric features. A bundle column holds 0 where every
     // member is at its default (most frequent) bin, else 1 + member offset + the member's bin slot.
     struct EfbBundle {

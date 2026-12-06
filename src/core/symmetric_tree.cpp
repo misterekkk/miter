@@ -2,11 +2,15 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -160,6 +164,118 @@ SymmetricWorkspace::QHistConfig qhist_config_from_env() {
     }
     return cfg;
 }
+
+// MITER_EXP_OSRQ: "eps=E[,floor=N][,probe=0|1][,log=PATH]" or just "E". Unset / "0" = off.
+// eps > 0: each level's oblique sample size is n_s* = 8 ln(m) phi n / (eps^2 G_ref): the size at
+// which the expected regret of picking the best of m directions on the sample, bounded by
+// sqrt(2 ln m) times the sampled gain's noise sd 2 sqrt(phi G n / n_s), is at most eps of the
+// level's best axis / categorical gain G_ref (phi = residual variance per unit hessian, from the
+// level's rows). The stride is the largest power of two with n / stride >= max(n_s*, floor);
+// stride < 2 = exact search. It replaces oblique_sample_rows. eps = 0 with log / probe set is a
+// diagnostic run with the model unchanged.
+SymmetricWorkspace::OsrqConfig osrq_config_from_env() {
+    SymmetricWorkspace::OsrqConfig cfg;
+    const char* v = std::getenv("MITER_EXP_OSRQ"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0') {
+        return cfg;
+    }
+    const std::string s(v);
+    std::size_t pos = 0U;
+    while (pos <= s.size()) {
+        const std::size_t end = std::min(s.find(',', pos), s.size());
+        const std::string tok = s.substr(pos, end - pos);
+        const std::size_t eq = tok.find('=');
+        const std::string key = (eq == std::string::npos) ? "eps" : tok.substr(0U, eq);
+        const std::string val = (eq == std::string::npos) ? tok : tok.substr(eq + 1U);
+        if (!tok.empty()) {
+            if (key == "eps") {
+                cfg.eps = std::strtod(val.c_str(), nullptr);
+            } else if (key == "floor") {
+                cfg.floor = static_cast<std::size_t>(std::strtoull(val.c_str(), nullptr, 10));
+            } else if (key == "probe") {
+                cfg.probe = std::strtol(val.c_str(), nullptr, 10) != 0;
+            } else if (key == "log") {
+                cfg.log = val;
+            } else {
+                throw std::invalid_argument("MITER_EXP_OSRQ: unknown key " + key);
+            }
+        }
+        pos = end + 1U;
+    }
+    if (!(cfg.eps >= 0.0) || cfg.floor < 2U) {
+        throw std::invalid_argument("MITER_EXP_OSRQ: eps must be >= 0 and floor >= 2");
+    }
+    return cfg;
+}
+
+// Thread CPU time in ns (diagnostic log only); steady wall time where there is no thread clock.
+inline double osrq_thread_cpu_ns() noexcept {
+#if defined(CLOCK_THREAD_CPUTIME_ID)
+    timespec ts{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return static_cast<double>(ts.tv_sec) * 1e9 + static_cast<double>(ts.tv_nsec);
+#else
+    return std::chrono::duration<double, std::nano>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+#endif
+}
+
+// Residual variance per unit hessian of the level: sum_i (g_i - h_i G_l / H_l)^2 / sum_i h_i over
+// the rows of every leaf l (the noise model Var(g_i) = h_i phi). One sequential pass.
+double osrq_level_phi(const float* g, const float* h, const std::uint8_t* leaf_ids, std::size_t n,
+                      std::size_t n_leaves, const double* leaf_g, const double* leaf_h) noexcept {
+    double sgg[kSymMaxLeaves] = {};
+    double sgh[kSymMaxLeaves] = {};
+    double shh[kSymMaxLeaves] = {};
+    for (std::size_t t = 0; t < n; ++t) {
+        const double gv = g[t];
+        const double hv = h[t];
+        const std::uint8_t l = leaf_ids[t];
+        sgg[l] += gv * gv;
+        sgh[l] += gv * hv;
+        shh[l] += hv * hv;
+    }
+    double num = 0.0;
+    double den = 0.0;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        if (leaf_h[l] > 0.0) {
+            const double r = leaf_g[l] / leaf_h[l];
+            num += sgg[l] - 2.0 * r * sgh[l] + r * r * shh[l];
+            den += leaf_h[l];
+        }
+    }
+    return (den > 0.0 && num > 0.0) ? num / den : 0.0;
+}
+
+// Appends this tree's diagnostic lines to the MITER_EXP_OSRQ log at the end of the tree.
+struct OsrqTreeLog {
+    const SymmetricWorkspace::OsrqConfig& cfg;
+    std::string buf;
+    double t0 = 0.0;
+    std::size_t tree_index = 0;
+    std::size_t n_root = 0;
+    const std::size_t* depth = nullptr;
+    explicit OsrqTreeLog(const SymmetricWorkspace::OsrqConfig& c) : cfg(c) {}
+    OsrqTreeLog(const OsrqTreeLog&) = delete;
+    OsrqTreeLog& operator=(const OsrqTreeLog&) = delete;
+    OsrqTreeLog(OsrqTreeLog&&) = delete;
+    OsrqTreeLog& operator=(OsrqTreeLog&&) = delete;
+    ~OsrqTreeLog() {
+        if (cfg.log.empty()) {
+            return;
+        }
+        try {
+            char line[160];
+            std::snprintf(line, sizeof(line), "T %zu %zu %zu %.0f\n", tree_index, n_root,
+                          (depth != nullptr) ? *depth : 0U, osrq_thread_cpu_ns() - t0);
+            buf += line;
+            std::ofstream f(cfg.log, std::ios::app);
+            f << buf;
+        } catch (...) { // a diagnostic log never stops a fit
+        }
+    }
+};
 
 // Uniform in [0, 1) from (seed, tree, row): the stochastic rounding of row `row` in tree `tree`.
 inline double qhist_uniform(std::uint64_t key, std::uint64_t row) noexcept {
@@ -338,6 +454,8 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     }
 
     qcfg = qhist_config_from_env();
+    osrq = osrq_config_from_env();
+    osrq_codes.clear();
     q_int = false;
     if (qcfg.bits > 0) {
         q_axis.resize(axis_multi_hists.size());
@@ -505,6 +623,13 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         (ctr_ctx != nullptr && ctr_ctx->state != nullptr && ctr_ctx->model != nullptr &&
          ctr_ctx->state->effective_max_complexity > 0 && ds.n_cat_features() > 0U);
     std::size_t actual_depth = 0U;
+    OsrqTreeLog osrq_log{sym.osrq};
+    if (!sym.osrq.log.empty()) {
+        osrq_log.t0 = osrq_thread_cpu_ns();
+        osrq_log.tree_index = tree_index;
+        osrq_log.n_root = n_root;
+        osrq_log.depth = &actual_depth;
+    }
     const double lam = params.lambda_l2;
     const double min_h = params.min_sum_hessian_in_leaf;
     const std::int32_t min_c = params.min_data_in_leaf;
@@ -758,23 +883,88 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
 
         // 3. Oblique R_uni splits.
+        std::string osrq_line; // MITER_EXP_OSRQ log: this level's line (diagnostic only)
         const bool allow_oblique =
             (params.m_mult > 0) &&
             (params.oblique_max_depth < 0 || static_cast<int>(d) <= params.oblique_max_depth) &&
             (ws.oblique.cur_m > 0U);
         if (allow_oblique) {
-            const bool sampled = params.oblique_sample_rows > 0 &&
-                                 n_root > static_cast<std::size_t>(params.oblique_sample_rows);
+            // MITER_EXP_OSRQ: the stride from the gain noise (0 = exact search); off = the fixed T.
+            const bool osrq_on = sym.osrq.eps > 0.0;
+            const bool osrq_diag = !sym.osrq.log.empty();
+            const double g_ref = choice.valid ? choice.gain : 0.0;
+            double osrq_phi = 0.0;
+            double osrq_ns = 0.0;
+            std::size_t osrq_stride = 0U;
+            if (osrq_on || sym.osrq.probe) { // a log alone only times the search
+                osrq_phi = osrq_level_phi(g_seq, h_seq, leaf_ids, n_root, n_leaves, leaf_g, leaf_h);
+                const auto m_cand = static_cast<double>(ws.oblique.cur_m);
+                const double eps = osrq_on ? sym.osrq.eps : 1.0;
+                osrq_ns = (g_ref > 0.0 && m_cand >= 2.0)
+                              ? 8.0 * std::log(m_cand) * osrq_phi * static_cast<double>(n_root) /
+                                    (eps * eps * g_ref)
+                              : static_cast<double>(n_root);
+                if (osrq_on) {
+                    const double target = std::max(osrq_ns, static_cast<double>(sym.osrq.floor));
+                    std::size_t st = 1U;
+                    while (static_cast<double>(n_root) / static_cast<double>(2U * st) >= target) {
+                        st *= 2U;
+                    }
+                    osrq_stride = (st >= 2U) ? st : 0U;
+                }
+            }
+            const bool sampled =
+                osrq_on ? (osrq_stride >= 2U)
+                        : (params.oblique_sample_rows > 0 &&
+                           n_root > static_cast<std::size_t>(params.oblique_sample_rows));
+            const double osrq_t0 = osrq_diag ? osrq_thread_cpu_ns() : 0.0;
             choice.oblique =
                 sampled
                     ? find_sym_oblique_split_sampled(ds, rows, n_root, is_contiguous, leaf_ids,
                                                      n_leaves, g_seq, h_seq, leaf_g, leaf_h, leaf_c,
                                                      parent_score, tree_index, static_cast<int>(d),
-                                                     params, ws.oblique, sym)
+                                                     params, ws.oblique, sym, osrq_stride)
                     : find_sym_oblique_split(ds, rows, n_root, is_contiguous, leaf_ids, n_leaves,
                                              g_seq, h_seq, leaf_g, leaf_h, leaf_c, parent_score,
                                              tree_index, static_cast<int>(d), params, ws.oblique,
                                              sym);
+            if (osrq_diag) {
+                const double t_obl = osrq_thread_cpu_ns() - osrq_t0;
+                const std::size_t used_stride =
+                    !sampled ? 1U
+                    : osrq_on
+                        ? osrq_stride
+                        : (n_root + static_cast<std::size_t>(params.oblique_sample_rows) - 1U) /
+                              static_cast<std::size_t>(params.oblique_sample_rows);
+                char line[512];
+                int len = std::snprintf(
+                    line, sizeof(line), "L %zu %zu %zu %zu %zu %.9g %.9g %.6g %.9g %zu %.0f",
+                    tree_index, d, n_root, n_leaves, ws.oblique.cur_m, g_ref, osrq_phi, osrq_ns,
+                    choice.oblique.valid ? choice.oblique.gain : -1.0, used_stride, t_obl);
+                std::string extra;
+                if (sym.osrq.probe && !sampled) {
+                    // The exact gain of the direction each sampled search would pick (no effect on
+                    // the model: the exact choice is kept).
+                    const ObliqueSplitCandidate keep = choice.oblique;
+                    for (std::size_t st = 2U; st <= 32U; st *= 2U) {
+                        if (n_root / st < 1024U) {
+                            break;
+                        }
+                        const ObliqueSplitCandidate pr = find_sym_oblique_split_sampled(
+                            ds, rows, n_root, is_contiguous, leaf_ids, n_leaves, g_seq, h_seq,
+                            leaf_g, leaf_h, leaf_c, parent_score, tree_index, static_cast<int>(d),
+                            params, ws.oblique, sym, st);
+                        char pb[48];
+                        std::snprintf(pb, sizeof(pb), " %zu:%.9g", st, pr.valid ? pr.gain : -1.0);
+                        extra += pb;
+                    }
+                    choice.oblique = keep;
+                }
+                if (len > 0) {
+                    osrq_line.assign(line);
+                    osrq_line += extra;
+                }
+            }
             if (choice.oblique.valid && (!choice.valid || choice.oblique.gain > choice.gain)) {
                 choice.kind = NodeKind::Oblique;
                 choice.gain = choice.oblique.gain;
@@ -796,6 +986,14 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
         }
 
+        if (!osrq_line.empty()) {
+            char tail[64];
+            std::snprintf(tail, sizeof(tail), " | %d %.9g\n",
+                          choice.valid ? static_cast<int>(choice.kind) : -1,
+                          choice.valid ? choice.gain : -1.0);
+            osrq_log.buf += osrq_line;
+            osrq_log.buf += tail;
+        }
         if (!choice.valid) {
             break;
         }

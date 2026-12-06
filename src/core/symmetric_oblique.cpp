@@ -1346,9 +1346,12 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     const std::uint8_t* leaf_ids, std::size_t n_leaves, const float* g_seq, const float* h_seq,
     const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c,
     const double* parent_score, std::size_t tree_index, int level, const Params& params,
-    ObliqueScratch& scratch, SymmetricWorkspace& sym) {
+    ObliqueScratch& scratch, SymmetricWorkspace& sym, std::size_t stride_override) {
+    // stride_override > 0 (MITER_EXP_OSRQ): the stride chosen from the gain noise, else the one
+    // of oblique_sample_rows.
     const auto target = static_cast<std::size_t>(params.oblique_sample_rows);
-    const std::size_t stride = (n_root + target - 1U) / target;
+    const std::size_t stride =
+        (stride_override > 0U) ? stride_override : (n_root + target - 1U) / target;
     const std::size_t n_s = (n_root + stride - 1U) / stride;
     sym.samp_rows.resize(n_s);
     sym.samp_g.resize(n_s);
@@ -1391,8 +1394,34 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     const std::size_t n_all = ds.n_rows();
     const std::size_t n_num = (n_all > 0U) ? ds.codes_col_major().size() / n_all : 0U;
     constexpr std::size_t kMaxSampCodes = std::size_t{1} << 26U;
-    const bool materialize = is_contiguous && n_root == n_all && n_num * n_s <= kMaxSampCodes;
-    if (materialize && sym.samp_codes_stride != stride) {
+    bool materialize = is_contiguous && n_root == n_all && n_num * n_s <= kMaxSampCodes;
+    const std::int16_t* samp_codes = sym.samp_codes.data();
+    if (materialize && stride_override > 0U) {
+        // MITER_EXP_OSRQ: one cached matrix per (power-of-two) stride, all within kMaxSampCodes.
+        samp_codes = nullptr;
+        std::size_t held = 0U;
+        for (const auto& c : sym.osrq_codes) {
+            held += c.codes.size();
+            if (c.stride == stride) {
+                samp_codes = c.codes.data();
+            }
+        }
+        if (samp_codes == nullptr && held + n_num * n_s <= kMaxSampCodes) {
+            const std::int16_t* src = ds.codes_col_major().data();
+            auto& c = sym.osrq_codes.emplace_back();
+            c.stride = stride;
+            c.codes.resize(n_num * n_s);
+            for (std::size_t f = 0; f < n_num; ++f) {
+                const std::int16_t* col = src + f * n_all;
+                std::int16_t* dst = c.codes.data() + f * n_s;
+                for (std::size_t t = 0; t < n_s; ++t) {
+                    dst[t] = col[sample_row_index(t, stride, n_all)];
+                }
+            }
+            samp_codes = c.codes.data();
+        }
+        materialize = samp_codes != nullptr;
+    } else if (materialize && sym.samp_codes_stride != stride) {
         const std::int16_t* src = ds.codes_col_major().data();
         sym.samp_codes.resize(n_num * n_s);
         for (std::size_t f = 0; f < n_num; ++f) {
@@ -1403,13 +1432,13 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
             }
         }
         sym.samp_codes_stride = stride;
+        samp_codes = sym.samp_codes.data();
     }
     const ObliqueSplitCandidate pick =
         materialize
             ? find_sym_oblique_split(ds, sym.samp_rows.data(), n_s, true, sym.samp_leaf.data(),
                                      n_leaves, sym.samp_g.data(), sym.samp_h.data(), sg, sh, sc,
-                                     sps, tree_index, level, ps, scratch, sym,
-                                     sym.samp_codes.data(), n_s)
+                                     sps, tree_index, level, ps, scratch, sym, samp_codes, n_s)
             : find_sym_oblique_split(ds, sym.samp_rows.data(), n_s, false, sym.samp_leaf.data(),
                                      n_leaves, sym.samp_g.data(), sym.samp_h.data(), sg, sh, sc,
                                      sps, tree_index, level, ps, scratch, sym);
