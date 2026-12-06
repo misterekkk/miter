@@ -1,14 +1,59 @@
 // Research switches read from the environment at each symmetric fit: MITER_EXP_UGAIN's Q
-// histograms under histogram subtraction.
+// histograms under histogram subtraction and MITER_EXP_LOO_F (leave-one-out training scores).
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <gtest/gtest.h>
 #include <random>
+#include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
+#include "core/booster.hpp"
 #include "core/histogram.hpp"
 #include "core/symmetric_internal.hpp"
+#include "data/dataset.hpp"
+#include "model/evaluator.hpp"
 
 namespace {
+
+// Sets environment variables for one scope; restores them (empty = unset for the readers).
+class ScopedEnv {
+public:
+    explicit ScopedEnv(std::vector<std::pair<std::string, std::string>> vars)
+        : vars_(std::move(vars)) {
+        for (const auto& [k, v] : vars_) {
+            const char* old = std::getenv(k.c_str()); // NOLINT(concurrency-mt-unsafe)
+            old_.emplace_back(old == nullptr ? std::string() : std::string(old));
+            put(k, v);
+        }
+    }
+    ~ScopedEnv() {
+        for (std::size_t i = 0; i < vars_.size(); ++i) {
+            put(vars_[i].first, old_[i]);
+        }
+    }
+    ScopedEnv(const ScopedEnv&) = delete;
+    ScopedEnv& operator=(const ScopedEnv&) = delete;
+    ScopedEnv(ScopedEnv&&) = delete;
+    ScopedEnv& operator=(ScopedEnv&&) = delete;
+
+private:
+    static void put(const std::string& k, const std::string& v) {
+#ifdef _WIN32
+        _putenv_s(k.c_str(), v.c_str());
+#else
+        if (v.empty()) {
+            unsetenv(k.c_str()); // NOLINT(concurrency-mt-unsafe)
+        } else {
+            setenv(k.c_str(), v.c_str(), 1); // NOLINT(concurrency-mt-unsafe)
+        }
+#endif
+    }
+    std::vector<std::pair<std::string, std::string>> vars_;
+    std::vector<std::string> old_;
+};
 
 TEST(ExpUgainTest, QHistogramBySubtractionEqualsDirectSums) {
     // Two levels of a symmetric tree on random rows. Level 1 (2 leaves) is built directly and kept
@@ -73,6 +118,64 @@ TEST(ExpUgainTest, QHistogramBySubtractionEqualsDirectSums) {
         EXPECT_EQ(sub[i].h, 0.0);
         EXPECT_EQ(sub[i].c, 0);
     }
+}
+
+// Depth-1 regression: rows 0-3 left, 4-7 right. Returns the fit and its gradients g = init - y.
+struct TinyFit {
+    miter::TrainResult res;
+    std::vector<double> x;
+    std::vector<double> y;
+};
+
+TinyFit tiny_fit(double lam) {
+    TinyFit f;
+    f.x = {-1.0, -1.0, -1.0, -1.0, 1.0, 1.0, 1.0, 1.0};
+    f.y = {0.0, 0.0, 1.0, 3.0, 4.0, 4.0, 5.0, 9.0};
+    const auto ds = miter::Dataset::fit_numeric(f.x.data(), 8U, 1U, false);
+    miter::Params prm{};
+    prm.grow_policy = miter::GrowPolicy::Symmetric;
+    prm.max_depth = 1;
+    prm.min_data_in_leaf = 1;
+    prm.lambda_l2 = lam;
+    prm.m_mult = 0;
+    prm.learning_rate = 1.0;
+    prm.n_estimators = 1;
+    prm.early_stopping_rounds = 0;
+    prm.n_jobs = 1;
+    f.res = miter::fit_booster(ds, miter::Objective::Regression, f.y, {}, nullptr, {}, {}, prm);
+    return f;
+}
+
+TEST(ExpLooFTest, TrainScoresMoveByLeaveOneOutValues) {
+    const ScopedEnv env({{"MITER_EXP_LOO_F", "1"}});
+    const double lam = 1.0;
+    const TinyFit f = tiny_fit(lam);
+    const double init = f.res.model.init_score;
+    std::vector<double> pred(8);
+    miter::Evaluator::predict_raw(f.res.model, f.x.data(), 8U, 1U, false, pred.data());
+    for (std::size_t side = 0; side < 2U; ++side) {
+        double G = 0.0;
+        for (std::size_t i = 4U * side; i < 4U * side + 4U; ++i) {
+            G += static_cast<double>(static_cast<float>(init - f.y[i]));
+        }
+        // The stored leaf is the all-rows value.
+        EXPECT_NEAR(pred[4U * side], init + (-G / (4.0 + lam)), 1e-12);
+        for (std::size_t i = 4U * side; i < 4U * side + 4U; ++i) {
+            const auto gi = static_cast<double>(static_cast<float>(init - f.y[i]));
+            EXPECT_NEAR(f.res.final_train_scores[i], init + (-(G - gi) / (3.0 + lam)), 1e-12)
+                << "row " << i;
+        }
+    }
+}
+
+TEST(ExpSwitchesTest, BadValuesThrow) {
+    for (const auto& [k, v] : std::vector<std::pair<std::string, std::string>>{
+             {"MITER_EXP_LOO_F", "2"}, {"MITER_EXP_LOO_F", "yes"}}) {
+        const ScopedEnv env({{k, v}});
+        EXPECT_THROW((void)tiny_fit(1.0), std::invalid_argument) << k << "=" << v;
+    }
+    const ScopedEnv env({{"MITER_EXP_LOO_F", "1"}, {"MITER_EXP_QHIST", "6"}});
+    EXPECT_THROW((void)tiny_fit(1.0), std::invalid_argument);
 }
 
 } // namespace

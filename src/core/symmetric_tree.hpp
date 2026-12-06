@@ -140,6 +140,10 @@ struct SymmetricWorkspace {
     std::vector<std::int64_t> ug_proj; // oblique projections, n rows per thread
     const double* ug_leaf_q = nullptr; // Q per leaf of the current level (during the search)
 
+    // MITER_EXP_LOO_F (research switch, off by default): the training scores move by each row's
+    // leave-one-out leaf value; the stored leaves (prediction, validation) are unchanged.
+    bool loo_f = false;
+
     void prepare(const Dataset& ds, const Params& params);
 };
 

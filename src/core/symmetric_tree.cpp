@@ -192,6 +192,18 @@ SymmetricWorkspace::UGainConfig ugain_config_from_env() {
     return cfg;
 }
 
+// MITER_EXP_LOO_F: unset / "0" = off, "1" = leave-one-out training-score update.
+bool loo_f_from_env() {
+    const char* v = std::getenv("MITER_EXP_LOO_F"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
+        return false;
+    }
+    if (std::string(v) == "1") {
+        return true;
+    }
+    throw std::invalid_argument("MITER_EXP_LOO_F: expected 0 or 1, got " + std::string(v));
+}
+
 // Uniform in [0, 1) from (seed, tree, row): the stochastic rounding of row `row` in tree `tree`.
 inline double qhist_uniform(std::uint64_t key, std::uint64_t row) noexcept {
     std::uint64_t z = key ^ (row * 0x9e3779b97f4a7c15ULL);
@@ -384,6 +396,10 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
 
     qcfg = qhist_config_from_env();
     q_int = false;
+    loo_f = loo_f_from_env();
+    if (loo_f && qcfg.bits > 0) {
+        throw std::invalid_argument("MITER_EXP_LOO_F cannot be combined with MITER_EXP_QHIST");
+    }
     if (ucfg.mode > 0) {
         if (qcfg.bits > 0) {
             throw std::invalid_argument("MITER_EXP_UGAIN cannot be combined with MITER_EXP_QHIST");
@@ -1256,8 +1272,23 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         tree.leaf_values.assign(leaf_vals, leaf_vals + n_final_leaves);
     }
 
+    if (train_scores != nullptr && sym.loo_f) {
+        // MITER_EXP_LOO_F: each training row moves by its leave-one-out leaf value,
+        // -lr (G_l - g_i) / (H_l - h_i + lambda), with G_l, H_l the leaf's sums over all rows (the
+        // same sums as the stored leaf value). The model's leaves are unchanged. Per row, no
+        // reduction: thread-count independent.
+        for (std::size_t t = 0; t < n_root; ++t) {
+            const std::uint8_t l = leaf_ids[t];
+            const double denom = leaf_h[l] - static_cast<double>(h_exact[t]) + lam;
+            const double v = (leaf_c[l] > 0 && denom > 0.0)
+                                 ? lr * (-(leaf_g[l] - static_cast<double>(g_exact[t])) / denom)
+                                 : 0.0;
+            train_scores[bagging ? rows[t] : t] += v;
+        }
+    }
     if (train_scores != nullptr) {
-        if (!bagging) {
+        // MITER_EXP_LOO_F: in-bag rows were moved above; out-of-bag rows use the normal leaves.
+        if (!sym.loo_f && !bagging) {
             if (n_threads > 1 && n_root >= 32768U) {
                 const std::size_t n_chunks = (n_root + kDetChunkRows - 1U) / kDetChunkRows;
 #ifdef _OPENMP
@@ -1275,9 +1306,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     train_scores[t] += leaf_vals[leaf_ids[t]];
                 }
             }
-        } else {
-            for (std::size_t t = 0; t < n_root; ++t) {
-                train_scores[rows[t]] += leaf_vals[leaf_ids[t]];
+        }
+        if (bagging) {
+            if (!sym.loo_f) {
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    train_scores[rows[t]] += leaf_vals[leaf_ids[t]];
+                }
             }
             if (!ws.oob_rows.empty()) {
                 if (allow_ctr) {
