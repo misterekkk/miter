@@ -1019,10 +1019,10 @@ struct MvsScorer {
     std::size_t K;
     std::size_t n;
     double lambda = 0.0;
-    MvsScorer(const float* g, std::size_t n_rows, const TreeWorkspace& ws) noexcept
+    MvsScorer(const float* g, std::size_t n_rows, const TreeWorkspace& ws,
+              const MvsFlags& f) noexcept
         : sg((ws.mvs_score_g != nullptr) ? ws.mvs_score_g : g),
           K((ws.mvs_score_g != nullptr) ? ws.mvs_score_k : 1U), n(n_rows) {
-        const MvsFlags& f = mvs_flags();
         if (f.lam == MvsLambda::CatBoost && ws.mvs_last_leaf >= 0.0) {
             lambda = ws.mvs_last_leaf * ws.mvs_last_leaf;
         } else if (f.lam == MvsLambda::CatBoost || f.lam == MvsLambda::MeanG) {
@@ -1074,7 +1074,7 @@ double mvs_gate_rate(std::size_t n, const float* g, TreeWorkspace& ws) {
         // p = r for every row: rho = (1 - r) / r.
         return std::max(floor_rate, 1.0 / (1.0 + allow));
     }
-    const MvsScorer sc(g, n, ws);
+    const MvsScorer sc(g, n, ws, f);
     constexpr std::size_t kSub = 16384U;
     const std::size_t stride = std::max<std::size_t>((n + kSub - 1U) / kSub, 1U);
     const std::size_t m = (n + stride - 1U) / stride;
@@ -1135,7 +1135,7 @@ double mvs_gate_rate(std::size_t n, const float* g, TreeWorkspace& ws) {
 std::size_t mvs_draw(const Dataset& ds, const Params& params, std::size_t tree_index, std::size_t n,
                      const float* g, const float* h, TreeWorkspace& ws) {
     const MvsFlags& f = mvs_flags();
-    const MvsScorer sc(g, n, ws);
+    const MvsScorer sc(g, n, ws, f);
     const auto gnorm2 = [&sc](std::size_t i) noexcept { return sc.gnorm2(i); };
     const bool uniform = (f.lam == MvsLambda::Uniform);
     const double lambda = sc.lambda;

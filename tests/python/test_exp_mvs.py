@@ -33,7 +33,8 @@ CHILD = textwrap.dedent(
     for E, y, kw in cases:
         preds = []
         for nj in (1, 4):
-            m = E(n_jobs=nj, n_estimators=25, random_state=1, early_stopping_rounds=None, **kw)
+            m = E(n_jobs=nj, n_estimators=25, random_state=1, early_stopping_rounds=None,
+                  record_train_loss=True, **kw)
             m.fit(X, y, sample_weight=w)
             p = m.predict_proba(X) if hasattr(m, "predict_proba") else m.predict(X)
             preds.append(p)
