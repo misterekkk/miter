@@ -432,3 +432,21 @@ def test_maxt_shadows_are_unchanged_by_b2(tmp_path: Path) -> None:
 
     a = cal({}, "a.log")
     assert a == cal({"b2": "1"}, "b.log")
+
+
+def test_b2_sf_needs_maxt() -> None:
+    X, y, est = _data("reg", 300)
+    with _env(b2="sf"), pytest.raises(ValueError, match="needs MITER_EXP_MAXT"):
+        est(n_estimators=3, n_jobs=1).fit(X, y)
+
+
+def test_b2_sf_prunes_noise_keeps_floor_and_signal(tmp_path: Path) -> None:
+    rng = np.random.default_rng(3)
+    X = pd.DataFrame(rng.normal(size=(600, 6)), columns=[f"x{i}" for i in range(6)])
+    kw: dict[str, Any] = dict(n_estimators=20, random_state=0, n_jobs=1, max_depth=8, honest_min_depth="off")
+    with _env(maxt="kappa=1,h3=replace", b2="sf"):
+        noise = _depths(MiterRegressor(**kw).fit(X, rng.normal(size=600)), tmp_path)
+        a = MiterRegressor(**kw).fit(X, X["x0"] * X["x1"] + X["x2"]).predict(X)
+        b = MiterRegressor(**kw).fit(X, X["x0"] * X["x1"] + X["x2"]).predict(X)
+    assert noise.min() >= 3 and noise.mean() < 8  # MAXT's floor kept, noise levels pruned
+    np.testing.assert_array_equal(a, b)

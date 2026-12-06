@@ -292,8 +292,11 @@ SymmetricWorkspace::MaxtConfig maxt_config_from_env() {
 }
 
 // MITER_EXP_A1: "1" (nu from the level, as PSEL) or "q" (nu from MITER_EXP_UGAIN's Q channel).
-// MITER_EXP_B2: "1" or "pen". Unset / "0" = off. MITER_EXP_B2_LOG: diagnostic path.
-SymmetricWorkspace::U2Config u2_config_from_env(int ugain_mode, bool psel) {
+// MITER_EXP_B2: "1", "pen" or "sf". Unset / "0" = off. MITER_EXP_B2_LOG: diagnostic path.
+// "sf" (B2-SF) prunes after growth with MITER_EXP_MAXT's shadow-calibrated level bar: the level
+// score is gain - kappa * tau_d * nu_d (what MAXT's stop tests), MAXT does not stop during growth,
+// and levels below MAXT's floor are always kept. Needs MITER_EXP_MAXT.
+SymmetricWorkspace::U2Config u2_config_from_env(int ugain_mode, bool psel, bool maxt_on) {
     SymmetricWorkspace::U2Config cfg;
     const char* a = std::getenv("MITER_EXP_A1"); // NOLINT(concurrency-mt-unsafe)
     if (a != nullptr && *a != '\0' && std::string(a) != "0") {
@@ -316,8 +319,13 @@ SymmetricWorkspace::U2Config u2_config_from_env(int ugain_mode, bool psel) {
             cfg.b2 = 1;
         } else if (s == "pen") {
             cfg.b2 = 2;
+        } else if (s == "sf") {
+            cfg.b2 = 3;
         } else {
-            throw std::invalid_argument("MITER_EXP_B2: expected 0, 1 or pen, got " + s);
+            throw std::invalid_argument("MITER_EXP_B2: expected 0, 1, pen or sf, got " + s);
+        }
+        if (cfg.b2 == 3 && !maxt_on) {
+            throw std::invalid_argument("MITER_EXP_B2=sf needs MITER_EXP_MAXT (the shadow bar)");
         }
         if (cfg.b2 == 2 && cfg.a1 == 0 && !psel) {
             throw std::invalid_argument("MITER_EXP_B2=pen needs MITER_EXP_PSEL or MITER_EXP_A1");
@@ -486,8 +494,8 @@ void validate_exp_switches_from_env() {
     (void)loo_f_from_env();
     (void)a2_from_env();
     const int ug = ugain_config_from_env().mode;
-    const bool psel = maxt_config_from_env().psel;
-    (void)u2_config_from_env(ug, psel);
+    const auto mcfg = maxt_config_from_env();
+    (void)u2_config_from_env(ug, mcfg.psel, mcfg.on);
 }
 
 void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
@@ -602,7 +610,7 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     }
     ug_leaf_q = nullptr;
     maxt = maxt_config_from_env();
-    u2 = u2_config_from_env(ucfg.mode, maxt.psel);
+    u2 = u2_config_from_env(ucfg.mode, maxt.psel, maxt.on);
     a1_codes.clear();
     if (u2.a1 > 0) {
         const std::size_t p = ds.n_features();
@@ -718,7 +726,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
     }
     const bool in_cal = sym.maxt_in_cal;
-    const bool maxt_stop = sym.maxt.on && !in_cal;
+    // B2-SF (MITER_EXP_B2=sf): MAXT's bar scores the levels for the prune instead of stopping
+    // growth.
+    const bool b2_sf = !in_cal && sym.u2.b2 == 3;
+    const bool maxt_stop = sym.maxt.on && !in_cal && !b2_sf;
     const bool psel = sym.maxt.psel;
     // MITER_EXP_A1 ranks the families like PSEL with its own penalty (it takes precedence).
     const int a1 = sym.u2.a1;
@@ -920,6 +931,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     std::array<SymSplitChoice, 8> level_splits{};
     // MITER_EXP_B2: per kept level, its debiased gain and the chosen family's penalty.
     std::array<double, 8> b2_gain{};
+    std::array<double, 8> b2_sf_score{};
     std::array<double, 8> b2_pen{};
     std::vector<CtrProjection> used_projs;
     const bool allow_ctr =
@@ -1421,6 +1433,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             sym.maxt_raw[d] = choice.gain;
             sym.maxt_nu[d] = nu;
             sym.maxt_tau[d] = (nu > 0.0) ? choice.gain / nu : 0.0;
+        } else if (b2_sf) {
+            b2_sf_score[d] = choice.gain - sym.maxt.kappa * sym.maxt_tau[d] * nu;
         } else if (maxt_stop && d >= static_cast<std::size_t>(sym.maxt.floor) &&
                    !(choice.gain > sym.maxt.kappa * sym.maxt_tau[d] * nu)) {
             // MAXT: the level does not beat kappa times the expected null winner; the tree stops
@@ -1652,7 +1666,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     dg -= (honest_pg[pl] * honest_pg[pl] - qp) / (honest_ph[pl] + lam);
                 }
             }
-            b2_gain[d] = dg - ((b2 == 2) ? b2_pen[d] : 0.0);
+            b2_gain[d] = (b2 == 3) ? b2_sf_score[d] : dg - ((b2 == 2) ? b2_pen[d] : 0.0);
         }
         if (honest) {
             honest_leaf_stats(next_leaves);
@@ -1678,7 +1692,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // pays for it. A removed level's leaves merge into their parents (G, H and counts summed).
     if (b2 > 0 && actual_depth > 0U) {
         const std::size_t grown = actual_depth;
-        const std::size_t keep = b2_keep_depth(b2_gain.data(), grown);
+        std::size_t keep = b2_keep_depth(b2_gain.data(), grown);
+        if (b2 == 3) { // B2-SF keeps MAXT's floor: levels below it are never judged
+            keep = std::max(keep, std::min(grown, static_cast<std::size_t>(sym.maxt.floor)));
+        }
         if (keep < grown) {
             const std::size_t shift = grown - keep;
             for (std::size_t t = 0; t < n_root; ++t) {
