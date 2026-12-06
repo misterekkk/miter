@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <gtest/gtest.h>
 #include <limits>
 #include <random>
@@ -14,6 +15,7 @@
 
 #include "core/booster.hpp"
 #include "core/symmetric_internal.hpp"
+#include "core/tree_learner.hpp"
 #include "data/dataset.hpp"
 #include "model/evaluator.hpp"
 #include "model/json_io.hpp"
@@ -505,4 +507,84 @@ TEST(SymmetricTree, ReconstructFromSmallChildInPlaceOnPairZero) {
             EXPECT_EQ(hl.c, p.c - s.c);
         }
     }
+}
+
+// Portable setenv / unsetenv for the MITER_EXP_* switches read at workspace preparation.
+namespace {
+void set_test_env(const char* key, const char* value) {
+#ifdef _WIN32
+    (void)_putenv_s(key, value == nullptr ? "" : value);
+#else
+    if (value == nullptr) {
+        (void)unsetenv(key); // NOLINT(concurrency-mt-unsafe)
+    } else {
+        (void)setenv(key, value, 1); // NOLINT(concurrency-mt-unsafe)
+    }
+#endif
+}
+} // namespace
+
+// With one oblique direction per level the sampled search (oblique_sample_rows) can only pick that
+// direction, so its exact refit on all rows must give the full search's split: the same tree. Held
+// for equal-width bins and for MITER_EXP_OBL_QBINS=1, whose refit must bin with the equal-count
+// edges of all the level's projections (before the fix it refit with equal-width bins).
+TEST(SymmetricTree, SampledObliqueRefitEqualsFullSearchForOneDirection) {
+    constexpr std::size_t kN = 6000U;
+    constexpr std::size_t kP = 4U;
+    std::mt19937_64 rng(11U);
+    std::normal_distribution<double> nd(0.0, 1.0);
+    std::vector<double> X(kN * kP);
+    std::vector<double> y(kN);
+    for (std::size_t i = 0; i < kN; ++i) {
+        for (std::size_t j = 0; j < kP; ++j) {
+            X[i * kP + j] = std::exp(nd(rng)); // skewed: equal-width and equal-count bins differ
+        }
+        y[i] = X[i * kP] - X[i * kP + 1] + 0.5 * X[i * kP + 2] * X[i * kP + 3] + 0.3 * nd(rng);
+    }
+    const auto ds = miter::Dataset::fit_numeric(X.data(), kN, kP, false);
+    double mean = 0.0;
+    for (const double v : y) {
+        mean += v / static_cast<double>(kN);
+    }
+    std::vector<float> g(kN);
+    std::vector<float> h(kN, 1.0F);
+    for (std::size_t i = 0; i < kN; ++i) {
+        g[i] = static_cast<float>(mean - y[i]);
+    }
+    miter::Params prm{};
+    prm.grow_policy = miter::GrowPolicy::Symmetric;
+    prm.max_depth = 4;
+    prm.m_mult = 4;
+    prm.n_jobs = 1;
+    const auto grow = [&](int sample_rows) {
+        prm.oblique_sample_rows = sample_rows;
+        miter::TreeWorkspace ws;
+        ws.prepare(ds, prm);
+        ws.oblique.max_m = 1U;
+        ws.oblique.cur_m = 1U;
+        std::vector<double> scores(kN, 0.0);
+        return miter::grow_tree(ds, g.data(), h.data(), prm, 0U, ws, scores.data());
+    };
+    for (const char* qb : {"0", "1"}) {
+        set_test_env("MITER_EXP_OBL_QBINS", qb);
+        const miter::Tree full = grow(0);
+        const miter::Tree samp = grow(2000); // stride 3: a 2,000-row sample
+        ASSERT_EQ(full.nodes.size(), samp.nodes.size()) << "OBL_QBINS=" << qb;
+        std::size_t n_obl = 0U;
+        for (std::size_t i = 0; i < full.nodes.size(); ++i) {
+            const miter::Node& a = full.nodes[i];
+            const miter::Node& b = samp.nodes[i];
+            EXPECT_EQ(a.kind, b.kind) << "OBL_QBINS=" << qb << " node " << i;
+            EXPECT_EQ(a.feature, b.feature);
+            EXPECT_EQ(a.threshold_u16, b.threshold_u16);
+            EXPECT_EQ(a.threshold_i32, b.threshold_i32) << "OBL_QBINS=" << qb << " node " << i;
+            EXPECT_EQ(a.oblique_weights[0], b.oblique_weights[0]);
+            EXPECT_EQ(a.oblique_weights[1], b.oblique_weights[1]);
+            EXPECT_EQ(a.nan_go_left, b.nan_go_left);
+            EXPECT_EQ(a.leaf_value, b.leaf_value);
+            n_obl += (a.kind == miter::NodeKind::Oblique) ? 1U : 0U;
+        }
+        EXPECT_GT(n_obl, 0U) << "OBL_QBINS=" << qb << ": no oblique split to compare";
+    }
+    set_test_env("MITER_EXP_OBL_QBINS", nullptr);
 }

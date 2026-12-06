@@ -1756,6 +1756,26 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     const bool fast_div = k <= 3;
     FastDiv64 div;
     div.prepare(static_cast<std::uint64_t>(range));
+    // MITER_EXP_OBL_QBINS: the refit bins the chosen direction into the equal-count bins of all
+    // the level's valid projections, as the full search does (oblique_equal_count_edges_unsorted on
+    // the projections in row order, oblique_qbin_index64), and scans with those edges as
+    // thresholds; before, the direction was picked with equal-count bins on the sample and refit
+    // with equal-width bins.
+    const bool qbins = sym.obl_qbins;
+    std::int64_t qe[kObliqueBins] = {};
+    if (qbins) {
+        std::int64_t* vals = sym.qb_buf.data();
+        std::size_t nv = 0U;
+        for (std::size_t i = 0; i < n_root; ++i) {
+            const std::int64_t p =
+                narrow ? (projv32[i] == kNanProj32 ? kNanProj : projv32[i]) : projv[i];
+            if (p != kNanProj) {
+                vals[nv++] = p;
+            }
+        }
+        oblique_equal_count_edges_unsorted(vals, vals + n_root, nv, pmin, pmax, pmax + 1, qe);
+        qe[kObliqueBins - 1] = pmax + 1;
+    }
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static) num_threads(n_threads) if (n_threads > 1 && n_chunks > 1U)
 #endif
@@ -1763,6 +1783,19 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
         const std::size_t c0 = static_cast<std::size_t>(ci) * kRefitChunk;
         const std::size_t c1 = std::min(n_root, c0 + kRefitChunk);
         HistBin* h = chunk_hists + static_cast<std::size_t>(ci) * hist_size;
+        if (qbins) {
+            for (std::size_t i = c0; i < c1; ++i) {
+                const std::int64_t p =
+                    narrow ? (projv32[i] == kNanProj32 ? kNanProj : projv32[i]) : projv[i];
+                const std::uint8_t b =
+                    (p == kNanProj) ? kMissingBinSentinel : oblique_qbin_index64(qe, p);
+                HistBin& hb = h[static_cast<std::size_t>(leaf_ids[i]) * kStride + b];
+                hb.g += static_cast<double>(g_seq[i]);
+                hb.h += static_cast<double>(h_seq[i]);
+                hb.c += 1;
+            }
+            continue;
+        }
         if (narrow && fast_div) {
             // The same bins through pass 2's binning (32-bit multiply-shift division, NEON; the
             // missing sentinel is the same INT32_MIN and maps to the same bin kObliqueBins).
@@ -1822,7 +1855,7 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, params.lambda_l2,
                           params.min_sum_hessian_in_leaf, params.min_data_in_leaf,
                           params.min_gain_to_split, pmin, range, any_nan, best_gain, best_thr,
-                          best_nan_left, found);
+                          best_nan_left, found, nullptr, nullptr, qbins ? qe : nullptr);
     if (!found) {
         return best;
     }
