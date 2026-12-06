@@ -13,7 +13,7 @@ from typing import Any, cast
 import numpy as np
 from numpy.typing import NDArray
 
-from miter import _core
+from miter import _core, _structure
 
 try:  # scikit-learn is optional: with it the estimators are real sklearn estimators
     from sklearn.base import BaseEstimator as _SklearnBase
@@ -834,12 +834,16 @@ class _BaseMiterEstimator(_SklearnBase):
         sample_weight: Any = None,
         eval_set: Sequence[tuple[Any, Any]] | None = None,
         categorical_feature: str | Sequence[int | str] | None = "auto",
+        groups: Any = None,
+        time: Any = None,
     ) -> _core.TrainResult:
         params = self._build_params()
         name = type(self).__name__
         n_rows, _ = _check_input_X(X, name=name)
         y = _check_target(y, n_rows, name=name)
         sw_arr = _check_sample_weight(sample_weight, n_rows)
+        # fit(groups=, time=): checked and encoded before any row is dropped (miter/_structure.py).
+        struct = _structure.resolve(X, groups, time, n_rows)
         self._fitted_on_dataframe = _is_pandas_dataframe(X)
         if self._fitted_on_dataframe:
             cols = [str(c) for c in X.columns]
@@ -857,6 +861,7 @@ class _BaseMiterEstimator(_SklearnBase):
             y = y[keep]
             sw_arr = np.ascontiguousarray(sw_arr[keep])
             n_rows = int(keep.sum())
+            struct = _structure.subset(struct, keep)
         y_arr = self._encode_targets(y, is_fit=True)
         if self.early_stopping_rounds == "adaptive":
             params.early_stopping_rounds, params.early_stopping_rate, params.early_stopping_offset = (
@@ -875,6 +880,14 @@ class _BaseMiterEstimator(_SklearnBase):
             n_jobs=int(self.n_jobs),
             quantizer_mode=self.quantizer,
         )
+        has_structure = struct["group_ids"] is not None or struct["time_rank"] is not None
+        if has_structure:
+            empty = np.zeros(0, dtype=np.uint32)
+            ds._inner.set_row_structure(
+                struct["group_ids"] if struct["group_ids"] is not None else empty,
+                int(struct["n_groups"]),
+                struct["time_rank"] if struct["time_rank"] is not None else empty,
+            )
 
         if not eval_set and params.early_stopping_rounds > 0:
             warnings.warn(
@@ -925,6 +938,28 @@ class _BaseMiterEstimator(_SklearnBase):
         self.feature_importances_gain_ = result.model.feature_importances_gain()
         self.train_loss_ = list(result.train_loss)
         self.val_loss_ = list(result.valid_loss)
+        # What the row structure is and which mechanisms it switched on (never changes the model).
+        if has_structure:
+            names = list(result.model.feature_names)
+            is_cat = list(ds._inner.is_categorical)
+            objective = (
+                "regression"
+                if self._objective == _core.Objective.Regression
+                else ("binary" if self._objective == _core.Objective.Binary else "multiclass")
+            )
+            self.fit_report_ = _structure.build_fit_report(
+                X,
+                np.asarray(y_arr, dtype=np.float64),
+                struct,
+                objective,
+                [nm for nm, c in zip(names, is_cat, strict=False) if c],
+                names,
+                bool(eval_set),
+                params.early_stopping_rounds > 0,
+                any(is_cat),
+            )
+        else:
+            self.fit_report_ = {"groups": None, "time": None}
         # The training scores (result.final_train_scores(), n x K floats) are not kept: they were
         # pickled with every estimator (4 MB for 50k rows x 10 classes, per AutoGluon bagged
         # child) and, after early stopping, included the rounds that were cut.
@@ -1185,6 +1220,18 @@ _FIT_DOC = """Fit the model.
         categorical_feature : "auto", list of int or str, or None
             "auto": pandas ``category`` columns; a list: those columns (by index or name); None:
             no categorical feature.
+        groups : array-like of shape (n_samples,) or column name, optional
+            Group of each row (patient, site, user, post, ...), meaning "prediction rows come from
+            groups not seen in training". Target statistics of categoricals (CTRs) never use a
+            row's own group, and with the pooled-noise engine (``MITER_EXP_UGAIN=pq``) the split
+            statistics treat rows of one group as correlated (random intercept). A column name
+            keeps the column as a feature. Missing values are rejected.
+        time : array-like of shape (n_samples,) or column name, optional
+            Time of each row (numeric or datetime), meaning "prediction rows come later". CTRs
+            of a row use only earlier rows (equal times in random order). No column is dropped
+            and no holdout is created: pass ``eval_set`` (see ``miter.structured_holdout``).
+            ``fit_report_`` describes the structure (groups, ICC, design effect, unseen-level
+            rates, features trending with time).
 
         Returns
         -------
@@ -1230,6 +1277,8 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
         sample_weight: Any = None,
         eval_set: Sequence[tuple[Any, Any]] | None = None,
         categorical_feature: str | Sequence[int | str] | None = "auto",
+        groups: Any = None,
+        time: Any = None,
     ) -> MiterRegressor:
         self._fit_impl(
             X,
@@ -1237,6 +1286,8 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
             sample_weight=sample_weight,
             eval_set=eval_set,
             categorical_feature=categorical_feature,
+            groups=groups,
+            time=time,
         )
         return self
 
@@ -1324,6 +1375,8 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
         sample_weight: Any = None,
         eval_set: Sequence[tuple[Any, Any]] | None = None,
         categorical_feature: str | Sequence[int | str] | None = "auto",
+        groups: Any = None,
+        time: Any = None,
     ) -> MiterClassifier:
         self._fit_impl(
             X,
@@ -1331,6 +1384,8 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
             sample_weight=sample_weight,
             eval_set=eval_set,
             categorical_feature=categorical_feature,
+            groups=groups,
+            time=time,
         )
         # The class labels go into the model file, so that load_model restores classes_.
         labels = _class_labels_to_text(np.asarray(self.classes_))

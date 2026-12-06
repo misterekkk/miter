@@ -19,6 +19,52 @@ struct CatGroup {
 
 } // namespace
 
+double ebcat_tau2_vbin(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
+                       const std::int32_t* leaf_c, const double* v_bin, double* m_out) noexcept {
+    double q_dl = 0.0;
+    double df = 0.0;
+    double w_den = 0.0;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        m_out[l] = 0.0;
+        if (leaf_c != nullptr && leaf_c[l] <= 0) {
+            continue;
+        }
+        const HistBin* lb = fh + l * stride;
+        const double* vb = v_bin + l * stride;
+        double sw = 0.0;
+        double sw2 = 0.0;
+        double swy = 0.0;
+        int used = 0;
+        for (std::size_t b = 0; b < nb; ++b) {
+            if (lb[b].c > 0 && lb[b].h > 0.0 && vb[b] > 0.0 && std::isfinite(vb[b])) {
+                const double w = lb[b].h / vb[b];
+                sw += w;
+                sw2 += w * w;
+                swy += w * (lb[b].g / lb[b].h);
+                ++used;
+            }
+        }
+        if (used == 0 || !(sw > 0.0)) {
+            continue;
+        }
+        const double m = swy / sw;
+        m_out[l] = m;
+        for (std::size_t b = 0; b < nb; ++b) {
+            if (lb[b].c > 0 && lb[b].h > 0.0 && vb[b] > 0.0 && std::isfinite(vb[b])) {
+                const double dm = lb[b].g / lb[b].h - m;
+                q_dl += (lb[b].h / vb[b]) * dm * dm;
+            }
+        }
+        df += static_cast<double>(used - 1);
+        w_den += sw - sw2 / sw;
+    }
+    if (!(w_den > 0.0)) {
+        return 0.0;
+    }
+    const double tau2 = (q_dl - df) / w_den;
+    return (tau2 > 0.0 && std::isfinite(tau2)) ? tau2 : 0.0;
+}
+
 double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
                   const std::int32_t* leaf_c, double v, double* m_out,
                   const double* v_leaf) noexcept {

@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "core/exp_groups.hpp"
 #include "core/rng.hpp"
 #include "util/threading.hpp"
 
@@ -369,18 +370,15 @@ void CtrTrainingState::prepare(const Dataset& ds, const Params& params, std::siz
     }
 
     perms.resize(n_perms);
-    constexpr std::uint64_t kPurposeCtrPerm = 7U;
+    // fit(groups=, time=): M2 / M4 (build_structured_ctr_perm); MITER_EXP_GT_ABL=noctr keeps the
+    // row shuffles (ablation).
+    const bool gt_ctr = !exp_groups::ablation_has("noctr");
+    const std::uint32_t* grp = (gt_ctr && ds.has_groups()) ? ds.row_groups().data() : nullptr;
+    const std::uint32_t* trk = (gt_ctr && ds.has_time()) ? ds.row_time().data() : nullptr;
+    excl_group = grp;
     for (std::size_t p = 0; p < n_perms; ++p) {
-        auto& perm = perms[p];
-        perm.resize(n_rows);
-        for (std::size_t i = 0; i < n_rows; ++i) {
-            perm[i] = static_cast<std::uint32_t>(i);
-        }
-        CounterRng rng(params.random_state, static_cast<std::uint64_t>(p), 0U, 0U, kPurposeCtrPerm);
-        for (std::size_t i = n_rows; i > 1U; --i) {
-            const std::size_t j = static_cast<std::size_t>(rng.next_u64() % i);
-            std::swap(perm[i - 1U], perm[j]);
-        }
+        build_structured_ctr_perm(n_rows, static_cast<std::uint64_t>(params.random_state), p, grp,
+                                  ds.n_groups(), trk, perms[p]);
     }
 
     if (scratch.keys.empty()) {
@@ -391,6 +389,9 @@ void CtrTrainingState::prepare(const Dataset& ds, const Params& params, std::siz
     thread_scratches.resize(n_thr);
     for (auto& ts : thread_scratches) {
         ts.scratch.prepare(n_rows);
+        if (excl_group != nullptr) {
+            ts.grp_scratch.prepare(n_rows);
+        }
         ts.proj_hashes.resize(n_rows);
         ts.ctr_vals.resize(3U * n_rows);
         ts.sample_vals.reserve(2048U);
@@ -491,9 +492,14 @@ std::size_t compute_online_ctr_multi_prior(const std::uint64_t* proj_hashes, std
                                            std::span<const std::uint32_t> perm, const double* y,
                                            const double* sample_weight,
                                            std::span<const double> priors, double prior_weight,
-                                           CtrScratch& scratch,
-                                           float* out_vals_col_major) noexcept {
+                                           CtrScratch& scratch, float* out_vals_col_major,
+                                           const std::uint32_t* excl_group,
+                                           CtrScratch* grp_scratch) noexcept {
     scratch.next_generation();
+    const bool excl = excl_group != nullptr && grp_scratch != nullptr;
+    if (excl) {
+        grp_scratch->next_generation();
+    }
     const std::size_t n_priors = priors.size();
     std::size_t n_unique = 0U;
     for (std::size_t pos = 0; pos < perm.size(); ++pos) {
@@ -504,8 +510,21 @@ std::size_t compute_online_ctr_multi_prior(const std::uint64_t* proj_hashes, std
         if (is_new) {
             ++n_unique;
         }
-        const double wy = scratch.wy_sum[slot];
-        const double denom = scratch.w_sum[slot] + prior_weight;
+        double wy = scratch.wy_sum[slot];
+        double w_prev = scratch.w_sum[slot];
+        std::size_t gslot = 0U;
+        if (excl) {
+            // M2: leave out the earlier rows of row i's own group (same key). Identical sums in
+            // identical order, so the difference is exactly 0 when every earlier row with this key
+            // is of this group.
+            bool g_new = false;
+            gslot = find_or_insert_slot(
+                *grp_scratch, combine_cat_hash(key, static_cast<std::uint64_t>(excl_group[i]) + 1U),
+                g_new);
+            wy -= grp_scratch->wy_sum[gslot];
+            w_prev -= grp_scratch->w_sum[gslot];
+        }
+        const double denom = w_prev + prior_weight;
         for (std::size_t p = 0U; p < n_priors; ++p) {
             out_vals_col_major[p * n_rows + i] =
                 static_cast<float>((wy + prior_weight * priors[p]) / denom);
@@ -514,8 +533,60 @@ std::size_t compute_online_ctr_multi_prior(const std::uint64_t* proj_hashes, std
         const double w = (sample_weight != nullptr) ? sample_weight[i] : 1.0;
         scratch.w_sum[slot] += w;
         scratch.wy_sum[slot] += w * y[i];
+        if (excl) {
+            grp_scratch->w_sum[gslot] += w;
+            grp_scratch->wy_sum[gslot] += w * y[i];
+        }
     }
     return n_unique;
+}
+
+void build_structured_ctr_perm(std::size_t n_rows, std::uint64_t random_state, std::size_t p,
+                               const std::uint32_t* groups, std::uint32_t n_groups,
+                               const std::uint32_t* time_rank, std::vector<std::uint32_t>& out) {
+    constexpr std::uint64_t kPurposeCtrPerm = 7U;
+    out.resize(n_rows);
+    CounterRng rng(random_state, static_cast<std::uint64_t>(p), 0U, 0U, kPurposeCtrPerm);
+    if (groups == nullptr) {
+        for (std::size_t i = 0; i < n_rows; ++i) {
+            out[i] = static_cast<std::uint32_t>(i);
+        }
+        for (std::size_t i = n_rows; i > 1U; --i) {
+            const std::size_t j = static_cast<std::size_t>(rng.next_u64() % i);
+            std::swap(out[i - 1U], out[j]);
+        }
+    } else {
+        // M2: shuffle the groups (the row shuffle's draws over n_groups items), then lay out each
+        // group's rows (in row order) in the shuffled group order.
+        std::vector<std::uint32_t> gperm(n_groups);
+        for (std::uint32_t k = 0; k < n_groups; ++k) {
+            gperm[k] = k;
+        }
+        for (std::size_t i = n_groups; i > 1U; --i) {
+            const std::size_t j = static_cast<std::size_t>(rng.next_u64() % i);
+            std::swap(gperm[i - 1U], gperm[j]);
+        }
+        std::vector<std::size_t> start(static_cast<std::size_t>(n_groups) + 1U, 0U);
+        for (std::size_t i = 0; i < n_rows; ++i) {
+            ++start[static_cast<std::size_t>(groups[i]) + 1U];
+        }
+        std::vector<std::size_t> pos_of(n_groups, 0U); // first output slot of each group
+        std::size_t acc = 0U;
+        for (std::uint32_t k = 0; k < n_groups; ++k) {
+            const std::uint32_t gk = gperm[k];
+            pos_of[gk] = acc;
+            acc += start[static_cast<std::size_t>(gk) + 1U];
+        }
+        for (std::size_t i = 0; i < n_rows; ++i) {
+            out[pos_of[groups[i]]++] = static_cast<std::uint32_t>(i);
+        }
+    }
+    if (time_rank != nullptr) {
+        // M4: only earlier times precede a row (CatBoost has_time); ties keep the random order.
+        std::stable_sort(out.begin(), out.end(), [time_rank](std::uint32_t a, std::uint32_t b) {
+            return time_rank[a] < time_rank[b];
+        });
+    }
 }
 
 std::size_t compute_online_counter(const std::uint64_t* proj_hashes, std::size_t n_rows,

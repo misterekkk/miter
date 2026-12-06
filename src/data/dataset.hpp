@@ -124,6 +124,18 @@ public:
         return cat_hashes_col_major_;
     }
 
+    /// Row structure for fit(groups=, time=) (notes/grouped_temporal/IMPL_REPORT.md). groups:
+    /// dense group ids 0..n_groups-1 (one per row) or empty; time: dense time ranks 0..T-1 (equal
+    /// time = equal rank) or empty. Both empty = no structure (every mechanism off). Throws
+    /// std::invalid_argument on a length mismatch or an id out of range.
+    void set_row_structure(std::vector<std::uint32_t> groups, std::uint32_t n_groups,
+                           std::vector<std::uint32_t> time_rank);
+    const std::vector<std::uint32_t>& row_groups() const noexcept { return row_groups_; }
+    std::uint32_t n_groups() const noexcept { return n_groups_; }
+    const std::vector<std::uint32_t>& row_time() const noexcept { return row_time_; }
+    bool has_groups() const noexcept { return !row_groups_.empty(); }
+    bool has_time() const noexcept { return !row_time_.empty(); }
+
 private:
     std::size_t n_rows_ = 0;
     std::size_t n_features_ = 0;
@@ -141,6 +153,9 @@ private:
     AlignedBuffer<std::int16_t> codes_col_major_;
     AlignedBuffer<std::uint8_t> bins_col_major_;
     AlignedBuffer<std::uint32_t> cat_hashes_col_major_;
+    std::vector<std::uint32_t> row_groups_;
+    std::uint32_t n_groups_ = 0U;
+    std::vector<std::uint32_t> row_time_;
 };
 
 } // namespace miter

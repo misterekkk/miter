@@ -643,4 +643,24 @@ std::uint16_t Dataset::num_bins_for_feature(std::size_t feature_idx) const {
     return cat_encoders_[sub_idx].num_codes();
 }
 
+void Dataset::set_row_structure(std::vector<std::uint32_t> groups, std::uint32_t n_groups,
+                                std::vector<std::uint32_t> time_rank) {
+    if (!groups.empty()) {
+        if (groups.size() != n_rows_) {
+            throw std::invalid_argument("groups: one id per training row is required");
+        }
+        for (const std::uint32_t gid : groups) {
+            if (gid >= n_groups) {
+                throw std::invalid_argument("groups: id out of range [0, n_groups)");
+            }
+        }
+    }
+    if (!time_rank.empty() && time_rank.size() != n_rows_) {
+        throw std::invalid_argument("time: one value per training row is required");
+    }
+    row_groups_ = std::move(groups);
+    n_groups_ = row_groups_.empty() ? 0U : n_groups;
+    row_time_ = std::move(time_rank);
+}
+
 } // namespace miter

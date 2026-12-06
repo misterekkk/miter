@@ -90,6 +90,7 @@ add_library(miter STATIC
     src/core/booster.cpp
     src/core/categorical.cpp
     src/core/ctr.cpp
+    src/core/exp_groups.cpp
     src/core/histogram.cpp
     src/core/objective.cpp
     src/core/oblique.cpp

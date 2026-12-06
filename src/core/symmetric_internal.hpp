@@ -6,15 +6,20 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <vector>
 
 #if defined(__aarch64__) && !defined(MITER_NO_NEON)
 #include <arm_neon.h>
 #endif
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 #include "core/categorical.hpp"
 #include "core/ctr.hpp"
+#include "core/exp_groups.hpp"
 #include "core/exp_noise.hpp"
 #include "core/histogram.hpp"
 #include "core/oblique.hpp"
@@ -33,9 +38,18 @@ constexpr std::uint64_t kPurposeExtraTrees = 3U;
 // MITER_EXP_UGAIN=pq: the level's noise model (core/exp_noise.hpp). phi[l] = parent leaf l's
 // posterior noise per unit hessian, d0 = the level's prior degrees of freedom. A child's Q becomes
 // exp_noise::child_q (pooled noise) and a parent's Q its H * phi. nullptr = UGAIN's own Q.
+// fit(groups=) (M3, core/exp_groups.hpp): tau2 > 0 and leaf_m set = the cluster term tau2 * M of
+// each node's noise; grp (stride grp_stride per leaf) = the group channels of the column being
+// scanned (nullptr: the family has no channels and its candidates get no cluster term, never the
+// case for a search that runs while M3 is on).
 struct UgNoise {
     const double* phi = nullptr;
     double d0 = std::numeric_limits<double>::infinity();
+    double tau2 = 0.0;
+    const double* leaf_m = nullptr;
+    const exp_groups::GrpBin* grp = nullptr;
+    std::size_t grp_stride = 0U;
+    bool cluster() const noexcept { return leaf_m != nullptr; }
 };
 
 inline UgNoise ug_noise_of(const SymmetricWorkspace& sym) noexcept {
@@ -43,15 +57,40 @@ inline UgNoise ug_noise_of(const SymmetricWorkspace& sym) noexcept {
     if (sym.ug_pq_active) {
         pq.phi = sym.ug_phi.data();
         pq.d0 = sym.ug_d0;
+        if (sym.grp_active) {
+            pq.tau2 = sym.grp_tau2;
+            pq.leaf_m = sym.grp_leaf_m.data();
+        }
     }
     return pq;
 }
 
+// M3: the group channels of the column being scanned with its bins swept in a given order
+// (order[0..n), each bin at most once); the returned buffer is valid until the next call.
+using GrpResweep = std::function<const exp_groups::GrpBin*(const std::uint8_t*, std::size_t)>;
+
+// m = the child's within-group pair mass (M3; 0 without groups).
 inline double ug_child_q(const UgNoise* pq, std::size_t l, double g, double h, std::int32_t c,
-                         double q) noexcept {
-    return (pq == nullptr)
-               ? q
-               : exp_noise::child_q(pq->phi[l], pq->d0, g, h, static_cast<double>(c), q);
+                         double q, double m = 0.0) noexcept {
+    if (pq == nullptr) {
+        return q;
+    }
+    const double qc = exp_noise::child_q(pq->phi[l], pq->d0, g, h, static_cast<double>(c), q);
+    return pq->cluster() ? qc + pq->tau2 * m : qc;
+}
+
+// The calling thread's slot in per-thread buffers (0 outside an OpenMP region).
+inline std::size_t current_thread_slot() noexcept {
+#ifdef _OPENMP
+    return static_cast<std::size_t>(omp_get_thread_num());
+#else
+    return 0U;
+#endif
+}
+
+// M3: the right child's pair mass from the left child's (m_left, x_left) in leaf l.
+inline double ug_right_m(const UgNoise* pq, std::size_t l, double m_left, double x_left) noexcept {
+    return pq->leaf_m[l] - 2.0 * x_left + m_left;
 }
 
 // Exact 32-bit unsigned division floor((64 * d) / R) without 64-bit FastDiv64 when
@@ -179,13 +218,14 @@ inline bool eval_multi_leaf_gain(const double* gl_arr, const double* hl_arr,
 
 // MITER_EXP_UGAIN: eval_multi_leaf_gain with the debiased child scores (G^2 - Q) / (H + lam).
 // parent_score holds the parents' debiased scores (ugain_parent_scores).
-inline bool eval_multi_leaf_gain_ug(const double* gl_arr, const double* hl_arr,
-                                    const std::int32_t* cl_arr, const double* ql_arr,
-                                    const double* leaf_g, const double* leaf_h,
-                                    const std::int32_t* leaf_c, const double* leaf_q,
-                                    const double* parent_score, std::size_t n_leaves, double lam,
-                                    double min_h, std::int32_t min_c, double min_gain,
-                                    double& total_gain_out, const UgNoise* pq = nullptr) noexcept {
+inline bool eval_multi_leaf_gain_ug(
+    const double* gl_arr, const double* hl_arr, const std::int32_t* cl_arr, const double* ql_arr,
+    const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c, const double* leaf_q,
+    const double* parent_score, std::size_t n_leaves, double lam, double min_h, std::int32_t min_c,
+    double min_gain, double& total_gain_out, const UgNoise* pq = nullptr,
+    const double* ml_arr = nullptr, const double* xl_arr = nullptr) noexcept {
+    // M3: ml_arr / xl_arr = each leaf's left child pair mass and x channel (pq->cluster()).
+    const bool clu = pq != nullptr && pq->cluster() && ml_arr != nullptr;
     double total_gain = 0.0;
     bool any_split = false;
     for (std::size_t l = 0; l < n_leaves; ++l) {
@@ -207,8 +247,10 @@ inline bool eval_multi_leaf_gain_ug(const double* gl_arr, const double* hl_arr,
         }
         const double gl = gl_arr[l];
         const double gr = leaf_g[l] - gl;
-        const double ql = ug_child_q(pq, l, gl, hl, cl, ql_arr[l]);
-        const double qr = ug_child_q(pq, l, gr, hr, cr, leaf_q[l] - ql_arr[l]);
+        const double ml = clu ? ml_arr[l] : 0.0;
+        const double mr = clu ? ug_right_m(pq, l, ml, xl_arr[l]) : 0.0;
+        const double ql = ug_child_q(pq, l, gl, hl, cl, ql_arr[l], ml);
+        const double qr = ug_child_q(pq, l, gr, hr, cr, leaf_q[l] - ql_arr[l], mr);
         total_gain += (gl * gl - ql) / (hl + lam) + (gr * gr - qr) / (hr + lam) - parent_score[l];
         any_split = true;
     }
@@ -225,8 +267,11 @@ inline void ugain_parent_scores(const double* leaf_g, const double* leaf_h,
                                 std::size_t n_leaves, double lam, double* out,
                                 const UgNoise* pq = nullptr) noexcept {
     for (std::size_t l = 0; l < n_leaves; ++l) {
-        // MITER_EXP_UGAIN=pq: the parent's Q is H * its posterior phi.
-        const double q = (pq == nullptr) ? leaf_q[l] : leaf_h[l] * pq->phi[l];
+        // MITER_EXP_UGAIN=pq: the parent's Q is H * its posterior phi (M3: + tau2 * M_l).
+        double q = (pq == nullptr) ? leaf_q[l] : leaf_h[l] * pq->phi[l];
+        if (pq != nullptr && pq->cluster()) {
+            q += pq->tau2 * pq->leaf_m[l];
+        }
         out[l] = (leaf_c[l] > 0 && (leaf_h[l] + lam) > 0.0)
                      ? (leaf_g[l] * leaf_g[l] - q) / (leaf_h[l] + lam)
                      : 0.0;
@@ -597,6 +642,14 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
     const double hz = 1e-12 * lh;
     const HistBin nb = check_nan ? hp[nan_bin] : HistBin{};
     const double nq = check_nan ? qp[nan_bin].g : 0.0;
+    // M3: the column's group channels for this leaf (prefix order 0, 1, ..., NaN bin last).
+    const exp_groups::GrpBin* gp = (pq != nullptr && pq->cluster() && pq->grp != nullptr)
+                                       ? pq->grp + leaf * pq->grp_stride
+                                       : nullptr;
+    const exp_groups::GrpBin ngp =
+        (gp != nullptr && check_nan) ? gp[nan_bin] : exp_groups::GrpBin{};
+    double mv = 0.0; // left pair mass of the current candidate
+    double xv = 0.0; // left x channel of the current candidate
     auto eval_state = [&](double gv, double hv, std::int32_t cv, double qv,
                           double& term_out) noexcept -> std::uint8_t {
         const std::int32_t cr = lc - cv;
@@ -611,11 +664,15 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
             return (hv <= 0.0 || hr <= hz) ? 0U : 2U;
         }
         const double gr = lg - gv;
-        const double qv2 = ug_child_q(pq, leaf, gv, hv, cv, qv);
-        const double qr = ug_child_q(pq, leaf, gr, hr, cr, lq - qv);
+        const double mr = (gp != nullptr) ? ug_right_m(pq, leaf, mv, xv) : 0.0;
+        const double qv2 = ug_child_q(pq, leaf, gv, hv, cv, qv, mv);
+        const double qr = ug_child_q(pq, leaf, gr, hr, cr, lq - qv, mr);
         term_out = (gv * gv - qv2) / (hv + lam) + (gr * gr - qr) / (hr + lam) - ps;
         return 1U;
     };
+    double gm = 0.0; // prefix sums of the group channels over [0, b]
+    double gx = 0.0;
+    double gzz = 0.0;
     auto put = [](std::uint8_t st, double term, double* tot, std::uint8_t* bad, std::uint8_t* any,
                   std::size_t b) noexcept {
         if (st == 1U) {
@@ -635,11 +692,23 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
         h += hp[b].h;
         c += hp[b].c;
         q += qp[b].g;
+        if (gp != nullptr) {
+            gm += gp[b].dm;
+            gx += gp[b].x;
+            gzz += gp[b].z;
+            mv = gm;
+            xv = gx;
+        }
         if (lc - c <= 0) {
             return;
         }
         put(eval_state(g, h, c, q, term), term, totB, badB, anyB, b);
         if (check_nan) {
+            if (gp != nullptr) {
+                // NaN bin on the left: M(NaN + [0, b]) = M([0, b]) + M(NaN) + 2 Z([0, b]).
+                mv = gm + ngp.ms + 2.0 * gzz;
+                xv = gx + ngp.x;
+            }
             put(eval_state(g + nb.g, h + nb.h, c + nb.c, q + nq, term), term, totA, badA, anyA, b);
         }
     }
@@ -648,6 +717,12 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
         h += hp[T].h;
         c += hp[T].c;
         q += qp[T].g;
+        if (gp != nullptr) {
+            gm += gp[T].dm;
+            gx += gp[T].x;
+            mv = gm;
+            xv = gx;
+        }
         if (lc - c <= 0) {
             return;
         }
@@ -769,7 +844,8 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                                        double min_gain, const Params& params,
                                        const HistBin* qh = nullptr, const double* leaf_q = nullptr,
                                        double ebcat_v = -1.0, const UgNoise* pq = nullptr,
-                                       bool eb_own_prior = false) noexcept;
+                                       bool eb_own_prior = false,
+                                       const GrpResweep* resweep = nullptr) noexcept;
 
 std::size_t collect_small_pair_rows(const std::uint8_t* leaf_ids, const std::uint32_t* rows,
                                     std::size_t n_root, bool is_contiguous, const float* g_seq,

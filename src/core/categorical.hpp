@@ -37,6 +37,15 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
                   const std::int32_t* leaf_c, double v, double* m_out,
                   const double* v_leaf = nullptr) noexcept;
 
+// fit(groups=) (M3) with MITER_EXP_UGAIN=pq: the same estimator with one noise variance per
+// (leaf, bin), v_bin[l * stride + b] = phi_l + tau2_groups * M_lb / h_lb (the bin's cluster
+// noise per unit hessian), i.e. the general DerSimonian-Laird form with weights w = h / v_lb:
+//   m_l = sum w y / sum w (y = g / h), Q = sum w (y - m_l)^2,
+//   tau2 = max(0, (Q - df) / sum_l (W_l - sum w^2 / W_l)).
+// m_out[l] gets the weighted leaf mean (the shrinkage target).
+double ebcat_tau2_vbin(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
+                       const std::int32_t* leaf_c, const double* v_bin, double* m_out) noexcept;
+
 // MITER_EXP_EBCAT with MITER_EXP_UGAIN: the posterior variance of a bin's shrunken gradient sum,
 // v h B with B = tau2 h / (tau2 h + v) (the noise left in h * theta given the data). A partition's
 // score is then its posterior expected gain, sum over children (G~^2 + V) / (H + lambda) minus the

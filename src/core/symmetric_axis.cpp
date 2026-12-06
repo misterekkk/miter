@@ -541,8 +541,11 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                                        double total_h, double lam, double min_h, std::int32_t min_c,
                                        double min_gain, const Params& params, const HistBin* qh,
                                        const double* leaf_q, double ebcat_v, const UgNoise* pq,
-                                       bool eb_own_prior) noexcept {
+                                       bool eb_own_prior, const GrpResweep* resweep) noexcept {
     CatSplitCandidate cand;
+    // M3 (fit(groups=)): the categories' group channels (pq->grp, natural order: ms and x).
+    const exp_groups::GrpBin* cgrp =
+        (pq != nullptr && pq->cluster() && pq->grp != nullptr) ? pq->grp : nullptr;
     double tot_g[256] = {};
     double tot_h[256] = {};
     std::int32_t tot_c[256] = {};
@@ -579,6 +582,8 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
         double gl[kSymMaxLeaves];
         double hl[kSymMaxLeaves];
         double ql[kSymMaxLeaves];
+        double ml[kSymMaxLeaves] = {};
+        double xl[kSymMaxLeaves] = {};
         std::int32_t cl[kSymMaxLeaves];
         std::int32_t best_b = -1;
         double best_hl = 0.0;
@@ -593,6 +598,10 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                     hl[l] = hb.h;
                     cl[l] = hb.c;
                     ql[l] = (qh != nullptr) ? qh[l * nb + b].g : 0.0;
+                    if (cgrp != nullptr) {
+                        ml[l] = cgrp[l * nb + b].ms; // one category: its own pair mass
+                        xl[l] = cgrp[l * nb + b].x;
+                    }
                 } else {
                     gl[l] = 0.0;
                     hl[l] = 0.0;
@@ -601,12 +610,13 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                 }
             }
             double gain = 0.0;
-            const bool ok = (qh != nullptr)
-                                ? eval_multi_leaf_gain_ug(gl, hl, cl, ql, leaf_g, leaf_h, leaf_c,
-                                                          leaf_q, pscore, n_leaves, lam, min_h,
-                                                          min_c, min_gain, gain, pq)
-                                : eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, pscore,
-                                                       n_leaves, lam, min_h, min_c, min_gain, gain);
+            const bool ok =
+                (qh != nullptr)
+                    ? eval_multi_leaf_gain_ug(gl, hl, cl, ql, leaf_g, leaf_h, leaf_c, leaf_q,
+                                              pscore, n_leaves, lam, min_h, min_c, min_gain, gain,
+                                              pq, (cgrp != nullptr) ? ml : nullptr, xl)
+                    : eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, pscore, n_leaves,
+                                           lam, min_h, min_c, min_gain, gain);
             if (ok && gain > cand.gain) {
                 cand.gain = gain;
                 best_b = static_cast<std::int32_t>(b);
@@ -643,12 +653,30 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     double eb_leaf_g[kSymMaxLeaves];
     double eb_v[kSymMaxLeaves];
     double eb_negv[kSymMaxLeaves]; // minus the leaf's posterior variance (its "Q")
+    // M3: each (leaf, bin) has its own noise v_lb = phi_l + tau2_groups M_lb / h_lb (the
+    // category's rows of one group share a random intercept); eb_vbin, nullptr without groups.
+    std::vector<double> eb_vbin;
+    const auto vlb = [&](std::size_t l, std::size_t b) {
+        return eb_vbin.empty() ? eb_v[l] : eb_vbin[l * nb + b];
+    };
     if (eb) {
         for (std::size_t l = 0; l < n_leaves; ++l) {
             eb_v[l] = (pq != nullptr) ? pq->phi[l] : ebcat_v;
         }
-        eb_tau2 = ebcat_tau2(fh, n_leaves, nb, nb, leaf_c, ebcat_v, eb_m,
-                             (pq != nullptr) ? eb_v : nullptr);
+        if (cgrp != nullptr) {
+            eb_vbin.assign(n_leaves * nb, 0.0);
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                for (std::uint16_t b = 0; b < nb; ++b) {
+                    const double hb = fh[l * nb + b].h;
+                    eb_vbin[l * nb + b] =
+                        (hb > 0.0) ? eb_v[l] + pq->tau2 * cgrp[l * nb + b].ms / hb : eb_v[l];
+                }
+            }
+            eb_tau2 = ebcat_tau2_vbin(fh, n_leaves, nb, nb, leaf_c, eb_vbin.data(), eb_m);
+        } else {
+            eb_tau2 = ebcat_tau2(fh, n_leaves, nb, nb, leaf_c, ebcat_v, eb_m,
+                                 (pq != nullptr) ? eb_v : nullptr);
+        }
         if (!(eb_tau2 > 0.0)) {
             return cand;
         }
@@ -662,10 +690,10 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
             for (std::uint16_t b = 0; b < nb; ++b) {
                 const HistBin& hb = fh[l * nb + b];
                 if (hb.c > 0) {
-                    const double gt = ebcat_shrunk_g(hb.g, hb.h, eb_m[l], eb_tau2, eb_v[l]);
+                    const double gt = ebcat_shrunk_g(hb.g, hb.h, eb_m[l], eb_tau2, vlb(l, b));
                     tot_g[b] += gt;
                     eb_leaf_g[l] += gt;
-                    eb_negv[l] -= ebcat_post_var(hb.h, eb_tau2, eb_v[l]);
+                    eb_negv[l] -= ebcat_post_var(hb.h, eb_tau2, vlb(l, b));
                 }
             }
         }
@@ -675,13 +703,13 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     const UgNoise* pq_use = eb_post ? nullptr : pq;
     const auto bin_g = [&](std::size_t l, std::size_t b) {
         const HistBin& hb = fh[l * nb + b];
-        return eb ? ((hb.c > 0) ? ebcat_shrunk_g(hb.g, hb.h, eb_m[l], eb_tau2, eb_v[l]) : 0.0)
+        return eb ? ((hb.c > 0) ? ebcat_shrunk_g(hb.g, hb.h, eb_m[l], eb_tau2, vlb(l, b)) : 0.0)
                   : hb.g;
     };
     const auto bin_q = [&](std::size_t l, std::size_t b) {
         if (eb_post) {
             const HistBin& hb = fh[l * nb + b];
-            return (hb.c > 0) ? -ebcat_post_var(hb.h, eb_tau2, eb_v[l]) : 0.0;
+            return (hb.c > 0) ? -ebcat_post_var(hb.h, eb_tau2, vlb(l, b)) : 0.0;
         }
         return qh[l * nb + b].g;
     };
@@ -746,12 +774,35 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     int best_t = 0;
     double best_hl = 0.0;
 
+    // M3 on an unshrunken partition (pq_use set): the prefixes of the sorted order need the group
+    // channels swept in that order (one sweep per direction).
+    const bool part_clu = cgrp != nullptr && pq_use != nullptr && resweep != nullptr;
     for (int dir = 0; dir < 2; ++dir) {
         double gl[kSymMaxLeaves] = {};
         double hl[kSymMaxLeaves] = {};
         double ql[kSymMaxLeaves] = {};
+        double ml[kSymMaxLeaves] = {};
+        double xl[kSymMaxLeaves] = {};
         std::int32_t cl[kSymMaxLeaves] = {};
         double cum_hl = 0.0;
+        const exp_groups::GrpBin* och = nullptr;
+        if (part_clu) {
+            std::uint8_t order[256];
+            std::size_t n_ord = 0U;
+            for (int t = 1; t <= n_groups; ++t) {
+                const int q = (dir == 0) ? (t - 1) : (n_groups - t);
+                if (groups[q].bin >= 0) {
+                    order[n_ord++] = static_cast<std::uint8_t>(groups[q].bin);
+                } else {
+                    for (std::uint16_t b = 0; b < nb; ++b) {
+                        if (tot_c[b] > 0 && tot_c[b] < min_grp) {
+                            order[n_ord++] = static_cast<std::uint8_t>(b);
+                        }
+                    }
+                }
+            }
+            och = (*resweep)(order, n_ord);
+        }
         for (int t = 1; t <= lim; ++t) {
             const int q = (dir == 0) ? (t - 1) : (n_groups - t);
             const std::int16_t bin = groups[q].bin;
@@ -764,6 +815,10 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                         cl[l] += hb.c;
                         if (qh != nullptr) {
                             ql[l] += bin_q(l, static_cast<std::size_t>(bin));
+                        }
+                        if (och != nullptr) {
+                            ml[l] += och[l * nb + static_cast<std::size_t>(bin)].dm;
+                            xl[l] += och[l * nb + static_cast<std::size_t>(bin)].x;
                         }
                     }
                 }
@@ -780,6 +835,10 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                                 if (qh != nullptr) {
                                     ql[l] += bin_q(l, b);
                                 }
+                                if (och != nullptr) {
+                                    ml[l] += och[l * nb + b].dm;
+                                    xl[l] += och[l * nb + b].x;
+                                }
                             }
                         }
                     }
@@ -791,7 +850,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                 (qh != nullptr)
                     ? eval_multi_leaf_gain_ug(gl, hl, cl, ql, lg_use, leaf_h, leaf_c, lq_use,
                                               pscore2, n_leaves, lam2, min_h, min_c, min_gain, gain,
-                                              pq_use)
+                                              pq_use, (och != nullptr) ? ml : nullptr, xl)
                     : eval_multi_leaf_gain(gl, hl, cl, lg_use, leaf_h, leaf_c, pscore2, n_leaves,
                                            lam2, min_h, min_c, min_gain, gain);
             if (ok && gain > cand.gain) {

@@ -917,6 +917,9 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             HistBin* qhist = sym.ug_qobl.data() + tid * sym.max_level_leaves * kStride;
             std::memset(static_cast<void*>(hist), 0, hist_elems * sizeof(HistBin));
             std::memset(static_cast<void*>(qhist), 0, hist_elems * sizeof(HistBin));
+            // fit(groups=) (M3): each position's bin, for the group channels.
+            std::uint8_t* gbin =
+                (pq != nullptr && pq->cluster()) ? sym.grp_colbuf.data() + tid * n_root : nullptr;
             // Pass 2: bins (the fast paths' floor((p - pmin) * 64 / range)) and the four sums.
             for (std::size_t t = 0; t < n_root; ++t) {
                 const std::int64_t pv = proj[t];
@@ -931,6 +934,21 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 hist[cell].h += static_cast<double>(h_seq[t]);
                 hist[cell].c += 1;
                 qhist[cell].g += static_cast<double>(g2[t]);
+                if (gbin != nullptr) {
+                    gbin[t] = b;
+                }
+            }
+            UgNoise pqf;
+            const UgNoise* pq_j = pq;
+            if (gbin != nullptr) {
+                pqf = *pq;
+                exp_groups::grp_sweep(gbin, nullptr, n_root, true, leaf_ids, h_seq,
+                                      sym.grp_seq.data(), n_leaves, kStride, nullptr, 0U,
+                                      static_cast<std::size_t>(kObliqueBins), sym.grp_scratch[tid],
+                                      sym.grp_bins[tid].data());
+                pqf.grp = sym.grp_bins[tid].data();
+                pqf.grp_stride = kStride;
+                pq_j = &pqf;
             }
             double cg = -std::numeric_limits<double>::infinity();
             std::int64_t thr = 0;
@@ -938,7 +956,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             bool found = false;
             scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h,
                                   min_c, min_gain, pmin, range, c_nan_tot > 0, cg, thr, nl, found,
-                                  qhist, leaf_q, sym.obl_qbins ? qe : nullptr, pq);
+                                  qhist, leaf_q, sym.obl_qbins ? qe : nullptr, pq_j);
             if (found) {
                 ObliqueSplitCandidate& cand = cands[j];
                 cand.gain = cg;

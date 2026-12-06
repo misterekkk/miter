@@ -741,6 +741,23 @@ NB_MODULE(_core, m) {
                  return vec_to_ndarray_1d(ds.binner(feature_idx).edges);
              })
         .def("num_bins_for_feature", &miter::Dataset::num_bins_for_feature)
+        .def(
+            "set_row_structure",
+            [](miter::Dataset& ds,
+               const nb::ndarray<const std::uint32_t, nb::ndim<1>, nb::c_contig, nb::device::cpu>&
+                   groups,
+               std::uint32_t n_groups,
+               const nb::ndarray<const std::uint32_t, nb::ndim<1>, nb::c_contig, nb::device::cpu>&
+                   time_rank) {
+                std::vector<std::uint32_t> gv(groups.data(), groups.data() + groups.shape(0));
+                std::vector<std::uint32_t> tv(time_rank.data(),
+                                              time_rank.data() + time_rank.shape(0));
+                ds.set_row_structure(std::move(gv), n_groups, std::move(tv));
+            },
+            nb::arg("groups"), nb::arg("n_groups"), nb::arg("time_rank"),
+            "Set fit(groups=, time=) row structure: dense group ids (or an empty array) and "
+            "dense time ranks (or an empty array).")
+        .def_prop_ro("n_groups", &miter::Dataset::n_groups)
         .def("cat_categories",
              [](const miter::Dataset& ds, std::size_t feature_idx) {
                  return ds.cat_encoder(feature_idx).categories;

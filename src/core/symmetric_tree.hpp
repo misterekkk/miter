@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/exp_groups.hpp"
 #include "core/histogram.hpp"
 #include "core/oblique.hpp"
 #include "data/dataset.hpp"
@@ -246,6 +247,24 @@ struct SymmetricWorkspace {
         bool smooth = false;
     } ebcat;
     double ebcat_v_cur = -1.0; // this tree's v while EBCAT is on (-1 = off)
+
+    // fit(groups=) (M3, core/exp_groups.hpp; MITER_EXP_UGAIN=pq only): the noise of a node's
+    // gradient sum gets the random-intercept term tau2 * M (M = within-group pair mass).
+    // grp_on: the fit has groups and M3 applies (set by prepare); grp_active: during a pq search
+    // of a level, grp_tau2 / grp_leaf_m hold the level's estimate. grp_seq: each position's
+    // group (order of g_seq); grp_scratch / grp_bins: per thread.
+    bool grp_on = false;
+    bool grp_flip = false; // MAXT's sign flips per group (unless MITER_EXP_GT_ABL=noflip)
+    bool grp_active = false;
+    double grp_tau2 = 0.0;
+    std::array<double, 256> grp_leaf_m{};
+    std::vector<std::uint32_t> grp_seq;
+    std::vector<exp_groups::GrpScratch> grp_scratch;
+    std::vector<std::vector<exp_groups::GrpBin>> grp_bins;
+    std::vector<std::vector<exp_groups::GrpBin>> grp_bins2; // re-sweeps (categorical order)
+    std::vector<std::uint8_t> grp_colbuf; // oblique: each position's bin, n per thread
+    // Diagnostics of the last tree grown (fit_report_): the root's tau2 and pair mass.
+    double grp_root_tau2 = 0.0;
 
     void prepare(const Dataset& ds, const Params& params);
 };

@@ -8,6 +8,7 @@ from miter._core import (
 )
 from miter.booster import MiterClassifier, MiterRegressor
 from miter.data import Dataset, TransformedData
+from miter.model_selection import structured_holdout
 
 __version__ = "0.1.0"
 
@@ -21,4 +22,5 @@ __all__ = [
     "hello",
     "lignum_linked",
     "openmp_max_threads",
+    "structured_holdout",
 ]

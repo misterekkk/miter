@@ -546,6 +546,7 @@ void validate_exp_switches_from_env() {
     const int ug = ugain_config_from_env().mode;
     const auto mcfg = maxt_config_from_env();
     (void)u2_config_from_env(ug, mcfg.psel, mcfg.on);
+    exp_groups::validate_ablation_env();
 }
 
 void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
@@ -668,6 +669,32 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     ebcat = ebcat_config_from_env();
     ebcat_v_cur = -1.0;
     ug_pq_active = false;
+    // fit(groups=): M3 needs the pooled-noise engine (MITER_EXP_UGAIN=pq); MAXT's group sign flips
+    // need only the groups.
+    exp_groups::validate_ablation_env(); // a typo raises for every fit, with or without groups
+    grp_on = ucfg.mode == 3 && ds.has_groups() && !exp_groups::ablation_has("nonoise");
+    grp_flip = ds.has_groups() && !exp_groups::ablation_has("noflip");
+    grp_active = false;
+    grp_tau2 = 0.0;
+    grp_root_tau2 = 0.0;
+    if (grp_on) {
+        grp_seq.resize(n);
+        grp_scratch.resize(max_threads);
+        grp_bins.resize(max_threads);
+        grp_bins2.resize(max_threads);
+        grp_colbuf.resize(max_threads * n);
+        for (std::size_t t = 0; t < max_threads; ++t) {
+            grp_scratch[t].prepare(ds.n_groups(), n);
+            grp_bins[t].resize(max_level_leaves * 256U);
+            grp_bins2[t].resize(max_level_leaves * 256U);
+        }
+    } else {
+        grp_seq.clear();
+        grp_scratch.clear();
+        grp_bins.clear();
+        grp_bins2.clear();
+        grp_colbuf.clear();
+    }
     if (ebcat.on && qcfg.bits > 0) {
         throw std::invalid_argument("MITER_EXP_EBCAT cannot be combined with MITER_EXP_QHIST");
     }
@@ -743,10 +770,15 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         std::array<double, 8> sum_nu{};
         sym.maxt_cnt.fill(0);
         const auto seed = static_cast<std::uint64_t>(params.random_state);
+        // fit(groups=): the resampling unit is the group (cluster wild bootstrap), so the
+        // shadows keep the within-group correlation of the gradients. Dense ids by first
+        // appearance: singleton groups flip exactly as rows do.
+        const std::uint32_t* fgrp = sym.grp_flip ? ds.row_groups().data() : nullptr;
         for (int r = 0; r < sym.maxt.reps; ++r) {
             for (std::size_t i = 0; i < n; ++i) {
+                const std::uint64_t unit = (fgrp != nullptr) ? fgrp[i] : i;
                 sym.maxt_gflip[i] =
-                    sflip_negative(seed, static_cast<std::uint64_t>(r), i) ? -g[i] : g[i];
+                    sflip_negative(seed, static_cast<std::uint64_t>(r), unit) ? -g[i] : g[i];
             }
             sym.maxt_raw.fill(std::numeric_limits<double>::quiet_NaN());
             (void)grow_symmetric_tree(ds, sym.maxt_gflip.data(), h, params_in, tree_index, ws,
@@ -856,6 +888,14 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         ug_g2 = sym.ug_g2.data();
         for (std::size_t t = 0; t < n_root; ++t) {
             ug_g2[t] = g_seq[t] * g_seq[t];
+        }
+    }
+
+    // fit(groups=) (M3): each position's group.
+    if (sym.grp_on) {
+        const std::uint32_t* rg = ds.row_groups().data();
+        for (std::size_t t = 0; t < n_root; ++t) {
+            sym.grp_seq[t] = rg[bagging ? rows[t] : t];
         }
     }
 
@@ -1088,6 +1128,17 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             sym.ug_d0 =
                 exp_noise::fit_level(n_leaves, cnt, leaf_g, leaf_h, leaf_q, sym.ug_phi.data()).d0;
             sym.ug_pq_active = true;
+            if (sym.grp_on) {
+                // M3: the level's random-intercept variance and each leaf's pair mass.
+                sym.grp_tau2 = exp_groups::level_tau2(g_seq, h_seq, sym.grp_seq.data(), leaf_ids,
+                                                      n_root, n_leaves, leaf_g, leaf_h,
+                                                      sym.grp_scratch[0], sym.grp_leaf_m.data());
+                // tau2 = 0 is exactly the row-level PQ model: keep its code path (bit-identical).
+                sym.grp_active = sym.grp_tau2 > 0.0;
+                if (d == 0U && !in_cal) {
+                    sym.grp_root_tau2 = sym.grp_tau2;
+                }
+            }
             pq_lv = sym_detail::ug_noise_of(sym);
             pqp = &pq_lv;
         }
@@ -1266,6 +1317,31 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
         };
 
+        // fit(groups=) (M3): the level's noise with the group channels of column col (stride
+        // bins per leaf, NaN bin nan_bin or none = stride), in the calling thread's buffers.
+        const auto grp_pq = [&](const std::uint8_t* col, std::size_t stride,
+                                std::size_t nan_bin) noexcept {
+            const std::size_t tid = sym_detail::current_thread_slot();
+            sym_detail::UgNoise q = *pqp;
+            exp_groups::grp_sweep(col, rows, n_root, is_contiguous, leaf_ids, h_seq,
+                                  sym.grp_seq.data(), n_leaves, stride, nullptr, 0U, nan_bin,
+                                  sym.grp_scratch[tid], sym.grp_bins[tid].data());
+            q.grp = sym.grp_bins[tid].data();
+            q.grp_stride = stride;
+            return q;
+        };
+        const auto grp_resweep = [&](const std::uint8_t* col, std::size_t stride) {
+            return sym_detail::GrpResweep([&sym, col, stride, rows, n_root, is_contiguous, leaf_ids,
+                                           h_seq,
+                                           n_leaves](const std::uint8_t* order, std::size_t n_ord) {
+                const std::size_t tid = sym_detail::current_thread_slot();
+                exp_groups::grp_sweep(col, rows, n_root, is_contiguous, leaf_ids, h_seq,
+                                      sym.grp_seq.data(), n_leaves, stride, order, n_ord, stride,
+                                      sym.grp_scratch[tid], sym.grp_bins2[tid].data());
+                return static_cast<const exp_groups::GrpBin*>(sym.grp_bins2[tid].data());
+            });
+        };
+
         // 1. Axis-aligned numeric splits (bundled features first: one pass per bundle).
         if (n_num_act > 0U && !sym.efb_bundles.empty()) {
             for (std::size_t bi = 0U; bi < sym.efb_bundles.size(); ++bi) {
@@ -1318,11 +1394,17 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     qh_f = sym.ug_qhist.data();
                     ug_build_q(f, col, stride, qh_f);
                 }
+                sym_detail::UgNoise pqf;
+                const sym_detail::UgNoise* pq_f = pqp;
+                if (sym.grp_active) {
+                    pqf = grp_pq(col, stride, has_nan ? stride - 1U : stride);
+                    pq_f = &pqf;
+                }
                 const AxisSplitCandidate c = scan_sym_axis_feature(
                     ds, f, nb, has_nan, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, parent_score,
                     total_h, lam, min_h, min_c, min_gain, params, tree_index, static_cast<int>(d),
                     rank_fam ? -std::numeric_limits<double>::infinity() : choice.axis.gain, qh_f,
-                    ug_lq, pqp);
+                    ug_lq, pq_f);
                 if (c.valid && c.gain - axis_pen(f, c.gain) > axis_score) {
                     choice.axis = c;
                     axis_score = c.gain - axis_pen(f, c.gain);
@@ -1394,11 +1476,18 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                gi * hist_cap;
                         ug_build_q(f, cols[gi], strides[gi], qh_f);
                     }
+                    sym_detail::UgNoise pqf;
+                    const sym_detail::UgNoise* pq_f = pqp;
+                    if (sym.grp_active) {
+                        const bool f_nan = ws.layout.has_nan[f] != 0U;
+                        pqf = grp_pq(cols[gi], strides[gi], f_nan ? strides[gi] - 1U : strides[gi]);
+                        pq_f = &pqf;
+                    }
                     const AxisSplitCandidate c = scan_sym_axis_feature(
                         ds, f, ws.layout.num_regular_bins[f], ws.layout.has_nan[f] != 0U, n_leaves,
                         hist_fs[gi], leaf_g, leaf_h, leaf_c, parent_score, total_h, lam, min_h,
                         min_c, min_gain, params, tree_index, static_cast<int>(d), floor_gain, qh_f,
-                        ug_lq, pqp);
+                        ug_lq, pq_f);
                     cand_res[i0 + gi] = c;
                     if (!par && !rank_fam && c.valid && c.gain > floor_gain) {
                         floor_gain = c.gain;
@@ -1475,9 +1564,18 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         qh_f = sym.ug_qhist.data() + tid * 4U * sym.max_level_leaves * 256U;
                         ug_build_q(f, col, nb, qh_f);
                     }
+                    sym_detail::UgNoise pqf;
+                    const sym_detail::UgNoise* pq_f = pqp;
+                    sym_detail::GrpResweep rs;
+                    if (sym.grp_active) {
+                        pqf = grp_pq(col, nb, nb);
+                        pq_f = &pqf;
+                        rs = grp_resweep(col, nb);
+                    }
                     cand_res[idx] = scan_sym_cat_feature(
                         f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
-                        min_gain, params, qh_f, ug_lq, ebcat_v, pqp, sym.ebcat.smooth);
+                        min_gain, params, qh_f, ug_lq, ebcat_v, pq_f, sym.ebcat.smooth,
+                        sym.grp_active ? &rs : nullptr);
                 }
                 for (const CatSplitCandidate& c : cand_res) {
                     if (c.valid && c.gain - cat_pen(c.feature, c.gain) > cat_score) {
@@ -1503,9 +1601,18 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         qh_f = sym.ug_qhist.data();
                         ug_build_q(f, col, nb, qh_f);
                     }
+                    sym_detail::UgNoise pqf;
+                    const sym_detail::UgNoise* pq_f = pqp;
+                    sym_detail::GrpResweep rs;
+                    if (sym.grp_active) {
+                        pqf = grp_pq(col, nb, nb);
+                        pq_f = &pqf;
+                        rs = grp_resweep(col, nb);
+                    }
                     const CatSplitCandidate c = scan_sym_cat_feature(
                         f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
-                        min_gain, params, qh_f, ug_lq, ebcat_v, pqp, sym.ebcat.smooth);
+                        min_gain, params, qh_f, ug_lq, ebcat_v, pq_f, sym.ebcat.smooth,
+                        sym.grp_active ? &rs : nullptr);
                     if (c.valid && c.gain - cat_pen(f, c.gain) > cat_score) {
                         choice.cat = c;
                         cat_score = c.gain - cat_pen(f, c.gain);
@@ -1837,6 +1944,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     }
 
     sym.ug_pq_active = false;
+    sym.grp_active = false;
     sym.ug_leaf_q = nullptr;
 
     // MITER_EXP_B2: keep the depth K that maximises the summed gain of the kept levels,
@@ -2017,6 +2125,17 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             (void)exp_noise::fit_level(n_final_leaves, cnt, leaf_g, leaf_h, leaf_q2, a2_phi);
             for (std::size_t l = 0; l < n_final_leaves; ++l) {
                 leaf_q2[l] = leaf_h[l] * a2_phi[l];
+            }
+            if (sym.grp_on) {
+                // M3: a final leaf's noise is H phi + tau2 M (rows of one group share their
+                // random intercept), tau2 and M over the same rows as the leaf values.
+                double a2_m[kSymMaxLeaves] = {};
+                const double a2_tau2 = exp_groups::level_tau2(
+                    g_exact, h_exact, sym.grp_seq.data(), leaf_ids, n_root, n_final_leaves, leaf_g,
+                    leaf_h, sym.grp_scratch[0], a2_m);
+                for (std::size_t l = 0; l < n_final_leaves; ++l) {
+                    leaf_q2[l] += a2_tau2 * a2_m[l];
+                }
             }
         }
     }

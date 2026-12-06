@@ -19,6 +19,7 @@ add_executable(miter_tests
     test_exp_switches.cpp
     test_exp_u2b.cpp
     test_exp_noise.cpp
+    test_exp_groups.cpp
 )
 
 target_include_directories(miter_tests PRIVATE

@@ -57,7 +57,8 @@ void compute_ctr_miss_group(const Dataset& ds, const CtrProjection& proj,
                                                        : std::span<const double>(&reg_prior, 1U);
         const std::size_t n_uniq = compute_online_ctr_multi_prior(
             ts.proj_hashes.data(), n, perm, ctr_ctx.target_y, ctr_ctx.sample_weight, prior_span,
-            params.ctr_prior_weight, ts.scratch, ts.ctr_vals.data());
+            params.ctr_prior_weight, ts.scratch, ts.ctr_vals.data(), ctr_ctx.state->excl_group,
+            &ts.grp_scratch);
         mg.tm_cols.resize(prior_span.size());
         for (std::size_t p_idx = 0U; p_idx < prior_span.size(); ++p_idx) {
             CtrCachedCol& col = mg.tm_cols[p_idx];
@@ -598,8 +599,34 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             double gl_arr[kSymMaxLeaves] = {};
             double hl_arr[kSymMaxLeaves] = {};
             double ql_arr[kSymMaxLeaves] = {};
+            double ml_arr[kSymMaxLeaves] = {};
+            double xl_arr[kSymMaxLeaves] = {};
             std::int32_t cl_arr[kSymMaxLeaves] = {};
             CtrSplitCandidate cand;
+            // fit(groups=) (M3): the CTR column's group channels (prefix order of its bins).
+            const exp_groups::GrpBin* cg = nullptr;
+            std::vector<double> eb_vbin;
+            if (pq != nullptr && pq->cluster()) {
+                const std::size_t tid = current_thread_slot();
+                exp_groups::grp_sweep(bins[k], rows, n_root, is_contiguous, leaf_ids, h_seq,
+                                      sym.grp_seq.data(), n_leaves, stride, nullptr, 0U, stride,
+                                      sym.grp_scratch[tid], sym.grp_bins[tid].data());
+                cg = sym.grp_bins[tid].data();
+                if (eb_ctr) {
+                    eb_vbin.assign(n_leaves * stride, 0.0);
+                    for (std::size_t l = 0; l < n_leaves; ++l) {
+                        for (std::size_t b = 0; b < stride; ++b) {
+                            const double hb = hist_f[l * stride + b].h;
+                            eb_vbin[l * stride + b] =
+                                (hb > 0.0) ? eb_v[l] + pq->tau2 * cg[l * stride + b].ms / hb
+                                           : eb_v[l];
+                        }
+                    }
+                }
+            }
+            const auto vlb = [&](std::size_t l, std::size_t b) {
+                return eb_vbin.empty() ? eb_v[l] : eb_vbin[l * stride + b];
+            };
             // MITER_EXP_EBCAT=ctr: the CTR column's bins get the partition search's empirical-Bayes
             // shrinkage (the same tau2 / shrunken sums / posterior-variance Q, with the same noise
             // variance per leaf), so both categorical families are scored on shrunken statistics.
@@ -611,8 +638,11 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             double eb_negv[kSymMaxLeaves];
             double eb_ps[kSymMaxLeaves];
             if (eb) {
-                eb_tau2 = ebcat_tau2(hist_f, n_leaves, stride, stride, leaf_c, sym.ebcat_v_cur,
-                                     eb_m, (pq != nullptr) ? eb_v : nullptr);
+                eb_tau2 = eb_vbin.empty()
+                              ? ebcat_tau2(hist_f, n_leaves, stride, stride, leaf_c,
+                                           sym.ebcat_v_cur, eb_m, (pq != nullptr) ? eb_v : nullptr)
+                              : ebcat_tau2_vbin(hist_f, n_leaves, stride, stride, leaf_c,
+                                                eb_vbin.data(), eb_m);
                 if (!(eb_tau2 > 0.0)) {
                     job_results[ji] = CtrSplitCandidate{};
                     continue;
@@ -626,8 +656,8 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                     for (std::size_t b = 0; b < stride; ++b) {
                         const HistBin& hb = hist_f[l * stride + b];
                         if (hb.c > 0) {
-                            eb_lg[l] += ebcat_shrunk_g(hb.g, hb.h, eb_m[l], eb_tau2, eb_v[l]);
-                            eb_negv[l] -= ebcat_post_var(hb.h, eb_tau2, eb_v[l]);
+                            eb_lg[l] += ebcat_shrunk_g(hb.g, hb.h, eb_m[l], eb_tau2, vlb(l, b));
+                            eb_negv[l] -= ebcat_post_var(hb.h, eb_tau2, vlb(l, b));
                         }
                     }
                 }
@@ -646,14 +676,18 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                     const HistBin& hb = hist_f[l * stride + b];
                     if (eb) {
                         if (hb.c > 0) {
-                            gl_arr[l] += ebcat_shrunk_g(hb.g, hb.h, eb_m[l], eb_tau2, eb_v[l]);
-                            ql_arr[l] -= ebcat_post_var(hb.h, eb_tau2, eb_v[l]);
+                            gl_arr[l] += ebcat_shrunk_g(hb.g, hb.h, eb_m[l], eb_tau2, vlb(l, b));
+                            ql_arr[l] -= ebcat_post_var(hb.h, eb_tau2, vlb(l, b));
                         }
                     } else {
                         gl_arr[l] += hb.g;
                     }
                     hl_arr[l] += hb.h;
                     cl_arr[l] += hb.c;
+                    if (cg != nullptr) {
+                        ml_arr[l] += cg[l * stride + b].dm;
+                        xl_arr[l] += cg[l * stride + b].x;
+                    }
                 }
                 double raw_gain = 0.0;
                 bool ok = false;
@@ -678,7 +712,8 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                     }
                     ok = eval_multi_leaf_gain_ug(gl_arr, hl_arr, cl_arr, ql_arr, leaf_g, leaf_h,
                                                  leaf_c, sym.ug_leaf_q, parent_score, n_leaves, lam,
-                                                 min_h, min_c, min_gain, raw_gain, pq);
+                                                 min_h, min_c, min_gain, raw_gain, pq,
+                                                 (cg != nullptr) ? ml_arr : nullptr, xl_arr);
                 } else {
                     ok = eval_multi_leaf_gain(gl_arr, hl_arr, cl_arr, leaf_g, leaf_h, leaf_c,
                                               parent_score, n_leaves, lam, min_h, min_c, min_gain,
