@@ -511,8 +511,8 @@ TEST(SymmetricTree, ReconstructFromSmallChildInPlaceOnPairZero) {
 
 // With one oblique direction per level the sampled search (oblique_sample_rows) can only pick that
 // direction, so its exact refit on all rows must give the full search's split: the same tree. Held
-// for equal-width bins and for MITER_EXP_OBL_QBINS=1, whose refit must bin with the equal-count edges
-// of all the level's projections (before the fix it refit with equal-width bins).
+// for equal-width bins and for MITER_EXP_OBL_QBINS=1, whose refit must bin with the equal-count
+// edges of all the level's projections (before the fix it refit with equal-width bins).
 TEST(SymmetricTree, SampledObliqueRefitEqualsFullSearchForOneDirection) {
     constexpr std::size_t kN = 6000U;
     constexpr std::size_t kP = 4U;

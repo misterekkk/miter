@@ -1758,9 +1758,9 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     div.prepare(static_cast<std::uint64_t>(range));
     // MITER_EXP_OBL_QBINS: the refit bins the chosen direction into the equal-count bins of all
     // the level's valid projections, as the full search does (oblique_equal_count_edges_unsorted on
-    // the projections in row order, oblique_qbin_index64), and scans with those edges as thresholds;
-    // before, the direction was picked with equal-count bins on the sample and refit with
-    // equal-width bins.
+    // the projections in row order, oblique_qbin_index64), and scans with those edges as
+    // thresholds; before, the direction was picked with equal-count bins on the sample and refit
+    // with equal-width bins.
     const bool qbins = sym.obl_qbins;
     std::int64_t qe[kObliqueBins] = {};
     if (qbins) {
