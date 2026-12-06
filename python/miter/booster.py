@@ -563,6 +563,7 @@ _EXP_SYMMETRIC_SWITCHES = (
     "MITER_EXP_A1",
     "MITER_EXP_B2",
     "MITER_EXP_OBL_QBINS",
+    "MITER_EXP_STEP",
 )
 
 
@@ -577,6 +578,46 @@ def _warn_exp_switches_leafwise() -> None:
             RuntimeWarning,
             stacklevel=4,  # _warn -> _fit_impl -> fit -> caller
         )
+
+
+# MITER_EXP_ES=pz0: one-sided 2.5 % normal quantile, as kLimitZ in src/core/exp_step.hpp.
+_LIMIT_Z = 1.959963984540054
+
+
+def _exp_step_attributes(est: Any, result: _core.TrainResult) -> None:
+    """Research switches MITER_EXP_ES / MITER_EXP_STEP / MITER_EXP_ESPICK (off by default; nothing is
+    set when off).
+
+    MITER_EXP_ES=pz0: ``limit_improvement_z_`` is the paired z of the per-row validation-loss
+    improvement over the last patience window when the fit ran all ``n_estimators`` rounds (NaN
+    otherwise) and ``still_improving_at_limit_`` whether it is above the one-sided 2.5 % bar; then
+    one warning suggests a larger round budget or learning rate. MITER_EXP_STEP=snr: ``step_lr_`` is
+    the learning rate of every round trained (MITER_EXP_STEP=refit: see ``_fit_impl``).
+    MITER_EXP_ESPICK=auc: a binary fit with a validation set and early stopping keeps the round with
+    the best validation AUC up to the stop (the stop rule stays on the log-loss; with
+    MITER_EXP_STEP=refit the pick is on the refit's curve). ``best_iteration_metric_`` names the
+    metric that chose ``best_iteration_``: "auc", the loss ("logloss" / "l2") when the AUC is
+    undefined (single-class validation) or the switch does not apply, None when no round was chosen
+    (no validation set or no early stopping). ``val_auc_``: the validation AUC of every round
+    trained (NaN off the AUC schedule; empty when the switch does not apply).
+    """
+    if os.environ.get("MITER_EXP_ES", "") not in ("", "0"):
+        z = float(result.es_limit_z)
+        est.limit_improvement_z_ = z
+        est.still_improving_at_limit_ = bool(z > _LIMIT_Z)
+        if est.still_improving_at_limit_:
+            warnings.warn(
+                f"the validation loss was still improving significantly when training reached "
+                f"n_estimators={est.n_estimators} (paired z = {z:.1f} over the last "
+                f"{result.es_limit_window} rounds): raise n_estimators or learning_rate",
+                UserWarning,
+                stacklevel=4,  # _exp_step_attributes -> _fit_impl -> fit -> caller
+            )
+    if os.environ.get("MITER_EXP_STEP", "") == "snr":
+        est.step_lr_ = list(result.step_lr)
+    if os.environ.get("MITER_EXP_ESPICK", "") not in ("", "0"):
+        est.best_iteration_metric_ = result.best_iteration_metric or None
+        est.val_auc_ = list(result.valid_auc)
 
 
 class _BaseMiterEstimator(_SklearnBase):
@@ -834,8 +875,11 @@ class _BaseMiterEstimator(_SklearnBase):
         sample_weight: Any = None,
         eval_set: Sequence[tuple[Any, Any]] | None = None,
         categorical_feature: str | Sequence[int | str] | None = "auto",
+        _lr_scale: float = 1.0,
     ) -> _core.TrainResult:
+        given = (X, y, sample_weight)
         params = self._build_params()
+        params.learning_rate *= _lr_scale  # MITER_EXP_STEP=refit's second fit (research switch)
         name = type(self).__name__
         n_rows, _ = _check_input_X(X, name=name)
         y = _check_target(y, n_rows, name=name)
@@ -925,6 +969,25 @@ class _BaseMiterEstimator(_SklearnBase):
         self.feature_importances_gain_ = result.model.feature_importances_gain()
         self.train_loss_ = list(result.train_loss)
         self.val_loss_ = list(result.valid_loss)
+        _exp_step_attributes(self, result)
+        if os.environ.get("MITER_EXP_STEP", "") == "refit" and _lr_scale == 1.0:
+            # Research switch: a fit still improving significantly at the round limit was limited by
+            # its round budget, not by noise (Friedman 2001 sec. 5: then raise nu or M): refit once at
+            # twice the learning rate with the same budget, and keep that fit.
+            z = float(result.es_limit_z)
+            self.step_first_limit_z_ = z
+            self.step_refit_ = bool(z > _LIMIT_Z)
+            if self.step_refit_:
+                result = self._fit_impl(
+                    given[0],
+                    given[1],
+                    sample_weight=given[2],
+                    eval_set=eval_set,
+                    categorical_feature=categorical_feature,
+                    _lr_scale=2.0,
+                )
+                self.step_refit_ = True
+                self.step_first_limit_z_ = z
         # The training scores (result.final_train_scores(), n x K floats) are not kept: they were
         # pickled with every estimator (4 MB for 50k rows x 10 classes, per AutoGluon bagged
         # child) and, after early stopping, included the rounds that were cut.

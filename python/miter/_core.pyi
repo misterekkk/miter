@@ -117,6 +117,11 @@ class TrainResult:
     model: Model
     train_loss: list[float]
     valid_loss: list[float]
+    es_limit_z: float
+    es_limit_window: int
+    step_lr: list[float]
+    valid_auc: list[float]
+    best_iteration_metric: str
     def final_train_scores(self) -> NDArray[np.float64]: ...
 
 class TransformedData:

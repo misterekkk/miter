@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/exp_lookelsewhere.hpp"
 #include "core/histogram.hpp"
 #include "core/oblique.hpp"
 #include "data/dataset.hpp"
@@ -210,13 +211,28 @@ struct SymmetricWorkspace {
     // bottom while the summed debiased gain sum (G^2 - Q) / (H + lambda), children minus parents,
     // of the removed levels is <= 0 (mode 2, "pen": minus each level's family penalty).
     struct U2Config {
-        int a1 = 0;         // 0 = off, 1 = nu from the level (PSEL's), 2 = nu from the Q channel
+        // 0 = off, 1 = nu from the level (PSEL's), 2 = nu from the Q channel, 3 = "sf" (nu from
+        // the level, p-values recalibrated per family class on SFLIP shadows: A1-SF)
+        int a1 = 0;
         int b2 = 0;         // 0 = off, 1 = debiased gain, 2 = minus the penalty, 3 = MAXT bar (sf)
         std::string b2_log; // MITER_EXP_B2_LOG: one line per tree (diagnostic)
     } u2;
     // A1: per feature, the bin codes present in the fit's data (numeric: not counting NaN), i.e.
     // cutpoints + 1 of an axis scan, or the categories of a categorical.
     std::vector<double> a1_codes;
+    // A1-SF (MITER_EXP_A1=sf): family classes 0 = one-cut axis feature, 1 = axis scan (k >= 2),
+    // 2 = one-hot categorical, 3 = grouped categorical (the oblique and CTR winners use class 1's
+    // calibration and are not recorded). The
+    // SFLIP shadows (run as for MITER_EXP_MAXT, with its reps) record each candidate family's
+    // ln V = ln(-ln(1 - p_adj)) per class and depth (a1sf_logv; p_adj = 1 counted in a1sf_cens);
+    // after them each (class, depth) gets its fit (exp_a1::fit_sf), used by every later tree of
+    // the fit. A (class, depth) without enough shadow statistics uses the nearest depth's fit of
+    // its class (the shallower on a tie), or A1 unchanged if the class has none.
+    static constexpr std::size_t kA1SfClasses = 4U;
+    static constexpr std::size_t kA1SfDepths = 8U;
+    std::array<std::array<std::vector<double>, kA1SfDepths>, kA1SfClasses> a1sf_logv;
+    std::array<std::array<double, kA1SfDepths>, kA1SfClasses> a1sf_cens{};
+    std::array<std::array<exp_a1::SfCal, kA1SfDepths>, kA1SfClasses> a1sf_cal{};
 
     // MITER_EXP_LOO_F (research switch, off by default): the training scores move by each row's
     // leave-one-out leaf value; the stored leaves (prediction, validation) are unchanged.
@@ -246,6 +262,13 @@ struct SymmetricWorkspace {
         bool smooth = false;
     } ebcat;
     double ebcat_v_cur = -1.0; // this tree's v while EBCAT is on (-1 = off)
+    // MITER_EXP_STEP (research switch, off by default; set by the booster): when step_stats is
+    // true, every tree leaves its signal and total scores over the final leaves,
+    // step_sig = sum_l (G_l^2 - Q_l) / (H_l + lambda) and step_tot = sum_l G_l^2 / (H_l + lambda)
+    // (Q_l = sum of g^2 over the leaf's rows; 0 for an empty tree), for the model-level step.
+    bool step_stats = false;
+    double step_sig = 0.0;
+    double step_tot = 0.0;
 
     // MITER_EXP_CATROUTE (research switch, off by default; core/categorical.hpp): the routing of
     // codes a categorical split never saw (kCatRouteOff = off), and for the "eb" mode this tree's
