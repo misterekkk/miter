@@ -542,11 +542,13 @@ SymmetricWorkspace::EbcatConfig ebcat_config_from_env() {
         cfg.ctr = cfg.ctr || full || tok == "ctr";
         cfg.pen = cfg.pen || full || tok == "pen";
         cfg.smooth = cfg.smooth || full || tok == "smooth";
-        cfg.pool = cfg.pool || tok == "pool"; // not part of "full"
+        cfg.pool = cfg.pool || tok == "pool";                         // not part of "full"
+        cfg.unb = cfg.unb || tok == "unb";                            // not part of "full"
+        cfg.tot = (tok == "tot") ? 1 : (tok == "totg") ? 2 : cfg.tot; // not part of "full"
         if (!full && tok != "1" && tok != "ctr" && tok != "pen" && tok != "smooth" &&
-            tok != "pool") {
+            tok != "pool" && tok != "unb" && tok != "tot" && tok != "totg") {
             throw std::invalid_argument("MITER_EXP_EBCAT: expected 0, 1, full or a comma list of "
-                                        "1, ctr, pen, smooth, pool; got " +
+                                        "1, ctr, pen, smooth, pool, unb, tot, totg; got " +
                                         s);
         }
         pos = end + 1U;
@@ -1621,10 +1623,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         qh_f = sym.ug_qhist.data() + tid * 4U * sym.max_level_leaves * 256U;
                         ug_build_q(f, col, nb, qh_f);
                     }
-                    cand_res[idx] =
-                        scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c,
-                                             total_h, lam, min_h, min_c, min_gain, params, qh_f,
-                                             ug_lq, ebcat_v, pqp, sym.ebcat.smooth, sym.ebcat.pool);
+                    cand_res[idx] = scan_sym_cat_feature(
+                        f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
+                        min_gain, params, qh_f, ug_lq, ebcat_v, pqp, sym.ebcat.smooth,
+                        sym.ebcat.pool, sym.ebcat.unb, sym.ebcat.tot);
                 }
                 for (const CatSplitCandidate& c : cand_res) {
                     if (c.valid) {
@@ -1653,10 +1655,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         qh_f = sym.ug_qhist.data();
                         ug_build_q(f, col, nb, qh_f);
                     }
-                    const CatSplitCandidate c =
-                        scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c,
-                                             total_h, lam, min_h, min_c, min_gain, params, qh_f,
-                                             ug_lq, ebcat_v, pqp, sym.ebcat.smooth, sym.ebcat.pool);
+                    const CatSplitCandidate c = scan_sym_cat_feature(
+                        f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
+                        min_gain, params, qh_f, ug_lq, ebcat_v, pqp, sym.ebcat.smooth,
+                        sym.ebcat.pool, sym.ebcat.unb, sym.ebcat.tot);
                     if (c.valid) {
                         const double sc = c.gain - cat_pen(f, c.gain);
                         if (sc > cat_score) {

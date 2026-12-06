@@ -270,6 +270,8 @@ struct SymmetricWorkspace {
         bool pen = false;
         bool smooth = false;
         bool pool = false; // "pool": two-level (shared + leaf-specific) prior, ebcat_pool
+        bool unb = false;  // "unb": score by G~^2 - its sampling-noise variance (null mean 0)
+        int tot = 0; // pool: "tot" (1) one total-variance gate; "totg" (2) tau_g^2 from the total
     } ebcat;
     double ebcat_v_cur = -1.0; // this tree's v while EBCAT is on (-1 = off)
     // MITER_EXP_STEP (research switch, off by default; set by the booster): when step_stats is

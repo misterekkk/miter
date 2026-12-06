@@ -42,7 +42,9 @@ def data(n: int = 3000, seed: int = 0) -> tuple[pd.DataFrame, np.ndarray]:
     c = rng.integers(0, 30, n)
     x = rng.normal(size=(n, 2))
     y = eff[c] + 0.6 * x[:, 0] + np.sin(1.5 * x[:, 1]) + rng.normal(0, 0.7, n)
-    X = pd.DataFrame({"c": pd.Categorical([f"c{k}" for k in c]), "x0": x[:, 0], "x1": x[:, 1]})
+    X = pd.DataFrame(
+        {"c": pd.Categorical([f"c{k}" for k in c]), "x0": x[:, 0], "x1": x[:, 1]}
+    )
     return X, y
 
 
@@ -72,6 +74,35 @@ def test_ebleaf_without_other_switches() -> None:
     assert np.all(np.isfinite(a)) and not np.array_equal(a, fit())
 
 
+@pytest.mark.parametrize("ebcat", ["full,pool,unb", "full,unb"])
+def test_unb_changes_model_and_is_thread_independent(ebcat: str) -> None:
+    kv = dict(FULL, MITER_EXP_EBCAT=ebcat)
+    a = fit(**kv)
+    assert not np.array_equal(
+        a, fit(**dict(FULL, MITER_EXP_EBCAT=ebcat.replace(",unb", "")))
+    )
+    assert np.array_equal(a, fit(n_jobs=4, **kv))
+
+
+@pytest.mark.parametrize(
+    "ebcat", ["full,pool,tot", "full,pool,tot,unb", "full,pool,totg"]
+)
+def test_tot_changes_model_and_is_thread_independent(ebcat: str) -> None:
+    kv = dict(FULL, MITER_EXP_EBCAT=ebcat)
+    a = fit(**kv)
+    assert not np.array_equal(
+        a,
+        fit(
+            **dict(FULL, MITER_EXP_EBCAT=ebcat.replace(",totg", "").replace(",tot", ""))
+        ),
+    )
+    assert np.array_equal(a, fit(n_jobs=4, **kv))
+
+
+def test_tot_without_pool_is_a_no_op() -> None:
+    assert np.array_equal(fit(**dict(FULL, MITER_EXP_EBCAT="full,tot")), fit(**FULL))
+
+
 def test_pool_changes_model_and_is_thread_independent() -> None:
     kv = dict(FULL, MITER_EXP_EBCAT="full,pool")
     a = fit(**kv)
@@ -81,7 +112,15 @@ def test_pool_changes_model_and_is_thread_independent() -> None:
     assert np.array_equal(fit(**kv1), fit(n_jobs=4, **kv1))
 
 
-@pytest.mark.parametrize(("key", "val"), [("MITER_EXP_EBLEAF", "yes"), ("MITER_EXP_EBCAT", "full,poll")])
+@pytest.mark.parametrize(
+    ("key", "val"),
+    [
+        ("MITER_EXP_EBLEAF", "yes"),
+        ("MITER_EXP_EBCAT", "full,poll"),
+        ("MITER_EXP_EBCAT", "full,unbiased"),
+        ("MITER_EXP_EBCAT", "full,total"),
+    ],
+)
 def test_bad_values_raise(key: str, val: str) -> None:
     X, y = data(300)
     with env(**{key: val}), pytest.raises(ValueError):

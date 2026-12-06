@@ -165,6 +165,57 @@ TEST(ExpNoise, EbcatPoolSharedEffectAcrossLeaves) {
     EXPECT_GT(gt[0], 0.8 * 1.2); // tau_a^2 / (tau_a^2 + 1 / 48) ~ 0.84; per cell ~ 0.23
 }
 
+// MITER_EXP_EBCAT=pool,tot / totg: one leaf is the per-cell model either way; with two leaves that
+// agree, the bins' moment alone (q 4.1 on 3 df) passes its own gate, but the full table (q 4.1 on 6
+// df) shows no between-cell variance, so the single total gate says no evidence.
+TEST(ExpNoise, EbcatPoolTotalGate) {
+    std::vector<miter::HistBin> one(8);
+    const double means[6] = {0.3, -0.3, 0.1, -0.1, 0.2, -0.2};
+    for (int b = 0; b < 6; ++b) {
+        one[static_cast<std::size_t>(b)] = {20.0 * means[b], 20.0, 20};
+    }
+    const double v = 1.0;
+    double m1 = 0.0;
+    double m2 = 0.0;
+    std::vector<double> gt1(8);
+    std::vector<double> pv1(8);
+    std::vector<double> gt2(8);
+    std::vector<double> pv2(8);
+    ASSERT_TRUE(
+        miter::ebcat_pool(one.data(), 1U, 8U, 8U, nullptr, &v, &m1, gt1.data(), pv1.data()));
+    ASSERT_TRUE(miter::ebcat_pool(one.data(), 1U, 8U, 8U, nullptr, &v, &m2, gt2.data(), pv2.data(),
+                                  nullptr, 1));
+    for (std::size_t b = 0; b < 8U; ++b) {
+        EXPECT_NEAR(gt2[b], gt1[b], 1e-12);
+        EXPECT_NEAR(pv2[b], pv1[b], 1e-12);
+    }
+    const double d[4] = {0.2, -0.2, 0.25, -0.25};
+    std::vector<miter::HistBin> two(8);
+    for (std::size_t l = 0; l < 2U; ++l) {
+        for (std::size_t b = 0; b < 4U; ++b) {
+            two[l * 4U + b] = {10.0 * d[b], 10.0, 10};
+        }
+    }
+    const double vv[2] = {1.0, 1.0};
+    double mm[2];
+    std::vector<double> gt(8);
+    std::vector<double> pv(8);
+    EXPECT_TRUE(miter::ebcat_pool(two.data(), 2U, 4U, 4U, nullptr, vv, mm, gt.data(), pv.data()));
+    EXPECT_FALSE(miter::ebcat_pool(two.data(), 2U, 4U, 4U, nullptr, vv, mm, gt.data(), pv.data(),
+                                   nullptr, 1));
+    // "totg": alpha keeps its own gate; tau_g^2 = 0 (no total evidence), as pool's here, so the
+    // two agree.
+    std::vector<double> gtg(8);
+    std::vector<double> pvg(8);
+    ASSERT_TRUE(miter::ebcat_pool(two.data(), 2U, 4U, 4U, nullptr, vv, mm, gt.data(), pv.data()));
+    ASSERT_TRUE(miter::ebcat_pool(two.data(), 2U, 4U, 4U, nullptr, vv, mm, gtg.data(), pvg.data(),
+                                  nullptr, 2));
+    for (std::size_t i = 0; i < 8U; ++i) {
+        EXPECT_NEAR(gtg[i], gt[i], 1e-12);
+        EXPECT_NEAR(pvg[i], pv[i], 1e-12);
+    }
+}
+
 // MITER_EXP_EBLEAF: flat prior with tau2 = 0 gives every leaf the root mean; hier on a one-level
 // tree with a strong split keeps the leaves near their own means; hier0 / flat0 ignore bar.
 TEST(ExpNoise, EbleafPosterior) {
@@ -193,4 +244,28 @@ TEST(ExpNoise, EbleafPosterior) {
     const double H2[2] = {100.0, 0.0};
     en::ebleaf_post(3, 1U, G1, H2, phi, bar, post);
     EXPECT_EQ(post[1], 0.0);
+}
+
+// MITER_EXP_EBCAT=unb: the sampling-noise variance of a shrunken sum with fixed weights. One leaf:
+// the pooled model's cell variance equals the per-cell B^2 h v; B -> 1 gives h v (UGAIN's Q).
+TEST(ExpNoise, EbcatNoiseVarianceOfShrunkenSum) {
+    EXPECT_NEAR(miter::ebcat_noise_var(20.0, 1e12, 2.0), 40.0, 1e-6);
+    EXPECT_EQ(miter::ebcat_noise_var(20.0, 0.0, 2.0), 0.0);
+    EXPECT_NEAR(miter::ebcat_noise_var(20.0, 0.1, 2.0), 0.25 * 20.0 * 2.0, 1e-12);
+    std::vector<miter::HistBin> hist(8);
+    const double means[6] = {0.3, -0.3, 0.1, -0.1, 0.2, -0.2};
+    for (int b = 0; b < 6; ++b) {
+        hist[static_cast<std::size_t>(b)] = {20.0 * means[b], 20.0, 20};
+    }
+    const double v = 1.0;
+    double m = 0.0;
+    const double tau2 = miter::ebcat_tau2(hist.data(), 1U, 8U, 8U, nullptr, v, &m, &v);
+    std::vector<double> gt(8);
+    std::vector<double> pv(8);
+    std::vector<double> nv(8);
+    ASSERT_TRUE(miter::ebcat_pool(hist.data(), 1U, 8U, 8U, nullptr, &v, &m, gt.data(), pv.data(),
+                                  nv.data()));
+    for (int b = 0; b < 6; ++b) {
+        EXPECT_NEAR(nv[static_cast<std::size_t>(b)], miter::ebcat_noise_var(20.0, tau2, v), 1e-12);
+    }
 }

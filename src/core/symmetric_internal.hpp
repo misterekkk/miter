@@ -769,7 +769,8 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                                        double min_gain, const Params& params,
                                        const HistBin* qh = nullptr, const double* leaf_q = nullptr,
                                        double ebcat_v = -1.0, const UgNoise* pq = nullptr,
-                                       bool eb_own_prior = false, bool eb_pool = false) noexcept;
+                                       bool eb_own_prior = false, bool eb_pool = false,
+                                       bool eb_unb = false, int eb_tot = 0) noexcept;
 
 std::size_t collect_small_pair_rows(const std::uint8_t* leaf_ids, const std::uint32_t* rows,
                                     std::size_t n_root, bool is_contiguous, const float* g_seq,

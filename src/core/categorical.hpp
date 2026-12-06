@@ -49,10 +49,29 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
 // c v_l / h_lb. One leaf (the root) reduces to ebcat_tau2's model exactly (tau_g^2 = 0).
 // Writes per cell (l * stride + b) the shrunken gradient sum h * posterior mean (gt_out) and the
 // posterior variance of that sum (pv_out); cells with c <= 0 or h <= 0 get 0. m_out[l]: the leaf
-// means. Returns false (no evidence the categories differ: tau_a^2 = tau_g^2 = 0) or true.
+// means. nv_out (optional): the sampling-noise variance of each shrunken cell sum with the
+// shrinkage weights held fixed (MITER_EXP_EBCAT=unb; the leaf mean and abar taken as known).
+// total_gate 1 (MITER_EXP_EBCAT=tot): tau_a^2 + tau_g^2 is the full table's single truncated
+// moment estimate (the per-cell model's evidence gate), split by the two marginal moments.
+// total_gate 2 ("totg"): only tau_g^2 comes from that split (a share of the total, which the full
+// table knows far better than the 1-2 df per bin of the within-bin moment); tau_a^2 keeps its own.
+// Returns false (no evidence the categories differ: tau_a^2 = tau_g^2 = 0) or true.
 bool ebcat_pool(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
                 const std::int32_t* leaf_c, const double* v_leaf, double* m_out, double* gt_out,
-                double* pv_out) noexcept;
+                double* pv_out, double* nv_out = nullptr, int total_gate = 0) noexcept;
+
+// MITER_EXP_EBCAT=unb: the sampling-noise variance of a per-cell shrunken sum h (m + B d) with the
+// weight B = tau2 h / (tau2 h + v) held fixed, B^2 h v. G~^2 minus this is unbiased for the squared
+// expected shrunken sum for any tau2, so the partition's score has null mean 0 even when the
+// truncated moment estimate gives a spurious tau2 > 0 (as UGAIN's G^2 - Q for a fixed split).
+inline double ebcat_noise_var(double h, double tau2, double v) noexcept {
+    if (!(h > 0.0) || !(v > 0.0)) {
+        return 0.0;
+    }
+    const double th = tau2 * h;
+    const double b = th / (th + v);
+    return b * b * h * v;
+}
 
 // MITER_EXP_EBCAT with MITER_EXP_UGAIN: the posterior variance of a bin's shrunken gradient sum,
 // v h B with B = tau2 h / (tau2 h + v) (the noise left in h * theta given the data). A partition's
