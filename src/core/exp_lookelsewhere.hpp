@@ -32,6 +32,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
+#include <vector>
 
 namespace miter::exp_a1 {
 
@@ -149,6 +151,142 @@ inline double log_p_adj(Family fam, double c, double s, double eps, double k) no
 inline double score(Family fam, double c, double s, double eps, double k) noexcept {
     const double cf = std::isfinite(c) ? c : ((c > 0.0) ? 1e300 : -1e300);
     return -2.0 * log_p_adj(fam, std::max(cf, 0.0), s, eps, k) + std::min(cf, 0.0);
+}
+
+// MITER_EXP_A1=sf (A1-SF, exp/a1sf, notes/full/A1SF_REPORT.md): A1's p-values recalibrated per
+// family class on SFLIP shadow growths of the fit's first tree (the null of the same data; the
+// same shadows as MITER_EXP_MAXT). A1's p_adj is exact for a one-cut feature but conservative by
+// 2-12x for scans and grouped categoricals (lambda shrink, the bridge approximation, the
+// chi2_{C-1} bound), so families of different kinds are not equally likely to win under the null.
+// With the cumulative hazard V = -ln(1 - p_adj) (V ~ Exp(1) if p_adj is exact), a class is modelled
+// as theta V^beta ~ Exp(1) (Weibull in V; beta = theta = 1 is A1 itself), fitted by maximum
+// likelihood on the shadows' statistics (one per candidate family per level and shadow). A family
+// at c <= 0 has p_adj = 1 exactly (V infinite; it happens with MITER_EXP_UGAIN's debiased gain):
+// that atom has mass pi = its share of the shadow statistics, and the Weibull is fitted to the
+// others (a hurdle model). The recalibrated p-value is P(null statistic >= c):
+//   p_sf = (1 - pi) (1 - exp(-H(V))),  H(V) = theta V^beta for V >= V0,
+//                                       H(V) = theta V0^beta (V / V0) below V0,
+// and p_sf = 1 at p_adj = 1. V0 = the smallest V seen in the shadows: inside the shadows' range
+// the fit, beyond it (signal stronger than any null shadow) A1's tail shape scaled to meet the
+// fit, so the tail is never an extrapolated power. No table: the shape is A1's, the scale is
+// measured on the fit's own data.
+
+// ln V = ln(-ln(1 - p)) from ln p; +inf when p = 1.
+inline double log_hazard(double lp) noexcept {
+    if (lp < -30.0) {
+        return lp; // V = p (1 + p / 2 + ...)
+    }
+    if (!(lp < 0.0)) {
+        return std::numeric_limits<double>::infinity();
+    }
+    const double v =
+        (lp < -std::log(2.0)) ? -std::log1p(-std::exp(lp)) : -std::log(-std::expm1(lp));
+    return std::log(v);
+}
+
+// One class's calibration (on = false: A1 unchanged).
+struct SfCal {
+    bool on = false;
+    double beta = 1.0;
+    double log_theta = 0.0;
+    double log_v0 = 0.0;
+    double log1m_pi = 0.0; // ln(1 - pi), pi = share of statistics with p_adj = 1
+    double n_obs = 0.0;    // all statistics
+    double n_cens = 0.0;   // those with p_adj = 1
+};
+
+// ln p_sf from A1's ln p_adj.
+inline double log_p_sf(double lp, const SfCal& cal) noexcept {
+    if (!cal.on) {
+        return lp;
+    }
+    const double lv = log_hazard(lp);
+    if (!std::isfinite(lv)) {
+        return 0.0;
+    }
+    const double lh = (lv >= cal.log_v0)
+                          ? cal.log_theta + cal.beta * lv
+                          : cal.log_theta + cal.beta * cal.log_v0 + (lv - cal.log_v0);
+    if (lh < -30.0) {
+        return cal.log1m_pi + lh;
+    }
+    const double hz = std::exp(lh);
+    return cal.log1m_pi + std::log(-std::expm1(-hz));
+}
+
+// Penalized maximum-likelihood Weibull fit of theta V^beta ~ Exp(1) to the statistics ln V
+// (finite); n_cens more had p_adj = 1 (the atom, pi = n_cens / all). ln beta has a N(0, prior_sd^2)
+// prior centred on A1's own shape (beta = 1), so a class with few shadow statistics keeps A1's
+// shape and only its scale theta is measured; with many, the data decide. Needs at least
+// min_events events with some spread; otherwise returns on = false. beta in [0.25, 4]. The
+// penalized profile score in beta, d (1 / beta + mean_events(ln V) - sum V^beta ln V / sum V^beta)
+// - ln beta / (prior_sd^2 beta), is decreasing there: bisection.
+inline SfCal fit_sf(const std::vector<double>& logv, double n_cens, std::size_t min_events = 4U,
+                    double prior_sd = 0.5) {
+    SfCal cal;
+    const std::size_t d = logv.size();
+    cal.n_obs = static_cast<double>(d) + n_cens;
+    cal.n_cens = n_cens;
+    if (d < min_events) {
+        return cal;
+    }
+    double xmin = logv[0];
+    double xmax = logv[0];
+    double mean_ev = 0.0;
+    for (const double x : logv) {
+        xmin = std::min(xmin, x);
+        xmax = std::max(xmax, x);
+        mean_ev += x;
+    }
+    mean_ev /= static_cast<double>(d);
+    if (!(xmax - xmin > 1e-9)) {
+        return cal;
+    }
+    // sums of exp(beta (x - xmax)) and of that times x.
+    const auto sums = [&](double beta, double& s0, double& s1) {
+        s0 = 0.0;
+        s1 = 0.0;
+        for (const double x : logv) {
+            const double w = std::exp(beta * (x - xmax));
+            s0 += w;
+            s1 += w * x;
+        }
+    };
+    const auto score = [&](double beta) {
+        double s0 = 0.0;
+        double s1 = 0.0;
+        sums(beta, s0, s1);
+        return static_cast<double>(d) * (1.0 / beta + mean_ev - s1 / s0) -
+               std::log(beta) / (prior_sd * prior_sd * beta);
+    };
+    double lo = 0.25;
+    double hi = 4.0;
+    double beta = 1.0;
+    if (score(lo) <= 0.0) {
+        beta = lo;
+    } else if (score(hi) >= 0.0) {
+        beta = hi;
+    } else {
+        for (int it = 0; it < 60; ++it) {
+            const double mid = 0.5 * (lo + hi);
+            if (score(mid) > 0.0) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        beta = 0.5 * (lo + hi);
+    }
+    double s0 = 0.0;
+    double s1 = 0.0;
+    sums(beta, s0, s1);
+    cal.on = true;
+    cal.beta = beta;
+    // theta = d / sum V^beta, sum V^beta = exp(beta xmax) s0.
+    cal.log_theta = std::log(static_cast<double>(d)) - beta * xmax - std::log(s0);
+    cal.log_v0 = xmin;
+    cal.log1m_pi = std::log(static_cast<double>(d) / cal.n_obs);
+    return cal;
 }
 
 } // namespace miter::exp_a1
