@@ -541,6 +541,7 @@ bool obl_qbins_from_env() {
 void validate_exp_switches_from_env() {
     (void)obl_qbins_from_env();
     (void)ebcat_from_env();
+    (void)catroute_mode_from_env();
     (void)loo_f_from_env();
     (void)a2_from_env();
     const int ug = ugain_config_from_env().mode;
@@ -667,6 +668,8 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     ug_leaf_q = nullptr;
     ebcat = ebcat_config_from_env();
     ebcat_v_cur = -1.0;
+    catroute = catroute_mode_from_env();
+    catroute_v_cur = -1.0;
     ug_pq_active = false;
     if (ebcat.on && qcfg.bits > 0) {
         throw std::invalid_argument("MITER_EXP_EBCAT cannot be combined with MITER_EXP_QHIST");
@@ -873,6 +876,22 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         ebcat_v = (sh > 0.0 && std::isfinite(sg2 / sh)) ? sg2 / sh : 0.0;
     }
     sym.ebcat_v_cur = ebcat_v;
+    // MITER_EXP_CATROUTE=eb: the same v for the routing weights (EBCAT's when it is on).
+    sym.catroute_v_cur = -1.0;
+    if (sym.catroute == kCatRouteEb && ds.n_cat_features() > 0U) {
+        if (ebcat_v >= 0.0) {
+            sym.catroute_v_cur = ebcat_v;
+        } else {
+            double sg2 = 0.0;
+            double sh = 0.0;
+            for (std::size_t t = 0; t < n_root; ++t) {
+                const auto gv = static_cast<double>(g_seq[t]);
+                sg2 += gv * gv;
+                sh += static_cast<double>(h_seq[t]);
+            }
+            sym.catroute_v_cur = (sh > 0.0 && std::isfinite(sg2 / sh)) ? sg2 / sh : 0.0;
+        }
+    }
 
     std::uint8_t* leaf_ids = sym.leaf_ids.data();
     std::memset(static_cast<void*>(leaf_ids), 0, n_root * sizeof(std::uint8_t));
@@ -1478,6 +1497,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     cand_res[idx] = scan_sym_cat_feature(
                         f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
                         min_gain, params, qh_f, ug_lq, ebcat_v, pqp, sym.ebcat.smooth);
+                    cat_route_fill(cand_res[idx], hist_f, n_leaves, nb, nb, leaf_c, sym.catroute,
+                                   sym.catroute_v_cur, (pqp != nullptr) ? pqp->phi : nullptr);
                 }
                 for (const CatSplitCandidate& c : cand_res) {
                     if (c.valid && c.gain - cat_pen(c.feature, c.gain) > cat_score) {
@@ -1503,9 +1524,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         qh_f = sym.ug_qhist.data();
                         ug_build_q(f, col, nb, qh_f);
                     }
-                    const CatSplitCandidate c = scan_sym_cat_feature(
+                    CatSplitCandidate c = scan_sym_cat_feature(
                         f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
                         min_gain, params, qh_f, ug_lq, ebcat_v, pqp, sym.ebcat.smooth);
+                    cat_route_fill(c, hist_f, n_leaves, nb, nb, leaf_c, sym.catroute,
+                                   sym.catroute_v_cur, (pqp != nullptr) ? pqp->phi : nullptr);
                     if (c.valid && c.gain - cat_pen(f, c.gain) > cat_score) {
                         choice.cat = c;
                         cat_score = c.gain - cat_pen(f, c.gain);
@@ -1914,6 +1937,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         if (sp.kind == NodeKind::Categorical) {
             shared_offset = static_cast<std::uint32_t>(tree.cat_bitsets.size());
             tree.cat_bitsets.push_back(sp.cat.left_bitset);
+            if (sp.cat.route_left >= 0.0) { // MITER_EXP_CATROUTE
+                tree.cat_routes.resize(tree.cat_bitsets.size() - 1U);
+                tree.cat_routes.push_back(CatRoute{sp.cat.absent_bitset, sp.cat.route_left});
+            }
         } else if (sp.kind == NodeKind::Oblique && sp.oblique.k > 3U) {
             shared_offset = static_cast<std::uint32_t>(tree.oblique_overflow.size());
             ObliqueOverflow ov;
@@ -2099,7 +2126,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     params.n_jobs, ws.oob_rows.data(), ws.oob_rows.size(),
                     allow_ctr ? ctr_ctx->model : nullptr,
                     allow_ctr ? ds.cat_hashes_col_major().data() : nullptr,
-                    allow_ctr ? &ws.feature_to_cat_idx : nullptr);
+                    allow_ctr ? &ws.feature_to_cat_idx : nullptr, /*use_cat_routes=*/false);
             }
         }
     }

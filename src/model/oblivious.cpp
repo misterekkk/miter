@@ -34,6 +34,15 @@ bool same_split(const Node& a, const Node& b) noexcept {
 /// of range.
 bool same_tables(const Tree& ta, const Node& a, const Tree& tb, const Node& b) noexcept {
     if (a.kind == NodeKind::Categorical) {
+        // MITER_EXP_CATROUTE: the routes of absent codes too (weights bit for bit).
+        const CatRoute* ra = ta.cat_route(a);
+        const CatRoute* rb = tb.cat_route(b);
+        if ((ra == nullptr) != (rb == nullptr) ||
+            (ra != nullptr && (ra->absent.words != rb->absent.words ||
+                               std::bit_cast<std::uint64_t>(ra->left_weight) !=
+                                   std::bit_cast<std::uint64_t>(rb->left_weight)))) {
+            return false;
+        }
         return a.cat_bitset_offset < ta.cat_bitsets.size() &&
                b.cat_bitset_offset < tb.cat_bitsets.size() &&
                ta.cat_bitsets[a.cat_bitset_offset].words ==
@@ -94,6 +103,7 @@ Tree expand_oblivious(const Tree& tree) {
     Tree out;
     out.oblique_overflow = tree.oblique_overflow;
     out.cat_bitsets = tree.cat_bitsets;
+    out.cat_routes = tree.cat_routes;
     out.n_leaves = static_cast<std::uint32_t>(n_leaves);
     if (vector) {
         out.leaf_values = tree.leaf_values;
@@ -170,6 +180,10 @@ bool to_oblivious(const Tree& tree, Tree& out) {
         nd.left_child = 0U;
         nd.right_child = 0U;
         if (nd.kind == NodeKind::Categorical) {
+            if (const CatRoute* r = tree.cat_route(nd)) { // MITER_EXP_CATROUTE
+                t.cat_routes.resize(t.cat_bitsets.size());
+                t.cat_routes.push_back(*r);
+            }
             t.cat_bitsets.push_back(tree.cat_bitsets[nd.cat_bitset_offset]);
             nd.cat_bitset_offset = static_cast<std::uint32_t>(t.cat_bitsets.size() - 1U);
         } else if (nd.kind == NodeKind::Oblique && nd.oblique_k > 3U) {

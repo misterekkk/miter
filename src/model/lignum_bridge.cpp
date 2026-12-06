@@ -50,6 +50,8 @@ void to_lignum_node(const RawNode& r, lignum::ir::Node& n) {
     case RawNode::Kind::Categorical:
         n.kind = lignum::ir::Node::Kind::Categorical;
         n.categories.assign(r.cat_left_codes.begin(), r.cat_left_codes.end());
+        n.absent.assign(r.cat_absent_codes.begin(), r.cat_absent_codes.end());
+        n.absent_left = r.absent_left;
         break;
     case RawNode::Kind::Oblique:
         n.kind = lignum::ir::Node::Kind::Oblique;

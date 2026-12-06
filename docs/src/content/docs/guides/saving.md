@@ -29,6 +29,11 @@ clf.save_model("old.json", format_version=1)  # a file older miter can read (ful
 - **Files for older miter:** `save_model(path, format_version=1)` writes the trees in the full
   form, the file a model trained before format 3 would give (same predictions). Models with shared
   multiclass rounds need `format_version=2`, which miter 0.1.0 cannot read; format 1 refuses them.
+- **JSON format 4 (experimental):** only a model fitted with the research switch
+  `MITER_EXP_CATROUTE` is written as `format_version` 4: format 3 (or 1 / 2) plus, on categorical
+  splits, the codes the split never saw in training and their left weight (`absent_categories`,
+  `absent_left`). Asking for an older format drops them, and the model then predicts as without the
+  switch.
 - **Opt-out (one release):** the environment variable `MITER_EXP_COMPACT_TREES=0`, set before a
   fit or a load, keeps full trees in memory and saves formats 1 and 2 as before.
 - **Exactness:** predictions after loading equal the original bit for bit.

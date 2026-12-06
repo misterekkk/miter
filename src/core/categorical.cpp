@@ -4,8 +4,90 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <stdexcept>
+#include <string>
 
 namespace miter {
+
+int catroute_mode_from_env() {
+    const char* v = std::getenv("MITER_EXP_CATROUTE"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0') {
+        return kCatRouteOff;
+    }
+    const std::string s(v);
+    if (s == "0") {
+        return kCatRouteOff;
+    }
+    if (s == "1" || s == "eb") {
+        return kCatRouteEb;
+    }
+    if (s == "h") {
+        return kCatRouteHessian;
+    }
+    if (s == "lvl") {
+        return kCatRouteLevels;
+    }
+    throw std::invalid_argument("MITER_EXP_CATROUTE: expected 0, 1, eb, h or lvl; got " + s);
+}
+
+void cat_route_fill(CatSplitCandidate& c, const HistBin* fh, std::size_t n_leaves,
+                    std::size_t stride, std::size_t nb, const std::int32_t* leaf_c, int mode,
+                    double v, const double* v_leaf) noexcept {
+    if (!c.valid || mode == kCatRouteOff) {
+        return;
+    }
+    c.absent_bitset = CatBitset{};
+    for (std::size_t b = 0; b < nb && b < 256U; ++b) {
+        std::int32_t cnt = 0;
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            if (leaf_c != nullptr && leaf_c[l] <= 0) {
+                continue;
+            }
+            cnt += fh[l * stride + b].c;
+        }
+        if (cnt <= 0) {
+            cat_bitset_set(c.absent_bitset, static_cast<std::uint8_t>(b));
+        }
+    }
+    double tau2 = 0.0;
+    if (mode == kCatRouteEb) {
+        double m[256]; // leaf means (unused here); n_leaves <= 256 (a symmetric level)
+        tau2 =
+            (n_leaves <= 256U) ? ebcat_tau2(fh, n_leaves, stride, nb, leaf_c, v, m, v_leaf) : 0.0;
+    }
+    double wl = 0.0;
+    double wr = 0.0;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        if (leaf_c != nullptr && leaf_c[l] <= 0) {
+            continue;
+        }
+        const double vl = (v_leaf != nullptr) ? v_leaf[l] : v;
+        for (std::size_t b = 0; b < nb && b < 256U; ++b) {
+            const HistBin& hb = fh[l * stride + b];
+            if (hb.c <= 0) {
+                continue;
+            }
+            double w = 0.0;
+            if (mode == kCatRouteLevels) {
+                w = 1.0;
+            } else if (!(hb.h > 0.0)) {
+                continue;
+            } else if (mode == kCatRouteEb && tau2 > 0.0 && vl > 0.0) {
+                w = hb.h / (1.0 + hb.h * tau2 / vl);
+            } else {
+                w = hb.h;
+            }
+            if (cat_bitset_test(c.left_bitset, static_cast<std::uint8_t>(b))) {
+                wl += w;
+            } else {
+                wr += w;
+            }
+        }
+    }
+    const double tot = wl + wr;
+    c.route_left = (tot > 0.0 && std::isfinite(tot)) ? (wl / tot) : (c.default_go_left ? 1.0 : 0.0);
+}
 
 namespace {
 

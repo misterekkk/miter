@@ -247,6 +247,12 @@ struct SymmetricWorkspace {
     } ebcat;
     double ebcat_v_cur = -1.0; // this tree's v while EBCAT is on (-1 = off)
 
+    // MITER_EXP_CATROUTE (research switch, off by default; core/categorical.hpp): the routing of
+    // codes a categorical split never saw (kCatRouteOff = off), and for the "eb" mode this tree's
+    // noise variance v = sum g^2 / sum h (as EBCAT's; -1 = not computed). Training is unchanged.
+    int catroute = 0;
+    double catroute_v_cur = -1.0;
+
     void prepare(const Dataset& ds, const Params& params);
 };
 

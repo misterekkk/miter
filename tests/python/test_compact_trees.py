@@ -281,10 +281,10 @@ def test_save_legacy_formats(task: str, k: int, kw: dict[str, Any], tmp_path: Pa
 
 def test_save_format_version_checks(tmp_path: Path) -> None:
     m = _fit("bin", 2, {}, True)
-    for bad in (0, 4, -1, True, 2.0, "2"):
+    for bad in (0, 5, -1, True, 2.0, "2"):
         with pytest.raises(ValueError, match="format_version"):
             m.save_model(str(tmp_path / "x.json"), format_version=bad)
-    for bad_core in (4, -1, 99):
+    for bad_core in (5, -1, 99):
         with pytest.raises(ValueError, match="format_version"):
             _core.model_to_json(m._model, bad_core)
     # Leaf-wise models hold no oblivious trees: every format writes the same trees.

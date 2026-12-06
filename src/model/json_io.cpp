@@ -31,7 +31,10 @@ namespace {
 
 /// Format 2 adds vector trees (`leaf_values`, shared multiclass rounds stored once). Format 3 adds
 /// oblivious trees (`depth`, `levels`, `leaf_values`: Tree::oblivious). A model without them is
-/// still written as format 1 or 2, byte for byte as before.
+/// still written as format 1 or 2, byte for byte as before. Format 4 (MITER_EXP_CATROUTE) adds the
+/// routes of absent categorical codes (`absent_categories`, `absent_left` on categorical splits:
+/// Tree::cat_routes); only a model with routes is written as format 4.
+constexpr int kJsonFormatVersionRoutes = 4;
 constexpr int kJsonFormatVersionOblivious = 3;
 constexpr int kJsonFormatVersion = 2;
 constexpr int kJsonFormatVersionScalar = 1;
@@ -599,7 +602,9 @@ void write_children(std::ostringstream& os, const Node& nd, bool with_children) 
 }
 
 /// Node `nd` of `tree` as a JSON object; the split of an oblivious level has no child links.
-void write_node(std::ostringstream& os, const Tree& tree, const Node& nd, bool with_children) {
+/// `routes`: write the categorical split's route of absent codes (format 4), if it has one.
+void write_node(std::ostringstream& os, const Tree& tree, const Node& nd, bool with_children,
+                bool routes) {
     os << "{\"kind\": ";
     write_escaped_string(os, node_kind_to_str(nd.kind));
     if (nd.kind == NodeKind::Leaf) {
@@ -628,6 +633,21 @@ void write_node(std::ostringstream& os, const Tree& tree, const Node& nd, bool w
            << ", \"default_go_left\": " << (nd.nan_go_left ? "true" : "false")
            << ", \"split_gain\": ";
         write_finite_double(os, nd.split_gain, "split_gain");
+        if (const CatRoute* r = routes ? tree.cat_route(nd) : nullptr) {
+            os << ", \"absent_categories\": [";
+            bool first_a = true;
+            for (unsigned int code = 0; code < 256U; ++code) {
+                if (cat_bitset_test(r->absent, static_cast<std::uint8_t>(code))) {
+                    if (!first_a) {
+                        os << ", ";
+                    }
+                    os << code;
+                    first_a = false;
+                }
+            }
+            os << "], \"absent_left\": ";
+            write_finite_double(os, r->left_weight, "absent_left");
+        }
     } else if (nd.kind == NodeKind::Oblique) {
         const std::uint8_t k = nd.oblique_k;
         const std::uint32_t* feats =
@@ -669,6 +689,11 @@ void write_node(std::ostringstream& os, const Tree& tree, const Node& nd, bool w
 
 int json_format_version(const Model& model) {
     for (const Tree& tree : model.trees) {
+        if (!tree.cat_routes.empty()) {
+            return kJsonFormatVersionRoutes;
+        }
+    }
+    for (const Tree& tree : model.trees) {
         if (tree.oblivious) {
             return kJsonFormatVersionOblivious;
         }
@@ -685,9 +710,10 @@ std::string model_to_json(const Model& model, int format_version) {
         return write_model_json(model, json_format_version(model));
     }
     if (format_version != kJsonFormatVersionScalar && format_version != kJsonFormatVersion &&
-        format_version != kJsonFormatVersionOblivious) {
+        format_version != kJsonFormatVersionOblivious &&
+        format_version != kJsonFormatVersionRoutes) {
         throw std::invalid_argument(
-            "format_version must be 1, 2 or 3 (or 0 for the newest needed)");
+            "format_version must be 1, 2, 3 or 4 (or 0 for the newest needed)");
     }
     if (format_version == kJsonFormatVersionScalar && model.shared_rounds()) {
         throw std::invalid_argument(
@@ -706,6 +732,8 @@ std::string model_to_json(const Model& model, int format_version) {
 namespace {
 
 std::string write_model_json(const Model& model, int format_version) {
+    // Formats 1 to 3 have no routes of absent codes: such a file predicts with default_go_left.
+    const bool routes = format_version >= kJsonFormatVersionRoutes;
     std::ostringstream os;
     os.imbue(std::locale::classic());
     os << std::setprecision(17);
@@ -963,7 +991,7 @@ std::string write_model_json(const Model& model, int format_version) {
             os << "    {\"depth\": " << tree.depth() << ", \"levels\": [\n";
             for (std::size_t d = 0; d < tree.nodes.size(); ++d) {
                 os << "      ";
-                write_node(os, tree, tree.nodes[d], false);
+                write_node(os, tree, tree.nodes[d], false, routes);
                 os << (d + 1U < tree.nodes.size() ? "," : "") << "\n";
             }
             os << "    ], \"leaf_values\": [";
@@ -979,7 +1007,7 @@ std::string write_model_json(const Model& model, int format_version) {
         os << "    {\"n_leaves\": " << tree.n_leaves << ", \"nodes\": [\n";
         for (std::size_t n_idx = 0; n_idx < tree.nodes.size(); ++n_idx) {
             os << "      ";
-            write_node(os, tree, tree.nodes[n_idx], true);
+            write_node(os, tree, tree.nodes[n_idx], true, routes);
             os << (n_idx + 1U < tree.nodes.size() ? "," : "") << "\n";
         }
         os << "    ]";
@@ -1144,6 +1172,31 @@ Node parse_node(const JsonObject& no, Tree& tree, const Model& model, std::size_
             }
             cat_bitset_set(bs, static_cast<std::uint8_t>(code));
         }
+        // MITER_EXP_CATROUTE (format 4): the route of absent codes. Tree::cat_routes stays one
+        // entry per category set (a split without a route gets an empty one: no absent code).
+        const auto ab_it = no.find("absent_categories");
+        const auto al_it = no.find("absent_left");
+        if ((ab_it == no.end()) != (al_it == no.end())) {
+            throw std::runtime_error("absent_categories and absent_left go together in model JSON");
+        }
+        if (ab_it != no.end() || !tree.cat_routes.empty()) {
+            CatRoute route;
+            if (ab_it != no.end()) {
+                for (const auto& av : ab_it->second.as_array()) {
+                    const std::int64_t code = av.as_i64();
+                    if (code < 0 || code > 255) {
+                        throw std::runtime_error("Categorical code out of range [0, 255] in JSON");
+                    }
+                    cat_bitset_set(route.absent, static_cast<std::uint8_t>(code));
+                }
+                route.left_weight = al_it->second.as_double();
+                if (!(route.left_weight >= 0.0 && route.left_weight <= 1.0)) {
+                    throw std::runtime_error("absent_left must be in [0, 1] in model JSON");
+                }
+            }
+            tree.cat_routes.resize(tree.cat_bitsets.size());
+            tree.cat_routes.push_back(route);
+        }
         nd.cat_bitset_offset = static_cast<std::uint32_t>(tree.cat_bitsets.size());
         tree.cat_bitsets.push_back(bs);
     } else if (nd.kind == NodeKind::Oblique) {
@@ -1277,7 +1330,7 @@ Model model_from_json(std::string_view json_text) {
 
     const std::int64_t fmt = require_field(root, "format_version").as_i64();
     if (fmt != kJsonFormatVersionScalar && fmt != kJsonFormatVersion &&
-        fmt != kJsonFormatVersionOblivious) {
+        fmt != kJsonFormatVersionOblivious && fmt != kJsonFormatVersionRoutes) {
         throw std::runtime_error("Unsupported miter model JSON format_version");
     }
 
@@ -1650,6 +1703,11 @@ Model model_from_json(std::string_view json_text) {
             throw std::runtime_error("Model JSON mixes vector and single-output trees");
         }
         model.trees.push_back(std::move(tree));
+    }
+    for (const Tree& tree : model.trees) {
+        if (!tree.cat_routes.empty() && fmt < kJsonFormatVersionRoutes) {
+            throw std::runtime_error("absent_categories need model JSON format_version 4");
+        }
     }
     // A shared fit saved as format 1 (K copies of each round's structure) is stored once, only
     // when shared training was actually possible. Older E24a files without `multiclass_trees`

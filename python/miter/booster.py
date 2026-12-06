@@ -1073,15 +1073,17 @@ class _BaseMiterEstimator(_SklearnBase):
         trees (stored in the oblivious form), else 2 for shared multiclass rounds, else 1. Pass 1
         (or 2) for a file that an older miter can read: oblivious trees are written in the full
         form, the same file a full-form fit writes. Format 1 is what miter 0.1.0 reads; it is
-        refused for shared multiclass rounds (vector leaves), which need format 2.
+        refused for shared multiclass rounds (vector leaves), which need format 2. Format 4 holds
+        the routes of absent categorical codes of a model trained with the research switch
+        MITER_EXP_CATROUTE (written by default for such a model); formats 1 to 3 leave them out.
         """
         model = self._check_fitted()
         if format_version is not None and (
             isinstance(format_version, bool)
             or not isinstance(format_version, (int, np.integer))
-            or format_version not in (1, 2, 3)
+            or format_version not in (1, 2, 3, 4)
         ):
-            raise ValueError(f"format_version must be 1, 2, 3 or None, got {format_version!r}")
+            raise ValueError(f"format_version must be 1, 2, 3, 4 or None, got {format_version!r}")
         _core.save_model_json(model, str(path), 0 if format_version is None else int(format_version))
 
     @classmethod

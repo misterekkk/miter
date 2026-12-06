@@ -12,7 +12,8 @@ namespace miter {
  * @brief A miter tree in lignum's normalised split semantics (ARCHITECTURE.md, "Prediction").
  *
  * Numeric:     go right iff isnan(x) ? default_right : x >= threshold   (raw double input)
- * Categorical: go right iff the row's miter category code is NOT in `cat_left_codes`
+ * Categorical: go right iff the row's miter category code is NOT in `cat_left_codes`; a code in
+ *              `cat_absent_codes` goes both ways (weights absent_left, 1 - absent_left)
  * Oblique:     go right iff any of the k inputs is NaN ? default_right : P >= oblique_threshold,
  *              P = sum_q weights[q] * (u(x_{features[q]}) - 32768) in int32, u = Q16 code.
  * Ctr:         go right iff ctr_value >= float(threshold) (feature is CTR table index)
@@ -31,8 +32,12 @@ struct RawNode {
     double threshold = 0.0;                    // Numeric / Ctr
     double value = 0.0;                        // Leaf (already scaled by the learning rate)
     std::vector<std::uint16_t> cat_left_codes; // Categorical: sorted codes going left
-    std::uint8_t k = 0;                        // Oblique: 2 or 3
-    std::uint32_t features[3] = {0, 0, 0};     // Oblique: input columns
+    // Categorical, MITER_EXP_CATROUTE: codes with no training rows at the split (sorted) go down
+    // both children, left with probability absent_left (empty: none; see Tree::cat_routes).
+    std::vector<std::uint16_t> cat_absent_codes;
+    double absent_left = 0.0;
+    std::uint8_t k = 0;                    // Oblique: 2 or 3
+    std::uint32_t features[3] = {0, 0, 0}; // Oblique: input columns
     std::int16_t weights[3] = {0, 0, 0};
     std::int32_t oblique_threshold = 0;
 };

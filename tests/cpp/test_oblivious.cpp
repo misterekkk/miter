@@ -586,7 +586,7 @@ TEST(ObliviousTest, JsonRejectsMalformedObliviousTrees) {
     // format below 3
     bad("\"format_version\": 3", "\"format_version\": 2");
     bad("\"format_version\": 3", "\"format_version\": 1");
-    bad("\"format_version\": 3", "\"format_version\": 4");
+    bad("\"format_version\": 3", "\"format_version\": 5");
     // depth out of bounds or not matching the levels
     bad("\"depth\": 3", "\"depth\": -1");
     bad("\"depth\": 3", "\"depth\": 9");
@@ -650,7 +650,7 @@ TEST(ObliviousTest, LegacyFormatsOnRequest) {
     as2.replace(as2.find("\"format_version\": 1"), 19U, "\"format_version\": 2");
     EXPECT_EQ(miter::model_to_json(m, 2), as2);
     EXPECT_EQ(miter::model_to_json(m, 0), miter::model_to_json(m));
-    for (const int bad : {-1, 4, 99}) {
+    for (const int bad : {-1, 5, 99}) {
         EXPECT_THROW((void)miter::model_to_json(m, bad), std::invalid_argument) << bad;
     }
     // Shared multiclass rounds need format 2.

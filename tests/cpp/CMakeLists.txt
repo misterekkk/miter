@@ -8,6 +8,7 @@ add_executable(miter_tests
     test_booster.cpp
     test_oblique.cpp
     test_categorical.cpp
+    test_catroute.cpp
     test_determinism.cpp
     test_options.cpp
     test_symmetric_tree.cpp

@@ -106,6 +106,16 @@ bool model_rounds_share_structure(const Model& model) {
                 return false;
             }
         }
+        if (a.cat_routes.size() != b.cat_routes.size()) { // MITER_EXP_CATROUTE
+            return false;
+        }
+        for (std::size_t i = 0; i < a.cat_routes.size(); ++i) {
+            if (a.cat_routes[i].absent.words != b.cat_routes[i].absent.words ||
+                std::bit_cast<std::uint64_t>(a.cat_routes[i].left_weight) !=
+                    std::bit_cast<std::uint64_t>(b.cat_routes[i].left_weight)) {
+                return false;
+            }
+        }
         return a.oblique_overflow.empty(); // overflow splits are not exported (k > 3)
     };
     auto leaves_last = [](const Tree& t) {
@@ -253,6 +263,14 @@ bool export_split(const Model& model, const Tree& tree, const Node& n, std::uint
             if (cat_bitset_test(bs, static_cast<std::uint8_t>(c))) {
                 r.cat_left_codes.push_back(static_cast<std::uint16_t>(c));
             }
+        }
+        if (const CatRoute* route = tree.cat_route(n)) { // MITER_EXP_CATROUTE
+            for (unsigned c = 0; c < 256U; ++c) {
+                if (cat_bitset_test(route->absent, static_cast<std::uint8_t>(c))) {
+                    r.cat_absent_codes.push_back(static_cast<std::uint16_t>(c));
+                }
+            }
+            r.absent_left = route->left_weight;
         }
         // Missing values arrive as the MISSING code, never as NaN.
         r.default_right = false;

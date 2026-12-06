@@ -38,6 +38,10 @@ struct TreeWorkspace {
     // variance v = sum g^2 / sum h over its rows (-1 = off). Symmetric trees use sym.ebcat.
     bool ebcat = false;
     double ebcat_v = -1.0;
+    // MITER_EXP_CATROUTE (read once per fit; core/categorical.hpp) and, for its "eb" mode, the
+    // current tree's v (EBCAT's formula; -1 = not computed).
+    int catroute = 0;
+    double catroute_v = -1.0;
 
     // Leaf-contiguous working buffers for large datasets (bagging_fraction == 1.0): eliminates
     // scattered row_indices gathers across tree depth while preserving exact row ordering.

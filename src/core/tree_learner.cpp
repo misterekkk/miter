@@ -776,6 +776,12 @@ SplitChoice evaluate_leaf_splits(const Dataset& ds, LeafState& leaf, const std::
     if (!ws.layout.active_cat_features.empty()) {
         choice.cat = find_best_cat_split(ws.layout, ws.pool.slot(leaf.hist_slot), leaf.g_sum,
                                          leaf.h_sum, parent_c, params, ws.ebcat_v);
+        if (choice.cat.valid && ws.catroute != kCatRouteOff) { // MITER_EXP_CATROUTE
+            const std::uint32_t cf = choice.cat.feature;
+            const std::size_t cnb = ws.layout.num_regular_bins[cf];
+            cat_route_fill(choice.cat, ws.pool.slot(leaf.hist_slot) + ws.layout.offsets[cf], 1U,
+                           cnb, cnb, nullptr, ws.catroute, ws.catroute_v);
+        }
         // Fixed tie-breaking order: axis < categorical < oblique.
         if (choice.cat.valid && (!choice.valid || choice.cat.gain > choice.gain)) {
             choice.kind = NodeKind::Categorical;
@@ -862,6 +868,8 @@ void TreeWorkspace::prepare(const Dataset& ds, const Params& params) {
     validate_exp_switches_from_env();
     ebcat = ebcat_from_env();
     ebcat_v = -1.0;
+    catroute = catroute_mode_from_env();
+    catroute_v = -1.0;
     const std::size_t slots = static_cast<std::size_t>(std::max(params.num_leaves, 1)) + 1U;
     pool.reset(slots, layout.total_bins);
     if (layout.active_features.size() < 16U && n >= 32768U) {
@@ -950,6 +958,23 @@ Tree grow_tree(const Dataset& ds, const float* g, const float* h, const Params& 
             sh += static_cast<double>(h[r]);
         }
         ws.ebcat_v = (sh > 0.0 && std::isfinite(sg2 / sh)) ? sg2 / sh : 0.0;
+    }
+    // MITER_EXP_CATROUTE=eb: the same v for the routing weights (EBCAT's when it is on).
+    ws.catroute_v = -1.0;
+    if (ws.catroute == kCatRouteEb && ds.n_cat_features() > 0U) {
+        if (ws.ebcat_v >= 0.0) {
+            ws.catroute_v = ws.ebcat_v;
+        } else {
+            double sg2 = 0.0;
+            double sh = 0.0;
+            for (std::size_t t = 0; t < n_root; ++t) {
+                const std::size_t r = bagging ? ws.row_indices[t] : t;
+                const auto gv = static_cast<double>(g[r]);
+                sg2 += gv * gv;
+                sh += static_cast<double>(h[r]);
+            }
+            ws.catroute_v = (sh > 0.0 && std::isfinite(sg2 / sh)) ? sg2 / sh : 0.0;
+        }
     }
 
     LeafState root;
@@ -1082,6 +1107,10 @@ Tree grow_tree(const Dataset& ds, const float* g, const float* h, const Params& 
             pnode.feature = split.cat.feature;
             pnode.cat_bitset_offset = static_cast<std::uint32_t>(tree.cat_bitsets.size());
             tree.cat_bitsets.push_back(split.cat.left_bitset);
+            if (split.cat.route_left >= 0.0) { // MITER_EXP_CATROUTE
+                tree.cat_routes.resize(tree.cat_bitsets.size() - 1U);
+                tree.cat_routes.push_back(CatRoute{split.cat.absent_bitset, split.cat.route_left});
+            }
         } else {
             const auto& ob = split.oblique;
             pnode.nan_go_left = ob.nan_go_left;
@@ -1258,9 +1287,10 @@ Tree grow_tree(const Dataset& ds, const float* g, const float* h, const Params& 
     if (bagging && train_scores != nullptr && !ws.oob_rows.empty()) {
         // Rows outside the bag follow the finished tree, exactly as prediction would.
         const std::int16_t* codes = (p_num > 0U) ? ds.codes_col_major().data() : nullptr;
-        Evaluator::add_tree_predictions_from_codes(tree, codes, n, p_num, ws.feature_to_num_idx,
-                                                   train_scores, bins_base, params.n_jobs,
-                                                   ws.oob_rows.data(), ws.oob_rows.size());
+        Evaluator::add_tree_predictions_from_codes(
+            tree, codes, n, p_num, ws.feature_to_num_idx, train_scores, bins_base, params.n_jobs,
+            ws.oob_rows.data(), ws.oob_rows.size(), nullptr, nullptr, nullptr,
+            /*use_cat_routes=*/false);
     }
 
     return tree;

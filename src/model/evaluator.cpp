@@ -145,9 +145,135 @@ std::uint32_t leaf_of_u16(const Tree& tree, const std::uint16_t* row_codes, cons
     }
 }
 
+// MITER_EXP_CATROUTE: the value of a tree whose categorical splits carry routes for absent codes
+// (Tree::cat_routes). `dir(node, w)` gives a split's direction for the row: 0 left, 1 right, 2
+// both (an absent code; w = the probability of left), -1 the inputs are missing (the walk stops
+// and `stopped` is set). The value of a split's subtree is then w * left + (1 - w) * right, by
+// this exact recursion: lignum's evaluator (src/fractional.cpp) runs the same one, so the two
+// agree bit for bit. Without an absent code on the row's path the value is the leaf's, unchanged.
+// `width` = values per leaf (0: a single-output full tree, whose leaves hold Node::leaf_value).
+template <typename Dir>
+double cat_route_value_full(const Tree& tree, std::uint32_t nid, std::size_t k, std::size_t width,
+                            const Dir& dir, bool& stopped) noexcept {
+    const Node& node = tree.nodes[nid];
+    if (node.kind == NodeKind::Leaf) {
+        return (width == 0U) ? node.leaf_value : tree.leaf_values[tree.leaf_slot(nid) * width + k];
+    }
+    double w = 0.0;
+    const int d = dir(node, w);
+    if (d < 0) {
+        stopped = true;
+        return 0.0;
+    }
+    if (d == 2) {
+        const double a = cat_route_value_full(tree, node.left_child, k, width, dir, stopped);
+        const double b = cat_route_value_full(tree, node.right_child, k, width, dir, stopped);
+        return w * a + (1.0 - w) * b;
+    }
+    return cat_route_value_full(tree, (d == 0) ? node.left_child : node.right_child, k, width, dir,
+                                stopped);
+}
+
+/// The same for an oblivious tree from level `d` on, `leaf` = the index bits so far; `width` = the
+/// values per leaf in Tree::leaf_values (1 for a single-output tree).
+template <typename Dir>
+double cat_route_value_obl(const Tree& tree, std::size_t d, std::size_t leaf, std::size_t k,
+                           std::size_t width, const Dir& dir, bool& stopped) noexcept {
+    if (d == tree.nodes.size()) {
+        return tree.leaf_values[leaf * width + k];
+    }
+    double w = 0.0;
+    const int r = dir(tree.nodes[d], w);
+    if (r < 0) {
+        stopped = true;
+        return 0.0;
+    }
+    if (r == 2) {
+        const double a = cat_route_value_obl(tree, d + 1U, leaf << 1U, k, width, dir, stopped);
+        const double b =
+            cat_route_value_obl(tree, d + 1U, (leaf << 1U) | 1U, k, width, dir, stopped);
+        return w * a + (1.0 - w) * b;
+    }
+    return cat_route_value_obl(tree, d + 1U, (leaf << 1U) | static_cast<std::size_t>(r), k, width,
+                               dir, stopped);
+}
+
+/// Class k's value (of `width` per leaf, 0 for a single-output full tree) of a tree with routes.
+template <typename Dir>
+double cat_route_value(const Tree& tree, std::size_t k, std::size_t width, const Dir& dir,
+                       bool& stopped) noexcept {
+    if (tree.oblivious) {
+        return cat_route_value_obl(tree, 0U, 0U, k, (width == 0U) ? 1U : width, dir, stopped);
+    }
+    return cat_route_value_full(tree, 0U, k, width, dir, stopped);
+}
+
+/// Whether the row's code at categorical split `node` is absent there (MITER_EXP_CATROUTE); its
+/// left weight in `w`.
+inline bool code_absent(const Tree& tree, const Node& node, std::uint8_t code, double& w) noexcept {
+    const CatRoute* r = tree.cat_route(node);
+    if (r == nullptr || !cat_bitset_test(r->absent, code)) {
+        return false;
+    }
+    w = r->left_weight;
+    return true;
+}
+
+/// Whether the row meets an absent code on its (hard) path through a tree with routes.
+bool path_has_absent_u16(const Tree& tree, const std::uint16_t* row_codes, const Model* model,
+                         const std::uint32_t* row_cat_hashes,
+                         const std::size_t* feature_to_cat_idx) noexcept {
+    double w = 0.0;
+    if (tree.oblivious) {
+        for (const Node& node : tree.nodes) {
+            if (node.kind == NodeKind::Categorical &&
+                code_absent(tree, node, static_cast<std::uint8_t>(row_codes[node.feature]), w)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    std::uint32_t nid = 0U;
+    for (;;) {
+        const Node& node = tree.nodes[nid];
+        if (node.kind == NodeKind::Leaf) {
+            return false;
+        }
+        if (node.kind == NodeKind::Categorical &&
+            code_absent(tree, node, static_cast<std::uint8_t>(row_codes[node.feature]), w)) {
+            return true;
+        }
+        nid = goes_left_u16(tree, node, row_codes, model, row_cat_hashes, feature_to_cat_idx)
+                  ? node.left_child
+                  : node.right_child;
+    }
+}
+
+/// Class k's value of a tree with routes for a row with an absent code on its path.
+double cat_route_value_u16(const Tree& tree, std::size_t k, std::size_t width,
+                           const std::uint16_t* row_codes, const Model* model,
+                           const std::uint32_t* row_cat_hashes,
+                           const std::size_t* feature_to_cat_idx) noexcept {
+    const auto dir = [&](const Node& node, double& w) -> int {
+        if (node.kind == NodeKind::Categorical &&
+            code_absent(tree, node, static_cast<std::uint8_t>(row_codes[node.feature]), w)) {
+            return 2;
+        }
+        return goes_left_u16(tree, node, row_codes, model, row_cat_hashes, feature_to_cat_idx) ? 0
+                                                                                               : 1;
+    };
+    bool stopped = false;
+    return cat_route_value(tree, k, width, dir, stopped);
+}
+
 double eval_tree_u16(const Tree& tree, const std::uint16_t* row_codes, const Model* model = nullptr,
                      const std::uint32_t* row_cat_hashes = nullptr,
                      const std::size_t* feature_to_cat_idx = nullptr) noexcept {
+    if (!tree.cat_routes.empty() &&
+        path_has_absent_u16(tree, row_codes, model, row_cat_hashes, feature_to_cat_idx)) {
+        return cat_route_value_u16(tree, 0U, tree.oblivious ? 1U : 0U, row_codes, model,
+                                   row_cat_hashes, feature_to_cat_idx);
+    }
     const std::uint32_t leaf =
         leaf_of_u16(tree, row_codes, model, row_cat_hashes, feature_to_cat_idx);
     return tree.oblivious ? tree.leaf_values[leaf] : tree.nodes[leaf].leaf_value;
@@ -160,6 +286,14 @@ void add_round_u16(const Model& model, std::size_t t, std::size_t K, const std::
                    const std::size_t* feature_to_cat_idx = nullptr) noexcept {
     if (model.shared_rounds()) {
         const Tree& tree = model.trees[t];
+        if (!tree.cat_routes.empty() &&
+            path_has_absent_u16(tree, row_codes, &model, row_cat_hashes, feature_to_cat_idx)) {
+            for (std::size_t k = 0; k < K; ++k) {
+                dst[k] += cat_route_value_u16(tree, k, K, row_codes, &model, row_cat_hashes,
+                                              feature_to_cat_idx);
+            }
+            return;
+        }
         const std::uint32_t leaf =
             leaf_of_u16(tree, row_codes, &model, row_cat_hashes, feature_to_cat_idx);
         const std::size_t slot = tree.oblivious ? leaf : tree.leaf_slot(leaf);
@@ -721,7 +855,7 @@ void Evaluator::add_tree_predictions_from_codes(
     std::size_t n_num_features, const std::vector<std::size_t>& feature_to_num_idx, double* scores,
     const std::uint8_t* bins_col_major, int n_jobs, const std::uint32_t* row_subset,
     std::size_t n_subset, const Model* model, const std::uint32_t* cat_hashes_col_major,
-    const std::vector<std::size_t>* feature_to_cat_idx) noexcept {
+    const std::vector<std::size_t>* feature_to_cat_idx, bool use_cat_routes) noexcept {
     const int n_threads = resolve_num_threads(n_jobs);
     // With a row subset only rows row_subset[0, n_subset) are scored (n_rows stays the stride).
     const std::size_t n_iter = (row_subset != nullptr) ? n_subset : n_rows;
@@ -800,7 +934,68 @@ void Evaluator::add_tree_predictions_from_codes(
         return go_left ? 0 : 1;
     };
 
+    // MITER_EXP_CATROUTE: rows with an absent code on their path take the mixture of the subtrees
+    // (validation rows); OOB training rows (use_cat_routes = false) follow the hard route.
+    const bool routed = use_cat_routes && !tree.cat_routes.empty() && bins_col_major != nullptr;
+    auto absent_at = [&](const Node& node, std::size_t i, double& w) noexcept {
+        return node.kind == NodeKind::Categorical &&
+               code_absent(tree, node,
+                           bins_col_major[static_cast<std::size_t>(node.feature) * n_rows + i], w);
+    };
+    // True when row i met an absent code on its path: the tree's value(s) are then added here.
+    auto score_routed = [&](std::size_t i) noexcept {
+        double w = 0.0;
+        bool hit = false;
+        if (tree.oblivious) {
+            for (const Node& node : tree.nodes) {
+                if (absent_at(node, i, w)) {
+                    hit = true;
+                    break;
+                }
+            }
+        } else {
+            std::uint32_t nid = 0U;
+            for (;;) {
+                const Node& node = tree.nodes[nid];
+                if (node.kind == NodeKind::Leaf) {
+                    break;
+                }
+                if (absent_at(node, i, w)) {
+                    hit = true;
+                    break;
+                }
+                const int dir = direction(node, i);
+                if (dir < 0) {
+                    return false;
+                }
+                nid = (dir == 0) ? node.left_child : node.right_child;
+            }
+        }
+        if (!hit) {
+            return false;
+        }
+        const auto dir2 = [&](const Node& node, double& wl) -> int {
+            return absent_at(node, i, wl) ? 2 : direction(node, i);
+        };
+        const std::size_t width = (vec_k == 0U) ? (tree.oblivious ? 1U : 0U) : vec_k;
+        const std::size_t n_out = (vec_k == 0U) ? 1U : vec_k;
+        for (std::size_t k = 0; k < n_out; ++k) {
+            bool stopped = false;
+            const double v = cat_route_value(tree, k, width, dir2, stopped);
+            if (stopped) {
+                // Inputs missing: the tree adds nothing, as on the hard path (the same for every
+                // class, so this happens at k = 0).
+                return true;
+            }
+            scores[(vec_k == 0U) ? i : (k * n_rows + i)] += v;
+        }
+        return true;
+    };
+
     auto score_row = [&](std::size_t i) noexcept {
+        if (routed && score_routed(i)) {
+            return;
+        }
         if (tree.oblivious) {
             std::size_t leaf = 0U;
             for (const Node& node : tree.nodes) {

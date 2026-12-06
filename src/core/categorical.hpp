@@ -17,7 +17,42 @@ struct CatSplitCandidate {
     CatBitset left_bitset;
     bool default_go_left = true;
     bool valid = false;
+    // MITER_EXP_CATROUTE (filled by cat_route_fill for the chosen split only): the codes with no
+    // training rows where the split was chosen, and the probability that such a code goes left.
+    // route_left < 0: not recorded (the switch is off).
+    CatBitset absent_bitset;
+    double route_left = -1.0;
 };
+
+// MITER_EXP_CATROUTE (research switch, off by default; notes/m1_routing/REPORT.md): routing of
+// the categorical codes a split never saw in training. Modes: 0 = off (absent codes go to
+// default_go_left, the larger-hessian side), 1 = "eb" (empirical Bayes, the proposal), 2 = "h"
+// (training hessian mass), 3 = "lvl" (one unit per category cell). Unset / "0" = off, "1" / "eb",
+// "h", "lvl"; throws std::invalid_argument on another value. Acts on symmetric and leaf-wise
+// trees; training is unchanged (the split, its set and default_go_left are as without it), only
+// the stored routing and prediction change.
+inline constexpr int kCatRouteOff = 0;
+inline constexpr int kCatRouteEb = 1;
+inline constexpr int kCatRouteHessian = 2;
+inline constexpr int kCatRouteLevels = 3;
+int catroute_mode_from_env();
+
+// MITER_EXP_CATROUTE: fills c.absent_bitset (codes b < nb with no rows in any counted leaf) and
+// c.route_left for a valid candidate c chosen on the histogram fh[l * stride + b] (b < nb) of
+// n_leaves leaves (leaf_c == nullptr: all count; else leaves with leaf_c[l] <= 0 are skipped).
+// An absent code's side is unknown: the split carries no information on it, so the row's value
+// is the expectation over the side, P(left) = W_L / (W_L + W_R), where W_S sums a weight over the
+// (leaf, category) cells with rows that the split sends to side S:
+//   eb:  w = h / (1 + h tau2 / v_l)  (the cell's effective sample size under the random-effect
+//        model theta_c ~ N(mu, tau2), noise v per unit hessian: the precision weight of the
+//        best linear unbiased estimate of mu, the expected effect of a new category; tau2 from
+//        ebcat_tau2 with the same v / v_leaf, so tau2 = 0 gives the hessian mass);
+//   h:   w = h  (the training hessian mass: P(left) of a row of the node, C4.5 / TreeSHAP cover);
+//   lvl: w = 1  (each category cell one draw: tau2 -> infinity).
+// When W_L + W_R is not positive and finite, P(left) is 1 or 0 by default_go_left.
+void cat_route_fill(CatSplitCandidate& c, const HistBin* fh, std::size_t n_leaves,
+                    std::size_t stride, std::size_t nb, const std::int32_t* leaf_c, int mode,
+                    double v, const double* v_leaf = nullptr) noexcept;
 
 // MITER_EXP_EBCAT (research switch, off by default; notes/idcat/EBCAT_PREREG_DRAFT.md):
 // empirical-Bayes (DerSimonian-Laird) shrinkage of the per-category gradient means before the

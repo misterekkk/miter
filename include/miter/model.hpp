@@ -81,6 +81,18 @@ inline bool cat_bitset_test(const CatBitset& bs, std::uint8_t code) noexcept {
             1ULL) != 0ULL;
 }
 
+/// MITER_EXP_CATROUTE (research switch; notes/m1_routing/REPORT.md): how a categorical split
+/// routes the codes that had no training rows where it was chosen ("absent" codes: a level seen
+/// elsewhere but not in this node, OTHER when no rare or unseen level reached training, MISSING
+/// when training had no NaN there). Such a row goes down both children, left with probability
+/// `left_weight` (the training mass of the left side, see core/categorical.hpp cat_route_fill),
+/// and the tree's value is the mixture of the two subtrees' values. Codes not in `absent` follow
+/// the category set as before, bit for bit.
+struct CatRoute {
+    CatBitset absent;
+    double left_weight = 0.0;
+};
+
 struct ObliqueOverflow {
     std::vector<std::uint32_t> features;
     std::vector<std::int16_t> weights;
@@ -102,6 +114,10 @@ struct Tree {
     std::vector<Node> nodes;
     std::vector<ObliqueOverflow> oblique_overflow;
     std::vector<CatBitset> cat_bitsets;
+    /// MITER_EXP_CATROUTE: empty (every categorical split routes by its set, the default), or one
+    /// entry per `cat_bitsets` entry: the absent codes and their left weight of the splits that use
+    /// that set (`Node::cat_bitset_offset`).
+    std::vector<CatRoute> cat_routes;
     std::uint32_t n_leaves = 1;
     /// Vector tree (a shared multiclass round): one structure, K leaf values per leaf. Empty for a
     /// single-output tree in the full form. The leaves are the last `n_leaves` nodes (the symmetric
@@ -120,6 +136,13 @@ struct Tree {
     }
     /// Levels of an oblivious tree.
     [[nodiscard]] std::size_t depth() const noexcept { return nodes.size(); }
+    /// MITER_EXP_CATROUTE: the routing of absent codes at categorical split `n`, or nullptr (the
+    /// split routes every code by its set).
+    [[nodiscard]] const CatRoute* cat_route(const Node& n) const noexcept {
+        return (n.kind == NodeKind::Categorical && n.cat_bitset_offset < cat_routes.size())
+                   ? &cat_routes[n.cat_bitset_offset]
+                   : nullptr;
+    }
 };
 
 struct QuantizerInfo {
