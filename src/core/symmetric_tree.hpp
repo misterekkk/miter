@@ -34,6 +34,15 @@ struct CtrGrowContext {
     std::size_t perm_seq = kPermSeqTree;
 };
 
+/// Default depth of symmetric trees when max_depth is -1, by the rows the trees are fit on
+/// (n_fit): 5 below 5,000, 6 from 5,000 to below 20,000, 8 from 20,000 (DPC confirmation
+/// 2026-12-06, notes depth_patience; never 7). An explicit max_depth always wins.
+inline constexpr std::size_t kSymDepthRows6 = 5000U;
+inline constexpr std::size_t kSymDepthRows8 = 20000U;
+constexpr int default_symmetric_depth(std::size_t n_fit) noexcept {
+    return n_fit < kSymDepthRows6 ? 5 : (n_fit < kSymDepthRows8 ? 6 : 8);
+}
+
 struct SymmetricWorkspace {
     std::size_t max_depth = 0;
     std::size_t max_level_leaves = 0; // 1 << (max_depth - 1)

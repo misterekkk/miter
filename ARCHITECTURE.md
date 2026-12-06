@@ -135,7 +135,7 @@ CatBoost-style online target statistics, enabled with `max_ctr_complexity` (0 = 
   the lower leaf id.
 - **Symmetric (`grow_policy="symmetric"`, the default of the Python estimators).** Oblivious trees: every level uses one split for all of
   its nodes, chosen by the gain summed over the level. Oblique and CTR candidates compete like axis
-  ones. Depth is `max_depth` (1–8, default 6), so a tree has `2^depth` leaves addressed by a bit
+  ones. Depth is `max_depth` (1–8; default by training rows: 5 below 5,000, 6 below 20,000, else 8, `default_symmetric_depth`), so a tree has `2^depth` leaves addressed by a bit
   index. Histograms use pairwise subtraction across the level. A finished tree is stored in the
   oblivious form (`Tree::oblivious`, src/model/oblivious.*; opt-out `MITER_EXP_COMPACT_TREES=0`):
   one split per level and the leaf table, instead of the full binary tree with each level's split

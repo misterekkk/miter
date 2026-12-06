@@ -4,7 +4,7 @@ description: Every constructor parameter of MiterRegressor and MiterClassifier.
 ---
 
 Both estimators take the same keyword arguments. The default is **symmetric trees of
-depth 6** with `min_data_in_leaf=1`, `lambda_l2=3` and `m_mult=4`. This was the strongest single
+depth 5, 6 or 8 by training-set size** (below 5,000 rows, 5,000 to 19,999, from 20,000) with `min_data_in_leaf=1`, `lambda_l2=3` and `m_mult=4`. This was the strongest single
 configuration on held-out data (see [Benchmarks](../../benchmarks/)). Three parameters default to
 `None`, which means "the default of the tree shape": symmetric trees take the values above, and
 leaf-wise trees take 20, 1.0 and 2.
@@ -28,7 +28,7 @@ leaf-wise trees take 20, 1.0 and 2.
 |---|---|---|
 | `grow_policy` | `"symmetric"` | `"symmetric"` (oblivious: one split per level, like CatBoost) or `"leafwise"` (best-first, like LightGBM) |
 | `num_leaves` | 31 | leaves per tree (leaf-wise only) |
-| `max_depth` | -1 | symmetric: depth 1–8 (-1 = 6); leaf-wise: depth limit (-1 = none); 0 and other negatives are refused |
+| `max_depth` | -1 | symmetric: depth 1–8 (-1 = by the rows the trees are fit on: 5 below 5,000, 6 below 20,000, else 8); leaf-wise: depth limit (-1 = none); 0 and other negatives are refused |
 | `min_data_in_leaf` | `None` | minimum rows per leaf (symmetric 1, leaf-wise 20); see [Leaf limits in symmetric trees](#leaf-limits-in-symmetric-trees) |
 | `min_sum_hessian_in_leaf` | 1e-3 | minimum hessian (sample weight sum, for squared error) per leaf |
 | `lambda_l2` | `None` | L2 regularisation of leaf values (symmetric 3.0, leaf-wise 1.0) |

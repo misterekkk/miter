@@ -172,7 +172,8 @@ def test_ctr_max_combo_partners_bounds_combinations(tmp_path: Any) -> None:
     x = rng.normal(size=n)
     y = np.sin(cats["c0"] * 7 + cats["c1"]) + 0.5 * np.cos(cats["c2"] * 3 + cats["c3"]) + x
     X = pd.DataFrame({k: pd.Categorical(v) for k, v in cats.items()} | {"x": x})
-    kw = dict(n_estimators=40, random_state=0, max_ctr_complexity=2, early_stopping_rounds=None)
+    # max_depth pinned: 4,000 rows would take the size-based default 5, where one partner builds no pair.
+    kw = dict(n_estimators=40, random_state=0, max_ctr_complexity=2, early_stopping_rounds=None, max_depth=6)
 
     def pairs(m: Any) -> list[list[int]]:
         projs = json.loads(_core.model_to_json(m._model))["ctr_projections"]

@@ -658,7 +658,7 @@ class _BaseMiterEstimator(_SklearnBase):
         p.max_depth = _int_param("max_depth", self.max_depth)
         if p.max_depth == 0 or p.max_depth < -1:
             # 0 and other negatives silently meant 6 (symmetric) or no split (leaf-wise).
-            raise ValueError(f"max_depth must be -1 (the default depth: 6 for symmetric trees, no limit for leaf-wise) or >= 1, got {self.max_depth!r}")
+            raise ValueError(f"max_depth must be -1 (the default depth: 5 / 6 / 8 by training rows for symmetric trees, no limit for leaf-wise) or >= 1, got {self.max_depth!r}")
         if self.grow_policy == "leafwise":
             p.grow_policy = _core.GrowPolicy.Leafwise
         elif self.grow_policy == "symmetric":
@@ -1111,14 +1111,14 @@ def adaptive_early_stopping(n_train: int) -> tuple[int, float, int]:
 
 _CLASS_DOC = """{summary}
 
-    Symmetric (oblivious) trees of depth 6 with oblique splits by default; leaf-wise trees with
+    Symmetric (oblivious) trees of depth 5, 6 or 8 (by training rows) with oblique splits by default; leaf-wise trees with
     ``grow_policy="leafwise"``. Categorical features (pandas ``category`` columns, or
     ``categorical_feature`` in ``fit``) are handled natively, missing values (NaN) need no
     imputation, and the model is the same for any ``n_jobs``.
 
     The parameters most worth setting: ``n_estimators`` (5000) with ``eval_set`` in ``fit`` and
-    ``early_stopping_rounds`` (50); ``learning_rate`` (0.05); ``max_depth`` (-1: 6 for symmetric
-    trees); ``grow_policy``; ``n_jobs`` (-1: all cores); ``random_state``. Every parameter is
+    ``early_stopping_rounds`` (50); ``learning_rate`` (0.05); ``max_depth`` (-1: 5 / 6 / 8 for symmetric
+    trees below 5,000 / below 20,000 / from 20,000 training rows); ``grow_policy``; ``n_jobs`` (-1: all cores); ``random_state``. Every parameter is
     listed in the Parameters guide (https://misterekkk.github.io/miter/guides/parameters/).
 
     Attributes (after ``fit``)

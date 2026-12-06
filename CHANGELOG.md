@@ -29,6 +29,16 @@ All notable changes to miter. The format follows
 
 ### Changed
 
+- **Symmetric trees get a default depth by training-set size: 5 below 5,000 rows, 6 from 5,000 to
+  19,999, 8 from 20,000 (was 6 everywhere): models of symmetric fits outside 5,000-19,999 rows
+  change.** `max_depth=-1` (the default) now resolves at fit from the rows the trees are fit on
+  (an `eval_set` does not count; never 7). Evidence: depth confirmation on fresh data (DPC,
+  2026-12-06): below 5,000 rows depth 5 vs 6, 142 problems, median error -0.17% (90% CI -0.28% to
+  -0.02%), 6 problems worse than the noise band (cap 10), CPU x0.73; from 20,000 rows depth 8 vs 6,
+  10 problems, median -0.08%, 1 worse than the band, fewer rounds (x0.73) at CPU x1.17. An explicit
+  `max_depth` always wins (`max_depth=6` restores the old models); leaf-wise trees are unchanged.
+  The stored parameter stays -1. C++ `default_symmetric_depth`.
+
 - **`ctr_min_cardinality` defaults to 4 (was 16): models with a categorical feature of 5 to 16
   categories change.** CatBoost-style CTR splits are now candidates on every categorical feature
   with more than 4 categories (the `max_cat_to_onehot` bound), not only above 16. Evidence:

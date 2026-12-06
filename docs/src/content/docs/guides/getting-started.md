@@ -49,7 +49,7 @@ and iteration).
 
 ## What to try next
 
-- The default trains symmetric (oblivious) trees of depth 6. `grow_policy="leafwise"` switches to
+- The default trains symmetric (oblivious) trees of depth 5, 6 or 8, by the number of training rows (below 5,000 / below 20,000 / more). `grow_policy="leafwise"` switches to
   LightGBM-style best-first trees, which train about twice as fast.
 - CatBoost-style CTRs are on for categorical features with more than 4 categories, and for pairs
   of categorical features from 1000 training rows; `max_ctr_complexity=1` keeps single features,

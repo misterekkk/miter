@@ -270,7 +270,7 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     samp_codes.clear();
     samp_codes_stride = 0U;
     compact_trees = compact_trees_enabled();
-    const int d = (params.max_depth > 0) ? params.max_depth : 6;
+    const int d = (params.max_depth > 0) ? params.max_depth : default_symmetric_depth(n);
     max_depth = static_cast<std::size_t>(std::clamp(d, 1, 8));
     max_level_leaves = std::size_t{1} << (max_depth - 1U);
     max_prev_leaves = max_level_leaves / 2U;

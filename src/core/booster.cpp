@@ -161,11 +161,11 @@ void validate_params(const Params& params) {
     }
     if (params.max_depth == 0 || params.max_depth < -1) {
         // 0 and other negatives were taken as 6 (symmetric) or as "no split" (leaf-wise).
-        throw std::invalid_argument(
-            "max_depth must be -1 (6 for symmetric trees, no limit for leaf-wise) or >= 1");
+        throw std::invalid_argument("max_depth must be -1 (symmetric trees: 5, 6 or 8 by training "
+                                    "rows; leaf-wise: no limit) or >= 1");
     }
     if (params.grow_policy == GrowPolicy::Symmetric) {
-        const int sym_depth = (params.max_depth > 0) ? params.max_depth : 6;
+        const int sym_depth = (params.max_depth > 0) ? params.max_depth : 8; // -1 resolves to 5..8
         if (sym_depth < 1 || sym_depth > 8) {
             throw std::invalid_argument(
                 "For symmetric grow_policy, max_depth must be -1 or in [1, 8]");
