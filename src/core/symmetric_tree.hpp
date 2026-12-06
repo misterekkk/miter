@@ -162,6 +162,9 @@ struct SymmetricWorkspace {
     std::vector<HistBin> ug_qobl;      // Q histograms, mirrors oblique_thread_hists
     std::vector<std::int64_t> ug_proj; // oblique projections, n rows per thread
     const double* ug_leaf_q = nullptr; // Q per leaf of the current level (during the search)
+    // Storage of the current level's Q per leaf (ug_leaf_q points here, never at the stack: GCC
+    // -Wdangling-pointer). SFLIP shadow growths finish before the real tree's levels use it.
+    std::array<double, 256> ug_leaf_q_buf{};
     // MITER_EXP_UGAIN=pq: the current level's noise model (core/exp_noise.hpp), set per level
     // during the search: ug_phi[l] = leaf l's posterior noise per unit hessian, ug_d0 the level's
     // prior degrees of freedom. ug_pq_active is false outside a pq search.

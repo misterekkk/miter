@@ -944,7 +944,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         honest_leaf_stats(1U);
     }
     // MITER_EXP_UGAIN: Q = sum of g^2 per leaf of the current level.
-    double leaf_q[kSymMaxLeaves] = {};
+    double* const leaf_q = sym.ug_leaf_q_buf.data();
+    std::fill(leaf_q, leaf_q + kSymMaxLeaves, 0.0);
     auto ug_leaf_q_sums = [&](std::size_t n_lv) {
         std::fill(leaf_q, leaf_q + n_lv, 0.0);
         for (std::size_t t = 0; t < n_root; ++t) {
@@ -1817,6 +1818,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     }
 
     sym.ug_pq_active = false;
+    sym.ug_leaf_q = nullptr;
 
     // MITER_EXP_B2: keep the depth K that maximises the summed gain of the kept levels,
     // sum_{j < K} D_j (ties to the shallower depth): a weak level stays when a strong one below it
