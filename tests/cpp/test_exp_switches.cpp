@@ -1,9 +1,11 @@
 // Research switches read from the environment at each symmetric fit: MITER_EXP_UGAIN's Q
-// histograms under histogram subtraction and MITER_EXP_LOO_F (leave-one-out training scores).
+// histograms under histogram subtraction, MITER_EXP_A2 (leaf shrink) and MITER_EXP_LOO_F
+// (leave-one-out training scores).
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <gtest/gtest.h>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -13,6 +15,7 @@
 #include "core/booster.hpp"
 #include "core/histogram.hpp"
 #include "core/symmetric_internal.hpp"
+#include "core/symmetric_tree.hpp"
 #include "data/dataset.hpp"
 #include "model/evaluator.hpp"
 
@@ -120,6 +123,24 @@ TEST(ExpUgainTest, QHistogramBySubtractionEqualsDirectSums) {
     }
 }
 
+TEST(ExpA2Test, FactorValuesAndGuards) {
+    using miter::a2_leaf_factor;
+    // Hard: (1 - Q / G^2)_+; soft: G^2 / (G^2 + Q).
+    EXPECT_DOUBLE_EQ(a2_leaf_factor(1, 4.0, 4.0), 0.75);
+    EXPECT_DOUBLE_EQ(a2_leaf_factor(2, 4.0, 4.0), 0.8);
+    EXPECT_DOUBLE_EQ(a2_leaf_factor(1, -4.0, 20.0), 0.0); // |G| <= sqrt(Q): zeroed
+    EXPECT_DOUBLE_EQ(a2_leaf_factor(2, -4.0, 16.0), 0.5);
+    // One row: Q = g^2 = G^2.
+    EXPECT_DOUBLE_EQ(a2_leaf_factor(1, 0.3, 0.3 * 0.3), 0.0);
+    EXPECT_DOUBLE_EQ(a2_leaf_factor(2, 0.3, 0.3 * 0.3), 0.5);
+    // Guards: G = 0 (value 0 anyway), Q rounding below 0, non-finite.
+    EXPECT_DOUBLE_EQ(a2_leaf_factor(1, 0.0, 1.0), 1.0);
+    EXPECT_DOUBLE_EQ(a2_leaf_factor(2, 0.0, 0.0), 1.0);
+    EXPECT_DOUBLE_EQ(a2_leaf_factor(1, 2.0, -1e-18), 1.0);
+    EXPECT_DOUBLE_EQ(a2_leaf_factor(1, 1e200, 1.0), 1.0); // G^2 overflows: no change
+    EXPECT_DOUBLE_EQ(a2_leaf_factor(2, 2.0, std::numeric_limits<double>::infinity()), 0.0);
+}
+
 // Depth-1 regression: rows 0-3 left, 4-7 right. Returns the fit and its gradients g = init - y.
 struct TinyFit {
     miter::TrainResult res;
@@ -146,35 +167,69 @@ TinyFit tiny_fit(double lam) {
     return f;
 }
 
-TEST(ExpLooFTest, TrainScoresMoveByLeaveOneOutValues) {
-    const ScopedEnv env({{"MITER_EXP_LOO_F", "1"}});
-    const double lam = 1.0;
-    const TinyFit f = tiny_fit(lam);
-    const double init = f.res.model.init_score;
-    std::vector<double> pred(8);
-    miter::Evaluator::predict_raw(f.res.model, f.x.data(), 8U, 1U, false, pred.data());
-    for (std::size_t side = 0; side < 2U; ++side) {
-        double G = 0.0;
-        for (std::size_t i = 4U * side; i < 4U * side + 4U; ++i) {
-            G += static_cast<double>(static_cast<float>(init - f.y[i]));
+TEST(ExpA2Test, StoredLeavesAreNewtonTimesFactor) {
+    for (const char* mode : {"1", "soft"}) {
+        const int m = (std::string(mode) == "1") ? 1 : 2;
+        const ScopedEnv env({{"MITER_EXP_A2", mode}});
+        const TinyFit f = tiny_fit(0.5);
+        const double init = f.res.model.init_score;
+        std::vector<double> pred(8);
+        miter::Evaluator::predict_raw(f.res.model, f.x.data(), 8U, 1U, false, pred.data());
+        for (std::size_t side = 0; side < 2U; ++side) {
+            double G = 0.0;
+            double Q = 0.0;
+            for (std::size_t i = 4U * side; i < 4U * side + 4U; ++i) {
+                const auto gi = static_cast<double>(static_cast<float>(init - f.y[i]));
+                G += gi;
+                Q += gi * gi;
+            }
+            const double expect = init + (-G / (4.0 + 0.5)) * miter::a2_leaf_factor(m, G, Q);
+            EXPECT_NEAR(pred[4U * side], expect, 1e-12) << mode;
+            // The training scores use the same stored leaf (LOO_F off).
+            EXPECT_EQ(f.res.final_train_scores[4U * side], pred[4U * side]);
         }
-        // The stored leaf is the all-rows value.
-        EXPECT_NEAR(pred[4U * side], init + (-G / (4.0 + lam)), 1e-12);
-        for (std::size_t i = 4U * side; i < 4U * side + 4U; ++i) {
-            const auto gi = static_cast<double>(static_cast<float>(init - f.y[i]));
-            EXPECT_NEAR(f.res.final_train_scores[i], init + (-(G - gi) / (3.0 + lam)), 1e-12)
-                << "row " << i;
+    }
+}
+
+TEST(ExpLooFTest, TrainScoresMoveByLeaveOneOutValues) {
+    for (const char* a2 : {"", "1"}) {
+        const ScopedEnv env({{"MITER_EXP_LOO_F", "1"}, {"MITER_EXP_A2", a2}});
+        const double lam = 1.0;
+        const TinyFit f = tiny_fit(lam);
+        const double init = f.res.model.init_score;
+        std::vector<double> pred(8);
+        miter::Evaluator::predict_raw(f.res.model, f.x.data(), 8U, 1U, false, pred.data());
+        for (std::size_t side = 0; side < 2U; ++side) {
+            double G = 0.0;
+            double Q = 0.0;
+            for (std::size_t i = 4U * side; i < 4U * side + 4U; ++i) {
+                const auto gi = static_cast<double>(static_cast<float>(init - f.y[i]));
+                G += gi;
+                Q += gi * gi;
+            }
+            const int m = (*a2 != '\0') ? 1 : 0;
+            const double fac = (m > 0) ? miter::a2_leaf_factor(m, G, Q) : 1.0;
+            // The stored leaf is the all-rows value.
+            EXPECT_NEAR(pred[4U * side], init + (-G / (4.0 + lam)) * fac, 1e-12);
+            for (std::size_t i = 4U * side; i < 4U * side + 4U; ++i) {
+                const auto gi = static_cast<double>(static_cast<float>(init - f.y[i]));
+                const double loo_fac =
+                    (m > 0) ? miter::a2_leaf_factor(m, G - gi, Q - gi * gi) : 1.0;
+                EXPECT_NEAR(f.res.final_train_scores[i], init + (-(G - gi) / (3.0 + lam)) * loo_fac,
+                            1e-12)
+                    << "row " << i << " a2=" << a2;
+            }
         }
     }
 }
 
 TEST(ExpSwitchesTest, BadValuesThrow) {
     for (const auto& [k, v] : std::vector<std::pair<std::string, std::string>>{
-             {"MITER_EXP_LOO_F", "2"}, {"MITER_EXP_LOO_F", "yes"}}) {
+             {"MITER_EXP_A2", "2"}, {"MITER_EXP_A2", "hard"}, {"MITER_EXP_LOO_F", "2"}}) {
         const ScopedEnv env({{k, v}});
         EXPECT_THROW((void)tiny_fit(1.0), std::invalid_argument) << k << "=" << v;
     }
-    const ScopedEnv env({{"MITER_EXP_LOO_F", "1"}, {"MITER_EXP_QHIST", "6"}});
+    const ScopedEnv env({{"MITER_EXP_A2", "1"}, {"MITER_EXP_QHIST", "6"}});
     EXPECT_THROW((void)tiny_fit(1.0), std::invalid_argument);
 }
 

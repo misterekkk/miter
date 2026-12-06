@@ -4,6 +4,7 @@
 #include <miter/params.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -144,8 +145,34 @@ struct SymmetricWorkspace {
     // leave-one-out leaf value; the stored leaves (prediction, validation) are unchanged.
     bool loo_f = false;
 
+    // MITER_EXP_A2 (research switch, off by default): each leaf value is shrunk by the factor
+    // a2_leaf_factor(a2, G, Q), Q = sum of g^2 over the leaf's rows (the same g whose sum is G).
+    // 0 = off, 1 = hard (1 - Q / G^2)_+, 2 = soft G^2 / (G^2 + Q). The tree structure is
+    // unchanged. Symmetric trees only.
+    int a2 = 0;
+
     void prepare(const Dataset& ds, const Params& params);
 };
+
+// MITER_EXP_A2: the leaf value's shrink factor in [0, 1] for a leaf with gradient sum G and
+// Q = sum of g_i^2 over its rows (Wiener / James-Stein: 1 - Q / G^2 estimates the leaf's share of
+// signal, with G^2 - Q the unbiased all-pairs estimate that MITER_EXP_UGAIN scores). mode 1 =
+// (1 - Q / G^2)_+, mode 2 = G^2 / (G^2 + Q). Guards: G = 0 gives 1 (the value is 0 anyway); a
+// non-finite ratio gives 1 (no change). No row floor: by Cauchy-Schwarz Q >= G^2 / n, so a one-row
+// leaf gets 0 (hard) or 1/2 (soft), a two-row leaf at most 1/2 (hard): the factor itself shrinks
+// small leaves hardest.
+inline double a2_leaf_factor(int mode, double G, double Q) noexcept {
+    const double g2 = G * G;
+    if (!(g2 > 0.0)) {
+        return 1.0;
+    }
+    const double q = (Q > 0.0) ? Q : 0.0;
+    const double f = (mode == 1) ? 1.0 - q / g2 : g2 / (g2 + q);
+    if (!std::isfinite(f) || f > 1.0) {
+        return 1.0;
+    }
+    return (f > 0.0) ? f : 0.0;
+}
 
 Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, const Params& params,
                          std::size_t tree_index, TreeWorkspace& ws, std::size_t n_root,

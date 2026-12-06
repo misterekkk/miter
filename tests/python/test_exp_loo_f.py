@@ -147,9 +147,24 @@ def test_qhist_combination_raises() -> None:
         _fit("bin", 300, "1", {"MITER_EXP_QHIST": "6"})
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_composes_with_ugain_and_a2(kind: str) -> None:
+    # Each combination runs, differs from LOO_F alone, and a 1-round model still equals the same switches
+    # without LOO_F (the stored leaves do not depend on it).
+    loo = _pred(_fit(kind, 800, "1"), kind, 800)
+    for extra in ({"MITER_EXP_UGAIN": "1"}, {"MITER_EXP_A2": "1"}, {"MITER_EXP_UGAIN": "1", "MITER_EXP_A2": "soft"}):
+        both = _pred(_fit(kind, 800, "1", extra), kind, 800)
+        assert np.isfinite(both).all()
+        assert not np.array_equal(loo, both)
+        np.testing.assert_array_equal(
+            _pred(_fit(kind, 800, None, extra, n_estimators=1), kind, 800),
+            _pred(_fit(kind, 800, "1", extra, n_estimators=1), kind, 800),
+        )
 
-def test_composes_with_ugain() -> None:
-    for kind in KINDS:
-        a = _pred(_fit(kind, 800, "1", {"MITER_EXP_UGAIN": "1"}), kind, 800)
-        assert np.isfinite(a).all()
-        assert not np.array_equal(a, _pred(_fit(kind, 800, "1"), kind, 800))
+
+def test_thread_count_independent_with_ugain_and_a2() -> None:
+    extra = {"MITER_EXP_UGAIN": "1", "MITER_EXP_A2": "1"}
+    for kind in ("reg", "mc5"):
+        a = _pred(_fit(kind, 40000, "1", extra, n_jobs=1, n_estimators=8), kind, 40000)
+        b = _pred(_fit(kind, 40000, "1", extra, n_jobs=4, n_estimators=8), kind, 40000)
+        np.testing.assert_array_equal(a, b)

@@ -466,6 +466,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 const double lam = params.lambda_l2;
                 const double lr = params.learning_rate;
                 const bool loo_f = ws.sym.loo_f;
+                const int a2 = ws.sym.a2;
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1)                                                      \
     num_threads(n_threads) if (n_threads > 1 && n >= 8192U)
@@ -482,22 +483,38 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         G[l] += static_cast<double>(gk[i]);
                         H[l] += static_cast<double>(hk[i]);
                     }
+                    // MITER_EXP_A2: class k's Q = sum of g_ik^2 per leaf (diagonal, as G and H).
+                    double Q[kMaxSymLeaves] = {};
+                    if (a2 > 0) {
+                        for (std::size_t i = 0U; i < n; ++i) {
+                            const auto gv = static_cast<double>(gk[i]);
+                            Q[leaf_of[i]] += gv * gv;
+                        }
+                    }
                     for (std::size_t l = 0U; l < L; ++l) {
                         const double denom = H[l] + lam;
                         val[l] = (C[l] > 0 && denom > 0.0) ? lr * (-G[l] / denom) : 0.0;
+                        if (a2 > 0 && val[l] != 0.0) {
+                            val[l] = lr * ((-G[l] / denom) * a2_leaf_factor(a2, G[l], Q[l]));
+                        }
                         lv[l * K + k] = val[l];
                     }
                     double* sk = sc + k * n;
                     if (loo_f) {
                         // MITER_EXP_LOO_F: class k's leave-one-out value of row i's leaf,
-                        // -lr (G_lk - g_ik) / (H_lk - h_ik + lambda); the stored leaves are
-                        // unchanged.
+                        // -lr (G_lk - g_ik) / (H_lk - h_ik + lambda) (with MITER_EXP_A2 times its
+                        // leave-one-out factor); the stored leaves are unchanged.
                         for (std::size_t i = 0U; i < n; ++i) {
                             const std::size_t l = leaf_of[i];
+                            const auto gi = static_cast<double>(gk[i]);
                             const double denom = H[l] - static_cast<double>(hk[i]) + lam;
-                            sk[i] += (C[l] > 0 && denom > 0.0)
-                                         ? lr * (-(G[l] - static_cast<double>(gk[i])) / denom)
-                                         : 0.0;
+                            double v =
+                                (C[l] > 0 && denom > 0.0) ? lr * (-(G[l] - gi) / denom) : 0.0;
+                            if (a2 > 0 && v != 0.0) {
+                                v = lr * ((-(G[l] - gi) / denom) *
+                                          a2_leaf_factor(a2, G[l] - gi, Q[l] - gi * gi));
+                            }
+                            sk[i] += v;
                         }
                     } else {
                         for (std::size_t i = 0U; i < n; ++i) {

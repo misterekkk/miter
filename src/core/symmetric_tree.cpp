@@ -204,6 +204,26 @@ bool loo_f_from_env() {
     throw std::invalid_argument("MITER_EXP_LOO_F: expected 0 or 1, got " + std::string(v));
 }
 
+// MITER_EXP_A2: unset / "0" = off, "1" = hard leaf shrink (1 - Q / G^2)_+, "soft" = G^2 / (G^2 +
+// Q).
+int a2_from_env() {
+    const char* v = std::getenv("MITER_EXP_A2"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0') {
+        return 0;
+    }
+    const std::string s(v);
+    if (s == "0") {
+        return 0;
+    }
+    if (s == "1") {
+        return 1;
+    }
+    if (s == "soft") {
+        return 2;
+    }
+    throw std::invalid_argument("MITER_EXP_A2: expected 0, 1 or soft, got " + s);
+}
+
 // Uniform in [0, 1) from (seed, tree, row): the stochastic rounding of row `row` in tree `tree`.
 inline double qhist_uniform(std::uint64_t key, std::uint64_t row) noexcept {
     std::uint64_t z = key ^ (row * 0x9e3779b97f4a7c15ULL);
@@ -397,8 +417,12 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     qcfg = qhist_config_from_env();
     q_int = false;
     loo_f = loo_f_from_env();
+    a2 = a2_from_env();
     if (loo_f && qcfg.bits > 0) {
         throw std::invalid_argument("MITER_EXP_LOO_F cannot be combined with MITER_EXP_QHIST");
+    }
+    if (a2 > 0 && qcfg.bits > 0) {
+        throw std::invalid_argument("MITER_EXP_A2 cannot be combined with MITER_EXP_QHIST");
     }
     if (ucfg.mode > 0) {
         if (qcfg.bits > 0) {
@@ -1256,11 +1280,26 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
     }
 
+    // MITER_EXP_A2: Q = sum of g^2 per final leaf over the rows whose g the leaf value sums (all
+    // rows when honest; MITER_EXP_QHIST cannot be combined, so g_exact is that g). Serial, in row
+    // order: thread-count independent.
+    const int a2 = sym.a2;
+    double leaf_q2[kSymMaxLeaves] = {};
+    if (a2 > 0) {
+        for (std::size_t t = 0; t < n_root; ++t) {
+            const auto gv = static_cast<double>(g_exact[t]);
+            leaf_q2[leaf_ids[t]] += gv * gv;
+        }
+    }
+
     double leaf_vals[kSymMaxLeaves] = {};
     const double lr = params.learning_rate;
     for (std::size_t l = 0; l < n_final_leaves; ++l) {
         const double denom = leaf_h[l] + lam;
-        const double val = (leaf_c[l] > 0 && denom > 0.0) ? (lr * (-leaf_g[l] / denom)) : 0.0;
+        double val = (leaf_c[l] > 0 && denom > 0.0) ? (lr * (-leaf_g[l] / denom)) : 0.0;
+        if (a2 > 0 && val != 0.0) {
+            val = lr * ((-leaf_g[l] / denom) * a2_leaf_factor(a2, leaf_g[l], leaf_q2[l]));
+        }
         leaf_vals[l] = val;
         if (!compact) {
             Node& ln = tree.nodes[(n_final_leaves - 1U) + l];
@@ -1275,14 +1314,18 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     if (train_scores != nullptr && sym.loo_f) {
         // MITER_EXP_LOO_F: each training row moves by its leave-one-out leaf value,
         // -lr (G_l - g_i) / (H_l - h_i + lambda), with G_l, H_l the leaf's sums over all rows (the
-        // same sums as the stored leaf value). The model's leaves are unchanged. Per row, no
+        // same sums as the stored leaf value); with MITER_EXP_A2 times the leave-one-out factor
+        // a2_leaf_factor(G_l - g_i, Q_l - g_i^2). The model's leaves are unchanged. Per row, no
         // reduction: thread-count independent.
         for (std::size_t t = 0; t < n_root; ++t) {
             const std::uint8_t l = leaf_ids[t];
+            const auto gi = static_cast<double>(g_exact[t]);
             const double denom = leaf_h[l] - static_cast<double>(h_exact[t]) + lam;
-            const double v = (leaf_c[l] > 0 && denom > 0.0)
-                                 ? lr * (-(leaf_g[l] - static_cast<double>(g_exact[t])) / denom)
-                                 : 0.0;
+            double v = (leaf_c[l] > 0 && denom > 0.0) ? lr * (-(leaf_g[l] - gi) / denom) : 0.0;
+            if (a2 > 0 && v != 0.0) {
+                v = lr * ((-(leaf_g[l] - gi) / denom) *
+                          a2_leaf_factor(a2, leaf_g[l] - gi, leaf_q2[l] - gi * gi));
+            }
             train_scores[bagging ? rows[t] : t] += v;
         }
     }
