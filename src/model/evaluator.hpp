@@ -36,7 +36,8 @@ public:
 
     /// Adds the tree's value to `scores[i]` for each row. A tree with routes for absent codes
     /// (MITER_EXP_CATROUTE) mixes its subtrees for rows with such a code unless use_cat_routes is
-    /// false (training's out-of-bag rows: training stays as without the routes). A vector tree (K
+    /// false (training's out-of-bag and validation rows: training, early stopping included, stays
+    /// as without the routes). A vector tree (K
     /// values per leaf) adds class k's value to `scores[k * n_rows + i]` (class-major), all K
     /// classes in one walk.
     static void add_tree_predictions_from_codes(

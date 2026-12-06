@@ -300,15 +300,17 @@ def test_lignum_equals_evaluator(mode: str, tmp_path: Path) -> None:
     assert n_routes > 0
 
 
-def test_eval_set_scores_with_routes() -> None:
-    """The validation loss is scored as predict scores (with routes); the trees stay the same."""
-    X, y, Xt, yt, _ = _synthetic(7, 2000)
-    on = _fit("symmetric", X, y, "1", n_estimators=30, eval_set=[(Xt, yt)])
-    off = _fit("symmetric", X, y, None, n_estimators=30, eval_set=[(Xt, yt)])
+def test_eval_set_is_scored_without_routes() -> None:
+    """Early stopping is part of training: the validation rows are scored by the sets (as without
+    the switch), so the validation losses, best_iteration and the trees are the same."""
+    X, y, Xt, yt, unseen = _synthetic(7, 2000)
+    kw = dict(n_estimators=300, early_stopping_rounds=20, eval_set=[(Xt, yt)])
+    on = _fit("symmetric", X, y, "1", **kw)
+    off = _fit("symmetric", X, y, None, **kw)
     assert _core.model_to_json(on._model, 3) == _core.model_to_json(off._model, 3)
-    assert on.val_loss_ != off.val_loss_
-    mse = float(np.mean((on.predict(Xt) - yt) ** 2))
-    assert min(abs(on.val_loss_[-1] - mse), abs(on.val_loss_[-1] - np.sqrt(mse))) < 1e-9
+    assert on.val_loss_ == off.val_loss_
+    assert on.best_iteration_ == off.best_iteration_
+    assert np.any(on.predict(Xt)[unseen] != off.predict(Xt)[unseen])
 
 
 @pytest.mark.parametrize("grow", GROWS)
