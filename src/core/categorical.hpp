@@ -78,17 +78,34 @@ bool ebcat_pool(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std
 
 // Running DerSimonian-Laird pool of the tables' raw tau_g^2 moments (MITER_EXP_EBCAT=share),
 // updated in a fixed order (deterministic for any thread count).
+// The random-effects mean needs sum_j 1 / (V_j + omega^2) (and with rho_j) at the current
+// omega^2, which changes with every table. They are kept as power sums at an anchor a,
+// A_k = sum (V_j + a)^-(k+1), B_k = sum rho_j (V_j + a)^-(k+1) (k < kTerms, updated in O(kTerms)
+// per table), and evaluated by the series sum_k (-delta)^k A_k, delta = omega^2 - a, while
+// |delta| <= kRatio min_j (V_j + a): truncation error <= kRatio^kTerms ~ 5e-20 relative, below
+// double rounding. Otherwise the sums are rebuilt at a = omega^2 (O(n), exactly the direct sums
+// in table order; omega^2 moves by O(1/n) per table, so this is O(1) amortised).
 struct EbVarPool {
+    static constexpr int kTerms = 16;
+    static constexpr double kRatio = 0.0625;
     std::vector<double> rho; // the tables' raw moments rho^_j
     std::vector<double> var; // and their null sampling variances V_j
     double s1 = 0.0;         // sum 1 / V
     double s2 = 0.0;         // sum 1 / V^2
     double sx = 0.0;         // sum rho / V
     double sxx = 0.0;        // sum rho^2 / V
+    double anchor = 0.0;     // a
+    double min_va = std::numeric_limits<double>::infinity(); // min_j (V_j + a)
+    double pa[kTerms] = {};                                  // A_k
+    double pb[kTerms] = {};                                  // B_k
+    std::size_t rebuilds = 0;
     void add(double r, double v);
     // The prior from the tables so far: omega^2 from the DerSimonian-Laird moment, mu the
     // random-effects mean (weights 1 / (V_j + omega^2)); false with fewer than 2 tables.
-    [[nodiscard]] bool prior(EbVarShare& out) const noexcept;
+    [[nodiscard]] bool prior(EbVarShare& out) noexcept;
+
+private:
+    void accumulate(double r, double v) noexcept;
 };
 
 // MITER_EXP_EBCAT=unb: the sampling-noise variance of a per-cell shrunken sum h (m + B d) with the

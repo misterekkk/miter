@@ -1,7 +1,9 @@
 // MITER_EXP_UGAIN=pq: the pooled-noise model (core/exp_noise.hpp) and the EBCAT pieces it feeds
 // (per-leaf noise in the DerSimonian-Laird estimate, posterior variance of a shrunken sum).
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <limits>
 #include <vector>
@@ -269,6 +271,37 @@ TEST(ExpNoise, EbcatPoolSharedVariancePrior) {
     for (std::size_t i = 0; i < 8U; ++i) {
         EXPECT_NEAR(gs[i], gp[i], 1e-9);
     }
+}
+
+// MITER_EXP_EBCAT=share: the incremental random-effects mean (power sums at an anchor) equals
+// the direct sum over all tables to rounding, with O(1) amortised rebuilds.
+TEST(ExpNoise, EbVarPoolIncrementalMatchesDirect) {
+    miter::EbVarPool pool;
+    std::uint64_t z = 12345U;
+    const auto unif = [&z]() {
+        z = z * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<double>(z >> 11U) * 0x1.0p-53;
+    };
+    double worst = 0.0;
+    for (int j = 0; j < 3000; ++j) {
+        const double v = 1e-5 * (0.2 + 5.0 * unif() * unif());
+        const double r = 0.004 + 0.01 * (unif() - 0.5) + 0.003 * (unif() - 0.5);
+        pool.add(r, v);
+        miter::EbVarShare pr;
+        if (!pool.prior(pr)) {
+            continue;
+        }
+        double sw = 0.0;
+        double swx = 0.0;
+        for (std::size_t i = 0; i < pool.rho.size(); ++i) {
+            const double w = 1.0 / (pool.var[i] + pr.omega2);
+            sw += w;
+            swx += w * pool.rho[i];
+        }
+        worst = std::max(worst, std::abs(pr.mu - swx / sw) / std::abs(swx / sw));
+    }
+    EXPECT_LT(worst, 1e-12);
+    EXPECT_LT(pool.rebuilds, 300U); // vs 3000 direct passes
 }
 
 // MITER_EXP_EBLEAF: flat prior with tau2 = 0 gives every leaf the root mean; hier on a one-level

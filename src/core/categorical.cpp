@@ -568,6 +568,17 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
     return best;
 }
 
+void EbVarPool::accumulate(double r, double v) noexcept {
+    const double p = 1.0 / (v + anchor);
+    double pk = p;
+    for (int k = 0; k < kTerms; ++k) {
+        pa[k] += pk;
+        pb[k] += pk * r;
+        pk *= p;
+    }
+    min_va = std::min(min_va, v + anchor);
+}
+
 void EbVarPool::add(double r, double v) {
     if (!std::isfinite(r) || !(v > 0.0) || !std::isfinite(v)) {
         return;
@@ -579,9 +590,10 @@ void EbVarPool::add(double r, double v) {
     sxx += w * r * r;
     rho.push_back(r);
     var.push_back(v);
+    accumulate(r, v);
 }
 
-bool EbVarPool::prior(EbVarShare& out) const noexcept {
+bool EbVarPool::prior(EbVarShare& out) noexcept {
     const double n = static_cast<double>(rho.size());
     const double wd = (s1 > 0.0) ? s1 - s2 / s1 : 0.0;
     if (!(n >= 2.0) || !(wd > 0.0)) {
@@ -590,12 +602,29 @@ bool EbVarPool::prior(EbVarShare& out) const noexcept {
     const double q = sxx - sx * sx / s1;
     const double om = (q - (n - 1.0)) / wd;
     out.omega2 = (om > 0.0 && std::isfinite(om)) ? om : 0.0;
-    double sw = 0.0;
-    double swx = 0.0;
-    for (std::size_t j = 0; j < rho.size(); ++j) {
-        const double w = 1.0 / (var[j] + out.omega2);
-        sw += w;
-        swx += w * rho[j];
+    double delta = out.omega2 - anchor;
+    if (!(std::abs(delta) <= kRatio * min_va)) {
+        anchor = out.omega2;
+        min_va = std::numeric_limits<double>::infinity();
+        std::fill(pa, pa + kTerms, 0.0);
+        std::fill(pb, pb + kTerms, 0.0);
+        for (std::size_t j = 0; j < rho.size(); ++j) {
+            accumulate(rho[j], var[j]);
+        }
+        ++rebuilds;
+        delta = 0.0;
+    }
+    double sw = pa[0];
+    double swx = pb[0];
+    if (delta != 0.0) {
+        double t = 1.0;
+        sw = 0.0;
+        swx = 0.0;
+        for (int k = 0; k < kTerms; ++k) {
+            sw += t * pa[k];
+            swx += t * pb[k];
+            t *= -delta;
+        }
     }
     out.mu = swx / sw;
     return std::isfinite(out.mu);
