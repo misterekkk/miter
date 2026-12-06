@@ -71,6 +71,12 @@ struct SymmetricWorkspace {
     std::size_t ctr_prev_tree = static_cast<std::size_t>(-1);
     std::size_t ctr_prev_depth = static_cast<std::size_t>(-1);
     AlignedBuffer<HistBin> oblique_thread_hists;
+    // MITER_EXP_OBL_QBINS (research switch, off by default; notes/binning/AMENDMENT_1.md): the
+    // oblique threshold search bins each candidate projection into kObliqueBins equal-count bins
+    // over the level's rows instead of equal-width bins. qb_buf: per thread, the n projections, a
+    // copy of the valid ones and scratch for the rank selection. Not combined with MITER_EXP_UGAIN.
+    bool obl_qbins = false;
+    std::vector<std::int64_t> qb_buf;
     AlignedBuffer<HistBin> wave_hists;
     std::vector<std::size_t> prev_axis_offsets;
     AlignedBuffer<HistBin> prev_axis_hists;
@@ -224,8 +230,11 @@ struct SymmetricWorkspace {
 // MITER_EXP_EBCAT: unset / "0" = off, "1" = on; throws std::invalid_argument on another value.
 bool ebcat_from_env();
 
-// Reads and validates MITER_EXP_EBCAT, MITER_EXP_UGAIN (with _Z, _NOSUB), MITER_EXP_LOO_F,
-// MITER_EXP_A2, MITER_EXP_MAXT / _PSEL and MITER_EXP_A1 / _B2; throws
+// MITER_EXP_OBL_QBINS: unset / "0" = off, "1" = on; throws std::invalid_argument on another value.
+bool obl_qbins_from_env();
+
+// Reads and validates MITER_EXP_OBL_QBINS, MITER_EXP_EBCAT, MITER_EXP_UGAIN (with _Z, _NOSUB),
+// MITER_EXP_LOO_F, MITER_EXP_A2, MITER_EXP_MAXT / _PSEL and MITER_EXP_A1 / _B2; throws
 // std::invalid_argument on a bad value. Called for every grow policy: leaf-wise trees ignore valid
 // values (the Python estimator warns once per fit) but reject invalid ones like symmetric trees;
 // MITER_EXP_EBCAT is the exception, it acts on leaf-wise trees too.

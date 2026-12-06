@@ -252,4 +252,19 @@ TEST(ExpSwitchesTest, BadValuesThrow) {
     }
 }
 
+TEST(ExpSwitchesTest, OblQbinsValues) {
+    for (const char* v : {"2", "on", "true"}) {
+        const ScopedEnv env({{"MITER_EXP_OBL_QBINS", v}});
+        EXPECT_THROW(miter::validate_exp_switches_from_env(), std::invalid_argument) << v;
+    }
+    for (const char* v : {"", "0", "1"}) {
+        const ScopedEnv env({{"MITER_EXP_OBL_QBINS", v}});
+        EXPECT_NO_THROW(miter::validate_exp_switches_from_env()) << v;
+    }
+    {
+        const ScopedEnv env({{"MITER_EXP_OBL_QBINS", "1"}, {"MITER_EXP_UGAIN", "1"}});
+        EXPECT_THROW((void)tiny_fit(1.0), std::invalid_argument);
+    }
+}
+
 } // namespace

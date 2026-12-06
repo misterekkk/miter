@@ -377,3 +377,40 @@ TEST(ObliqueTest, EqualCountEdgesForQbins) {
     EXPECT_EQ(miter::oblique_qbin_index(edges, 5), 0);
     EXPECT_EQ(miter::oblique_qbin_index(edges, 9), 1);
 }
+
+TEST(ObliqueTest, QbinsFastPathMatchesReference) {
+    // MITER_EXP_OBL_QBINS fast path: edges by radix selection == edges from the sorted values, and
+    // the branchless bin index == upper_bound, for sizes around kObliqueBins (pad edges), around
+    // the radix cut-off (64) and with heavy ties and wide ranges.
+    std::mt19937_64 rng(7);
+    for (const std::size_t v :
+         {1U, 2U, 5U, 63U, 64U, 65U, 127U, 256U, 257U, 1000U, 4097U, 70000U}) {
+        for (const int ties : {0, 1, 2, 3}) {
+            std::vector<std::int64_t> vals(v);
+            for (auto& x : vals) {
+                const auto r = static_cast<std::int64_t>(rng() % 1000000U);
+                x = (ties == 0)   ? r - 500000
+                    : (ties == 1) ? r % 7
+                    : (ties == 2) ? (r % 10 < 8 ? 3 : r)
+                                  : (r % 2 == 0 ? r : r * 4096 * 4096); // heavy tail
+            }
+            std::vector<std::int64_t> sorted = vals;
+            std::sort(sorted.begin(), sorted.end());
+            std::int64_t e[miter::kObliqueBins] = {};
+            miter::oblique_equal_count_edges(sorted.data(), v, sorted.back() + 1, e);
+            e[miter::kObliqueBins - 1] = sorted.back() + 1;
+            std::vector<std::int64_t> work = vals;
+            std::vector<std::int64_t> tmp(v);
+            std::int64_t e_sel[miter::kObliqueBins - 1];
+            miter::oblique_equal_count_edges_unsorted(work.data(), tmp.data(), v, sorted.front(),
+                                                      sorted.back(), sorted.back() + 1, e_sel);
+            for (int i = 0; i < miter::kObliqueBins - 1; ++i) {
+                EXPECT_EQ(e_sel[i], e[i]) << "v=" << v << " ties=" << ties << " i=" << i;
+            }
+            for (const std::int64_t p : vals) {
+                EXPECT_EQ(miter::oblique_qbin_index64(e, p), miter::oblique_qbin_index(e, p))
+                    << "v=" << v << " ties=" << ties << " p=" << p;
+            }
+        }
+    }
+}

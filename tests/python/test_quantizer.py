@@ -198,3 +198,16 @@ def test_exp_obl_qbins(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv("MITER_EXP_OBL_QBINS")
     np.testing.assert_array_equal(MiterClassifier.load_model(str(path)).predict_proba(X), p)
     np.testing.assert_array_equal(pickle.loads(pickle.dumps(m)).predict_proba(X), p)
+
+
+def test_exp_obl_qbins_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MITER_EXP_OBL_QBINS takes 0 or 1; not combined with MITER_EXP_UGAIN."""
+    X, y = _qb_data(seed=3)
+    monkeypatch.delenv("MITER_EXP_UGAIN", raising=False)
+    monkeypatch.setenv("MITER_EXP_OBL_QBINS", "2")
+    with pytest.raises(ValueError, match="MITER_EXP_OBL_QBINS"):
+        _qb_fit(X, y)
+    monkeypatch.setenv("MITER_EXP_OBL_QBINS", "1")
+    monkeypatch.setenv("MITER_EXP_UGAIN", "1")
+    with pytest.raises(ValueError, match="MITER_EXP_UGAIN"):
+        _qb_fit(X, y)

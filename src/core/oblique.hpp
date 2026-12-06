@@ -3,8 +3,10 @@
 #include <miter/params.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -59,6 +61,106 @@ inline void oblique_equal_count_edges(const std::int64_t* sorted, std::size_t v,
 inline std::uint8_t oblique_qbin_index(const std::int64_t* edges, std::int64_t p) noexcept {
     return static_cast<std::uint8_t>(std::upper_bound(edges, edges + (kObliqueBins - 1), p) -
                                      edges);
+}
+
+/// MSD radix selection: afterwards a[i] for every global position i in ranks[ra..rb) (ascending,
+/// within [off, off + n)) holds the value a full ascending sort of a[0, n) would put there. Digits
+/// are 8 bits of (x - vmin) from bit `shift` down; buckets that hold no requested rank are left
+/// unsorted, buckets of at most 64 values are sorted (one rank: nth_element). `tmp` is scratch of n
+/// values.
+inline void oblique_radix_select(std::int64_t* a, std::int64_t* tmp, std::size_t n, std::size_t off,
+                                 const std::size_t* ranks, std::size_t ra, std::size_t rb,
+                                 std::int64_t vmin, unsigned shift) noexcept {
+    if (ra >= rb || n < 2U) {
+        return;
+    }
+    if (n <= 64U) {
+        if (rb - ra == 1U) {
+            std::nth_element(a, a + (ranks[ra] - off), a + n);
+        } else {
+            std::sort(a, a + n);
+        }
+        return;
+    }
+    const auto digit = [vmin, shift](std::int64_t x) {
+        return static_cast<std::size_t>((static_cast<std::uint64_t>(x - vmin) >> shift) & 255U);
+    };
+    std::size_t start[257] = {};
+    for (std::size_t i = 0U; i < n; ++i) {
+        ++start[digit(a[i]) + 1U];
+    }
+    for (std::size_t b = 0U; b < 256U; ++b) {
+        start[b + 1U] += start[b];
+    }
+    const unsigned next = (shift > 8U) ? shift - 8U : 0U;
+    if (start[digit(a[0]) + 1U] - start[digit(a[0])] == n) {
+        // One bucket holds everything: go one digit down without moving values.
+        if (shift > 0U) {
+            oblique_radix_select(a, tmp, n, off, ranks, ra, rb, vmin, next);
+        }
+        return;
+    }
+    std::size_t pos[256];
+    std::memcpy(pos, start, sizeof(pos));
+    for (std::size_t i = 0U; i < n; ++i) {
+        tmp[pos[digit(a[i])]++] = a[i];
+    }
+    std::memcpy(a, tmp, n * sizeof(std::int64_t));
+    if (shift == 0U) {
+        return; // every bucket holds one value
+    }
+    std::size_t r = ra;
+    for (std::size_t b = 0U; b < 256U && r < rb; ++b) {
+        const std::size_t hi = off + start[b + 1U];
+        const std::size_t r0 = r;
+        while (r < rb && ranks[r] < hi) {
+            ++r;
+        }
+        if (r > r0) {
+            oblique_radix_select(a + start[b], tmp + start[b], start[b + 1U] - start[b],
+                                 off + start[b], ranks, r0, r, vmin, next);
+        }
+    }
+}
+
+/// oblique_equal_count_edges on unsorted values: the same edges (order statistics, found by
+/// oblique_radix_select instead of a sort). `vals` (v >= 1 values in [vmin, vmax]) is reordered;
+/// `tmp` is scratch of v values.
+inline void oblique_equal_count_edges_unsorted(std::int64_t* vals, std::int64_t* tmp, std::size_t v,
+                                               std::int64_t vmin, std::int64_t vmax,
+                                               std::int64_t pad, std::int64_t* edges) noexcept {
+    constexpr auto kE = static_cast<std::size_t>(kObliqueBins - 1);
+    std::size_t ranks[kE];
+    for (std::size_t i = 1U; i <= kE; ++i) {
+        ranks[i - 1U] = (i * v) / static_cast<std::size_t>(kObliqueBins);
+    }
+    const auto width =
+        static_cast<unsigned>(std::bit_width(static_cast<std::uint64_t>(vmax - vmin)));
+    oblique_radix_select(vals, tmp, v, 0U, ranks, 0U, kE, vmin, (width > 8U) ? width - 8U : 0U);
+    std::size_t ne = 0U;
+    for (std::size_t i = 0U; i < kE; ++i) {
+        const std::int64_t e = vals[ranks[i]];
+        if (e > vmin && (ne == 0U || e > edges[ne - 1U])) {
+            edges[ne++] = e;
+        }
+    }
+    for (; ne < kE; ++ne) {
+        edges[ne] = pad;
+    }
+}
+
+/// oblique_qbin_index as a branchless binary search: `edges64` is the kObliqueBins - 1 edges
+/// followed by one value above every p (the pad). Same index as upper_bound over the edges.
+inline std::uint8_t oblique_qbin_index64(const std::int64_t* edges64, std::int64_t p) noexcept {
+    static_assert(kObliqueBins == 64, "six halving steps");
+    std::size_t pos = 0U;
+    pos += (edges64[pos + 31U] <= p) ? 32U : 0U;
+    pos += (edges64[pos + 15U] <= p) ? 16U : 0U;
+    pos += (edges64[pos + 7U] <= p) ? 8U : 0U;
+    pos += (edges64[pos + 3U] <= p) ? 4U : 0U;
+    pos += (edges64[pos + 1U] <= p) ? 2U : 0U;
+    pos += (edges64[pos] <= p) ? 1U : 0U;
+    return static_cast<std::uint8_t>(pos);
 }
 
 struct ObliqueSplitCandidate {

@@ -502,7 +502,20 @@ bool ebcat_from_env() {
     throw std::invalid_argument("MITER_EXP_EBCAT: expected 0 or 1, got " + std::string(v));
 }
 
+// MITER_EXP_OBL_QBINS: unset / "0" = off, "1" = on.
+bool obl_qbins_from_env() {
+    const char* v = std::getenv("MITER_EXP_OBL_QBINS"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
+        return false;
+    }
+    if (std::string(v) == "1") {
+        return true;
+    }
+    throw std::invalid_argument("MITER_EXP_OBL_QBINS: expected 0 or 1, got " + std::string(v));
+}
+
 void validate_exp_switches_from_env() {
+    (void)obl_qbins_from_env();
     (void)ebcat_from_env();
     (void)loo_f_from_env();
     (void)a2_from_env();
@@ -597,6 +610,16 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
         chunk_small_offs.clear();
     }
 
+    obl_qbins = obl_qbins_from_env();
+    if (obl_qbins && ucfg.mode > 0) {
+        // The UGAIN oblique path bins its own projections (equal-width, with Q histograms).
+        throw std::invalid_argument("MITER_EXP_OBL_QBINS cannot be combined with MITER_EXP_UGAIN");
+    }
+    if (obl_qbins) {
+        qb_buf.resize(3U * max_threads * n);
+    } else {
+        qb_buf.clear();
+    }
     qcfg = qhist_config_from_env();
     q_int = false;
     loo_f = loo_f_from_env();
