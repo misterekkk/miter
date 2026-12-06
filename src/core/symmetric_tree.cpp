@@ -189,6 +189,15 @@ SymmetricWorkspace::UGainConfig ugain_config_from_env() {
         }
         cfg.z = z;
     }
+    const char* nv = std::getenv("MITER_EXP_UGAIN_NOSUB"); // NOLINT(concurrency-mt-unsafe)
+    if (nv != nullptr && *nv != '\0') {
+        const std::string ns(nv);
+        if (ns == "1") {
+            cfg.nosub = true;
+        } else if (ns != "0") {
+            throw std::invalid_argument("MITER_EXP_UGAIN_NOSUB: expected 0 or 1, got " + ns);
+        }
+    }
     return cfg;
 }
 
@@ -328,6 +337,12 @@ void qhist_quantize(SymmetricWorkspace& sym, const float* g_seq, const float* h_
 
 } // namespace
 
+void validate_exp_switches_from_env() {
+    (void)ugain_config_from_env();
+    (void)loo_f_from_env();
+    (void)a2_from_env();
+}
+
 void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     const std::size_t n = ds.n_rows();
     samp_codes.clear();
@@ -389,7 +404,7 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     // MITER_EXP_UGAIN keeps a second set (the Q histograms) within the same budget.
     const std::size_t prev_sets = (ucfg.mode > 0) ? 2U : 1U;
     use_axis_sub =
-        (max_prev_leaves > 0U) && (prev_axis_total_bins > 0U) &&
+        !(ucfg.mode > 0 && ucfg.nosub) && (max_prev_leaves > 0U) && (prev_axis_total_bins > 0U) &&
         (prev_sets * prev_axis_total_bins * max_prev_leaves * sizeof(HistBin) <= kAxisPrevBytes);
     ug_qprev.clear();
     if (use_axis_sub) {

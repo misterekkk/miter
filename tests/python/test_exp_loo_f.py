@@ -100,6 +100,7 @@ def test_validation_loss_uses_the_stored_leaves(kind: str) -> None:
     assert abs(m.val_loss_[-1] - log_loss(y[900:], p, labels=np.unique(y))) < 1e-6
 
 
+@pytest.mark.filterwarnings("ignore:.*grow_policy='leafwise':RuntimeWarning")
 def test_honest_bagging_and_leafwise() -> None:
     # Binary <= 1,000 rows: H3 on; LOO_F still changes the fit.
     assert not np.array_equal(_pred(_fit("bin", 900, None), "bin", 900), _pred(_fit("bin", 900, "1"), "bin", 900))

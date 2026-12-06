@@ -133,6 +133,10 @@ struct SymmetricWorkspace {
     struct UGainConfig {
         int mode = 0;   // 0 = off, 1 = debiased gain + stop at <= 0, 2 = also the LCB stop
         double z = 1.0; // MITER_EXP_UGAIN_Z (mode 2)
+        // MITER_EXP_UGAIN_NOSUB=1 (test hook, read only while UGAIN is on): no histogram
+        // subtraction, every Q / G / H histogram summed from the rows. Same model up to the last
+        // bit of the sums; the tests compare the two paths.
+        bool nosub = false;
     } ucfg;
     std::vector<float> ug_g2;          // g^2 per row, in the order of g_seq
     std::vector<HistBin> ug_qhist;     // Q histograms (.g = sum of g^2), mirrors axis_multi_hists
@@ -154,11 +158,17 @@ struct SymmetricWorkspace {
     void prepare(const Dataset& ds, const Params& params);
 };
 
+// Reads and validates MITER_EXP_UGAIN (with _Z, _NOSUB), MITER_EXP_LOO_F and MITER_EXP_A2; throws
+// std::invalid_argument on a bad value. Called for every grow policy: leaf-wise trees ignore valid
+// values (the Python estimator warns once per fit) but reject invalid ones like symmetric trees.
+void validate_exp_switches_from_env();
+
 // MITER_EXP_A2: the leaf value's shrink factor in [0, 1] for a leaf with gradient sum G and
 // Q = sum of g_i^2 over its rows (Wiener / James-Stein: 1 - Q / G^2 estimates the leaf's share of
 // signal, with G^2 - Q the unbiased all-pairs estimate that MITER_EXP_UGAIN scores). mode 1 =
-// (1 - Q / G^2)_+, mode 2 = G^2 / (G^2 + Q). Guards: G = 0 gives 1 (the value is 0 anyway); a
-// non-finite ratio gives 1 (no change). No row floor: by Cauchy-Schwarz Q >= G^2 / n, so a one-row
+// (1 - Q / G^2)_+, mode 2 = G^2 / (G^2 + Q). Guards: G = 0 gives 1 (the value is 0 anyway); Q =
+// +inf gives 0 in both forms; any other non-finite ratio (G^2 overflow) gives 1 (no change). No
+// row floor: by Cauchy-Schwarz Q >= G^2 / n, so a one-row
 // leaf gets 0 (hard) or 1/2 (soft), a two-row leaf at most 1/2 (hard): the factor itself shrinks
 // small leaves hardest.
 inline double a2_leaf_factor(int mode, double G, double Q) noexcept {
@@ -167,6 +177,9 @@ inline double a2_leaf_factor(int mode, double G, double Q) noexcept {
         return 1.0;
     }
     const double q = (Q > 0.0) ? Q : 0.0;
+    if (!std::isfinite(q)) {
+        return 0.0;
+    }
     const double f = (mode == 1) ? 1.0 - q / g2 : g2 / (g2 + q);
     if (!std::isfinite(f) || f > 1.0) {
         return 1.0;

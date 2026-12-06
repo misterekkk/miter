@@ -321,6 +321,22 @@ def _resolve_honest_min_depth(value: Any) -> int:
     return int(value)
 
 
+_EXP_SYMMETRIC_SWITCHES = ("MITER_EXP_UGAIN", "MITER_EXP_A2", "MITER_EXP_LOO_F")
+
+
+def _warn_exp_switches_leafwise() -> None:
+    """One warning per fit when a research switch is set but the trees are leaf-wise (it has no effect
+    there; its value is still validated by the core, so an invalid value raises)."""
+    on = [k for k in _EXP_SYMMETRIC_SWITCHES if os.environ.get(k, "") not in ("", "0")]
+    if on:
+        warnings.warn(
+            f"{', '.join(on)} set but grow_policy='leafwise': these research switches act on symmetric "
+            "trees only and are ignored for this fit",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+
+
 class _BaseMiterEstimator(_SklearnBase):
     """Shared training, prediction, parameter, and JSON I/O logic."""
 
@@ -617,6 +633,8 @@ class _BaseMiterEstimator(_SklearnBase):
             valid_ds_inner = ds.transform(X_val)._inner
             y_val_arr = self._encode_targets(y_val, is_fit=False)
 
+        if self.grow_policy == "leafwise":
+            _warn_exp_switches_leafwise()
         result = _core.fit_booster(
             ds._inner,
             self._objective,

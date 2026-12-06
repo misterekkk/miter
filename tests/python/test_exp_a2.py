@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import pickle
+import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -132,6 +133,7 @@ def test_thread_count_independent(kind: str) -> None:
         np.testing.assert_array_equal(a, b)
 
 
+@pytest.mark.filterwarnings("ignore:.*grow_policy='leafwise':RuntimeWarning")
 def test_honest_bagging_and_leafwise() -> None:
     # Binary <= 1,000 rows: H3 on (leaf values and Q on all rows); bagging; leaf-wise ignores the switch.
     assert not np.array_equal(_pred(_fit("bin", 900, None), "bin", 900), _pred(_fit("bin", 900, "1"), "bin", 900))
@@ -174,3 +176,127 @@ def test_bad_value_raises(value: str) -> None:
 def test_qhist_combination_raises() -> None:
     with pytest.raises(Exception, match="MITER_EXP_A2"):
         _fit("bin", 300, "1", {"MITER_EXP_QHIST": "6"})
+
+
+def _a2_factor(mode: int, G: float, Q: float) -> float:
+    g2 = G * G
+    if not g2 > 0:
+        return 1.0
+    q = max(Q, 0.0)
+    f = 1 - q / g2 if mode == 1 else g2 / (g2 + q)
+    return min(max(f, 0.0), 1.0)
+
+
+def _leaf_groups(raw: np.ndarray) -> list[np.ndarray]:
+    # Rows of one leaf share one raw prediction (one round); group by it.
+    keys = [tuple(r) for r in np.round(np.atleast_2d(raw.T).T, 9)]
+    groups: dict[tuple[float, ...], list[int]] = {}
+    for i, k in enumerate(keys):
+        groups.setdefault(k, []).append(i)
+    return [np.asarray(v) for v in groups.values()]
+
+
+@pytest.mark.parametrize("value", ["1", "soft"])
+def test_leaf_values_by_hand_binary_weights_h3(value: str, tmp_path: Any) -> None:
+    # One round, binary, sample weights (some 0), H3 from depth 0: every stored leaf must be
+    # -lr G / (H + lambda) * factor(G, Q) with G, H, Q over all the leaf's rows and Q = sum (w r)^2
+    # (r = p - y). Q = sum w r^2 (the unweighted-square error) gives errors ~1e-3 and fails.
+    mode = 1 if value == "1" else 2
+    rng = np.random.default_rng(5)
+    n = 900
+    X = rng.normal(size=(n, 5))
+    y = (X[:, 0] + X[:, 1] * X[:, 2] + rng.logistic(size=n) > 0).astype(int)
+    w = rng.exponential(size=n)
+    w[::13] = 0.0
+    lr, lam = 0.3, 1.0
+    with _env(value):
+        m = MiterClassifier(
+            n_estimators=1, learning_rate=lr, lambda_l2=lam, max_depth=4, min_data_in_leaf=5, honest_min_depth=0,
+            n_jobs=1, early_stopping_rounds=None, random_state=2,
+        ).fit(X, y, sample_weight=w)
+    f = tmp_path / "m.json"
+    m.save_model(str(f))
+    init = json.loads(f.read_text())["init_score"]
+    p0 = 1 / (1 + np.exp(-init))
+    r = p0 - y
+    g = (w * r).astype(np.float32).astype(float)
+    h = (w * p0 * (1 - p0)).astype(np.float32).astype(float)
+    pr = m.predict_proba(X)[:, 1]
+    leaf = np.log(pr / (1 - pr)) - init
+    groups = _leaf_groups(leaf)
+    assert len(groups) >= 4
+    err = wrong = 0.0
+    for idx in groups:
+        G, H = g[idx].sum(), h[idx].sum()
+        got = leaf[idx[0]]
+        err = max(err, abs(-lr * G / (H + lam) * _a2_factor(mode, G, (g[idx] ** 2).sum()) - got))
+        q_wrong = (w[idx] * r[idx] ** 2).sum()
+        wrong = max(wrong, abs(-lr * G / (H + lam) * _a2_factor(mode, G, q_wrong) - got))
+    assert err < 1e-8
+    assert wrong > 1e-5  # the check tells the two Q forms apart
+
+
+@pytest.mark.parametrize("value", ["1", "soft"])
+def test_leaf_values_by_hand_shared_multiclass(value: str, tmp_path: Any) -> None:
+    # One shared round (K = 5), sample weights: class k's leaf value uses class k's own G, H and
+    # Q = sum (w (p_k - y_k))^2 over the leaf's rows (not the sketch gradient).
+    mode = 1 if value == "1" else 2
+    rng = np.random.default_rng(6)
+    n, K = 3000, 5
+    X = rng.normal(size=(n, 5))
+    y = np.digitize(X[:, 0] + X[:, 1] * X[:, 2] + rng.normal(size=n), [-1.5, -0.5, 0.5, 1.5])
+    w = rng.exponential(size=n)
+    w[::11] = 0.0
+    lr, lam = 0.3, 1.0
+    with _env(value):
+        m = MiterClassifier(
+            n_estimators=1, learning_rate=lr, lambda_l2=lam, max_depth=4, min_data_in_leaf=5,
+            n_jobs=1, early_stopping_rounds=None, random_state=2,
+        ).fit(X, y, sample_weight=w)
+    f = tmp_path / "m.json"
+    m.save_model(str(f))
+    d = json.loads(f.read_text())
+    assert len(d["trees"]) == 1  # one vector tree: shared multiclass
+    init = np.asarray(d["init_scores"])
+    e = np.exp(init - init.max())
+    p0 = e / e.sum()
+    Y = np.eye(K)[y]
+    r = p0[None, :] - Y
+    g = (w[:, None] * r).astype(np.float32).astype(float)
+    h = (w[:, None] * np.maximum(2 * p0 * (1 - p0), 1e-16)[None, :] * np.ones((n, 1))).astype(np.float32).astype(float)
+    lp = np.log(m.predict_proba(X))
+    rel = (lp - lp[:, :1]) - (init - init[0])  # leaf value differences to class 0 (softmax drops the shift)
+    groups = _leaf_groups(rel)
+    assert len(groups) >= 4
+    err = wrong = 0.0
+    for idx in groups:
+        v = np.empty(K)
+        vw = np.empty(K)
+        for c in range(K):
+            G, H = g[idx, c].sum(), h[idx, c].sum()
+            v[c] = -lr * G / (H + lam) * _a2_factor(mode, G, (g[idx, c] ** 2).sum())
+            vw[c] = -lr * G / (H + lam) * _a2_factor(mode, G, (w[idx] * r[idx, c] ** 2).sum())
+        got = rel[idx[0]]
+        err = max(err, float(np.abs((v - v[0]) - got).max()))
+        wrong = max(wrong, float(np.abs((vw - vw[0]) - got).max()))
+    assert err < 5e-8
+    assert wrong > 1e-5
+
+
+@pytest.mark.filterwarnings("ignore:.*grow_policy='leafwise':RuntimeWarning")
+def test_switch_values_validated_for_leafwise_and_valid_ones_warn() -> None:
+    lw = dict(grow_policy="leafwise")
+    for key, bad in (("MITER_EXP_A2", "SOFT"), ("MITER_EXP_A2", "bogus"), ("MITER_EXP_LOO_F", "true"),
+                     ("MITER_EXP_UGAIN", "3")):
+        with pytest.raises(Exception, match=key):
+            _fit("bin", 300, None, {key: bad}, **lw)
+    base = _pred(_fit("bin", 600, None, **lw), "bin", 600)
+    for key, good in (("MITER_EXP_A2", "1"), ("MITER_EXP_LOO_F", "1"), ("MITER_EXP_UGAIN", "1")):
+        with pytest.warns(RuntimeWarning, match=key):
+            m = _fit("bin", 600, None, {key: good}, **lw)
+        np.testing.assert_array_equal(base, _pred(m, "bin", 600))
+    # Symmetric trees and switches set to 0 do not warn.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        _fit("bin", 300, "1")
+        _fit("bin", 300, "0", **lw)

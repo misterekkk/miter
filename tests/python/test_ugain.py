@@ -82,6 +82,7 @@ def test_thread_count_independent(kind: str, mode: str) -> None:
     np.testing.assert_array_equal(a, b)
 
 
+@pytest.mark.filterwarnings("ignore:.*grow_policy='leafwise':RuntimeWarning")
 def test_bagging_and_leafwise_run() -> None:
     a = _fit("bin", 3000, "2", bagging_fraction=0.7)
     assert np.isfinite(_pred(a, "bin", 3000)).all()
@@ -141,3 +142,66 @@ def test_qhist_combination_raises() -> None:
             _fit("bin", 300, "1")
     finally:
         os.environ.pop("MITER_EXP_QHIST", None)
+
+
+def _nosub_data(kind: str, n: int) -> tuple[pd.DataFrame, np.ndarray, Any]:
+    rng = np.random.default_rng(21)
+    X = rng.normal(size=(n, 7))
+    X[rng.random(size=(n, 7)) < 0.15] = np.nan  # NaN bins on every numeric feature
+    df = pd.DataFrame(X, columns=[f"x{i}" for i in range(7)])
+    df["c3"] = pd.Categorical(rng.integers(0, 3, size=n).astype(str))  # K1 splits
+    df["c12"] = pd.Categorical(rng.integers(0, 12, size=n).astype(str))  # grouped / CTR splits
+    s = np.nan_to_num(X[:, 0]) + np.nan_to_num(X[:, 1]) * np.nan_to_num(X[:, 2]) - np.isnan(X[:, 3])
+    s = s + 0.5 * (df["c12"].cat.codes.to_numpy() % 4) - 0.6 * (df["c3"].cat.codes.to_numpy() == 2)
+    if kind == "reg":
+        return df, s + rng.standard_t(3, size=n), MiterRegressor
+    if kind == "bin":
+        return df, (s + rng.logistic(size=n) > 0).astype(int), MiterClassifier
+    return df, np.digitize(s + rng.normal(size=n), [-1.2, -0.3, 0.4, 1.2]), MiterClassifier  # 5 classes, shared
+
+
+@pytest.mark.parametrize("kind", ["reg", "bin", "mc5"])
+@pytest.mark.parametrize("mode", ["1", "2"])
+def test_q_subtraction_equals_direct_sums(kind: str, mode: str) -> None:
+    # UGAIN builds the large child's Q histogram as parent - small (histogram subtraction).
+    # MITER_EXP_UGAIN_NOSUB=1 (test hook) sums every histogram from the rows instead. The sums differ
+    # only in their last bits, so the models must give the same predictions: depth 6, NaN bins,
+    # categorical (K1, grouped, CTR) splits, bagging, H3 (binary <= 1,000 rows), 1 and 4 threads (40k rows:
+    # the parallel and wave paths).
+    cases: list[tuple[int, dict[str, Any]]] = [
+        (900, {}),
+        (5000, {"bagging_fraction": 0.7, "min_data_in_leaf": 3}),
+        (40000, {"n_jobs": 4}),
+        (40000, {"n_jobs": 1}),
+    ]
+    for n, kw in cases:
+        X, y, est = _nosub_data(kind, n)
+        params: dict[str, Any] = dict(n_estimators=12, max_depth=6, random_state=4, n_jobs=1, m_mult=0)
+        params.update(kw)
+        preds = []
+        for nosub in (None, "1"):
+            os.environ.pop("MITER_EXP_UGAIN_NOSUB", None)
+            if nosub is not None:
+                os.environ["MITER_EXP_UGAIN_NOSUB"] = nosub
+            try:
+                with _env(mode):
+                    m = est(**params).fit(X, y)
+            finally:
+                os.environ.pop("MITER_EXP_UGAIN_NOSUB", None)
+            preds.append(m.predict(X) if kind == "reg" else m.predict_proba(X))
+        np.testing.assert_array_equal(preds[0], preds[1], err_msg=f"{kind} n={n} {kw}")
+
+
+def test_nosub_hook_is_inert_without_ugain_and_validated_with_it() -> None:
+    base = _pred(_fit("bin", 800, None), "bin", 800)
+    os.environ["MITER_EXP_UGAIN_NOSUB"] = "1"
+    try:
+        np.testing.assert_array_equal(base, _pred(_fit("bin", 800, None), "bin", 800))
+    finally:
+        os.environ.pop("MITER_EXP_UGAIN_NOSUB", None)
+    os.environ["MITER_EXP_UGAIN_NOSUB"] = "yes"
+    try:
+        with pytest.raises(Exception, match="MITER_EXP_UGAIN_NOSUB"):
+            _fit("bin", 300, "1")
+    finally:
+        os.environ.pop("MITER_EXP_UGAIN_NOSUB", None)

@@ -138,6 +138,8 @@ TEST(ExpA2Test, FactorValuesAndGuards) {
     EXPECT_DOUBLE_EQ(a2_leaf_factor(2, 0.0, 0.0), 1.0);
     EXPECT_DOUBLE_EQ(a2_leaf_factor(1, 2.0, -1e-18), 1.0);
     EXPECT_DOUBLE_EQ(a2_leaf_factor(1, 1e200, 1.0), 1.0); // G^2 overflows: no change
+    // Q = +inf: full shrink in both forms (consistent).
+    EXPECT_DOUBLE_EQ(a2_leaf_factor(1, 2.0, std::numeric_limits<double>::infinity()), 0.0);
     EXPECT_DOUBLE_EQ(a2_leaf_factor(2, 2.0, std::numeric_limits<double>::infinity()), 0.0);
 }
 
@@ -229,8 +231,25 @@ TEST(ExpSwitchesTest, BadValuesThrow) {
         const ScopedEnv env({{k, v}});
         EXPECT_THROW((void)tiny_fit(1.0), std::invalid_argument) << k << "=" << v;
     }
-    const ScopedEnv env({{"MITER_EXP_A2", "1"}, {"MITER_EXP_QHIST", "6"}});
-    EXPECT_THROW((void)tiny_fit(1.0), std::invalid_argument);
+    {
+        const ScopedEnv env({{"MITER_EXP_A2", "1"}, {"MITER_EXP_QHIST", "6"}});
+        EXPECT_THROW((void)tiny_fit(1.0), std::invalid_argument);
+    }
+    // Validated for every grow policy (leaf-wise trees ignore valid values).
+    for (const auto& [k, v] : std::vector<std::pair<std::string, std::string>>{
+             {"MITER_EXP_A2", "bogus"}, {"MITER_EXP_LOO_F", "true"}, {"MITER_EXP_UGAIN", "3"}}) {
+        const ScopedEnv env({{k, v}});
+        EXPECT_THROW(miter::validate_exp_switches_from_env(), std::invalid_argument) << k;
+    }
+    {
+        const ScopedEnv env({{"MITER_EXP_UGAIN", "1"}, {"MITER_EXP_UGAIN_NOSUB", "2"}});
+        EXPECT_THROW(miter::validate_exp_switches_from_env(), std::invalid_argument);
+    }
+    {
+        const ScopedEnv env(
+            {{"MITER_EXP_A2", "soft"}, {"MITER_EXP_LOO_F", "1"}, {"MITER_EXP_UGAIN", "2"}});
+        EXPECT_NO_THROW(miter::validate_exp_switches_from_env());
+    }
 }
 
 } // namespace
