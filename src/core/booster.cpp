@@ -6,8 +6,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "core/ctr.hpp"
@@ -452,6 +454,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         const exp_step::StepMode step_mode = exp_step::step_mode_from_env();
         const bool es_pz0 =
             exp_step::es_pz0_from_env() && has_valid && params.early_stopping_rounds > 0;
+        static_cast<void>(exp_step::es_pick_auc_from_env()); // binary only; validated here too
         // STEP=refit needs the round-limit signal (the Python estimator refits), not the stop.
         const bool pz_track = (es_pz0 || step_mode == exp_step::StepMode::Refit) && has_valid &&
                               params.early_stopping_rounds > 0;
@@ -747,6 +750,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
 
         if (has_valid && params.early_stopping_rounds > 0 && best_iter > 0U) {
+            result.best_iteration_metric = "logloss";
             model.best_iteration = best_iter;
             model.trees.resize(best_iter * model.trees_per_round());
             prune_unused_ctr_tables(model);
@@ -862,6 +866,15 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     const exp_step::StepMode step_mode = exp_step::step_mode_from_env();
     const bool es_pz0 =
         exp_step::es_pz0_from_env() && has_valid && params.early_stopping_rounds > 0;
+    // MITER_EXP_ESPICK=auc: binary with early stopping keeps the best-validation-AUC round up to
+    // the stop (the stop itself stays on the loss).
+    const bool pick_auc = exp_step::es_pick_auc_from_env() && objective == Objective::Binary &&
+                          has_valid && params.early_stopping_rounds > 0;
+    exp_step::AucPick auc_pick(pick_auc ? valid_ds->n_rows : 0U);
+    std::vector<std::pair<double, std::uint32_t>> auc_buf;
+    if (pick_auc) {
+        result.valid_auc.reserve(static_cast<std::size_t>(params.n_estimators));
+    }
     // STEP=refit needs the round-limit signal (the Python estimator refits), not the stop.
     const bool pz_track = (es_pz0 || step_mode == exp_step::StepMode::Refit) && has_valid &&
                           params.early_stopping_rounds > 0;
@@ -924,6 +937,15 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             if (step.wants_stats()) {
                 step.after_round(model.trees.size(), round_sig, round_tot, vloss);
             }
+            if (pick_auc) {
+                double auc = std::numeric_limits<double>::quiet_NaN();
+                if (auc_pick.is_eval_round(model.trees.size())) {
+                    auc = exp_step::weighted_auc(valid_scores.data(), valid_ds->n_rows, y_valid,
+                                                 valid_sample_weight, auc_buf);
+                    auc_pick.add(model.trees.size(), auc);
+                }
+                result.valid_auc.push_back(auc);
+            }
 
             if (vloss < best_val - 1e-12) {
                 best_val = vloss;
@@ -958,8 +980,14 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     }
 
     if (has_valid && params.early_stopping_rounds > 0 && best_iter > 0U) {
-        model.best_iteration = best_iter;
-        model.trees.resize(best_iter);
+        std::size_t keep = best_iter;
+        result.best_iteration_metric = objective == Objective::Regression ? "l2" : "logloss";
+        if (pick_auc && auc_pick.best_round() > 0U) {
+            keep = auc_pick.best_round();
+            result.best_iteration_metric = "auc";
+        }
+        model.best_iteration = keep;
+        model.trees.resize(keep);
         prune_unused_ctr_tables(model);
     } else {
         model.best_iteration = model.trees.size();

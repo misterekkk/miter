@@ -585,13 +585,21 @@ _LIMIT_Z = 1.959963984540054
 
 
 def _exp_step_attributes(est: Any, result: _core.TrainResult) -> None:
-    """Research switches MITER_EXP_ES / MITER_EXP_STEP (off by default; nothing is set when off).
+    """Research switches MITER_EXP_ES / MITER_EXP_STEP / MITER_EXP_ESPICK (off by default; nothing is
+    set when off).
 
     MITER_EXP_ES=pz0: ``limit_improvement_z_`` is the paired z of the per-row validation-loss
     improvement over the last patience window when the fit ran all ``n_estimators`` rounds (NaN
     otherwise) and ``still_improving_at_limit_`` whether it is above the one-sided 2.5 % bar; then
     one warning suggests a larger round budget or learning rate. MITER_EXP_STEP=snr: ``step_lr_`` is
     the learning rate of every round trained (MITER_EXP_STEP=refit: see ``_fit_impl``).
+    MITER_EXP_ESPICK=auc: a binary fit with a validation set and early stopping keeps the round with
+    the best validation AUC up to the stop (the stop rule stays on the log-loss; with
+    MITER_EXP_STEP=refit the pick is on the refit's curve). ``best_iteration_metric_`` names the
+    metric that chose ``best_iteration_``: "auc", the loss ("logloss" / "l2") when the AUC is
+    undefined (single-class validation) or the switch does not apply, None when no round was chosen
+    (no validation set or no early stopping). ``val_auc_``: the validation AUC of every round
+    trained (NaN off the AUC schedule; empty when the switch does not apply).
     """
     if os.environ.get("MITER_EXP_ES", "") not in ("", "0"):
         z = float(result.es_limit_z)
@@ -607,6 +615,9 @@ def _exp_step_attributes(est: Any, result: _core.TrainResult) -> None:
             )
     if os.environ.get("MITER_EXP_STEP", "") == "snr":
         est.step_lr_ = list(result.step_lr)
+    if os.environ.get("MITER_EXP_ESPICK", "") not in ("", "0"):
+        est.best_iteration_metric_ = result.best_iteration_metric or None
+        est.val_auc_ = list(result.valid_auc)
 
 
 class _BaseMiterEstimator(_SklearnBase):

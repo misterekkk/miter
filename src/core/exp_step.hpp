@@ -4,6 +4,8 @@
 //   MITER_EXP_ES=pz0   paired-window early stop + "still improving at the round limit" signal.
 //   MITER_EXP_STEP=... adaptive model step size (the learning rate of each round).
 //   MITER_EXP_STEP_LOG=path  diagnostic: one line per round (round, step, signal, total, val loss).
+//   MITER_EXP_ESPICK=auc  binary objective: keep the round with the best validation AUC (the stop
+//                      rule stays on the log-loss; exp/aucpick).
 // Unset (or "0") leaves every fit bit-identical to a build without them.
 
 #include <miter/model.hpp>
@@ -19,6 +21,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace miter::exp_step {
@@ -34,6 +37,93 @@ inline bool es_pz0_from_env() {
     }
     throw std::invalid_argument("MITER_EXP_ES: expected 0 or pz0, got " + std::string(v));
 }
+
+/// MITER_EXP_ESPICK: false = off (unset, "" or "0"), true = "auc".
+inline bool es_pick_auc_from_env() {
+    const char* v = std::getenv("MITER_EXP_ESPICK"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
+        return false;
+    }
+    if (std::string(v) == "auc") {
+        return true;
+    }
+    throw std::invalid_argument("MITER_EXP_ESPICK: expected 0 or auc, got " + std::string(v));
+}
+
+/// Exact (weighted) ROC AUC of scores against binary labels y (> 0.5 = positive): the weighted
+/// Mann-Whitney statistic, tied scores counting one half. Rows sorted by (score, row index), so the
+/// sums run in one fixed order: the result depends on the data only (not on threads). NaN when a
+/// class has no weight or a score is not finite. buf: scratch, reused between calls.
+inline double weighted_auc(const double* scores, std::size_t n, std::span<const double> y,
+                           std::span<const double> w,
+                           std::vector<std::pair<double, std::uint32_t>>& buf) {
+    buf.resize(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (!std::isfinite(scores[i])) {
+            return std::numeric_limits<double>::quiet_NaN();
+        }
+        buf[i] = {scores[i], static_cast<std::uint32_t>(i)};
+    }
+    std::sort(buf.begin(), buf.end());
+    const bool has_w = !w.empty();
+    double num = 0.0;
+    double w_pos = 0.0;
+    double w_neg = 0.0;
+    std::size_t i = 0;
+    while (i < n) {
+        const double s = buf[i].first;
+        double g_pos = 0.0;
+        double g_neg = 0.0;
+        for (; i < n && buf[i].first == s; ++i) {
+            const std::uint32_t r = buf[i].second;
+            const double wi = has_w ? w[r] : 1.0;
+            if (y[r] > 0.5) {
+                g_pos += wi;
+            } else {
+                g_neg += wi;
+            }
+        }
+        num += g_pos * (w_neg + 0.5 * g_neg); // positives above every earlier negative
+        w_pos += g_pos;
+        w_neg += g_neg;
+    }
+    if (!(w_pos > 0.0) || !(w_neg > 0.0)) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    return num / (w_pos * w_neg);
+}
+
+/// MITER_EXP_ESPICK=auc: the round with the best validation AUC so far. The AUC costs a sort of the
+/// validation rows, so it is computed every `stride` rounds: stride = ceil(n_val / kRowsPerRound)
+/// (every round up to 16384 validation rows, every 2nd up to 32768, ...), fixed by n_val alone, so
+/// the schedule is deterministic. Ties keep the earlier round (an AUC must beat the best by 1e-12).
+class AucPick {
+public:
+    static constexpr std::size_t kRowsPerRound = 16384U;
+
+    explicit AucPick(std::size_t n_val)
+        : stride_(std::max<std::size_t>(1U, (n_val + kRowsPerRound - 1U) / kRowsPerRound)) {}
+
+    [[nodiscard]] std::size_t stride() const { return stride_; }
+    [[nodiscard]] bool is_eval_round(std::size_t round) const { return round % stride_ == 0U; }
+
+    /// Round r (1-based) with validation AUC a (NaN: undefined, ignored).
+    void add(std::size_t round, double a) {
+        if (std::isfinite(a) && (best_round_ == 0U || a > best_ + 1e-12)) {
+            best_ = a;
+            best_round_ = round;
+        }
+    }
+
+    /// 0 when no round had a defined AUC (single-class validation): keep the log-loss pick.
+    [[nodiscard]] std::size_t best_round() const { return best_round_; }
+    [[nodiscard]] double best_auc() const { return best_; }
+
+private:
+    std::size_t stride_;
+    std::size_t best_round_ = 0U;
+    double best_ = -std::numeric_limits<double>::infinity();
+};
 
 /// Off; Snr: the per-round rule of StepController; Refit: no per-round change, the Python estimator
 /// refits once at twice the learning rate when the fit was still improving at the round limit.

@@ -690,6 +690,8 @@ NB_MODULE(_core, m) {
         .def_ro("es_limit_z", &miter::TrainResult::es_limit_z)
         .def_ro("es_limit_window", &miter::TrainResult::es_limit_window)
         .def_ro("step_lr", &miter::TrainResult::step_lr)
+        .def_ro("valid_auc", &miter::TrainResult::valid_auc)
+        .def_ro("best_iteration_metric", &miter::TrainResult::best_iteration_metric)
         .def("final_train_scores", [](const miter::TrainResult& tr) {
             const std::uint32_t k_out = model_output_width(tr.model);
             const std::size_t n_rows =
