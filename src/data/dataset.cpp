@@ -661,6 +661,27 @@ void Dataset::set_row_structure(std::vector<std::uint32_t> groups, std::uint32_t
     row_groups_ = std::move(groups);
     n_groups_ = row_groups_.empty() ? 0U : n_groups;
     row_time_ = std::move(time_rank);
+    group_xbar_.clear();
+    group_q_ = 0U;
+}
+
+void Dataset::set_group_covariates(std::vector<double> xbar, std::size_t q) {
+    if (q == 0U || xbar.empty()) {
+        group_xbar_.clear();
+        group_q_ = 0U;
+        return;
+    }
+    if (row_groups_.empty() || xbar.size() != static_cast<std::size_t>(n_groups_) * q) {
+        throw std::invalid_argument(
+            "group covariates: n_groups x q values after set_row_structure");
+    }
+    for (const double v : xbar) {
+        if (!std::isfinite(v)) {
+            throw std::invalid_argument("group covariates must be finite");
+        }
+    }
+    group_xbar_ = std::move(xbar);
+    group_q_ = q;
 }
 
 } // namespace miter

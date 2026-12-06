@@ -304,13 +304,18 @@ miter::Dataset fit_mixed_py(
 
 using F64Vec = nb::ndarray<const double, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
 
-miter::TrainResult fit_booster_py(const miter::Dataset& ds, miter::Objective obj, const F64Vec& y,
-                                  std::optional<F64Vec> sample_weight,
-                                  const miter::TransformedData* valid_ds,
-                                  std::optional<F64Vec> y_valid,
-                                  std::optional<F64Vec> valid_sample_weight,
-                                  const miter::Params& params) {
+miter::TrainResult
+fit_booster_py(const miter::Dataset& ds, miter::Objective obj, const F64Vec& y,
+               std::optional<F64Vec> sample_weight, const miter::TransformedData* valid_ds,
+               std::optional<F64Vec> y_valid, std::optional<F64Vec> valid_sample_weight,
+               const miter::Params& params, std::optional<F64Vec> init_offset = std::nullopt,
+               std::optional<F64Vec> valid_offset = std::nullopt) {
     const std::span<const double> y_span(y.data(), y.shape(0));
+    const auto span_of = [](const std::optional<F64Vec>& a) {
+        return a ? std::span<const double>(a->data(), a->shape(0)) : std::span<const double>{};
+    };
+    const std::span<const double> off_span = span_of(init_offset);
+    const std::span<const double> voff_span = span_of(valid_offset);
     const std::span<const double> w_span =
         sample_weight ? std::span<const double>(sample_weight->data(), sample_weight->shape(0))
                       : std::span<const double>{};
@@ -323,7 +328,8 @@ miter::TrainResult fit_booster_py(const miter::Dataset& ds, miter::Objective obj
             : std::span<const double>{};
 
     nb::gil_scoped_release release;
-    return miter::fit_booster(ds, obj, y_span, w_span, valid_ds, yv_span, wv_span, params);
+    return miter::fit_booster(ds, obj, y_span, w_span, valid_ds, yv_span, wv_span, params, off_span,
+                              voff_span);
 }
 
 miter::TrainResult fit_axis_booster_py(const miter::Dataset& ds, miter::Objective obj,
@@ -687,6 +693,14 @@ NB_MODULE(_core, m) {
         .def_ro("model", &miter::TrainResult::model)
         .def_ro("train_loss", &miter::TrainResult::train_loss)
         .def_ro("valid_loss", &miter::TrainResult::valid_loss)
+        .def_ro("es_limit_z", &miter::TrainResult::es_limit_z)
+        .def_ro("es_limit_window", &miter::TrainResult::es_limit_window)
+        .def_ro("step_lr", &miter::TrainResult::step_lr)
+        .def_ro("valid_auc", &miter::TrainResult::valid_auc)
+        .def_ro("group_effects", &miter::TrainResult::group_effects)
+        .def_ro("re_tau2", &miter::TrainResult::re_tau2)
+        .def_ro("re_phi", &miter::TrainResult::re_phi)
+        .def_ro("best_iteration_metric", &miter::TrainResult::best_iteration_metric)
         .def("final_train_scores", [](const miter::TrainResult& tr) {
             const std::uint32_t k_out = model_output_width(tr.model);
             const std::size_t n_rows =
@@ -757,6 +771,17 @@ NB_MODULE(_core, m) {
             nb::arg("groups"), nb::arg("n_groups"), nb::arg("time_rank"),
             "Set fit(groups=, time=) row structure: dense group ids (or an empty array) and "
             "dense time ranks (or an empty array).")
+        .def(
+            "set_group_covariates",
+            [](miter::Dataset& ds,
+               const nb::ndarray<const double, nb::ndim<1>, nb::c_contig, nb::device::cpu>& xbar,
+               std::size_t q) {
+                ds.set_group_covariates(
+                    std::vector<double>(xbar.data(), xbar.data() + xbar.shape(0)), q);
+            },
+            nb::arg("xbar"), nb::arg("q"),
+            "fit(groups=) M5: the groups' covariates (n_groups x q, row-major) for the "
+            "correlated-random-effects constraint.")
         .def_prop_ro("n_groups", &miter::Dataset::n_groups)
         .def("cat_categories",
              [](const miter::Dataset& ds, std::size_t feature_idx) {
@@ -826,7 +851,8 @@ NB_MODULE(_core, m) {
     m.def("fit_booster", &fit_booster_py, nb::arg("ds"), nb::arg("objective"), nb::arg("y"),
           nb::arg("sample_weight") = nb::none(), nb::arg("valid_ds") = nb::none(),
           nb::arg("y_valid") = nb::none(), nb::arg("valid_sample_weight") = nb::none(),
-          nb::arg("params"));
+          nb::arg("params"), nb::arg("init_offset") = nb::none(),
+          nb::arg("valid_offset") = nb::none());
 
     m.def("fit_axis_booster", &fit_axis_booster_py, nb::arg("ds"), nb::arg("objective"),
           nb::arg("y"), nb::arg("sample_weight") = nb::none(), nb::arg("valid_ds") = nb::none(),

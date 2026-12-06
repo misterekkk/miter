@@ -135,6 +135,12 @@ public:
     const std::vector<std::uint32_t>& row_time() const noexcept { return row_time_; }
     bool has_groups() const noexcept { return !row_groups_.empty(); }
     bool has_time() const noexcept { return !row_time_.empty(); }
+    /// fit(groups=) M5 (core/exp_re.hpp): per-group covariates for the correlated-random-effects
+    /// constraint, row-major n_groups x q (the groups' mean numeric features, standardised), or
+    /// empty. Throws std::invalid_argument on a size mismatch or a non-finite value.
+    void set_group_covariates(std::vector<double> xbar, std::size_t q);
+    const std::vector<double>& group_covariates() const noexcept { return group_xbar_; }
+    std::size_t n_group_covariates() const noexcept { return group_q_; }
 
 private:
     std::size_t n_rows_ = 0;
@@ -156,6 +162,8 @@ private:
     std::vector<std::uint32_t> row_groups_;
     std::uint32_t n_groups_ = 0U;
     std::vector<std::uint32_t> row_time_;
+    std::vector<double> group_xbar_;
+    std::size_t group_q_ = 0U;
 };
 
 } // namespace miter

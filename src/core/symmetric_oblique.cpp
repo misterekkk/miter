@@ -923,12 +923,12 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             // Pass 2: bins (the fast paths' floor((p - pmin) * 64 / range)) and the four sums.
             for (std::size_t t = 0; t < n_root; ++t) {
                 const std::int64_t pv = proj[t];
-                const std::uint8_t b =
-                    (pv == kMissing) ? kMissingBinSentinel
-                    : sym.obl_qbins  ? oblique_qbin_index64(qe, pv)
-                                     : static_cast<std::uint8_t>(
-                                          div.div(static_cast<std::uint64_t>(pv - pmin) *
-                                                  static_cast<std::uint64_t>(kObliqueBins)));
+                const std::uint8_t b = (pv == kMissing) ? kMissingBinSentinel
+                                       : sym.obl_qbins
+                                           ? oblique_qbin_index64(qe, pv)
+                                           : static_cast<std::uint8_t>(
+                                                 div.div(static_cast<std::uint64_t>(pv - pmin) *
+                                                         static_cast<std::uint64_t>(kObliqueBins)));
                 const std::size_t cell = static_cast<std::size_t>(leaf_ids[t]) * kStride + b;
                 hist[cell].g += static_cast<double>(g_seq[t]);
                 hist[cell].h += static_cast<double>(h_seq[t]);

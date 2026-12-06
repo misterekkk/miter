@@ -61,6 +61,48 @@ def encode_groups(arr: NDArray[Any]) -> tuple[NDArray[np.uint32], int]:
     return np.ascontiguousarray(codes, dtype=np.uint32), int(len(uniques))
 
 
+def group_labels(struct: dict[str, Any]) -> list[Any]:
+    """The label of each dense group id (the first row of the group gives it)."""
+    ids = struct["group_ids"]
+    _, first = np.unique(ids, return_index=True)
+    raw = np.asarray(struct["group_raw"])
+    return [raw[i].item() if hasattr(raw[i], "item") else raw[i] for i in first]
+
+
+MAX_GROUP_COVARIATES = 64
+
+
+def group_covariates(X: Any, struct: dict[str, Any]) -> tuple[NDArray[np.float64], int]:
+    """M5 _cre: each group's mean of the standardised numeric columns of X (missing values count
+    as the column mean; the group column itself and columns constant over rows are left out; at
+    most MAX_GROUP_COVARIATES columns, the first ones). Row-major n_groups x q, flattened."""
+    import pandas as pd
+
+    ids = struct["group_ids"]
+    k = int(struct["n_groups"])
+    if isinstance(X, pd.DataFrame):
+        cols = [c for c in X.columns if c != struct.get("group_column")
+                and not isinstance(X[c].dtype, pd.CategoricalDtype)
+                and np.issubdtype(np.asarray(X[c]).dtype, np.number)]
+        Z = np.asarray(X[cols], dtype=np.float64) if cols else np.zeros((len(ids), 0))
+    else:
+        Z = np.asarray(X, dtype=np.float64)
+        if Z.ndim != 2:
+            Z = Z.reshape(len(ids), -1)
+    mu = np.nanmean(Z, axis=0) if Z.shape[1] else np.zeros(0)
+    sd = np.nanstd(Z, axis=0) if Z.shape[1] else np.zeros(0)
+    keep = np.isfinite(sd) & (sd > 0)
+    Z = Z[:, keep][:, :MAX_GROUP_COVARIATES]
+    mu, sd = mu[keep][:MAX_GROUP_COVARIATES], sd[keep][:MAX_GROUP_COVARIATES]
+    Zs = np.nan_to_num((Z - mu) / sd)
+    q = Zs.shape[1]
+    out = np.zeros((k, q))
+    cnt = np.bincount(ids, minlength=k).astype(np.float64)
+    for j in range(q):
+        out[:, j] = np.bincount(ids, weights=Zs[:, j], minlength=k) / np.maximum(cnt, 1.0)
+    return np.ascontiguousarray(out.ravel()), q
+
+
 def time_to_float(arr: NDArray[Any]) -> NDArray[np.float64]:
     """Time values as float64 (datetimes as ns since the epoch); missing values are rejected."""
     import pandas as pd
@@ -97,6 +139,7 @@ def resolve(
     """Checked and encoded structure (all None when neither argument is given)."""
     out: dict[str, Any] = {
         "group_ids": None,
+        "group_raw": None,
         "n_groups": 0,
         "group_column": None,
         "time_rank": None,
@@ -106,7 +149,7 @@ def resolve(
     if groups is not None:
         arr, col = _column_or_array(X, groups, n_rows, "groups")
         ids, k = encode_groups(arr)
-        out.update(group_ids=ids, n_groups=k, group_column=col)
+        out.update(group_ids=ids, group_raw=arr, n_groups=k, group_column=col)
     if time is not None:
         arr, col = _column_or_array(X, time, n_rows, "time")
         rank, tf = encode_time(arr)
@@ -119,7 +162,7 @@ def subset(struct: dict[str, Any], keep: NDArray[np.bool_]) -> dict[str, Any]:
     out = dict(struct)
     if struct["group_ids"] is not None:
         ids, k = encode_groups(struct["group_ids"][keep])
-        out.update(group_ids=ids, n_groups=k)
+        out.update(group_ids=ids, group_raw=struct["group_raw"][keep], n_groups=k)
     if struct["time_values"] is not None:
         tf = struct["time_values"][keep]
         _, inv = np.unique(tf, return_inverse=True)

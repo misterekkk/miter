@@ -117,6 +117,14 @@ class TrainResult:
     model: Model
     train_loss: list[float]
     valid_loss: list[float]
+    es_limit_z: float
+    es_limit_window: int
+    step_lr: list[float]
+    valid_auc: list[float]
+    best_iteration_metric: str
+    group_effects: list[float]
+    re_tau2: float
+    re_phi: float
     def final_train_scores(self) -> NDArray[np.float64]: ...
 
 class TransformedData:
@@ -145,6 +153,7 @@ class Dataset:
     def set_row_structure(
         self, groups: NDArray[np.uint32], n_groups: int, time_rank: NDArray[np.uint32]
     ) -> None: ...
+    def set_group_covariates(self, xbar: NDArray[np.float64], q: int) -> None: ...
     def codes(self) -> NDArray[np.int16]: ...
     def unsigned_codes(self) -> NDArray[np.uint16]: ...
     def bins(self) -> NDArray[np.uint8]: ...
@@ -201,6 +210,8 @@ def fit_booster(
     y_valid: NDArray[np.float64] | None = None,
     valid_sample_weight: NDArray[np.float64] | None = None,
     params: Params = ...,
+    init_offset: NDArray[np.float64] | None = None,
+    valid_offset: NDArray[np.float64] | None = None,
 ) -> TrainResult: ...
 def fit_axis_booster(
     ds: Dataset,
