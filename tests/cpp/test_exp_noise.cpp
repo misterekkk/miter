@@ -216,6 +216,61 @@ TEST(ExpNoise, EbcatPoolTotalGate) {
     }
 }
 
+// MITER_EXP_EBCAT=pool,share: the running pool is the DerSimonian-Laird meta-analysis of the
+// tables' raw tau_g^2 moments; a prior with omega^2 = 0 sets every table's tau_g^2 to mu vbar.
+TEST(ExpNoise, EbcatPoolSharedVariancePrior) {
+    miter::EbVarPool pool;
+    miter::EbVarShare pr;
+    EXPECT_FALSE(pool.prior(pr));
+    pool.add(0.5, 1.0);
+    pool.add(std::numeric_limits<double>::quiet_NaN(), 1.0); // no within-bin df: ignored
+    EXPECT_FALSE(pool.prior(pr));
+    pool.add(0.5, 4.0);
+    ASSERT_TRUE(pool.prior(pr));
+    EXPECT_NEAR(pr.mu, 0.5, 1e-15); // omega^2 = 0: the random-effects mean is the fixed one
+    EXPECT_EQ(pr.omega2, 0.0);
+    pool.add(10.0, 0.01); // far from the others: between-table spread
+    ASSERT_TRUE(pool.prior(pr));
+    EXPECT_GT(pr.omega2, 0.0);
+    // Two leaves with opposite category effects: pool sees a leaf-specific (gamma) variance.
+    const double d[4] = {0.5, -0.5, 0.4, -0.4};
+    std::vector<miter::HistBin> two(8);
+    for (std::size_t l = 0; l < 2U; ++l) {
+        for (std::size_t b = 0; b < 4U; ++b) {
+            const double e = (l == 0U) ? d[b] : -d[b];
+            two[l * 4U + b] = {20.0 * e, 20.0, 20};
+        }
+    }
+    const double vv[2] = {1.0, 1.0};
+    double mm[2];
+    double raw[2];
+    std::vector<double> gp(8);
+    std::vector<double> pp(8);
+    std::vector<double> gs(8);
+    std::vector<double> ps(8);
+    ASSERT_TRUE(miter::ebcat_pool(two.data(), 2U, 4U, 4U, nullptr, vv, mm, gp.data(), pp.data(),
+                                  nullptr, 0, nullptr, raw));
+    EXPECT_GT(raw[0], 0.0);
+    EXPECT_GT(raw[1], 0.0);
+    const miter::EbVarShare zero{};
+    // A zero prior (all earlier tables null, no spread) removes the interaction: no evidence left.
+    EXPECT_FALSE(miter::ebcat_pool(two.data(), 2U, 4U, 4U, nullptr, vv, mm, gs.data(), ps.data(),
+                                   nullptr, 3, &zero));
+    // Without a prior, share is pool.
+    ASSERT_TRUE(miter::ebcat_pool(two.data(), 2U, 4U, 4U, nullptr, vv, mm, gs.data(), ps.data(),
+                                  nullptr, 3, nullptr));
+    for (std::size_t i = 0; i < 8U; ++i) {
+        EXPECT_EQ(gs[i], gp[i]);
+    }
+    // A prior centred on this table's own estimate with no spread keeps it.
+    const miter::EbVarShare own{raw[0], 0.0};
+    ASSERT_TRUE(miter::ebcat_pool(two.data(), 2U, 4U, 4U, nullptr, vv, mm, gs.data(), ps.data(),
+                                  nullptr, 3, &own));
+    for (std::size_t i = 0; i < 8U; ++i) {
+        EXPECT_NEAR(gs[i], gp[i], 1e-9);
+    }
+}
+
 // MITER_EXP_EBLEAF: flat prior with tau2 = 0 gives every leaf the root mean; hier on a one-level
 // tree with a strong split keeps the leaves near their own means; hier0 / flat0 ignore bar.
 TEST(ExpNoise, EbleafPosterior) {

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace miter {
 
@@ -115,7 +116,8 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
 
 bool ebcat_pool(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
                 const std::int32_t* leaf_c, const double* v_leaf, double* m_out, double* gt_out,
-                double* pv_out, double* nv_out, int total_gate) noexcept {
+                double* pv_out, double* nv_out, int total_gate, const EbVarShare* share,
+                double* raw_out) noexcept {
     const auto used = [&](std::size_t l, std::size_t b) {
         const HistBin& hb = fh[l * stride + b];
         const double vl = v_leaf[l];
@@ -178,6 +180,32 @@ bool ebcat_pool(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std
         w_g += s1 - s2 / s1;
     }
     double tau_g = (w_g > 0.0) ? (q_g - df_g) / w_g : 0.0;
+    // MITER_EXP_EBCAT=share: this table's raw moment in noise units (vbar = H-weighted mean v_l).
+    double hv = 0.0;
+    double hsum = 0.0;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        for (std::size_t b = 0; b < nb; ++b) {
+            if (used(l, b)) {
+                hv += fh[l * stride + b].h * v_leaf[l];
+                hsum += fh[l * stride + b].h;
+            }
+        }
+    }
+    const double vbar = (hsum > 0.0) ? hv / hsum : 0.0;
+    const double rho = (vbar > 0.0 && df_g > 0.0 && w_g > 0.0)
+                           ? tau_g / vbar
+                           : std::numeric_limits<double>::quiet_NaN();
+    const double rho_var = 2.0 * df_g / (w_g * vbar * w_g * vbar);
+    if (raw_out != nullptr) {
+        raw_out[0] = (std::isfinite(rho) && std::isfinite(rho_var))
+                         ? rho
+                         : std::numeric_limits<double>::quiet_NaN();
+        raw_out[1] = std::isfinite(raw_out[0]) ? rho_var : std::numeric_limits<double>::quiet_NaN();
+    }
+    if (total_gate == 3 && share != nullptr && std::isfinite(rho) && std::isfinite(rho_var)) {
+        const double k = (share->omega2 > 0.0) ? share->omega2 / (share->omega2 + rho_var) : 0.0;
+        tau_g = (share->mu + k * (rho - share->mu)) * vbar;
+    }
     if (!(tau_g > 0.0) || !std::isfinite(tau_g)) {
         tau_g = 0.0;
     }
@@ -235,7 +263,7 @@ bool ebcat_pool(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std
     if (!(tau_a > 0.0) || !std::isfinite(tau_a)) {
         tau_a = 0.0;
     }
-    if (total_gate > 0) {
+    if (total_gate == 1 || total_gate == 2) {
         // MITER_EXP_EBCAT=tot: one evidence gate. The total between-cell variance tau^2 = tau_a^2 +
         // tau_g^2 is the full table's moment estimate (all sum_l (bins_l - 1) df, truncated once,
         // as the per-cell model); the two marginal moments only decide its split. Two separately
@@ -538,6 +566,39 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
     }
 
     return best;
+}
+
+void EbVarPool::add(double r, double v) {
+    if (!std::isfinite(r) || !(v > 0.0) || !std::isfinite(v)) {
+        return;
+    }
+    const double w = 1.0 / v;
+    s1 += w;
+    s2 += w * w;
+    sx += w * r;
+    sxx += w * r * r;
+    rho.push_back(r);
+    var.push_back(v);
+}
+
+bool EbVarPool::prior(EbVarShare& out) const noexcept {
+    const double n = static_cast<double>(rho.size());
+    const double wd = (s1 > 0.0) ? s1 - s2 / s1 : 0.0;
+    if (!(n >= 2.0) || !(wd > 0.0)) {
+        return false;
+    }
+    const double q = sxx - sx * sx / s1;
+    const double om = (q - (n - 1.0)) / wd;
+    out.omega2 = (om > 0.0 && std::isfinite(om)) ? om : 0.0;
+    double sw = 0.0;
+    double swx = 0.0;
+    for (std::size_t j = 0; j < rho.size(); ++j) {
+        const double w = 1.0 / (var[j] + out.omega2);
+        sw += w;
+        swx += w * rho[j];
+    }
+    out.mu = swx / sw;
+    return std::isfinite(out.mu);
 }
 
 } // namespace miter

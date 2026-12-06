@@ -101,6 +101,14 @@ def test_totg_is_thread_independent() -> None:
     assert np.array_equal(fit(**kv), fit(n_jobs=4, **kv))
 
 
+@pytest.mark.parametrize("ebcat", ["full,pool,share", "1,pool,share"])
+def test_share_is_thread_independent(ebcat: str) -> None:
+    kv = dict(FULL, MITER_EXP_EBCAT=ebcat)
+    a = fit(**kv)
+    assert np.all(np.isfinite(a))
+    assert np.array_equal(a, fit(n_jobs=4, **kv))
+
+
 def test_tot_without_pool_is_a_no_op() -> None:
     assert np.array_equal(fit(**dict(FULL, MITER_EXP_EBCAT="full,tot")), fit(**FULL))
 
@@ -121,6 +129,7 @@ def test_pool_changes_model_and_is_thread_independent() -> None:
         ("MITER_EXP_EBCAT", "full,poll"),
         ("MITER_EXP_EBCAT", "full,unbiased"),
         ("MITER_EXP_EBCAT", "full,total"),
+        ("MITER_EXP_EBCAT", "full,shared"),
     ],
 )
 def test_bad_values_raise(key: str, val: str) -> None:

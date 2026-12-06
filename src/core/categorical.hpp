@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <vector>
 
 #include "core/histogram.hpp"
 
@@ -13,6 +14,10 @@ namespace miter {
 
 struct CatSplitCandidate {
     double gain = -std::numeric_limits<double>::infinity();
+    // MITER_EXP_EBCAT=pool,share: this scan's raw tau_g^2 moment in noise units and its null
+    // sampling variance (NaN when the table has no within-bin df), for the shared prior.
+    double eb_rho = std::numeric_limits<double>::quiet_NaN();
+    double eb_rho_var = std::numeric_limits<double>::quiet_NaN();
     std::uint32_t feature = 0;
     CatBitset left_bitset;
     bool default_go_left = true;
@@ -55,10 +60,36 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
 // moment estimate (the per-cell model's evidence gate), split by the two marginal moments.
 // total_gate 2 ("totg"): only tau_g^2 comes from that split (a share of the total, which the full
 // table knows far better than the 1-2 df per bin of the within-bin moment); tau_a^2 keeps its own.
+// total_gate 3 ("share", with share != nullptr): tau_g^2 / vbar (vbar = the H-weighted mean of
+// v_l) is the posterior mean of a normal-normal model over every table of the fit so far,
+// rho_j ~ N(mu, omega^2), raw moment rho^_j ~ N(rho_j, V_j), V_j = 2 df_g / (W_g vbar)^2 (its null
+// sampling variance): rho~ = mu + omega^2 / (omega^2 + V) (rho^ - mu), truncated at 0 once. mu and
+// omega^2 are the DerSimonian-Laird moments of the earlier tables (EbVarShare); without a
+// prior it is pool. raw_out (optional): {rho^, V} of this table (NaN when df_g = 0).
 // Returns false (no evidence the categories differ: tau_a^2 = tau_g^2 = 0) or true.
+struct EbVarShare {
+    double mu = 0.0;
+    double omega2 = 0.0;
+};
 bool ebcat_pool(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
                 const std::int32_t* leaf_c, const double* v_leaf, double* m_out, double* gt_out,
-                double* pv_out, double* nv_out = nullptr, int total_gate = 0) noexcept;
+                double* pv_out, double* nv_out = nullptr, int total_gate = 0,
+                const EbVarShare* share = nullptr, double* raw_out = nullptr) noexcept;
+
+// Running DerSimonian-Laird pool of the tables' raw tau_g^2 moments (MITER_EXP_EBCAT=share),
+// updated in a fixed order (deterministic for any thread count).
+struct EbVarPool {
+    std::vector<double> rho; // the tables' raw moments rho^_j
+    std::vector<double> var; // and their null sampling variances V_j
+    double s1 = 0.0;         // sum 1 / V
+    double s2 = 0.0;         // sum 1 / V^2
+    double sx = 0.0;         // sum rho / V
+    double sxx = 0.0;        // sum rho^2 / V
+    void add(double r, double v);
+    // The prior from the tables so far: omega^2 from the DerSimonian-Laird moment, mu the
+    // random-effects mean (weights 1 / (V_j + omega^2)); false with fewer than 2 tables.
+    [[nodiscard]] bool prior(EbVarShare& out) const noexcept;
+};
 
 // MITER_EXP_EBCAT=unb: the sampling-noise variance of a per-cell shrunken sum h (m + B d) with the
 // weight B = tau2 h / (tau2 h + v) held fixed, B^2 h v. G~^2 minus this is unbiased for the squared

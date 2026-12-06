@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "core/categorical.hpp"
 #include "core/ctr.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/histogram.hpp"
@@ -271,8 +272,12 @@ struct SymmetricWorkspace {
         bool smooth = false;
         bool pool = false; // "pool": two-level (shared + leaf-specific) prior, ebcat_pool
         bool unb = false;  // "unb": score by G~^2 - its sampling-noise variance (null mean 0)
-        int tot = 0; // pool: "tot" (1) one total-variance gate; "totg" (2) tau_g^2 from the total
+        int tot = 0; // pool: "tot" (1) one total-variance gate; "totg" (2) tau_g^2 from the total;
+                     // "share" (3) tau_g^2 from a prior shared by every table of the fit
     } ebcat;
+    // MITER_EXP_EBCAT=pool,share: the fit's running pools of tau_g^2, one per (feature, depth)
+    // (index f * 8 + d): a level's interaction variance is exchangeable across trees, not depths.
+    std::vector<EbVarPool> ebcat_share_pools;
     double ebcat_v_cur = -1.0; // this tree's v while EBCAT is on (-1 = off)
     // MITER_EXP_STEP (research switch, off by default; set by the booster): when step_stats is
     // true, every tree leaves its signal and total scores over the final leaves,

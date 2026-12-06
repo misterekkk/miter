@@ -542,13 +542,13 @@ SymmetricWorkspace::EbcatConfig ebcat_config_from_env() {
         cfg.ctr = cfg.ctr || full || tok == "ctr";
         cfg.pen = cfg.pen || full || tok == "pen";
         cfg.smooth = cfg.smooth || full || tok == "smooth";
-        cfg.pool = cfg.pool || tok == "pool";                         // not part of "full"
-        cfg.unb = cfg.unb || tok == "unb";                            // not part of "full"
-        cfg.tot = (tok == "tot") ? 1 : (tok == "totg") ? 2 : cfg.tot; // not part of "full"
+        cfg.pool = cfg.pool || tok == "pool"; // not part of "full"
+        cfg.unb = cfg.unb || tok == "unb";    // not part of "full"
+        cfg.tot = (tok == "tot") ? 1 : (tok == "totg") ? 2 : (tok == "share") ? 3 : cfg.tot;
         if (!full && tok != "1" && tok != "ctr" && tok != "pen" && tok != "smooth" &&
-            tok != "pool" && tok != "unb" && tok != "tot" && tok != "totg") {
+            tok != "pool" && tok != "unb" && tok != "tot" && tok != "totg" && tok != "share") {
             throw std::invalid_argument("MITER_EXP_EBCAT: expected 0, 1, full or a comma list of "
-                                        "1, ctr, pen, smooth, pool, unb, tot, totg; got " +
+                                        "1, ctr, pen, smooth, pool, unb, tot, totg, share; got " +
                                         s);
         }
         pos = end + 1U;
@@ -709,6 +709,8 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     }
     ug_leaf_q = nullptr;
     ebcat = ebcat_config_from_env();
+    ebcat_share_pools.assign((ebcat.pool && ebcat.tot == 3) ? ds.n_features() * 8U : 0U,
+                             EbVarPool{});
     ebcat_v_cur = -1.0;
     ug_pq_active = false;
     if (ebcat.on && qcfg.bits > 0) {
@@ -1593,6 +1595,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         // 2. Categorical K1 splits.
         if (n_cat_act > 0U) {
             double cat_score = choice.cat.gain;
+            // MITER_EXP_EBCAT=pool,share: the prior from the fit's earlier tables (fixed for the
+            // level); this level's tables join the pool in feature order after their scans.
+            const bool eb_share_on = sym.ebcat.pool && sym.ebcat.tot == 3;
+            const auto share_slot = [&](std::uint32_t f) -> EbVarPool& {
+                return sym.ebcat_share_pools[static_cast<std::size_t>(f) * 8U + d];
+            };
             if (n_threads > 1 && n_cat_act >= 2U && n_root * n_cat_act >= 20000U) {
                 std::vector<CatSplitCandidate> cand_res(n_cat_act);
 #ifdef _OPENMP
@@ -1602,6 +1610,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                      ++idx_s) {
                     const auto idx = static_cast<std::size_t>(idx_s);
                     const std::uint32_t f = active_cat[idx];
+                    EbVarShare eb_sh;
+                    const EbVarShare* eb_shp =
+                        (eb_share_on && share_slot(f).prior(eb_sh)) ? &eb_sh : nullptr;
                     const std::uint16_t nb = ws.layout.num_regular_bins[f];
 #ifdef _OPENMP
                     const auto tid = static_cast<std::size_t>(omp_get_thread_num());
@@ -1626,9 +1637,13 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     cand_res[idx] = scan_sym_cat_feature(
                         f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
                         min_gain, params, qh_f, ug_lq, ebcat_v, pqp, sym.ebcat.smooth,
-                        sym.ebcat.pool, sym.ebcat.unb, sym.ebcat.tot);
+                        sym.ebcat.pool, sym.ebcat.unb, sym.ebcat.tot, eb_shp);
                 }
-                for (const CatSplitCandidate& c : cand_res) {
+                for (std::size_t idx = 0; idx < n_cat_act; ++idx) {
+                    const CatSplitCandidate& c = cand_res[idx];
+                    if (eb_share_on) {
+                        share_slot(active_cat[idx]).add(c.eb_rho, c.eb_rho_var);
+                    }
                     if (c.valid) {
                         const double sc = c.gain - cat_pen(c.feature, c.gain);
                         if (sc > cat_score) {
@@ -1655,10 +1670,16 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         qh_f = sym.ug_qhist.data();
                         ug_build_q(f, col, nb, qh_f);
                     }
+                    EbVarShare eb_sh;
+                    const EbVarShare* eb_shp =
+                        (eb_share_on && share_slot(f).prior(eb_sh)) ? &eb_sh : nullptr;
                     const CatSplitCandidate c = scan_sym_cat_feature(
                         f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
                         min_gain, params, qh_f, ug_lq, ebcat_v, pqp, sym.ebcat.smooth,
-                        sym.ebcat.pool, sym.ebcat.unb, sym.ebcat.tot);
+                        sym.ebcat.pool, sym.ebcat.unb, sym.ebcat.tot, eb_shp);
+                    if (eb_share_on) {
+                        share_slot(f).add(c.eb_rho, c.eb_rho_var);
+                    }
                     if (c.valid) {
                         const double sc = c.gain - cat_pen(f, c.gain);
                         if (sc > cat_score) {

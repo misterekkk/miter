@@ -541,8 +541,8 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                                        double total_h, double lam, double min_h, std::int32_t min_c,
                                        double min_gain, const Params& params, const HistBin* qh,
                                        const double* leaf_q, double ebcat_v, const UgNoise* pq,
-                                       bool eb_own_prior, bool eb_pool, bool eb_unb,
-                                       int eb_tot) noexcept {
+                                       bool eb_own_prior, bool eb_pool, bool eb_unb, int eb_tot,
+                                       const EbVarShare* eb_share) noexcept {
     CatSplitCandidate cand;
     double tot_g[256] = {};
     double tot_h[256] = {};
@@ -658,8 +658,13 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
         pool_gt.resize(n_leaves * nb);
         pool_pv.resize(n_leaves * nb);
         pool_nv.resize(unb ? n_leaves * nb : 0U);
-        if (!ebcat_pool(fh, n_leaves, nb, nb, leaf_c, eb_v, eb_m, pool_gt.data(), pool_pv.data(),
-                        unb ? pool_nv.data() : nullptr, eb_tot)) {
+        double raw[2];
+        const bool ok =
+            ebcat_pool(fh, n_leaves, nb, nb, leaf_c, eb_v, eb_m, pool_gt.data(), pool_pv.data(),
+                       unb ? pool_nv.data() : nullptr, eb_tot, eb_share, raw);
+        cand.eb_rho = raw[0];
+        cand.eb_rho_var = raw[1];
+        if (!ok) {
             return cand;
         }
         std::fill(tot_g, tot_g + nb, 0.0);
