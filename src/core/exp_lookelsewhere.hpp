@@ -137,8 +137,9 @@ inline double log_p_adj(Family fam, double c, double s, double eps, double k) no
         // ln(2^{C-1} - 1): the number of two-group partitions.
         const double log_parts =
             (k - 1.0) * std::log(2.0) + std::log1p(-std::exp(-(k - 1.0) * std::log(2.0)));
-        return std::clamp(log_chi2_sf(s * (k - 1.0), c), lp,
-                          log_sidak(lp, std::max(log_parts, 0.0)));
+        // hi >= lo always (log_sidak can round 1 ulp below lp at T = 1).
+        const double hi = std::max(log_sidak(lp, std::max(log_parts, 0.0)), lp);
+        return std::clamp(log_chi2_sf(s * (k - 1.0), c), lp, hi);
     }
     }
     return lp;

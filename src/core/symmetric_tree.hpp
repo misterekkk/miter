@@ -182,6 +182,27 @@ struct SymmetricWorkspace {
     void prepare(const Dataset& ds, const Params& params);
 };
 
+// Reads and validates MITER_EXP_UGAIN, MITER_EXP_MAXT / _PSEL and MITER_EXP_A1 / _B2; throws
+// std::invalid_argument on a bad value. Called for every grow policy: leaf-wise trees ignore valid
+// values (the Python estimator warns once per fit) but reject invalid ones like symmetric trees.
+void validate_exp_switches_from_env();
+
+// MITER_EXP_B2: the depth K in [0, grown] that maximises the summed debiased gain of the kept
+// levels, sum_{j < K} gain[j]; ties go to the shallower depth.
+inline std::size_t b2_keep_depth(const double* gain, std::size_t grown) noexcept {
+    std::size_t keep = 0U;
+    double best = 0.0;
+    double prefix = 0.0;
+    for (std::size_t k = 1U; k <= grown; ++k) {
+        prefix += gain[k - 1U];
+        if (prefix > best) {
+            best = prefix;
+            keep = k;
+        }
+    }
+    return keep;
+}
+
 Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, const Params& params,
                          std::size_t tree_index, TreeWorkspace& ws, std::size_t n_root,
                          bool bagging, double* train_scores,

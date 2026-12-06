@@ -13,6 +13,7 @@
 
 #include "core/booster.hpp"
 #include "core/exp_lookelsewhere.hpp"
+#include "core/symmetric_tree.hpp"
 #include "data/dataset.hpp"
 
 namespace {
@@ -182,6 +183,57 @@ TEST(ExpU2bTest, BadSpecsThrow) {
     EXPECT_NO_THROW(fit());
     set_env("MITER_EXP_A1", nullptr);
     set_env("MITER_EXP_B2", nullptr);
+}
+
+TEST(ExpU2bTest, BadSpecsThrowForLeafwiseToo) {
+    const std::vector<double> X = {0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0};
+    const std::vector<double> y = {0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0};
+    const auto ds = miter::Dataset::fit_numeric(X.data(), 8U, 1U, false);
+    miter::Params prm{};
+    prm.grow_policy = miter::GrowPolicy::Leafwise;
+    prm.n_estimators = 1;
+    prm.early_stopping_rounds = 0;
+    const auto fit = [&] {
+        (void)miter::fit_booster(ds, miter::Objective::Regression, y, {}, nullptr, {}, {}, prm);
+    };
+    for (const char* key : {"MITER_EXP_A1", "MITER_EXP_B2", "MITER_EXP_MAXT", "MITER_EXP_PSEL"}) {
+        set_env(key, "bogus");
+        EXPECT_THROW(fit(), std::invalid_argument) << key;
+        EXPECT_THROW(miter::validate_exp_switches_from_env(), std::invalid_argument) << key;
+        set_env(key, nullptr);
+    }
+    set_env("MITER_EXP_B2", "pen"); // needs MITER_EXP_PSEL or MITER_EXP_A1, leaf-wise too
+    EXPECT_THROW(fit(), std::invalid_argument);
+    set_env("MITER_EXP_A1", "1");
+    EXPECT_NO_THROW(fit()); // valid: ignored by leaf-wise trees
+    set_env("MITER_EXP_A1", nullptr);
+    set_env("MITER_EXP_B2", nullptr);
+    EXPECT_NO_THROW(fit());
+}
+
+TEST(ExpB2Test, KeepsTheArgmaxPrefixDepth) {
+    const auto keep = [](const std::vector<double>& d) {
+        return miter::b2_keep_depth(d.data(), d.size());
+    };
+    // Audit B: the old bottom-up rule kept 3 here (the tail sum 5 - 10 + 10 counted the removed
+    // level); the prefix sums are 0, 10, 15, 5 -> keep 2.
+    EXPECT_EQ(keep({10.0, 5.0, -10.0}), 2U);
+    EXPECT_EQ(keep({5.0, -3.0, 1.0}), 1U);  // prefixes 0, 5, 2, 3
+    EXPECT_EQ(keep({-1.0, 4.0, -2.0}), 2U); // a weak level paid for by the next one
+    EXPECT_EQ(keep({-1.0, 0.5, -2.0}), 0U); // never above the root
+    EXPECT_EQ(keep({0.0, 0.0}), 0U);        // ties go to the shallower depth
+    EXPECT_EQ(keep({3.0, -3.0, 3.0}), 1U);  // 3 = 3: the shallower
+    EXPECT_EQ(keep({}), 0U);
+}
+
+TEST(ExpA1Test, GroupedWithTwoCategoriesIsTheSingleTest) {
+    // C = 2: one partition, the bounds collapse (the old clamp had hi < lo there).
+    namespace a1 = miter::exp_a1;
+    for (const double c : {0.5, 3.0, 20.0}) {
+        EXPECT_NEAR(a1::log_p_adj(a1::Family::Grouped, c, 1.0, 0.1, 2.0), a1::log_chi2_sf(1.0, c),
+                    1e-12)
+            << c;
+    }
 }
 
 } // namespace

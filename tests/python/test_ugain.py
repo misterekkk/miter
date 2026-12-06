@@ -87,10 +87,9 @@ def test_bagging_and_leafwise_run() -> None:
     assert np.isfinite(_pred(a, "bin", 3000)).all()
     # Leaf-wise trees are not changed by the switch.
     lw = dict(grow_policy="leafwise")
-    np.testing.assert_array_equal(
-        _pred(_fit("bin", 1500, None, **lw), "bin", 1500),
-        _pred(_fit("bin", 1500, "2", **lw), "bin", 1500),
-    )
+    with pytest.warns(RuntimeWarning, match="grow_policy='leafwise'"):
+        m = _fit("bin", 1500, "2", **lw)
+    np.testing.assert_array_equal(_pred(_fit("bin", 1500, None, **lw), "bin", 1500), _pred(m, "bin", 1500))
 
 
 def _noise_spread(p: int, mode: str | None, z: str | None = None) -> float:

@@ -155,7 +155,9 @@ def test_save_load_and_pickle(tmp_path: Path) -> None:
 
 def test_leafwise_ignores_the_switches() -> None:
     a = _pred(_fit("bin", 600, grow_policy="leafwise"), "bin", 600)
-    b = _pred(_fit("bin", 600, "kappa=1,floor=0", "1", grow_policy="leafwise"), "bin", 600)
+    with pytest.warns(RuntimeWarning, match="grow_policy='leafwise'"):
+        m = _fit("bin", 600, "kappa=1,floor=0", "1", grow_policy="leafwise")
+    b = _pred(m, "bin", 600)
     np.testing.assert_array_equal(a, b)
 
 
