@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -19,6 +20,7 @@
 #endif
 
 #include "core/categorical.hpp"
+#include "core/exp_lookelsewhere.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_internal.hpp"
 #include "core/tree_learner.hpp"
@@ -244,6 +246,42 @@ SymmetricWorkspace::MaxtConfig maxt_config_from_env() {
         cfg.reps < 1 || cfg.reps > 256) {
         throw std::invalid_argument(
             "MITER_EXP_MAXT: need kappa >= 0, floor in [0, 8], reps in [1, 256]");
+    }
+    return cfg;
+}
+
+// MITER_EXP_A1: "1" (nu from the level, as PSEL) or "q" (nu from MITER_EXP_UGAIN's Q channel).
+// MITER_EXP_B2: "1" or "pen". Unset / "0" = off. MITER_EXP_B2_LOG: diagnostic path.
+SymmetricWorkspace::U2Config u2_config_from_env(int ugain_mode) {
+    SymmetricWorkspace::U2Config cfg;
+    const char* a = std::getenv("MITER_EXP_A1"); // NOLINT(concurrency-mt-unsafe)
+    if (a != nullptr && *a != '\0' && std::string(a) != "0") {
+        const std::string s(a);
+        if (s == "1") {
+            cfg.a1 = 1;
+        } else if (s == "q") {
+            if (ugain_mode == 0) {
+                throw std::invalid_argument("MITER_EXP_A1=q needs MITER_EXP_UGAIN (the Q channel)");
+            }
+            cfg.a1 = 2;
+        } else {
+            throw std::invalid_argument("MITER_EXP_A1: expected 0, 1 or q, got " + s);
+        }
+    }
+    const char* b = std::getenv("MITER_EXP_B2"); // NOLINT(concurrency-mt-unsafe)
+    if (b != nullptr && *b != '\0' && std::string(b) != "0") {
+        const std::string s(b);
+        if (s == "1") {
+            cfg.b2 = 1;
+        } else if (s == "pen") {
+            cfg.b2 = 2;
+        } else {
+            throw std::invalid_argument("MITER_EXP_B2: expected 0, 1 or pen, got " + s);
+        }
+        const char* lg = std::getenv("MITER_EXP_B2_LOG"); // NOLINT(concurrency-mt-unsafe)
+        if (lg != nullptr) {
+            cfg.b2_log = lg;
+        }
     }
     return cfg;
 }
@@ -498,6 +536,10 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     }
     ug_leaf_q = nullptr;
     maxt = maxt_config_from_env();
+    u2 = u2_config_from_env(ucfg.mode);
+    if (u2.b2 == 2 && u2.a1 == 0 && !maxt.psel) {
+        throw std::invalid_argument("MITER_EXP_B2=pen needs MITER_EXP_PSEL or MITER_EXP_A1");
+    }
     maxt_in_cal = false;
     maxt_calibrated = false;
     maxt_tau.fill(0.0);
@@ -518,11 +560,19 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     chunk_leaf_c.resize(max_chunks * final_leaves);
 }
 
-Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, const Params& params,
+Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, const Params& params_in,
                          std::size_t tree_index, TreeWorkspace& ws, std::size_t n_root,
                          bool bagging, double* train_scores, const CtrGrowContext* ctr_ctx) {
     const std::size_t n = ds.n_rows();
     SymmetricWorkspace& sym = ws.sym;
+    // MITER_EXP_B2: no level stop at gain <= min_gain_to_split (any valid split is taken; the
+    // levels are pruned after growth).
+    std::optional<Params> b2_params;
+    if (sym.u2.b2 > 0) {
+        b2_params.emplace(params_in);
+        b2_params->min_gain_to_split = -std::numeric_limits<double>::infinity();
+    }
+    const Params& params = b2_params ? *b2_params : params_in;
     const std::size_t depth_limit = sym.max_depth;
     const std::uint32_t* rows = ws.row_indices.data();
     const bool is_contiguous = !bagging;
@@ -586,7 +636,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     const bool in_cal = sym.maxt_in_cal;
     const bool maxt_stop = sym.maxt.on && !in_cal;
     const bool psel = sym.maxt.psel;
-    const bool need_nu = sym.maxt.on || psel;
+    // MITER_EXP_A1 ranks the families like PSEL with its own penalty (it takes precedence).
+    const int a1 = sym.u2.a1;
+    const bool rank_fam = psel || a1 > 0;
+    const int b2 = in_cal ? 0 : sym.u2.b2;
+    const bool need_nu = sym.maxt.on || psel || a1 == 1;
 
     const float* g_seq = g;
     const float* h_seq = h;
@@ -780,6 +834,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     const std::int16_t* codes_base = (p_num > 0U) ? ds.codes_col_major().data() : nullptr;
 
     std::array<SymSplitChoice, 8> level_splits{};
+    // MITER_EXP_B2: per kept level, its debiased gain and the chosen family's penalty.
+    std::array<double, 8> b2_gain{};
+    std::array<double, 8> b2_pen{};
     std::vector<CtrProjection> used_projs;
     const bool allow_ctr =
         (ctr_ctx != nullptr && ctr_ctx->state != nullptr && ctr_ctx->model != nullptr &&
@@ -819,13 +876,56 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         const double nu = need_nu ? level_nu(n_leaves) : 0.0;
         const double pen_nu = psel ? nu : 0.0;
         double best_score = -std::numeric_limits<double>::infinity();
-        const auto axis_pen = [&](std::uint32_t f) {
-            return psel ? pen_nu * psel_pen_ordered(
-                                       static_cast<double>(ws.layout.num_regular_bins[f]) - 1.0,
-                                       n_leaves)
-                        : 0.0;
+        // A1: the null scale (PSEL's nu, or with "q" the null mean of a balanced cut from the Q
+        // channel, Q_l (H_l / 2) / ((H_l / 2 + lam)(H_l + lam)) averaged over the leaves), the
+        // number s of leaves that can be split and eps = min_data_in_leaf / rows per such leaf.
+        double a1_nu = 0.0;
+        double a1_s = 1.0;
+        double a1_eps = 0.45;
+        if (a1 > 0) {
+            const double mc = std::max(static_cast<double>(min_c), 1.0);
+            double n_split = 0.0;
+            double rows_split = 0.0;
+            double nu_q = 0.0;
+            double n_q = 0.0;
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                if (static_cast<double>(leaf_c[l]) >= 2.0 * mc) {
+                    n_split += 1.0;
+                    rows_split += static_cast<double>(leaf_c[l]);
+                }
+                if (a1 == 2 && leaf_c[l] > 0) {
+                    const double hh = 0.5 * leaf_h[l];
+                    const double den = (hh + lam) * (leaf_h[l] + lam);
+                    nu_q += (den > 0.0) ? leaf_q[l] * hh / den : 0.0;
+                    n_q += 1.0;
+                }
+            }
+            if (n_split > 0.0) {
+                a1_s = n_split;
+                a1_eps = mc / (rows_split / n_split);
+            }
+            a1_nu = (a1 == 1) ? nu : ((n_q > 0.0) ? nu_q / n_q : 0.0);
+        }
+        const auto fam_pen_ordered = [&](double k, double gain) {
+            if (a1 > 0) {
+                return (a1_nu > 0.0) ? a1_nu * exp_a1::pen_scan(gain / a1_nu, a1_s, a1_eps, k)
+                                     : 0.0;
+            }
+            return psel ? pen_nu * psel_pen_ordered(k, n_leaves) : 0.0;
         };
-        const auto cat_pen = [&](std::uint32_t f) {
+        const auto axis_pen = [&](std::uint32_t f, double gain) {
+            return fam_pen_ordered(static_cast<double>(ws.layout.num_regular_bins[f]) - 1.0, gain);
+        };
+        const auto cat_pen = [&](std::uint32_t f, double gain) {
+            if (a1 > 0) {
+                const auto n_cats = static_cast<double>(ws.layout.num_regular_bins[f]);
+                if (!(a1_nu > 0.0)) {
+                    return 0.0;
+                }
+                return (n_cats <= static_cast<double>(std::max(params.max_cat_to_onehot, 0)))
+                           ? a1_nu * exp_a1::pen_onehot(n_cats)
+                           : a1_nu * exp_a1::pen_grouped(gain / a1_nu, a1_s, n_cats);
+            }
             return psel ? pen_nu * psel_pen_cat(ws.layout.num_regular_bins[f],
                                                 params.max_cat_to_onehot, n_leaves)
                         : 0.0;
@@ -893,11 +993,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 const AxisSplitCandidate c = scan_sym_axis_feature(
                     ds, f, nb, has_nan, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, parent_score,
                     total_h, lam, min_h, min_c, min_gain, params, tree_index, static_cast<int>(d),
-                    psel ? -std::numeric_limits<double>::infinity() : choice.axis.gain, qh_f,
+                    rank_fam ? -std::numeric_limits<double>::infinity() : choice.axis.gain, qh_f,
                     ug_lq);
-                if (c.valid && c.gain - axis_pen(f) > axis_score) {
+                if (c.valid && c.gain - axis_pen(f, c.gain) > axis_score) {
                     choice.axis = c;
-                    axis_score = c.gain - axis_pen(f);
+                    axis_score = c.gain - axis_pen(f, c.gain);
                 }
             }
         } else if (n_num_act > 1U) {
@@ -973,7 +1073,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         min_c, min_gain, params, tree_index, static_cast<int>(d), floor_gain, qh_f,
                         ug_lq);
                     cand_res[i0 + gi] = c;
-                    if (!par && !psel && c.valid && c.gain > floor_gain) {
+                    if (!par && !rank_fam && c.valid && c.gain > floor_gain) {
                         floor_gain = c.gain;
                     }
                 }
@@ -1000,9 +1100,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 }
             }
             for (const AxisSplitCandidate& c : cand_res) {
-                if (c.valid && c.gain - axis_pen(c.feature) > axis_score) {
+                if (c.valid && c.gain - axis_pen(c.feature, c.gain) > axis_score) {
                     choice.axis = c;
-                    axis_score = c.gain - axis_pen(c.feature);
+                    axis_score = c.gain - axis_pen(c.feature, c.gain);
                 }
             }
         }
@@ -1054,9 +1154,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                                          min_gain, params, qh_f, ug_lq);
                 }
                 for (const CatSplitCandidate& c : cand_res) {
-                    if (c.valid && c.gain - cat_pen(c.feature) > cat_score) {
+                    if (c.valid && c.gain - cat_pen(c.feature, c.gain) > cat_score) {
                         choice.cat = c;
-                        cat_score = c.gain - cat_pen(c.feature);
+                        cat_score = c.gain - cat_pen(c.feature, c.gain);
                     }
                 }
             } else {
@@ -1081,9 +1181,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     const CatSplitCandidate c = scan_sym_cat_feature(
                         f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
                         min_gain, params, qh_f, ug_lq);
-                    if (c.valid && c.gain - cat_pen(f) > cat_score) {
+                    if (c.valid && c.gain - cat_pen(f, c.gain) > cat_score) {
                         choice.cat = c;
-                        cat_score = c.gain - cat_pen(f);
+                        cat_score = c.gain - cat_pen(f, c.gain);
                     }
                 }
             }
@@ -1115,8 +1215,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                              tree_index, static_cast<int>(d), params, ws.oblique,
                                              sym);
             const double ob_score =
-                choice.oblique.gain -
-                (psel ? pen_nu * psel_pen_ordered(kObliqueBins - 1.0, n_leaves) : 0.0);
+                choice.oblique.gain - fam_pen_ordered(kObliqueBins - 1.0, choice.oblique.gain);
             if (choice.oblique.valid && (!choice.valid || ob_score > best_score)) {
                 choice.kind = NodeKind::Oblique;
                 choice.gain = choice.oblique.gain;
@@ -1134,13 +1233,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 (d >= 1U && sym.use_axis_sub) ? small_bit : nullptr, n_threads, sym, *ctr_ctx);
             const double ctr_score =
                 choice.ctr.gain -
-                (psel ? pen_nu *
-                            psel_pen_ordered(static_cast<double>(params.ctr_max_borders), n_leaves)
-                      : 0.0);
+                fam_pen_ordered(static_cast<double>(params.ctr_max_borders), choice.ctr.gain);
             if (choice.ctr.valid && (!choice.valid || ctr_score > best_score)) {
                 choice.kind = NodeKind::Ctr;
                 choice.gain = choice.ctr.gain;
-                choice.valid = true; // CTR is the last family: best_score is not needed after it
+                choice.valid = true;
+                best_score = ctr_score;
             }
         }
 
@@ -1186,6 +1284,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
         level_splits[d] = choice;
         actual_depth = d + 1U;
+        b2_pen[d] = rank_fam ? choice.gain - best_score : 0.0;
         double honest_parent = 0.0;
         double honest_pg[kSymMaxLeaves / 2U] = {};
         double honest_ph[kSymMaxLeaves / 2U] = {};
@@ -1193,7 +1292,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         if (honest) {
             honest_parent = honest_score(n_leaves, leaf_g, leaf_c);
         }
-        if (honest || ug_mode == 2) {
+        if (honest || ug_mode == 2 || b2 > 0) {
             // The parents, to undo the level (H3's check, MITER_EXP_UGAIN's LCB check).
             std::copy(leaf_g, leaf_g + n_leaves, honest_pg);
             std::copy(leaf_h, leaf_h + n_leaves, honest_ph);
@@ -1338,6 +1437,32 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 }
             }
         }
+        if (b2 > 0) {
+            // The level's debiased gain over the rows the search saw: sum (G^2 - Q) / (H + lam),
+            // children minus parents (Q = sum of g^2; a parent's Q is its children's sum).
+            double qc[kSymMaxLeaves] = {};
+            if (ug_mode > 0) {
+                std::copy(leaf_q, leaf_q + next_leaves, qc);
+            } else {
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    const auto gv = static_cast<double>(g_seq[t]);
+                    qc[leaf_ids[t]] += gv * gv;
+                }
+            }
+            double dg = 0.0;
+            for (std::size_t c = 0; c < next_leaves; ++c) {
+                if (leaf_c[c] > 0 && leaf_h[c] + lam > 0.0) {
+                    dg += (leaf_g[c] * leaf_g[c] - qc[c]) / (leaf_h[c] + lam);
+                }
+            }
+            for (std::size_t pl = 0; pl < n_leaves; ++pl) {
+                if (honest_pc[pl] > 0 && honest_ph[pl] + lam > 0.0) {
+                    const double qp = qc[2U * pl] + qc[2U * pl + 1U];
+                    dg -= (honest_pg[pl] * honest_pg[pl] - qp) / (honest_ph[pl] + lam);
+                }
+            }
+            b2_gain[d] = dg - ((b2 == 2) ? b2_pen[d] : 0.0);
+        }
         if (honest) {
             honest_leaf_stats(next_leaves);
             if (!in_cal && d >= honest_from &&
@@ -1353,6 +1478,56 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 std::copy(honest_pc, honest_pc + n_leaves, leaf_c);
                 actual_depth = d;
                 break;
+            }
+        }
+    }
+
+    // MITER_EXP_B2: remove levels from the bottom while the summed gain of the removed levels is
+    // <= 0; a removed level's leaves merge into their parents (G, H and counts summed).
+    if (b2 > 0 && actual_depth > 0U) {
+        const std::size_t grown = actual_depth;
+        std::size_t keep = grown;
+        double tail = 0.0;
+        while (keep > 0U) {
+            tail += b2_gain[keep - 1U];
+            if (tail > 0.0) {
+                break;
+            }
+            --keep;
+        }
+        if (keep < grown) {
+            const std::size_t shift = grown - keep;
+            for (std::size_t t = 0; t < n_root; ++t) {
+                leaf_ids[t] = static_cast<std::uint8_t>(leaf_ids[t] >> shift);
+            }
+            const std::size_t n_keep = std::size_t{1} << keep;
+            const std::size_t per = std::size_t{1} << shift;
+            for (std::size_t l = 0; l < n_keep; ++l) {
+                double sg = 0.0;
+                double sh = 0.0;
+                std::int32_t sc = 0;
+                for (std::size_t j = l * per; j < (l + 1U) * per; ++j) {
+                    sg += leaf_g[j];
+                    sh += leaf_h[j];
+                    sc += leaf_c[j];
+                }
+                leaf_g[l] = sg;
+                leaf_h[l] = sh;
+                leaf_c[l] = sc;
+            }
+            actual_depth = keep;
+        }
+        if (!sym.u2.b2_log.empty()) {
+            // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
+            std::FILE* fh = std::fopen(sym.u2.b2_log.c_str(), "a");
+            if (fh != nullptr) {
+                (void)std::fprintf(fh, "b2 tree=%zu n_root=%zu grown=%zu kept=%zu", tree_index,
+                                   n_root, grown, keep);
+                for (std::size_t d = 0; d < grown; ++d) {
+                    (void)std::fprintf(fh, " %.6g", b2_gain[d]);
+                }
+                (void)std::fprintf(fh, "\n");
+                (void)std::fclose(fh); // NOLINT(cppcoreguidelines-owning-memory)
             }
         }
     }

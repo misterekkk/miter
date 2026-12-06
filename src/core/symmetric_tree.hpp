@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "core/ctr.hpp"
@@ -161,6 +162,19 @@ struct SymmetricWorkspace {
     std::array<double, 8> maxt_nu{};  // mean nu_d of the shadows (diagnostic)
     std::array<int, 8> maxt_cnt{};    // shadows that reached depth d with a valid split
     std::vector<float> maxt_gflip;
+
+    // MITER_EXP_A1 / MITER_EXP_B2 (research switches, off by default; exp/ugain2-b,
+    // notes/ugain2/IMPL_B.md). A1 ranks the split families like PSEL, with the penalty
+    // nu * 2 ln T, T = a closed-form look-elsewhere trial factor (core/exp_lookelsewhere.hpp);
+    // mode 2 ("q") takes nu from MITER_EXP_UGAIN's Q channel. B2 grows every symmetric tree to
+    // max_depth (no stop at gain <= min_gain_to_split) and then removes whole levels from the
+    // bottom while the summed debiased gain sum (G^2 - Q) / (H + lambda), children minus parents,
+    // of the removed levels is <= 0 (mode 2, "pen": minus each level's family penalty).
+    struct U2Config {
+        int a1 = 0;         // 0 = off, 1 = nu from the level (PSEL's), 2 = nu from the Q channel
+        int b2 = 0;         // 0 = off, 1 = debiased gain, 2 = debiased gain minus the penalty
+        std::string b2_log; // MITER_EXP_B2_LOG: one line per tree (diagnostic)
+    } u2;
 
     void prepare(const Dataset& ds, const Params& params);
 };
