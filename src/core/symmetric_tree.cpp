@@ -490,7 +490,20 @@ void qhist_quantize(SymmetricWorkspace& sym, const float* g_seq, const float* h_
 
 } // namespace
 
+// MITER_EXP_EBCAT: unset / "0" = off, "1" = on.
+bool ebcat_from_env() {
+    const char* v = std::getenv("MITER_EXP_EBCAT"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
+        return false;
+    }
+    if (std::string(v) == "1") {
+        return true;
+    }
+    throw std::invalid_argument("MITER_EXP_EBCAT: expected 0 or 1, got " + std::string(v));
+}
+
 void validate_exp_switches_from_env() {
+    (void)ebcat_from_env();
     (void)loo_f_from_env();
     (void)a2_from_env();
     const int ug = ugain_config_from_env().mode;
@@ -609,6 +622,13 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
         ug_g2.clear();
     }
     ug_leaf_q = nullptr;
+    ebcat = ebcat_from_env();
+    if (ebcat && ucfg.mode > 0) {
+        throw std::invalid_argument("MITER_EXP_EBCAT cannot be combined with MITER_EXP_UGAIN");
+    }
+    if (ebcat && qcfg.bits > 0) {
+        throw std::invalid_argument("MITER_EXP_EBCAT cannot be combined with MITER_EXP_QHIST");
+    }
     maxt = maxt_config_from_env();
     u2 = u2_config_from_env(ucfg.mode, maxt.psel, maxt.on);
     a1_codes.clear();
@@ -788,6 +808,20 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         for (std::size_t t = 0; t < n_root; ++t) {
             ug_g2[t] = g_seq[t] * g_seq[t];
         }
+    }
+
+    // MITER_EXP_EBCAT: the tree's noise variance v = sum g^2 / sum h over the rows the search
+    // sees (serial, in row order: the same at any thread count); -1 = off.
+    double ebcat_v = -1.0;
+    if (sym.ebcat && ds.n_cat_features() > 0U) {
+        double sg2 = 0.0;
+        double sh = 0.0;
+        for (std::size_t t = 0; t < n_root; ++t) {
+            const auto gv = static_cast<double>(g_seq[t]);
+            sg2 += gv * gv;
+            sh += static_cast<double>(h_seq[t]);
+        }
+        ebcat_v = (sh > 0.0 && std::isfinite(sg2 / sh)) ? sg2 / sh : 0.0;
     }
 
     std::uint8_t* leaf_ids = sym.leaf_ids.data();
@@ -1335,7 +1369,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     }
                     cand_res[idx] = scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h,
                                                          leaf_c, total_h, lam, min_h, min_c,
-                                                         min_gain, params, qh_f, ug_lq);
+                                                         min_gain, params, qh_f, ug_lq, ebcat_v);
                 }
                 for (const CatSplitCandidate& c : cand_res) {
                     if (c.valid && c.gain - cat_pen(c.feature, c.gain) > cat_score) {
@@ -1363,7 +1397,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     }
                     const CatSplitCandidate c = scan_sym_cat_feature(
                         f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
-                        min_gain, params, qh_f, ug_lq);
+                        min_gain, params, qh_f, ug_lq, ebcat_v);
                     if (c.valid && c.gain - cat_pen(f, c.gain) > cat_score) {
                         choice.cat = c;
                         cat_score = c.gain - cat_pen(f, c.gain);

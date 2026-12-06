@@ -420,3 +420,80 @@ TEST(CategoricalTest, NanVsRestAxisAndObliqueBitwiseExact) {
 }
 
 } // namespace
+
+// MITER_EXP_EBCAT: the DerSimonian-Laird estimate and the shrunken search.
+TEST(CategoricalTest, EbcatTau2AndShrunkenSearch) {
+    miter::FeatureHistLayout layout;
+    layout.offsets = {0U};
+    layout.num_regular_bins = {8U};
+    layout.has_nan = {0U};
+    layout.is_categorical = {1U};
+    layout.active_features = {0U};
+    layout.active_cat_features = {0U};
+    layout.total_bins = 8U;
+    miter::Params params{};
+    params.min_data_in_leaf = 5;
+    params.max_cat_to_onehot = 4;
+
+    // Six categories of 20 rows (h = 1 each), v = 1. Means 0.3, -0.3, 0.1, -0.1, 0.2, -0.2:
+    // D = 20 * (0.09 * 2 + 0.01 * 2 + 0.04 * 2) = 5.6, df = 5, W = 120 - 6 * 400 / 120 = 100,
+    // tau2 = 0.6 / 100.
+    std::vector<miter::HistBin> hist(8);
+    const double means[6] = {0.3, -0.3, 0.1, -0.1, 0.2, -0.2};
+    for (int b = 0; b < 6; ++b) {
+        hist[static_cast<std::size_t>(b)] = {20.0 * means[b], 20.0, 20};
+    }
+    double m = 1.0;
+    const double tau2 = miter::ebcat_tau2(hist.data(), 1U, 8U, 8U, nullptr, 1.0, &m);
+    EXPECT_NEAR(m, 0.0, 1e-15);
+    EXPECT_NEAR(tau2, 0.006, 1e-12);
+    // B = tau2 * 20 / (tau2 * 20 + 1).
+    const double bf = 0.12 / 1.12;
+    EXPECT_NEAR(miter::ebcat_shrunk_g(6.0, 20.0, 0.0, tau2, 1.0), 6.0 * bf, 1e-12);
+    EXPECT_EQ(miter::ebcat_shrunk_g(1.0, 0.0, 0.5, tau2, 1.0), 0.0);
+
+    // With noise variance v = 2 the same spread is noise (D = 2.8 < df): no partition split,
+    // while the unshrunken search splits.
+    EXPECT_EQ(miter::ebcat_tau2(hist.data(), 1U, 8U, 8U, nullptr, 2.0, &m), 0.0);
+    const auto base = miter::find_best_cat_split(layout, hist.data(), 0.0, 120.0, 120, params);
+    EXPECT_TRUE(base.valid);
+    const auto off = miter::find_best_cat_split(layout, hist.data(), 0.0, 120.0, 120, params, -1.0);
+    EXPECT_EQ(off.gain, base.gain);
+    const auto noise =
+        miter::find_best_cat_split(layout, hist.data(), 0.0, 120.0, 120, params, 2.0);
+    EXPECT_FALSE(noise.valid);
+
+    // v = 1: a split on the shrunken sums, same partition (shrinkage keeps the order), smaller
+    // gain.
+    const auto eb = miter::find_best_cat_split(layout, hist.data(), 0.0, 120.0, 120, params, 1.0);
+    ASSERT_TRUE(eb.valid);
+    EXPECT_LT(eb.gain, base.gain);
+    EXPECT_GT(eb.gain, 0.0);
+    for (std::uint8_t b = 0; b < 6U; ++b) {
+        EXPECT_EQ(miter::cat_bitset_test(eb.left_bitset, b),
+                  miter::cat_bitset_test(base.left_bitset, b));
+    }
+
+    // Strong signal (means +-1, v = 1): B close to 1 and nearly the unshrunken gain.
+    for (int b = 0; b < 6; ++b) {
+        hist[static_cast<std::size_t>(b)].g = (b % 2 == 0) ? 20.0 : -20.0;
+    }
+    const auto sb = miter::find_best_cat_split(layout, hist.data(), 0.0, 120.0, 120, params);
+    const auto se = miter::find_best_cat_split(layout, hist.data(), 0.0, 120.0, 120, params, 1.0);
+    ASSERT_TRUE(sb.valid && se.valid);
+    EXPECT_GT(se.gain, 0.85 * sb.gain);
+    EXPECT_EQ(se.left_bitset.words, sb.left_bitset.words);
+
+    // Two leaves (symmetric layout): the leaf means are removed per leaf, so a pure level shift
+    // between the leaves is no evidence.
+    std::vector<miter::HistBin> two(16);
+    for (int b = 0; b < 6; ++b) {
+        two[static_cast<std::size_t>(b)] = {20.0 * 0.5, 20.0, 20};
+        two[8U + static_cast<std::size_t>(b)] = {20.0 * -0.5, 20.0, 20};
+    }
+    const std::int32_t lc[2] = {120, 120};
+    double m2[2] = {};
+    EXPECT_EQ(miter::ebcat_tau2(two.data(), 2U, 8U, 8U, lc, 1.0, m2), 0.0);
+    EXPECT_NEAR(m2[0], 0.5, 1e-15);
+    EXPECT_NEAR(m2[1], -0.5, 1e-15);
+}
