@@ -1,31 +1,37 @@
 #pragma once
 
-// MITER_EXP_A1 (research switch, exp/ugain2-b): closed-form look-elsewhere penalties for the
-// family ranking of symmetric levels. Each family's best split has the statistic c = gain / nu
-// (nu = the level's null scale, about one chi-square unit per splittable leaf); a scan of k
-// cutpoints over s leaves inflates its null tail by a trial factor T, and the family is ranked by
-// gain - nu * 2 ln T (PSEL's form, with T in place of PSEL's fitted m_eff).
+// MITER_EXP_A1 (research switch, exp/ugain2-b): closed-form look-elsewhere correction for the
+// family ranking of symmetric levels. A family's best split has the statistic c = gain / nu
+// (nu = the level's null scale, about one chi-square unit per splittable leaf, so a fixed cut
+// over s leaves is about chi2_s under the null). The family's look-elsewhere-adjusted p-value is
+// p_adj = 1 - (1 - P(chi2_s > c))^T(c) (Sidak; = T * P(chi2_s > c) in the tail, < 1 in the bulk),
+// T = the trial factor of the family's scan (k = cutpoints, from the bins present), and families
+// are ranked by nu * (-2 ln p_adj): by adjusted p-value, as in ctree / maxstat variable selection,
+// in gain units so that PSEL's code path compares the scores. For large c, -2 ln p_adj ~ c - 2 ln T
+// + (a term common to every family with the same c), i.e. PSEL's form gain - nu * 2 ln m_eff with
+// m_eff = T.
 //
-// Ordered scans (axis feature, oblique direction, CTR column): the sum over s independent leaves
-// of squared standardized partial sums is a squared s-dimensional Brownian bridge over the cut
-// fraction t in [eps, 1 - eps], eps = min_data_in_leaf / rows per leaf. Its maximum has the tail
-//   P(max > c) ~ c^{s/2} e^{-c/2} / (2^{s/2} Gamma(s/2)) [(1 - s/c) ln((1 - eps)^2 / eps^2) + 4/c],
-// which for s = 1 is Miller & Siegmund (1982, Biometrics 38:1011), as coded in R maxstat's
-// pLausen92: phi(b)(b - 1/b) ln((1 - eps)^2 / eps^2) + 4 phi(b) / b with c = b^2. T = that tail /
-// P(chi2_s > c), clamped to [1, k] (Bonferroni over the k cutpoints tried).
+// Ordered scans (axis feature, oblique direction, CTR column; k cutpoints): the sum over s
+// independent leaves of squared standardized partial sums is a squared s-dimensional Brownian
+// bridge over the cut fraction t in [eps, 1 - eps], eps = min_data_in_leaf / rows per leaf, whose
+// maximum has the tail
+//   P(max > c) ~ c^{s/2} e^{-c/2} / (2^{s/2} Gamma(s/2)) [(1 - s/c) ln((1 - eps)^2 / eps^2) + 4/c].
+// For s = 1 this is Miller & Siegmund (1982, Biometrics 38:1011), as coded in R maxstat's
+// pLausen92: phi(b)(b - 1/b) ln((1 - eps)^2 / eps^2) + 4 phi(b) / b with c = b^2 (s > 1 checked by
+// simulation, notes/ugain2/IMPL_B.md). T = that tail / P(chi2_s > c), clamped to [1, k]
+// (Bonferroni over the k cutpoints); below c = s + 3 + sqrt(2 s) (3 above the chi2_s mean plus one
+// sd), where the expansion is not usable (it is not even decreasing in c there), T is held at its
+// value at that edge, so p_adj stays decreasing in c.
 // One-hot categoricals (C one-vs-rest cuts, not a scan): T = C (C >= 3).
 // Grouped categoricals (categories sorted by G/H, C - 1 prefix cuts of a data-chosen order): the
 // gain of any two-group partition is at most the full between-category statistic, chi2 with
-// s (C - 1) degrees of freedom under the null, so T = P(chi2_{s(C-1)} > c) / P(chi2_s > c),
-// clamped to [1, 2^{C-1} - 1] (Bonferroni over all partitions).
-// Below the region where the asymptotics hold (c < s + 3 for scans, c < s (C - 1) for grouped
-// categoricals) T is evaluated at that edge, so the ranking key gain - nu * 2 ln T stays
-// increasing in the gain.
+// s (C - 1) degrees of freedom under the null, so p_adj = P(chi2_{s(C-1)} > c), kept between the
+// single-cut p-value and Sidak over the 2^{C-1} - 1 partitions. A conservative bound.
+// Negative c (B2 or UGAIN can rank non-positive gains): the score continues linearly below 0.
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <limits>
 
 namespace miter::exp_a1 {
 
@@ -88,33 +94,60 @@ inline double log_scan_tail(double c, double s, double eps) noexcept {
            std::log(std::max(bracket, 1e-300));
 }
 
-// 2 ln T for an ordered scan of k cutpoints over s leaves at statistic c.
-inline double pen_scan(double c, double s, double eps, double k) noexcept {
-    if (!(k > 1.0) || !(s >= 1.0)) {
+// ln T for an ordered scan of k cutpoints over s leaves at statistic c >= 0.
+inline double log_trials_scan(double c, double s, double eps, double k) noexcept {
+    if (!(k > 1.0)) {
         return 0.0;
     }
-    const double ce = std::max(std::isfinite(c) ? c : 0.0, s + 3.0);
-    const double log_t = log_scan_tail(ce, s, eps) - log_chi2_sf(s, ce);
-    return 2.0 * std::clamp(log_t, 0.0, std::log(k));
+    const double ce = std::max(c, s + 3.0 + std::sqrt(2.0 * s));
+    return std::clamp(log_scan_tail(ce, s, eps) - log_chi2_sf(s, ce), 0.0, std::log(k));
 }
 
-// 2 ln T for C one-vs-rest categorical cuts.
-inline double pen_onehot(double n_cats) noexcept {
-    return n_cats >= 3.0 ? 2.0 * std::log(n_cats) : 0.0;
-}
-
-// 2 ln T for a grouped (sorted-ratio) categorical with C categories over s leaves at c.
-inline double pen_grouped(double c, double s, double n_cats) noexcept {
-    if (!(n_cats >= 2.0) || !(s >= 1.0)) {
+// ln(1 - (1 - p)^T) from ln p and ln T (Sidak: T independent tests): ~ ln T + ln p in the tail
+// and < 0 (p_adj < 1, strictly decreasing in c) in the bulk, where T * p would pass 1.
+inline double log_sidak(double lp, double lt) noexcept {
+    if (lp + lt < -30.0) {
+        return lp + lt;
+    }
+    if (!(lp < 0.0)) {
         return 0.0;
     }
-    const double dof = s * (n_cats - 1.0);
-    const double ce = std::max(std::isfinite(c) ? c : 0.0, dof);
-    const double log_t = log_chi2_sf(dof, ce) - log_chi2_sf(s, ce);
-    // ln(2^{C-1} - 1): the number of two-group partitions.
-    const double log_cap =
-        (n_cats - 1.0) * std::log(2.0) + std::log1p(-std::exp(-(n_cats - 1.0) * std::log(2.0)));
-    return 2.0 * std::clamp(log_t, 0.0, std::max(log_cap, 0.0));
+    const double lcdf =
+        (lp < -std::log(2.0)) ? std::log1p(-std::exp(lp)) : std::log(-std::expm1(lp));
+    const double pm = -std::expm1(std::exp(lt) * lcdf);
+    return (pm > 0.0) ? std::log(pm) : lp + lt;
+}
+
+// Kinds of family.
+enum class Family { Scan, OneHot, Grouped };
+
+// ln p_adj of a family at statistic c >= 0 over s leaves (k = cutpoints of a scan, or the number of
+// categories C of a categorical).
+inline double log_p_adj(Family fam, double c, double s, double eps, double k) noexcept {
+    const double lp = log_chi2_sf(s, c);
+    switch (fam) {
+    case Family::Scan:
+        return log_sidak(lp, log_trials_scan(c, s, eps, k));
+    case Family::OneHot:
+        return log_sidak(lp, (k >= 3.0) ? std::log(k) : 0.0);
+    case Family::Grouped: {
+        if (!(k >= 2.0)) {
+            return lp;
+        }
+        // ln(2^{C-1} - 1): the number of two-group partitions.
+        const double log_parts =
+            (k - 1.0) * std::log(2.0) + std::log1p(-std::exp(-(k - 1.0) * std::log(2.0)));
+        return std::clamp(log_chi2_sf(s * (k - 1.0), c), lp,
+                          log_sidak(lp, std::max(log_parts, 0.0)));
+    }
+    }
+    return lp;
+}
+
+// The ranking score in units of the statistic: -2 ln p_adj, continued with slope 1 below c = 0.
+inline double score(Family fam, double c, double s, double eps, double k) noexcept {
+    const double cf = std::isfinite(c) ? c : ((c > 0.0) ? 1e300 : -1e300);
+    return -2.0 * log_p_adj(fam, std::max(cf, 0.0), s, eps, k) + std::min(cf, 0.0);
 }
 
 } // namespace miter::exp_a1

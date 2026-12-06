@@ -55,38 +55,47 @@ TEST(ExpA1Test, ScanTailIsMillerSiegmundForOneLeaf) {
     }
 }
 
-TEST(ExpA1Test, PenaltiesAreBoundedAndKeepTheRankingKeyIncreasing) {
-    for (const double s : {1.0, 2.0, 8.0, 32.0}) {
+TEST(ExpA1Test, AdjustedPValuesAreBoundedAndTheScoreIncreases) {
+    using F = a1::Family;
+    for (const double s : {1.0, 2.0, 8.0, 16.0, 32.0, 128.0}) {
         for (const double eps : {1e-4, 0.01, 0.1, 0.45}) {
             double prev = -1e300;
-            for (double c = 0.05; c < 8.0 * s + 60.0; c += 0.05) {
-                const double pen = a1::pen_scan(c, s, eps, 254.0);
-                EXPECT_GE(pen, 0.0);
-                EXPECT_LE(pen, 2.0 * std::log(254.0) + 1e-12);
-                const double key = c - pen;
-                EXPECT_GE(key, prev - 1e-9) << "s=" << s << " eps=" << eps << " c=" << c;
-                prev = key;
+            for (double c = -5.0; c < 8.0 * s + 60.0; c += 0.05) {
+                const double cp = std::max(c, 0.0);
+                const double lp = a1::log_chi2_sf(s, cp);
+                const double la = a1::log_p_adj(F::Scan, cp, s, eps, 254.0);
+                EXPECT_GE(la, lp - 1e-12);
+                EXPECT_LE(la, lp + std::log(254.0) + 1e-12);
+                EXPECT_LE(la, 0.0); // p_adj <= 1
+                const double sc = a1::score(F::Scan, c, s, eps, 254.0);
+                EXPECT_GE(sc, prev - 1e-12) << "s=" << s << " eps=" << eps << " c=" << c;
+                prev = sc;
             }
         }
         for (const double n_cats : {5.0, 16.0, 64.0}) {
             double prev = -1e300;
-            for (double c = 0.05; c < 3.0 * s * n_cats + 100.0; c += 0.25) {
-                const double pen = a1::pen_grouped(c, s, n_cats);
-                EXPECT_GE(pen, 0.0);
-                EXPECT_LE(pen, 2.0 * (n_cats - 1.0) * std::log(2.0) + 1e-12);
-                const double key = c - pen;
-                EXPECT_GE(key, prev - 1e-9) << "s=" << s << " C=" << n_cats << " c=" << c;
-                prev = key;
+            for (double c = -5.0; c < 3.0 * s * n_cats + 100.0; c += 0.25) {
+                const double sc = a1::score(F::Grouped, c, s, 0.1, n_cats);
+                EXPECT_GE(sc, prev) << "s=" << s << " C=" << n_cats << " c=" << c;
+                prev = sc;
             }
         }
     }
-    EXPECT_EQ(a1::pen_scan(10.0, 1.0, 0.1, 1.0), 0.0); // one cutpoint: no look-elsewhere
-    EXPECT_EQ(a1::pen_onehot(2.0), 0.0);
-    EXPECT_NEAR(a1::pen_onehot(4.0), 2.0 * std::log(4.0), 1e-15);
-    // A scan of many cutpoints costs more than a scan of few; a grouped categorical more than
-    // the same number of ordered cutpoints (sorting by G/H chooses the order).
-    EXPECT_GT(a1::pen_scan(20.0, 1.0, 0.02, 254.0), a1::pen_scan(20.0, 1.0, 0.02, 7.0));
-    EXPECT_GT(a1::pen_grouped(20.0, 1.0, 16.0), a1::pen_scan(20.0, 1.0, 0.02, 15.0));
+    // One cutpoint or a binary categorical: the plain chi-square p-value.
+    EXPECT_EQ(a1::log_p_adj(F::Scan, 10.0, 1.0, 0.1, 1.0), a1::log_chi2_sf(1.0, 10.0));
+    EXPECT_EQ(a1::log_p_adj(F::OneHot, 10.0, 1.0, 0.1, 2.0), a1::log_chi2_sf(1.0, 10.0));
+    // Sidak: ~ Bonferroni in the tail, never above 1.
+    EXPECT_NEAR(a1::log_p_adj(F::OneHot, 10.0, 1.0, 0.1, 4.0),
+                a1::log_chi2_sf(1.0, 10.0) + std::log(4.0), 0.01);
+    EXPECT_LT(a1::log_p_adj(F::OneHot, 0.5, 1.0, 0.1, 4.0), 0.0);
+    // At the same statistic: more cutpoints score lower; a grouped categorical (the order is
+    // chosen by sorting on G/H) lower than an ordered scan of as many cutpoints.
+    EXPECT_LT(a1::score(F::Scan, 20.0, 1.0, 0.02, 254.0), a1::score(F::Scan, 20.0, 1.0, 0.02, 7.0));
+    EXPECT_LT(a1::score(F::Grouped, 20.0, 1.0, 0.02, 16.0),
+              a1::score(F::Scan, 20.0, 1.0, 0.02, 15.0));
+    // Score = -2 ln p_adj, i.e. ~ c - 2 ln T + (a term every family shares) for large c.
+    EXPECT_NEAR(a1::score(F::Scan, 0.0, 1.0, 0.1, 1.0), 0.0, 1e-12);
+    EXPECT_NEAR(a1::score(F::Scan, -3.0, 1.0, 0.1, 1.0), -3.0, 1e-12);
 }
 
 // Regression on pure noise over three binary features: B2 grows six levels (re-splits of a used
@@ -147,7 +156,7 @@ TEST(ExpB2Test, PrunesNoiseAndMergesLeaves) {
                 cnt += 1.0;
             }
         }
-        EXPECT_NEAR(v - f0, sum_r / (cnt + prm.lambda_l2), 1e-9);
+        EXPECT_NEAR(v - f0, sum_r / (cnt + prm.lambda_l2), 1e-6); // float32 gradients
     }
 }
 

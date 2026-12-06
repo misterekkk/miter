@@ -175,6 +175,9 @@ struct SymmetricWorkspace {
         int b2 = 0;         // 0 = off, 1 = debiased gain, 2 = debiased gain minus the penalty
         std::string b2_log; // MITER_EXP_B2_LOG: one line per tree (diagnostic)
     } u2;
+    // A1: per feature, the bin codes present in the fit's data (numeric: not counting NaN), i.e.
+    // cutpoints + 1 of an axis scan, or the categories of a categorical.
+    std::vector<double> a1_codes;
 
     void prepare(const Dataset& ds, const Params& params);
 };
