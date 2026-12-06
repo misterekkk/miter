@@ -594,6 +594,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 const bool loo_f = ws.sym.loo_f;
                 const int a2 = ws.sym.a2;
                 const bool a2_pq = a2 > 0 && ws.sym.ucfg.mode == 3; // MITER_EXP_UGAIN=pq
+                // MITER_EXP_MVS gate=snr: the round's signal and noise for the next rate.
+                const bool mvs_gate = ws.mvs_ready && mvs_flags().gate_snr;
+                std::vector<double> cls_sn_s(mvs_gate ? K : 0U);
+                std::vector<double> cls_sn_n(mvs_gate ? K : 0U);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1)                                                      \
     num_threads(n_threads) if (n_threads > 1 && n >= 8192U)
@@ -622,7 +626,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     // MITER_EXP_A2: class k's Q = sum of g_ik^2 per leaf (diagonal, as G and H).
                     double Q[kMaxSymLeaves] = {};
                     double phi[kMaxSymLeaves] = {};
-                    if (a2 > 0 || step_stats) {
+                    if (a2 > 0 || step_stats || mvs_gate) {
                         if (mvs_samp) {
                             // MITER_EXP_MVS: the Horvitz-Thompson Q, sum over the sample of
                             // (w g)^2 (notes/mvsx).
@@ -636,6 +640,19 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                                 const auto gv = static_cast<double>(gk[i]);
                                 Q[leaf_of[i]] += gv * gv;
                             }
+                        }
+                        if (mvs_gate) {
+                            double sn_s = 0.0;
+                            double sn_n = 0.0;
+                            for (std::size_t l = 0U; l < L; ++l) {
+                                const double denom = H[l] + lam;
+                                if (C[l] > 0 && denom > 0.0) {
+                                    sn_s += (G[l] * G[l] - Q[l]) / denom;
+                                    sn_n += Q[l] / denom;
+                                }
+                            }
+                            cls_sn_s[k] = sn_s;
+                            cls_sn_n[k] = sn_n;
                         }
                         if (a2_pq) {
                             // Class k's pooled-noise Q = H_lk * phi_lk (Smyth fit over the leaves).
@@ -700,6 +717,14 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 for (std::size_t k = 0U; k < cls_sig.size(); ++k) {
                     round_sig += cls_sig[k];
                     round_tot += cls_tot[k];
+                }
+                if (mvs_gate) {
+                    ws.mvs_snr_s = 0.0;
+                    ws.mvs_snr_n = 0.0;
+                    for (std::size_t k = 0U; k < K; ++k) {
+                        ws.mvs_snr_s += cls_sn_s[k];
+                        ws.mvs_snr_n += cls_sn_n[k];
+                    }
                 }
                 if (!tree.oblivious) {
                     const std::size_t first_leaf = tree.nodes.size() - L;

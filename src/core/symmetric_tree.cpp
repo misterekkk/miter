@@ -1007,7 +1007,22 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         std::array<double, 8> sum_nu{};
         sym.maxt_cnt.fill(0);
         const auto seed = static_cast<std::uint64_t>(params.random_state);
+        // MITER_EXP_MVS: the sample's weighted g are already gathered (g_ordered) and the
+        // builder reads them, not g; the shadows flip those (keyed by the original row) and the
+        // tree's own values are restored after (the port's shadows saw the unflipped sample).
+        std::vector<float> mvs_g_saved;
+        if (ws.mvs_pre_gathered) {
+            mvs_g_saved.assign(ws.g_ordered.begin(),
+                               ws.g_ordered.begin() + static_cast<std::ptrdiff_t>(n_root));
+        }
         for (int r = 0; r < sym.maxt.reps; ++r) {
+            if (ws.mvs_pre_gathered) {
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    ws.g_ordered[t] = sflip_negative(seed, static_cast<std::uint64_t>(r), rows[t])
+                                          ? -mvs_g_saved[t]
+                                          : mvs_g_saved[t];
+                }
+            }
             for (std::size_t i = 0; i < n; ++i) {
                 sym.maxt_gflip[i] =
                     sflip_negative(seed, static_cast<std::uint64_t>(r), i) ? -g[i] : g[i];
@@ -1032,6 +1047,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
         sym.maxt_in_cal = false;
         sym.maxt_calibrated = true;
+        if (ws.mvs_pre_gathered) {
+            std::copy(mvs_g_saved.begin(), mvs_g_saved.end(), ws.g_ordered.begin());
+            // The shadows' CTR sides and rule=se verdicts are not the tree's.
+            std::fill(ws.mvs_ctr_bits.begin(), ws.mvs_ctr_bits.end(), std::uint8_t{0});
+            ws.mvs_rule_fail = false;
+        }
         if (sym.u2.a1 == 3) {
             constexpr std::size_t kD = SymmetricWorkspace::kA1SfDepths;
             for (std::size_t c = 0; c < SymmetricWorkspace::kA1SfClasses; ++c) {
@@ -1164,13 +1185,27 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         g_seq = sym.q_g.data();
         h_seq = sym.q_h.data();
     }
+    // MITER_EXP_MVS q=naive (control arm): a sampled row's Q term is w g^2 = (w g)^2 / w, the
+    // estimate of the full-data Q only; with q=ht (default) it is (w g)^2, which also carries the
+    // sampling variance of the weighted sums (notes/mvsx/REPORT.md). Null when not sampled.
+    const double* q_inv_w =
+        (ws.mvs_pre_gathered && mvs_flags().q_naive) ? ws.mvs_wt.data() : nullptr;
+    const auto q_term = [q_inv_w](std::size_t t, double gv) noexcept {
+        return (q_inv_w == nullptr || !(q_inv_w[t] > 0.0)) ? gv * gv : gv * gv / q_inv_w[t];
+    };
     // MITER_EXP_UGAIN: g^2 of the rows the search sees (H3's half A when honest).
     const int ug_mode = sym.ucfg.mode;
     float* ug_g2 = nullptr;
     if (ug_mode > 0) {
         ug_g2 = sym.ug_g2.data();
-        for (std::size_t t = 0; t < n_root; ++t) {
-            ug_g2[t] = g_seq[t] * g_seq[t];
+        if (q_inv_w == nullptr) {
+            for (std::size_t t = 0; t < n_root; ++t) {
+                ug_g2[t] = g_seq[t] * g_seq[t];
+            }
+        } else {
+            for (std::size_t t = 0; t < n_root; ++t) {
+                ug_g2[t] = static_cast<float>(q_term(t, static_cast<double>(g_seq[t])));
+            }
         }
     }
 
@@ -1181,8 +1216,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         double sg2 = 0.0;
         double sh = 0.0;
         for (std::size_t t = 0; t < n_root; ++t) {
-            const auto gv = static_cast<double>(g_seq[t]);
-            sg2 += gv * gv;
+            sg2 += q_term(t, static_cast<double>(g_seq[t]));
             sh += static_cast<double>(h_seq[t]);
         }
         ebcat_v = (sh > 0.0 && std::isfinite(sg2 / sh)) ? sg2 / sh : 0.0;
@@ -1326,7 +1360,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
             const std::uint8_t l = leaf_ids[t];
             const double gv = static_cast<double>(g_seq[t]);
-            q[l] += gv * gv;
+            q[l] += q_term(t, gv);
             cnt[l] += 1.0;
         }
         double num = 0.0;
@@ -1361,10 +1395,24 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     const bool allow_ctr =
         (ctr_ctx != nullptr && ctr_ctx->state != nullptr && ctr_ctx->model != nullptr &&
          ctr_ctx->state->effective_max_complexity > 0 && ds.n_cat_features() > 0U);
+    // MITER_EXP_CTR_OOB (audit CTR#4): under bagging, every row's online CTR side per level is
+    // kept, so the rows outside the bag follow the ordered CTR bins as the bag does.
+    const bool ctr_oob = bagging && !ws.mvs_pre_gathered && allow_ctr && train_scores != nullptr &&
+                         !ws.oob_rows.empty() && ctr_oob_flag();
+    if (ctr_oob) {
+        ws.mvs_ctr_bits.assign(n, 0U);
+    }
     std::size_t actual_depth = 0U;
     const double lam = params.lambda_l2;
     const double min_h = params.min_sum_hessian_in_leaf;
-    const std::int32_t min_c = params.min_data_in_leaf;
+    // MITER_EXP_MVS minc=rate (default): a leaf of min_data_in_leaf rows holds about
+    // min_data_in_leaf * n_sample / n sample rows (the count test runs on sample counts).
+    const std::int32_t min_c =
+        (ws.mvs_pre_gathered && !mvs_flags().minc_raw && n > 0U && params.min_data_in_leaf > 1)
+            ? std::max<std::int32_t>(1, static_cast<std::int32_t>(std::llround(
+                                            static_cast<double>(params.min_data_in_leaf) *
+                                            static_cast<double>(n_root) / static_cast<double>(n))))
+            : params.min_data_in_leaf;
     const double min_gain = params.min_gain_to_split;
     const int n_threads =
         std::min(resolve_num_threads(params.n_jobs), static_cast<int>(sym.max_threads));
@@ -2071,8 +2119,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         } else if (choice.kind == NodeKind::Ctr) {
             const std::uint8_t* win_bins = ctr_ctx->state->win_ctr_bins.data();
             const std::uint8_t win_b = ctr_ctx->state->win_ctr_bin_idx;
-            if (ws.mvs_pre_gathered) {
-                // MITER_EXP_MVS: this level's online CTR side for every row (routing after growth).
+            if (ws.mvs_pre_gathered || ctr_oob) {
+                // MITER_EXP_MVS / MITER_EXP_CTR_OOB: this level's online CTR side for every row
+                // (routing after growth).
                 std::uint8_t* bits = ws.mvs_ctr_bits.data();
                 const auto bit = static_cast<std::uint8_t>(1U << d);
                 for (std::size_t i = 0U; i < n; ++i) {
@@ -2471,7 +2520,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     if (a2 > 0 || sym.step_stats) {
         for (std::size_t t = 0; t < n_root; ++t) {
             const auto gv = static_cast<double>(g_exact[t]);
-            leaf_q2[leaf_ids[t]] += gv * gv;
+            leaf_q2[leaf_ids[t]] += q_term(t, gv);
         }
         if (a2_pq) {
             double cnt[kSymMaxLeaves];
@@ -2499,6 +2548,27 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
         sym.step_sig = sig;
         sym.step_tot = tot;
+    }
+
+    if (ws.mvs_ready && mvs_flags().gate_snr && !in_cal) {
+        // MITER_EXP_MVS gate=snr: this tree's signal S and noise N in gain units for the next
+        // tree's rate (over the rows the leaves sum; a sampled tree's leaf=all values replace
+        // them with all rows' in mvs_finish_tree).
+        double qg[kSymMaxLeaves] = {};
+        for (std::size_t t = 0; t < n_root; ++t) {
+            qg[leaf_ids[t]] += q_term(t, static_cast<double>(g_exact[t]));
+        }
+        double sn_s = 0.0;
+        double sn_n = 0.0;
+        for (std::size_t l = 0; l < n_final_leaves; ++l) {
+            const double denom = leaf_h[l] + lam;
+            if (leaf_c[l] > 0 && denom > 0.0) {
+                sn_s += (leaf_g[l] * leaf_g[l] - qg[l]) / denom;
+                sn_n += qg[l] / denom;
+            }
+        }
+        ws.mvs_snr_s = sn_s;
+        ws.mvs_snr_n = sn_n;
     }
 
     double leaf_vals[kSymMaxLeaves] = {};
@@ -2567,7 +2637,18 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     train_scores[rows[t]] += leaf_vals[leaf_ids[t]];
                 }
             }
-            if (!ws.oob_rows.empty()) {
+            if (ctr_oob) {
+                // MITER_EXP_CTR_OOB: route every row with the ordered CTR sides kept per level
+                // (no full-data table, so no row sees its own label); the booster finalizes the
+                // tables after the tree as without bagging.
+                ws.mvs_leaf_of.resize(n);
+                ws.mvs_n_root = 0U;
+                mvs_route_all_rows(ds, params, tree, ws);
+                const std::uint8_t* leaf_of = ws.mvs_leaf_of.data();
+                for (const std::uint32_t r : ws.oob_rows) {
+                    train_scores[r] += leaf_vals[leaf_of[r]];
+                }
+            } else if (!ws.oob_rows.empty()) {
                 if (allow_ctr) {
                     finalize_pending_ctr_tables(ds, *ctr_ctx->state, ctr_ctx->target_y,
                                                 ctr_ctx->prior, ctr_ctx->sample_weight,

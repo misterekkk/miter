@@ -32,6 +32,19 @@
 //              step (already computed by leaf=all); doubles rate when EMA efficiency drops below
 //              thr=T (default 0.80) after warm=W trees (default 10), smoothing ema=A (default
 //              0.10).
+//   q=ht       (default) the noise engine's Q of a sampled node is the Horvitz-Thompson sum over
+//   the
+//              sample of (w g)^2, which estimates the node's noise variance plus the sampling
+//              variance of its weighted sum G (notes/mvsx/REPORT.md); q=naive: sum of w g^2 (the
+//              estimate of the full-data Q alone, blind to the sampling variance; control arm);
+//   minc=rate  (default) min_data_in_leaf is compared with sample counts at the sample's rate:
+//              max(1, round(min_data_in_leaf * n_sample / n)); minc=raw: unscaled (the port's);
+//   gate=snr   statistical rate: each tree's rate is the smallest at which the sampling noise
+//              added to the root's Q, rho(rate) = sum g^2 (1 - p) / p / sum g^2, stays within the
+//              previous tree's signal-to-noise ratio S / N (S = sum_l (G_l^2 - Q_l) / (H_l + lam),
+//              N = sum_l Q_l / (H_l + lam), all rows), times snr=C (default 1); rate= is the floor.
+//              When that rate exceeds rmax=R (default 0.5) the tree is grown on all rows (no speed
+//              left to gain). The first tree uses all rows.
 //   MITER_EXP_MVS_STATS=1 prints the trees / growths / full-data trees / sampled rows at exit.
 // mu solves sum_i min(1, s_i / mu) = rate * m on a strided subsample of m <= 16384 scores (an O(m)
 // selection, not a sort); row i is kept with p_i = min(1, s_i / mu) (one draw per row, keyed by
@@ -42,6 +55,7 @@
 // with bagging_fraction < 1 the switch is ignored.
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -75,14 +89,24 @@ struct MvsFlags {
     double eff_thr = 0.80;
     double eff_ema = 0.10;
     std::size_t eff_warm = 10U;
+    bool q_naive = false;  // q=naive: Q = sum over the sample of w g^2 (control)
+    bool minc_raw = false; // minc=raw: min_data_in_leaf on sample counts, unscaled
+    bool gate_snr = false; // gate=snr: per-tree rate from the previous tree's S / N
+    double snr_c = 1.0;
+    double rmax = 0.5;
 };
 
 /// Process totals for MITER_EXP_MVS_STATS (printed to stderr at exit).
 struct MvsStats {
-    std::size_t trees = 0U; // trees grown with MVS on
-    std::size_t tries = 0U; // sampled growths (a failed rule check adds one)
-    std::size_t full = 0U;  // trees that ended on all rows
-    double rows = 0.0;      // sum over growths of n_sample / n (all rows: 1)
+    std::atomic<std::size_t> trees{0U}; // trees grown with MVS on
+    std::atomic<std::size_t> tries{0U}; // sampled growths (a failed rule check adds one)
+    std::atomic<std::size_t> full{0U};  // trees that ended on all rows
+    std::atomic<double> rows{0.0};      // sum over growths of n_sample / n (all rows: 1)
+    void add_rows(double v) noexcept {
+        double cur = rows.load(std::memory_order_relaxed);
+        while (!rows.compare_exchange_weak(cur, cur + v, std::memory_order_relaxed)) {
+        }
+    }
 };
 inline MvsStats& mvs_stats() {
     static MvsStats s;
@@ -207,6 +231,34 @@ inline MvsFlags parse_mvs_flags(const char* raw) {
             } else {
                 throw std::invalid_argument("MITER_EXP_MVS: unknown rs " + v);
             }
+        } else if (k == "q") {
+            if (v != "ht" && v != "naive") {
+                throw std::invalid_argument("MITER_EXP_MVS: q must be ht or naive, got " + v);
+            }
+            f.q_naive = (v == "naive");
+        } else if (k == "minc") {
+            if (v != "rate" && v != "raw") {
+                throw std::invalid_argument("MITER_EXP_MVS: minc must be rate or raw, got " + v);
+            }
+            f.minc_raw = (v == "raw");
+        } else if (k == "gate") {
+            if (v == "snr") {
+                f.gate_snr = true;
+            } else if (v == "none") {
+                f.gate_snr = false;
+            } else {
+                throw std::invalid_argument("MITER_EXP_MVS: gate must be snr or none, got " + v);
+            }
+        } else if (k == "snr") {
+            f.snr_c = std::stod(v);
+            if (!(f.snr_c > 0.0)) {
+                throw std::invalid_argument("MITER_EXP_MVS: snr must be > 0");
+            }
+        } else if (k == "rmax") {
+            f.rmax = std::stod(v);
+            if (!(f.rmax > 0.0 && f.rmax <= 1.0)) {
+                throw std::invalid_argument("MITER_EXP_MVS: rmax must be in (0, 1]");
+            }
         } else if (k == "min") {
             f.min_rows = static_cast<std::size_t>(std::stoull(v));
         } else {
@@ -222,13 +274,32 @@ inline const MvsFlags& mvs_flags() {
         if (fl.on && std::getenv("MITER_EXP_MVS_STATS") != nullptr) {
             std::atexit([] {
                 const MvsStats& st = mvs_stats();
-                std::fprintf(stderr, "mvs_stats trees=%zu tries=%zu full=%zu rows=%.4f\n", st.trees,
-                             st.tries, st.full, st.rows);
+                std::fprintf(stderr, "mvs_stats trees=%zu tries=%zu full=%zu rows=%.4f\n",
+                             st.trees.load(), st.tries.load(), st.full.load(), st.rows.load());
             });
         }
         return fl;
     }();
     return flags;
+}
+
+/// MITER_EXP_CTR_OOB=1 (audit CTR#4): with bagging_fraction < 1, the rows outside the bag move by
+/// the tree routed through the ordered (online) CTR bins of the tree's permutation, as the in-bag
+/// rows do, instead of the full-data CTR tables (which contain the row's own label). Unset / "0" =
+/// off (the base's).
+inline bool ctr_oob_flag() {
+    static const bool on = [] {
+        const char* v = std::getenv("MITER_EXP_CTR_OOB"); // NOLINT(concurrency-mt-unsafe)
+        if (v == nullptr || v[0] == '\0' || std::string(v) == "0") {
+            return false;
+        }
+        if (std::string(v) != "1") {
+            throw std::invalid_argument("MITER_EXP_CTR_OOB: expected 0 or 1, got " +
+                                        std::string(v));
+        }
+        return true;
+    }();
+    return on;
 }
 
 constexpr std::uint64_t kPurposeMvsFast = 0x3F5A11ULL;

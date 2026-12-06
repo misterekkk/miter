@@ -69,14 +69,17 @@ struct TreeWorkspace {
     bool mvs_rule_fail = false;         // rule=se: set by the builder when a level fails the check
     const float* mvs_score_g = nullptr; // class-major K x n gradients to score rows (shared mc)
     std::size_t mvs_score_k = 0U;
-    bool mvs_ready = false;         // prepare() sized the MVS buffers for this fit
-    std::vector<double> mvs_wt;     // per sample position: 1 / p
-    std::vector<double> mvs_qgg;    // rule=se: (1 - p) * (w*g)^2 per sample position
-    std::vector<double> mvs_qgh;    // rule=se: (1 - p) * (w*g)*(w*h) per sample position
-    std::vector<double> mvs_qhh;    // rule=se: (1 - p) * (w*h)^2 per sample position
-    double mvs_samp_g[256] = {};    // rule=eff: weighted sample leaf g sums
-    double mvs_samp_h[256] = {};    // rule=eff: weighted sample leaf h sums
-    double mvs_eff_ema = 1.0;       // rule=eff: EMA of Newton step efficiency
+    double mvs_rate_override = 0.0; // gate=snr: this tree's solved rate (0 = configured rate)
+    double mvs_snr_s = 0.0;         // gate=snr: last tree's signal sum_l (G^2 - Q) / (H + lam)
+    double mvs_snr_n = 0.0;      // gate=snr: last tree's noise sum_l Q / (H + lam) (0 = none yet)
+    bool mvs_ready = false;      // prepare() sized the MVS buffers for this fit
+    std::vector<double> mvs_wt;  // per sample position: 1 / p
+    std::vector<double> mvs_qgg; // rule=se: (1 - p) * (w*g)^2 per sample position
+    std::vector<double> mvs_qgh; // rule=se: (1 - p) * (w*g)*(w*h) per sample position
+    std::vector<double> mvs_qhh; // rule=se: (1 - p) * (w*h)^2 per sample position
+    double mvs_samp_g[256] = {}; // rule=eff: weighted sample leaf g sums
+    double mvs_samp_h[256] = {}; // rule=eff: weighted sample leaf h sums
+    double mvs_eff_ema = 1.0;    // rule=eff: EMA of Newton step efficiency
     std::size_t mvs_eff_trees = 0U; // rule=eff: trees since last rate double
     std::vector<std::uint8_t> mvs_leaf_of;
     std::vector<std::int16_t> mvs_codes; // sample's numeric codes, column-major (oblique search)
@@ -99,6 +102,9 @@ Tree grow_tree(const Dataset& ds, const float* g, const float* h, const Params& 
 /// from ws.mvs_ctr_bits), into ws.mvs_leaf_of.
 void mvs_route_all_rows(const Dataset& ds, const Params& params, const Tree& tree,
                         TreeWorkspace& ws);
+
+/// lam=cb's state: mean |leaf value| of a finished single-output tree.
+void mvs_set_last_leaf(const Tree& tree, TreeWorkspace& ws) noexcept;
 
 /// MITER_EXP_MVS rule=eff: update Newton efficiency EMA and double rate if below threshold.
 void mvs_update_eff(TreeWorkspace& ws, std::size_t L, const double* G_all, const double* H_all,
