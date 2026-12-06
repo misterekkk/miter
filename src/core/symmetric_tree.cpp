@@ -951,7 +951,16 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         if (ug_mode > 0) {
             sym_detail::ugain_parent_scores(leaf_g, leaf_h, leaf_c, leaf_q, n_leaves, lam,
                                             parent_score);
+            // Read by the CTR / oblique searches of this level only; cleared before return (GCC's
+            // -Wdangling-pointer cannot see that).
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdangling-pointer"
+#endif
             sym.ug_leaf_q = leaf_q;
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
             ug_lq = leaf_q;
         }
 
@@ -1934,6 +1943,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
     }
 
+    sym.ug_leaf_q = nullptr; // pointed at this call's leaf_q
     return tree;
 }
 
