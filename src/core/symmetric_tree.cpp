@@ -241,6 +241,33 @@ int a2_from_env() {
     throw std::invalid_argument("MITER_EXP_A2: expected 0, 1 or soft, got " + s);
 }
 
+// MITER_EXP_EBLEAF: unset / "0" = off, "flat0" = 1, "flat" = 2, "hier" = 3, "hier0" = 4
+// (exp_noise::ebleaf_post).
+int ebleaf_from_env() {
+    const char* v = std::getenv("MITER_EXP_EBLEAF"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0') {
+        return 0;
+    }
+    const std::string s(v);
+    if (s == "0") {
+        return 0;
+    }
+    if (s == "flat0") {
+        return 1;
+    }
+    if (s == "flat") {
+        return 2;
+    }
+    if (s == "hier") {
+        return 3;
+    }
+    if (s == "hier0") {
+        return 4;
+    }
+    throw std::invalid_argument("MITER_EXP_EBLEAF: expected 0, flat0, flat, hier or hier0, got " +
+                                s);
+}
+
 // MITER_EXP_MAXT: "kappa=K[,floor=F][,reps=R][,h3=stack|replace]" or just "K". Unset / "0" = off.
 // MITER_EXP_PSEL: "1" = on. Both are read once per fit (SymmetricWorkspace::prepare).
 SymmetricWorkspace::MaxtConfig maxt_config_from_env() {
@@ -515,9 +542,11 @@ SymmetricWorkspace::EbcatConfig ebcat_config_from_env() {
         cfg.ctr = cfg.ctr || full || tok == "ctr";
         cfg.pen = cfg.pen || full || tok == "pen";
         cfg.smooth = cfg.smooth || full || tok == "smooth";
-        if (!full && tok != "1" && tok != "ctr" && tok != "pen" && tok != "smooth") {
+        cfg.pool = cfg.pool || tok == "pool"; // not part of "full"
+        if (!full && tok != "1" && tok != "ctr" && tok != "pen" && tok != "smooth" &&
+            tok != "pool") {
             throw std::invalid_argument("MITER_EXP_EBCAT: expected 0, 1, full or a comma list of "
-                                        "1, ctr, pen, smooth; got " +
+                                        "1, ctr, pen, smooth, pool; got " +
                                         s);
         }
         pos = end + 1U;
@@ -546,6 +575,7 @@ void validate_exp_switches_from_env() {
     (void)ebcat_from_env();
     (void)loo_f_from_env();
     (void)a2_from_env();
+    (void)ebleaf_from_env();
     const int ug = ugain_config_from_env().mode;
     const auto mcfg = maxt_config_from_env();
     (void)u2_config_from_env(ug, mcfg.psel, mcfg.on);
@@ -647,6 +677,14 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     q_int = false;
     loo_f = loo_f_from_env();
     a2 = a2_from_env();
+    ebleaf = ebleaf_from_env();
+    {
+        const char* dp = std::getenv("MITER_EXP_SHRINK_DUMP"); // NOLINT(concurrency-mt-unsafe)
+        shrink_dump = (dp != nullptr) ? std::string(dp) : std::string();
+    }
+    if (ebleaf > 0 && qcfg.bits > 0) {
+        throw std::invalid_argument("MITER_EXP_EBLEAF cannot be combined with MITER_EXP_QHIST");
+    }
     if (loo_f && qcfg.bits > 0) {
         throw std::invalid_argument("MITER_EXP_LOO_F cannot be combined with MITER_EXP_QHIST");
     }
@@ -1108,6 +1146,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     std::array<double, 8> b2_gain{};
     std::array<double, 8> b2_sf_score{};
     std::array<double, 8> b2_pen{};
+    // MITER_EXP_EBLEAF: per grown level, MAXT's bar kappa tau_d nu_d (the null winner's gain).
+    std::array<double, 8> lvl_bar{};
     std::vector<CtrProjection> used_projs;
     const bool allow_ctr =
         (ctr_ctx != nullptr && ctr_ctx->state != nullptr && ctr_ctx->model != nullptr &&
@@ -1581,9 +1621,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         qh_f = sym.ug_qhist.data() + tid * 4U * sym.max_level_leaves * 256U;
                         ug_build_q(f, col, nb, qh_f);
                     }
-                    cand_res[idx] = scan_sym_cat_feature(
-                        f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
-                        min_gain, params, qh_f, ug_lq, ebcat_v, pqp, sym.ebcat.smooth);
+                    cand_res[idx] =
+                        scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c,
+                                             total_h, lam, min_h, min_c, min_gain, params, qh_f,
+                                             ug_lq, ebcat_v, pqp, sym.ebcat.smooth, sym.ebcat.pool);
                 }
                 for (const CatSplitCandidate& c : cand_res) {
                     if (c.valid) {
@@ -1612,9 +1653,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         qh_f = sym.ug_qhist.data();
                         ug_build_q(f, col, nb, qh_f);
                     }
-                    const CatSplitCandidate c = scan_sym_cat_feature(
-                        f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
-                        min_gain, params, qh_f, ug_lq, ebcat_v, pqp, sym.ebcat.smooth);
+                    const CatSplitCandidate c =
+                        scan_sym_cat_feature(f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c,
+                                             total_h, lam, min_h, min_c, min_gain, params, qh_f,
+                                             ug_lq, ebcat_v, pqp, sym.ebcat.smooth, sym.ebcat.pool);
                     if (c.valid) {
                         const double sc = c.gain - cat_pen(f, c.gain);
                         if (sc > cat_score) {
@@ -1691,6 +1733,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         // gain is above min_gain_to_split.
         if (a1sf_use && b2 == 0 && !(a1sf_level_gain > params_in.min_gain_to_split)) {
             break;
+        }
+        if (!in_cal && sym.maxt.on && sym.maxt_calibrated) {
+            lvl_bar[d] = sym.maxt.kappa * sym.maxt_tau[d] * nu;
         }
         if (in_cal) {
             // SFLIP shadow: record the level's best gain and null scale; the shadow never stops.
@@ -2126,10 +2171,27 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // row's own h_i * phi_l.
     const bool a2_pq = a2 > 0 && ug_mode == 3;
     double a2_phi[kSymMaxLeaves] = {};
-    if (a2 > 0 || sym.step_stats) {
+    const int ebleaf = sym.ebleaf;
+    const bool dump = !sym.shrink_dump.empty() && !in_cal && train_scores != nullptr;
+    double eb_phi[kSymMaxLeaves] = {};
+    double eb_post[kSymMaxLeaves] = {};
+    if (a2 > 0 || sym.step_stats || ebleaf > 0 || dump) {
         for (std::size_t t = 0; t < n_root; ++t) {
             const auto gv = static_cast<double>(g_exact[t]);
             leaf_q2[leaf_ids[t]] += gv * gv;
+        }
+        if (ebleaf > 0 || dump) {
+            // MITER_EXP_EBLEAF: the Smyth fit over the final leaves (as A2 under pq), before A2
+            // replaces leaf_q2 by H phi.
+            double cnt[kSymMaxLeaves];
+            for (std::size_t l = 0; l < n_final_leaves; ++l) {
+                cnt[l] = static_cast<double>(leaf_c[l]);
+            }
+            (void)exp_noise::fit_level(n_final_leaves, cnt, leaf_g, leaf_h, leaf_q2, eb_phi);
+            if (ebleaf > 0) {
+                exp_noise::ebleaf_post(ebleaf, actual_depth, leaf_g, leaf_h, eb_phi, lvl_bar.data(),
+                                       eb_post);
+            }
         }
         if (a2_pq) {
             double cnt[kSymMaxLeaves];
@@ -2164,7 +2226,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     for (std::size_t l = 0; l < n_final_leaves; ++l) {
         const double denom = leaf_h[l] + lam;
         double val = (leaf_c[l] > 0 && denom > 0.0) ? (lr * (-leaf_g[l] / denom)) : 0.0;
-        if (a2 > 0 && val != 0.0) {
+        if (ebleaf > 0) {
+            // MITER_EXP_EBLEAF: the posterior mean replaces -G / (H + lambda) and A2.
+            val = (leaf_c[l] > 0 && leaf_h[l] > 0.0) ? lr * (-eb_post[l]) : 0.0;
+        } else if (a2 > 0 && val != 0.0) {
             val = lr * ((-leaf_g[l] / denom) * a2_leaf_factor(a2, leaf_g[l], leaf_q2[l]));
         }
         leaf_vals[l] = val;
@@ -2176,6 +2241,30 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     }
     if (compact) {
         tree.leaf_values.assign(leaf_vals, leaf_vals + n_final_leaves);
+    }
+    if (dump) {
+        // MITER_EXP_SHRINK_DUMP (diagnostic): int64 tree, n_root, depth, bagging; double bar[8];
+        // per leaf double c, G, H, Q, phi, value; uint8 leaf id per row (row order of the search).
+        // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
+        std::FILE* fh = std::fopen(sym.shrink_dump.c_str(), "ab");
+        if (fh != nullptr) {
+            const std::int64_t hd[4] = {static_cast<std::int64_t>(tree_index),
+                                        static_cast<std::int64_t>(n_root),
+                                        static_cast<std::int64_t>(actual_depth), bagging ? 1 : 0};
+            (void)std::fwrite(hd, sizeof(std::int64_t), 4U, fh);
+            (void)std::fwrite(lvl_bar.data(), sizeof(double), 8U, fh);
+            for (std::size_t l = 0; l < n_final_leaves; ++l) {
+                const double rec[6] = {static_cast<double>(leaf_c[l]),
+                                       leaf_g[l],
+                                       leaf_h[l],
+                                       leaf_q2[l],
+                                       eb_phi[l],
+                                       leaf_vals[l]};
+                (void)std::fwrite(rec, sizeof(double), 6U, fh);
+            }
+            (void)std::fwrite(leaf_ids, 1U, n_root, fh);
+            (void)std::fclose(fh); // NOLINT(cppcoreguidelines-owning-memory)
+        }
     }
 
     if (train_scores != nullptr && sym.loo_f) {

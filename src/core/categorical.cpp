@@ -113,6 +113,140 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
     return (tau2 > 0.0 && std::isfinite(tau2)) ? tau2 : 0.0;
 }
 
+bool ebcat_pool(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
+                const std::int32_t* leaf_c, const double* v_leaf, double* m_out, double* gt_out,
+                double* pv_out) noexcept {
+    const auto used = [&](std::size_t l, std::size_t b) {
+        const HistBin& hb = fh[l * stride + b];
+        const double vl = v_leaf[l];
+        return (leaf_c == nullptr || leaf_c[l] > 0) && hb.c > 0 && hb.h > 0.0 && vl > 0.0 &&
+               std::isfinite(vl);
+    };
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        m_out[l] = 0.0;
+        double gl = 0.0;
+        double hl = 0.0;
+        for (std::size_t b = 0; b < nb; ++b) {
+            gt_out[l * stride + b] = 0.0;
+            pv_out[l * stride + b] = 0.0;
+            if (used(l, b)) {
+                gl += fh[l * stride + b].g;
+                hl += fh[l * stride + b].h;
+            }
+        }
+        if (hl > 0.0) {
+            m_out[l] = gl / hl;
+        }
+    }
+    const auto dev = [&](std::size_t l, std::size_t b) {
+        const HistBin& hb = fh[l * stride + b];
+        return hb.g / hb.h - m_out[l];
+    };
+    // tau_g^2: cells of one bin around the bin's precision-weighted mean (weights h / v_l).
+    double q_g = 0.0;
+    double df_g = 0.0;
+    double w_g = 0.0;
+    for (std::size_t b = 0; b < nb; ++b) {
+        double s1 = 0.0;
+        double s2 = 0.0;
+        double sd = 0.0;
+        int k = 0;
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            if (used(l, b)) {
+                const double w = fh[l * stride + b].h / v_leaf[l];
+                s1 += w;
+                s2 += w * w;
+                sd += w * dev(l, b);
+                ++k;
+            }
+        }
+        if (k < 2) {
+            continue;
+        }
+        const double db = sd / s1;
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            if (used(l, b)) {
+                const double w = fh[l * stride + b].h / v_leaf[l];
+                const double e = dev(l, b) - db;
+                q_g += w * e * e;
+            }
+        }
+        df_g += static_cast<double>(k - 1);
+        w_g += s1 - s2 / s1;
+    }
+    double tau_g = (w_g > 0.0) ? (q_g - df_g) / w_g : 0.0;
+    if (!(tau_g > 0.0) || !std::isfinite(tau_g)) {
+        tau_g = 0.0;
+    }
+    // tau_a^2: the bins' pooled means D_b (noise s_b = 1 / P_b) around their weighted mean.
+    double u = 0.0;
+    double u2 = 0.0;
+    double ud = 0.0;
+    int n_b = 0;
+    double pb[256];
+    double db_arr[256];
+    for (std::size_t b = 0; b < nb && b < 256U; ++b) {
+        double p = 0.0;
+        double sd = 0.0;
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            if (used(l, b)) {
+                const double w = 1.0 / (v_leaf[l] / fh[l * stride + b].h + tau_g);
+                p += w;
+                sd += w * dev(l, b);
+            }
+        }
+        pb[b] = p;
+        db_arr[b] = (p > 0.0) ? sd / p : 0.0;
+        if (p > 0.0) {
+            u += p;
+            u2 += p * p;
+            ud += p * db_arr[b];
+            ++n_b;
+        }
+    }
+    if (n_b < 1 || !(u > 0.0)) {
+        return false;
+    }
+    const double abar = ud / u;
+    double q_a = 0.0;
+    for (std::size_t b = 0; b < nb && b < 256U; ++b) {
+        if (pb[b] > 0.0) {
+            const double e = db_arr[b] - abar;
+            q_a += pb[b] * e * e;
+        }
+    }
+    const double w_a = u - u2 / u;
+    double tau_a = (w_a > 0.0) ? (q_a - static_cast<double>(n_b - 1)) / w_a : 0.0;
+    if (!(tau_a > 0.0) || !std::isfinite(tau_a)) {
+        tau_a = 0.0;
+    }
+    if (!(tau_a > 0.0) && !(tau_g > 0.0)) {
+        return false;
+    }
+    for (std::size_t b = 0; b < nb && b < 256U; ++b) {
+        if (!(pb[b] > 0.0)) {
+            continue;
+        }
+        const double sb = 1.0 / pb[b];
+        const double ka = (tau_a > 0.0) ? tau_a / (tau_a + sb) : 0.0;
+        const double ab = abar + ka * (db_arr[b] - abar);
+        const double va = ka * sb; // Var(alpha_b | data) = tau_a^2 s_b / (tau_a^2 + s_b)
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            if (!used(l, b)) {
+                continue;
+            }
+            const double h = fh[l * stride + b].h;
+            const double s2 = v_leaf[l] / h;
+            const double c = (tau_g > 0.0) ? tau_g / (tau_g + s2) : 0.0;
+            const double post = m_out[l] + ab + c * (dev(l, b) - ab);
+            const double pvar = (1.0 - c) * (1.0 - c) * va + c * s2;
+            gt_out[l * stride + b] = h * post;
+            pv_out[l * stride + b] = h * h * pvar;
+        }
+    }
+    return true;
+}
+
 CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const HistBin* hist,
                                       double parent_g, double parent_h, std::int32_t parent_c,
                                       const Params& params, double ebcat_v) noexcept {

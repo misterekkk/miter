@@ -610,7 +610,30 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             double eb_lg[kSymMaxLeaves];
             double eb_negv[kSymMaxLeaves];
             double eb_ps[kSymMaxLeaves];
-            if (eb) {
+            // MITER_EXP_EBCAT=pool: the two-level model's per-cell posterior sums / variances.
+            const bool eb_pool = eb && sym.ebcat.pool;
+            std::vector<double> pool_gt;
+            std::vector<double> pool_pv;
+            if (eb_pool) {
+                pool_gt.resize(n_leaves * stride);
+                pool_pv.resize(n_leaves * stride);
+                if (!ebcat_pool(hist_f, n_leaves, stride, stride, leaf_c, eb_v, eb_m,
+                                pool_gt.data(), pool_pv.data())) {
+                    job_results[ji] = CtrSplitCandidate{};
+                    continue;
+                }
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    eb_lg[l] = 0.0;
+                    eb_negv[l] = 0.0;
+                    if (leaf_c[l] <= 0) {
+                        continue;
+                    }
+                    for (std::size_t b = 0; b < stride; ++b) {
+                        eb_lg[l] += pool_gt[l * stride + b];
+                        eb_negv[l] -= pool_pv[l * stride + b];
+                    }
+                }
+            } else if (eb) {
                 eb_tau2 = ebcat_tau2(hist_f, n_leaves, stride, stride, leaf_c, sym.ebcat_v_cur,
                                      eb_m, (pq != nullptr) ? eb_v : nullptr);
                 if (!(eb_tau2 > 0.0)) {
@@ -631,6 +654,8 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                         }
                     }
                 }
+            }
+            if (eb) {
                 if (ug) {
                     ugain_parent_scores(eb_lg, leaf_h, leaf_c, eb_negv, n_leaves, lam, eb_ps);
                 } else {
@@ -644,7 +669,10 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             for (std::uint16_t b = 0U; b < nb; ++b) {
                 for (std::size_t l = 0; l < n_leaves; ++l) {
                     const HistBin& hb = hist_f[l * stride + b];
-                    if (eb) {
+                    if (eb_pool) {
+                        gl_arr[l] += pool_gt[l * stride + b];
+                        ql_arr[l] -= pool_pv[l * stride + b];
+                    } else if (eb) {
                         if (hb.c > 0) {
                             gl_arr[l] += ebcat_shrunk_g(hb.g, hb.h, eb_m[l], eb_tau2, eb_v[l]);
                             ql_arr[l] -= ebcat_post_var(hb.h, eb_tau2, eb_v[l]);

@@ -244,6 +244,15 @@ struct SymmetricWorkspace {
     // unchanged. Symmetric trees only.
     int a2 = 0;
 
+    // MITER_EXP_EBLEAF (research switch, off by default; notes/full/shrink): the final leaf values
+    // are posterior means under an empirical-Bayes prior estimated from the tree itself
+    // (exp_noise::ebleaf_post) instead of -G / (H + lambda) (and instead of A2's factor).
+    // 0 = off, 1 = "flat0", 2 = "flat", 3 = "hier", 4 = "hier0" (see ebleaf_post).
+    int ebleaf = 0;
+    // MITER_EXP_SHRINK_DUMP (diagnostic, research only): append each fitted tree's final leaf
+    // statistics and row leaf ids to this file (binary; notes/full/shrink/scripts).
+    std::string shrink_dump;
+
     // MITER_EXP_EBCAT (research switch, off by default; notes/idcat/EBCAT_PREREG_DRAFT.md): the
     // grouped (partition) categorical search runs on empirical-Bayes shrunken per-category
     // gradient sums (ebcat_tau2 / ebcat_shrunk_g in core/categorical.hpp), with the noise
@@ -260,6 +269,7 @@ struct SymmetricWorkspace {
         bool ctr = false;
         bool pen = false;
         bool smooth = false;
+        bool pool = false; // "pool": two-level (shared + leaf-specific) prior, ebcat_pool
     } ebcat;
     double ebcat_v_cur = -1.0; // this tree's v while EBCAT is on (-1 = off)
     // MITER_EXP_STEP (research switch, off by default; set by the booster): when step_stats is

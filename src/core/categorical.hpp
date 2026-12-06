@@ -37,6 +37,23 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
                   const std::int32_t* leaf_c, double v, double* m_out,
                   const double* v_leaf = nullptr) noexcept;
 
+// MITER_EXP_EBCAT=pool: a two-level empirical-Bayes model of the (leaf, bin) cells of one level,
+// theta_lb = m_l + alpha_b + gamma_lb: alpha_b ~ N(abar, tau_a^2) is the category's effect shared
+// by every leaf of the level (a symmetric level applies one partition to all its leaves), gamma_lb
+// ~ N(0, tau_g^2) its leaf-specific part; cell mean g / h has noise v_l / h. Moments
+// (DerSimonian-Laird): tau_g^2 from the spread of a bin's cells around the bin's pooled mean
+// (sum_b (cells of b - 1) df), then tau_a^2 from the spread of the pooled means D_b with noise
+// 1 / sum_l 1 / (v_l / h_lb + tau_g^2) (bins - 1 df). The posterior mean of a cell is
+// m_l + a_b + c_lb (d_lb - a_b), a_b = abar + tau_a^2 / (tau_a^2 + s_b) (D_b - abar),
+// c_lb = tau_g^2 / (tau_g^2 + v_l / h_lb); its posterior variance (1 - c)^2 Var(alpha_b | data) +
+// c v_l / h_lb. One leaf (the root) reduces to ebcat_tau2's model exactly (tau_g^2 = 0).
+// Writes per cell (l * stride + b) the shrunken gradient sum h * posterior mean (gt_out) and the
+// posterior variance of that sum (pv_out); cells with c <= 0 or h <= 0 get 0. m_out[l]: the leaf
+// means. Returns false (no evidence the categories differ: tau_a^2 = tau_g^2 = 0) or true.
+bool ebcat_pool(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
+                const std::int32_t* leaf_c, const double* v_leaf, double* m_out, double* gt_out,
+                double* pv_out) noexcept;
+
 // MITER_EXP_EBCAT with MITER_EXP_UGAIN: the posterior variance of a bin's shrunken gradient sum,
 // v h B with B = tau2 h / (tau2 h + v) (the noise left in h * theta given the data). A partition's
 // score is then its posterior expected gain, sum over children (G~^2 + V) / (H + lambda) minus the
