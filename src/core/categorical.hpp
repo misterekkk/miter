@@ -35,6 +35,8 @@ inline constexpr int kCatRouteOff = 0;
 inline constexpr int kCatRouteEb = 1;
 inline constexpr int kCatRouteHessian = 2;
 inline constexpr int kCatRouteLevels = 3;
+inline constexpr int kCatRouteLevelHessian = 4; // "lvlh": cell h / n_c (each level its mean h)
+inline constexpr int kCatRouteRare = 5;         // "rare": cell h / n_c^2 (rarer levels weigh more)
 int catroute_mode_from_env();
 
 // MITER_EXP_CATROUTE: fills c.absent_bitset (codes b < nb with no rows in any counted leaf) and

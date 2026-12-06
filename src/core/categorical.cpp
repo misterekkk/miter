@@ -1,6 +1,7 @@
 #include "core/categorical.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -28,7 +29,14 @@ int catroute_mode_from_env() {
     if (s == "lvl") {
         return kCatRouteLevels;
     }
-    throw std::invalid_argument("MITER_EXP_CATROUTE: expected 0, 1, eb, h or lvl; got " + s);
+    if (s == "lvlh") {
+        return kCatRouteLevelHessian;
+    }
+    if (s == "rare") {
+        return kCatRouteRare;
+    }
+    throw std::invalid_argument(
+        "MITER_EXP_CATROUTE: expected 0, 1, eb, h, lvl, lvlh or rare; got " + s);
 }
 
 void cat_route_fill(CatSplitCandidate& c, const HistBin* fh, std::size_t n_leaves,
@@ -38,6 +46,7 @@ void cat_route_fill(CatSplitCandidate& c, const HistBin* fh, std::size_t n_leave
         return;
     }
     c.absent_bitset = CatBitset{};
+    std::array<std::int32_t, 256> pooled{}; // rows per code over the counted leaves
     for (std::size_t b = 0; b < nb && b < 256U; ++b) {
         std::int32_t cnt = 0;
         for (std::size_t l = 0; l < n_leaves; ++l) {
@@ -46,6 +55,7 @@ void cat_route_fill(CatSplitCandidate& c, const HistBin* fh, std::size_t n_leave
             }
             cnt += fh[l * stride + b].c;
         }
+        pooled[b] = cnt;
         if (cnt <= 0) {
             cat_bitset_set(c.absent_bitset, static_cast<std::uint8_t>(b));
         }
@@ -75,6 +85,11 @@ void cat_route_fill(CatSplitCandidate& c, const HistBin* fh, std::size_t n_leave
                 continue;
             } else if (mode == kCatRouteEb && tau2 > 0.0 && vl > 0.0) {
                 w = hb.h / (1.0 + hb.h * tau2 / vl);
+            } else if (mode == kCatRouteLevelHessian) {
+                w = hb.h / static_cast<double>(pooled[b]);
+            } else if (mode == kCatRouteRare) {
+                const auto n = static_cast<double>(pooled[b]);
+                w = hb.h / (n * n);
             } else {
                 w = hb.h;
             }

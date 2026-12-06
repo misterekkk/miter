@@ -180,7 +180,7 @@ def test_off_stores_no_routes(grow: str) -> None:
 
 
 @pytest.mark.parametrize("grow", GROWS)
-@pytest.mark.parametrize("mode", ["1", "eb", "h", "lvl"])
+@pytest.mark.parametrize("mode", ["1", "eb", "h", "lvl", "lvlh", "rare"])
 def test_training_unchanged_and_seen_rows_bit_identical(grow: str, mode: str) -> None:
     X, y, Xt, _, unseen = _synthetic(1, 3000)
     off = _fit(grow, X, y, None)
