@@ -1,6 +1,7 @@
 #include "core/categorical.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -18,9 +19,54 @@ struct CatGroup {
 
 } // namespace
 
+double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
+                  const std::int32_t* leaf_c, double v, double* m_out) noexcept {
+    double d_sum = 0.0;
+    double df = 0.0;
+    double w_sum = 0.0;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        m_out[l] = 0.0;
+        if (leaf_c != nullptr && leaf_c[l] <= 0) {
+            continue;
+        }
+        const HistBin* lb = fh + l * stride;
+        double gl = 0.0;
+        double hl = 0.0;
+        double h2 = 0.0;
+        int used = 0;
+        for (std::size_t b = 0; b < nb; ++b) {
+            if (lb[b].c > 0 && lb[b].h > 0.0) {
+                gl += lb[b].g;
+                hl += lb[b].h;
+                h2 += lb[b].h * lb[b].h;
+                ++used;
+            }
+        }
+        if (used == 0 || !(hl > 0.0)) {
+            continue;
+        }
+        const double m = gl / hl;
+        m_out[l] = m;
+        for (std::size_t b = 0; b < nb; ++b) {
+            if (lb[b].c > 0 && lb[b].h > 0.0) {
+                const double dm = lb[b].g / lb[b].h - m;
+                d_sum += lb[b].h * dm * dm;
+            }
+        }
+        df += static_cast<double>(used - 1);
+        w_sum += hl - h2 / hl;
+    }
+    if (!(v > 0.0) || !(w_sum > 0.0)) {
+        return 0.0;
+    }
+    // D / v - df over W / v: (D - df v) / W.
+    const double tau2 = (d_sum - df * v) / w_sum;
+    return (tau2 > 0.0 && std::isfinite(tau2)) ? tau2 : 0.0;
+}
+
 CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const HistBin* hist,
                                       double parent_g, double parent_h, std::int32_t parent_c,
-                                      const Params& params) noexcept {
+                                      const Params& params, double ebcat_v) noexcept {
     CatSplitCandidate best;
     if (layout.active_cat_features.empty() || parent_c < 2 * params.min_data_in_leaf) {
         return best;
@@ -92,6 +138,28 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
             continue;
         }
 
+        // MITER_EXP_EBCAT: the search runs on the shrunken gradient sums (h and c unchanged);
+        // tau2 = 0 means no evidence that the categories differ, so no partition split.
+        const bool eb = ebcat_v >= 0.0;
+        double eb_tau2 = 0.0;
+        double eb_m = 0.0;
+        double eb_parent_g = parent_g;
+        if (eb) {
+            eb_tau2 = ebcat_tau2(fh, 1U, nb, nb, nullptr, ebcat_v, &eb_m);
+            if (!(eb_tau2 > 0.0)) {
+                continue;
+            }
+            eb_parent_g = 0.0;
+            for (std::uint16_t b = 0; b < nb; ++b) {
+                if (fh[b].c > 0) {
+                    eb_parent_g += ebcat_shrunk_g(fh[b].g, fh[b].h, eb_m, eb_tau2, ebcat_v);
+                }
+            }
+        }
+        const auto bin_g = [&](std::uint16_t b) {
+            return eb ? ebcat_shrunk_g(fh[b].g, fh[b].h, eb_m, eb_tau2, ebcat_v) : fh[b].g;
+        };
+
         CatGroup groups[256];
         int n_groups = 0;
         double rare_g = 0.0;
@@ -105,10 +173,11 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
                 continue;
             }
             if (c >= min_grp) {
-                groups[n_groups] = CatGroup{fh[b].g, fh[b].h, 0.0, c, static_cast<std::int16_t>(b)};
+                groups[n_groups] =
+                    CatGroup{bin_g(b), fh[b].h, 0.0, c, static_cast<std::int16_t>(b)};
                 ++n_groups;
             } else {
-                rare_g += fh[b].g;
+                rare_g += bin_g(b);
                 rare_h += fh[b].h;
                 rare_c += c;
             }
@@ -136,7 +205,7 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
 
         const double lam2 = lam + params.cat_l2;
         // The parent is scored with the same L2 as the children, as in the symmetric learner (E19).
-        const double parent_score2 = (parent_g * parent_g) / (parent_h + lam2);
+        const double parent_score2 = (eb_parent_g * eb_parent_g) / (parent_h + lam2);
         const int lim = std::min(std::max(params.max_cat_threshold, 1), n_groups - 1);
         double best_feat_gain = -std::numeric_limits<double>::infinity();
         int best_dir = -1;
@@ -160,7 +229,7 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
                 if (hl < min_h || hr < min_h) {
                     continue;
                 }
-                const double gr = parent_g - gl;
+                const double gr = eb_parent_g - gl;
                 const double gain =
                     (gl * gl) / (hl + lam2) + (gr * gr) / (hr + lam2) - parent_score2;
                 if (gain > best_feat_gain && gain > min_gain) {
@@ -172,6 +241,10 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
             }
         }
 
+        // MITER_EXP_EBCAT: a gain within rounding of 0 is no gain.
+        if (eb && best_dir >= 0 && !(best_feat_gain > 1e-12 * std::fabs(parent_score2))) {
+            best_dir = -1;
+        }
         if (best_dir >= 0 && best_feat_gain > best.gain) {
             best.gain = best_feat_gain;
             best.feature = f;

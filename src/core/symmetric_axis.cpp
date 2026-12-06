@@ -541,7 +541,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                                        const double* leaf_h, const std::int32_t* leaf_c,
                                        double total_h, double lam, double min_h, std::int32_t min_c,
                                        double min_gain, const Params& params, const HistBin* qh,
-                                       const double* leaf_q) noexcept {
+                                       const double* leaf_q, double ebcat_v) noexcept {
     CatSplitCandidate cand;
     double tot_g[256] = {};
     double tot_h[256] = {};
@@ -628,6 +628,42 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
         return cand;
     }
 
+    // MITER_EXP_EBCAT: shrink each (leaf, bin) gradient sum toward its leaf mean; the search
+    // below runs on the shrunken sums (h and c unchanged), with the leaves' shrunken totals in
+    // place of leaf_g. tau2 = 0 means no evidence that the categories differ: no partition split.
+    // Not combined with MITER_EXP_UGAIN (qh == nullptr here; SymmetricWorkspace::prepare).
+    const bool eb = ebcat_v >= 0.0;
+    double eb_tau2 = 0.0;
+    double eb_m[kSymMaxLeaves];
+    double eb_leaf_g[kSymMaxLeaves];
+    if (eb) {
+        eb_tau2 = ebcat_tau2(fh, n_leaves, nb, nb, leaf_c, ebcat_v, eb_m);
+        if (!(eb_tau2 > 0.0)) {
+            return cand;
+        }
+        std::fill(tot_g, tot_g + nb, 0.0);
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            eb_leaf_g[l] = 0.0;
+            if (leaf_c[l] <= 0) {
+                continue;
+            }
+            for (std::uint16_t b = 0; b < nb; ++b) {
+                const HistBin& hb = fh[l * nb + b];
+                if (hb.c > 0) {
+                    const double gt = ebcat_shrunk_g(hb.g, hb.h, eb_m[l], eb_tau2, ebcat_v);
+                    tot_g[b] += gt;
+                    eb_leaf_g[l] += gt;
+                }
+            }
+        }
+    }
+    const double* lg_use = eb ? eb_leaf_g : leaf_g;
+    const auto bin_g = [&](std::size_t l, std::size_t b) {
+        const HistBin& hb = fh[l * nb + b];
+        return eb ? ((hb.c > 0) ? ebcat_shrunk_g(hb.g, hb.h, eb_m[l], eb_tau2, ebcat_v) : 0.0)
+                  : hb.g;
+    };
+
     CatGroup groups[256];
     int n_groups = 0;
     std::int32_t rare_c = 0;
@@ -674,7 +710,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     } else {
         for (std::size_t l = 0; l < n_leaves; ++l) {
             pscore2[l] = (leaf_c[l] > 0 && (leaf_h[l] + lam2) > 0.0)
-                             ? (leaf_g[l] * leaf_g[l]) / (leaf_h[l] + lam2)
+                             ? (lg_use[l] * lg_use[l]) / (leaf_h[l] + lam2)
                              : 0.0;
         }
     }
@@ -697,7 +733,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                 for (std::size_t l = 0; l < n_leaves; ++l) {
                     if (leaf_c[l] > 0) {
                         const HistBin& hb = fh[l * nb + static_cast<std::size_t>(bin)];
-                        gl[l] += hb.g;
+                        gl[l] += bin_g(l, static_cast<std::size_t>(bin));
                         hl[l] += hb.h;
                         cl[l] += hb.c;
                         if (qh != nullptr) {
@@ -712,7 +748,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                         for (std::size_t l = 0; l < n_leaves; ++l) {
                             if (leaf_c[l] > 0) {
                                 const HistBin& hb = fh[l * nb + b];
-                                gl[l] += hb.g;
+                                gl[l] += bin_g(l, b);
                                 hl[l] += hb.h;
                                 cl[l] += hb.c;
                                 if (qh != nullptr) {
@@ -729,7 +765,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                 (qh != nullptr)
                     ? eval_multi_leaf_gain_ug(gl, hl, cl, ql, leaf_g, leaf_h, leaf_c, leaf_q,
                                               pscore2, n_leaves, lam2, min_h, min_c, min_gain, gain)
-                    : eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, pscore2, n_leaves,
+                    : eval_multi_leaf_gain(gl, hl, cl, lg_use, leaf_h, leaf_c, pscore2, n_leaves,
                                            lam2, min_h, min_c, min_gain, gain);
             if (ok && gain > cand.gain) {
                 cand.gain = gain;
@@ -740,6 +776,16 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
         }
     }
 
+    if (eb && best_dir >= 0) {
+        // MITER_EXP_EBCAT: a gain within rounding of 0 is no gain.
+        double ps = 0.0;
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            ps += std::fabs(pscore2[l]);
+        }
+        if (!(cand.gain > 1e-12 * ps)) {
+            return CatSplitCandidate{};
+        }
+    }
     if (best_dir >= 0) {
         cand.feature = f;
         cand.default_go_left = (best_hl >= (total_h - best_hl));

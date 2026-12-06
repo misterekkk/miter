@@ -34,6 +34,10 @@ struct TreeWorkspace {
     std::vector<float> h_ordered;
     // honest_min_depth as resolved for this fit (kHonestOff or 0..8; "auto" already applied).
     int honest_min_depth = kHonestOff;
+    // MITER_EXP_EBCAT on leaf-wise trees (read once per fit), and the current tree's noise
+    // variance v = sum g^2 / sum h over its rows (-1 = off). Symmetric trees use sym.ebcat.
+    bool ebcat = false;
+    double ebcat_v = -1.0;
 
     // Leaf-contiguous working buffers for large datasets (bagging_fraction == 1.0): eliminates
     // scattered row_indices gathers across tree depth while preserving exact row ordering.

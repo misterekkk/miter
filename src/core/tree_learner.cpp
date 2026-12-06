@@ -775,7 +775,7 @@ SplitChoice evaluate_leaf_splits(const Dataset& ds, LeafState& leaf, const std::
 
     if (!ws.layout.active_cat_features.empty()) {
         choice.cat = find_best_cat_split(ws.layout, ws.pool.slot(leaf.hist_slot), leaf.g_sum,
-                                         leaf.h_sum, parent_c, params);
+                                         leaf.h_sum, parent_c, params, ws.ebcat_v);
         // Fixed tie-breaking order: axis < categorical < oblique.
         if (choice.cat.valid && (!choice.valid || choice.cat.gain > choice.gain)) {
             choice.kind = NodeKind::Categorical;
@@ -837,6 +837,8 @@ void TreeWorkspace::prepare(const Dataset& ds, const Params& params) {
 
     if (params.grow_policy == GrowPolicy::Symmetric) {
         sym.prepare(ds, params);
+        ebcat = false;
+        ebcat_v = -1.0;
         pool.reset(0U, 0U);
         axis_wave_hists.resize(0U);
         tmp_left.resize(0U);
@@ -855,9 +857,11 @@ void TreeWorkspace::prepare(const Dataset& ds, const Params& params) {
         return;
     }
 
-    // The research switches act on symmetric trees only; their values are still validated here
-    // so a typo raises for every grow policy.
+    // The research switches act on symmetric trees only (MITER_EXP_EBCAT excepted); their values
+    // are still validated here so a typo raises for every grow policy.
     validate_exp_switches_from_env();
+    ebcat = ebcat_from_env();
+    ebcat_v = -1.0;
     const std::size_t slots = static_cast<std::size_t>(std::max(params.num_leaves, 1)) + 1U;
     pool.reset(slots, layout.total_bins);
     if (layout.active_features.size() < 16U && n >= 32768U) {
@@ -932,6 +936,21 @@ Tree grow_tree(const Dataset& ds, const float* g, const float* h, const Params& 
     const std::uint8_t* bins_base = ds.bins_col_major().data();
     const std::size_t p_num = ds.n_num_features();
     const std::int16_t* codes_base = (p_num > 0U) ? ds.codes_col_major().data() : nullptr;
+
+    // MITER_EXP_EBCAT: this tree's noise variance v = sum g^2 / sum h over its rows (serial, in
+    // row order: the same at any thread count).
+    ws.ebcat_v = -1.0;
+    if (ws.ebcat && ds.n_cat_features() > 0U) {
+        double sg2 = 0.0;
+        double sh = 0.0;
+        for (std::size_t t = 0; t < n_root; ++t) {
+            const std::size_t r = bagging ? ws.row_indices[t] : t;
+            const auto gv = static_cast<double>(g[r]);
+            sg2 += gv * gv;
+            sh += static_cast<double>(h[r]);
+        }
+        ws.ebcat_v = (sh > 0.0 && std::isfinite(sg2 / sh)) ? sg2 / sh : 0.0;
+    }
 
     LeafState root;
     root.node_id = 0U;

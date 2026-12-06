@@ -211,13 +211,24 @@ struct SymmetricWorkspace {
     // unchanged. Symmetric trees only.
     int a2 = 0;
 
+    // MITER_EXP_EBCAT (research switch, off by default; notes/idcat/EBCAT_PREREG_DRAFT.md): the
+    // grouped (partition) categorical search runs on empirical-Bayes shrunken per-category
+    // gradient sums (ebcat_tau2 / ebcat_shrunk_g in core/categorical.hpp), with the noise
+    // variance v = sum g^2 / sum h of each tree. Acts on leaf-wise trees too. Not combined with
+    // MITER_EXP_UGAIN or MITER_EXP_QHIST.
+    bool ebcat = false;
+
     void prepare(const Dataset& ds, const Params& params);
 };
 
-// Reads and validates MITER_EXP_UGAIN (with _Z, _NOSUB), MITER_EXP_LOO_F, MITER_EXP_A2,
-// MITER_EXP_MAXT / _PSEL and MITER_EXP_A1 / _B2; throws
+// MITER_EXP_EBCAT: unset / "0" = off, "1" = on; throws std::invalid_argument on another value.
+bool ebcat_from_env();
+
+// Reads and validates MITER_EXP_EBCAT, MITER_EXP_UGAIN (with _Z, _NOSUB), MITER_EXP_LOO_F,
+// MITER_EXP_A2, MITER_EXP_MAXT / _PSEL and MITER_EXP_A1 / _B2; throws
 // std::invalid_argument on a bad value. Called for every grow policy: leaf-wise trees ignore valid
-// values (the Python estimator warns once per fit) but reject invalid ones like symmetric trees.
+// values (the Python estimator warns once per fit) but reject invalid ones like symmetric trees;
+// MITER_EXP_EBCAT is the exception, it acts on leaf-wise trees too.
 void validate_exp_switches_from_env();
 
 // MITER_EXP_A2: the leaf value's shrink factor in [0, 1] for a leaf with gradient sum G and
