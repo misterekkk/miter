@@ -211,6 +211,14 @@ struct SymmetricWorkspace {
     // unchanged. Symmetric trees only.
     int a2 = 0;
 
+    // MITER_EXP_STEP (research switch, off by default; set by the booster): when step_stats is
+    // true, every tree leaves its signal and total scores over the final leaves,
+    // step_sig = sum_l (G_l^2 - Q_l) / (H_l + lambda) and step_tot = sum_l G_l^2 / (H_l + lambda)
+    // (Q_l = sum of g^2 over the leaf's rows; 0 for an empty tree), for the model-level step.
+    bool step_stats = false;
+    double step_sig = 0.0;
+    double step_tot = 0.0;
+
     void prepare(const Dataset& ds, const Params& params);
 };
 

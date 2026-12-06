@@ -1830,11 +1830,27 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // order: thread-count independent.
     const int a2 = sym.a2;
     double leaf_q2[kSymMaxLeaves] = {};
-    if (a2 > 0) {
+    if (a2 > 0 || sym.step_stats) {
         for (std::size_t t = 0; t < n_root; ++t) {
             const auto gv = static_cast<double>(g_exact[t]);
             leaf_q2[leaf_ids[t]] += gv * gv;
         }
+    }
+
+    if (sym.step_stats) {
+        // MITER_EXP_STEP: the tree's debiased (signal) and plain gain scores, in leaf order.
+        double sig = 0.0;
+        double tot = 0.0;
+        for (std::size_t l = 0; l < n_final_leaves; ++l) {
+            const double denom = leaf_h[l] + lam;
+            if (leaf_c[l] > 0 && denom > 0.0) {
+                const double g2 = leaf_g[l] * leaf_g[l];
+                sig += (g2 - leaf_q2[l]) / denom;
+                tot += g2 / denom;
+            }
+        }
+        sym.step_sig = sig;
+        sym.step_tot = tot;
     }
 
     double leaf_vals[kSymMaxLeaves] = {};

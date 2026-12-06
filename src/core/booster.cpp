@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/exp_step.hpp"
 #include "core/objective.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_tree.hpp"
@@ -79,6 +80,53 @@ int early_stopping_patience(const Params& params, std::size_t best_iter) {
                             ? std::numeric_limits<int>::max()
                             : static_cast<int>(std::max(0.0, adaptive));
     return std::max(params.early_stopping_rounds, clamped);
+}
+
+/// MITER_EXP_ES=pz0 after round r (exp_step.hpp): at a checkpoint round the per-row validation
+/// losses (from `losses(buf)`) are kept, and true (stop) when the paired z of the per-row
+/// improvement since the checkpoint one patience back is <= 0, i.e. the validation loss is no
+/// lower than it was one patience ago (only when may_stop: STEP=refit keeps the checkpoints for the
+/// round-limit signal alone). The adaptive patience is the default stop's.
+template <class LossFn>
+bool pz0_checkpoint(const Params& params, bool may_stop, std::size_t r, std::size_t best_iter,
+                    exp_step::PairedWindow& pw, LossFn&& losses, std::vector<float>& buf) {
+    if (!pw.is_checkpoint(r)) {
+        return false;
+    }
+    losses(buf);
+    bool stop = false;
+    const auto p = static_cast<std::size_t>(early_stopping_patience(params, best_iter));
+    if (may_stop && r > p) {
+        const exp_step::PairedWindow::Checkpoint* c = pw.at_or_before(r - p);
+        if (c != nullptr && c->round < r && pw.z(c->loss, buf) <= 0.0) {
+            stop = true;
+        }
+    }
+    // No later window starts before r' - patience(r') >= r - patience(r) (rate <= 1).
+    if (params.early_stopping_rate <= 1.0) {
+        const auto pmax = static_cast<std::size_t>(early_stopping_patience(params, r));
+        if (r > pmax + 1U) {
+            pw.drop_before(r - pmax - 1U);
+        }
+    }
+    pw.add(r, buf);
+    return stop;
+}
+
+/// MITER_EXP_ES=pz0 when the fit ran all n_estimators rounds: the paired z of the improvement
+/// over the last patience window (the "still improving at the round limit" signal).
+void pz0_limit(const Params& params, std::size_t rounds, std::size_t best_iter,
+               const exp_step::PairedWindow& pw, const std::vector<float>& now,
+               TrainResult& result) {
+    const auto p = static_cast<std::size_t>(early_stopping_patience(params, best_iter));
+    if (rounds <= p) {
+        return;
+    }
+    const exp_step::PairedWindow::Checkpoint* c = pw.at_or_before(rounds - p);
+    if (c != nullptr && c->round < rounds) {
+        result.es_limit_z = pw.z(c->loss, now);
+        result.es_limit_window = rounds - c->round;
+    }
 }
 
 void prune_unused_ctr_tables(Model& model) {
@@ -399,7 +447,30 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         int since_best = 0;
         const auto start_clock = std::chrono::steady_clock::now();
 
+        // MITER_EXP_ES / MITER_EXP_STEP (research switches, off by default; exp_step.hpp).
+        const exp_step::StepMode step_mode = exp_step::step_mode_from_env();
+        const bool es_pz0 =
+            exp_step::es_pz0_from_env() && has_valid && params.early_stopping_rounds > 0;
+        // STEP=refit needs the round-limit signal (the Python estimator refits), not the stop.
+        const bool pz_track = (es_pz0 || step_mode == exp_step::StepMode::Refit) && has_valid &&
+                              params.early_stopping_rounds > 0;
+        exp_step::StepController step(
+            step_mode, params.learning_rate,
+            std::getenv("MITER_EXP_STEP_LOG")); // NOLINT(concurrency-mt-unsafe)
+        const bool step_stats = step.wants_stats() && params.grow_policy == GrowPolicy::Symmetric;
+        ws.sym.step_stats = step_stats;
+        Params round_params = params;
+        exp_step::PairedWindow pw;
+        pw.init(valid_sample_weight);
+        std::vector<float> pw_loss;
+        std::vector<double> cls_sig(step_stats ? K : 0U);
+        std::vector<double> cls_tot(step_stats ? K : 0U);
+
         for (int t = 0; t < params.n_estimators; ++t) {
+            round_params.learning_rate = step.eta();
+            const Params& rp = step.active() ? round_params : params;
+            double round_sig = 0.0;
+            double round_tot = 0.0;
             if (params.time_limit > 0.0 && t > 0) {
                 const double elapsed =
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - start_clock)
@@ -454,7 +525,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     // K rounds, so each class's CTRs use every permutation in turn.
                     shared_ctx.perm_seq = static_cast<std::size_t>(t) / K;
                 }
-                Tree shape = grow_tree(ds, sketch_g.data(), sketch_h.data(), params,
+                Tree shape = grow_tree(ds, sketch_g.data(), sketch_h.data(), rp,
                                        static_cast<std::size_t>(t) * K, ws, nullptr,
                                        ctr_active ? &shared_ctx : nullptr);
                 if (ctr_active) {
@@ -479,7 +550,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 const float* h_ptr = h.data();
                 double* sc = scores.data();
                 const double lam = params.lambda_l2;
-                const double lr = params.learning_rate;
+                const double lr = rp.learning_rate;
                 const bool loo_f = ws.sym.loo_f;
                 const int a2 = ws.sym.a2;
 #ifdef _OPENMP
@@ -500,11 +571,25 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     }
                     // MITER_EXP_A2: class k's Q = sum of g_ik^2 per leaf (diagonal, as G and H).
                     double Q[kMaxSymLeaves] = {};
-                    if (a2 > 0) {
+                    if (a2 > 0 || step_stats) {
                         for (std::size_t i = 0U; i < n; ++i) {
                             const auto gv = static_cast<double>(gk[i]);
                             Q[leaf_of[i]] += gv * gv;
                         }
+                    }
+                    if (step_stats) {
+                        // MITER_EXP_STEP: class k's signal and total scores (exp_step.hpp).
+                        double sig = 0.0;
+                        double tot = 0.0;
+                        for (std::size_t l = 0U; l < L; ++l) {
+                            const double denom = H[l] + lam;
+                            if (C[l] > 0 && denom > 0.0) {
+                                sig += (G[l] * G[l] - Q[l]) / denom;
+                                tot += G[l] * G[l] / denom;
+                            }
+                        }
+                        cls_sig[k] = sig;
+                        cls_tot[k] = tot;
                     }
                     for (std::size_t l = 0U; l < L; ++l) {
                         const double denom = H[l] + lam;
@@ -537,6 +622,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         }
                     }
                 }
+                for (std::size_t k = 0U; k < cls_sig.size(); ++k) {
+                    round_sig += cls_sig[k];
+                    round_tot += cls_tot[k];
+                }
                 if (!tree.oblivious) {
                     const std::size_t first_leaf = tree.nodes.size() - L;
                     for (std::size_t l = 0U; l < L; ++l) {
@@ -558,9 +647,13 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         ctr_ctx.is_unit_target = true;
                         ctr_ctx.perm_seq = static_cast<std::size_t>(t); // one per round
                     }
-                    Tree tree = grow_tree(ds, g.data() + k * n, h.data() + k * n, params,
+                    Tree tree = grow_tree(ds, g.data() + k * n, h.data() + k * n, rp,
                                           static_cast<std::size_t>(t) * K + k, ws,
                                           scores.data() + k * n, ctr_active ? &ctr_ctx : nullptr);
+                    if (step_stats) {
+                        round_sig += ws.sym.step_sig;
+                        round_tot += ws.sym.step_tot;
+                    }
                     if (ctr_active) {
                         finalize_pending_ctr_tables(ds, ctr_state, ctr_ctx.target_y, ctr_ctx.prior,
                                                     ctr_ctx.sample_weight, params.ctr_prior_weight,
@@ -575,6 +668,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                                                                     sample_weight, params.n_jobs));
             }
 
+            if (!has_valid && step.wants_stats()) {
+                step.after_round(model.n_rounds(), round_sig, round_tot,
+                                 std::numeric_limits<double>::quiet_NaN());
+            }
             if (has_valid) {
                 const std::int16_t* valid_codes =
                     (valid_ds->n_num_features > 0U) ? valid_ds->codes_col_major.data() : nullptr;
@@ -595,6 +692,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     compute_multiclass_loss(valid_scores.data(), valid_ds->n_rows, k_classes,
                                             y_valid, valid_sample_weight, params.n_jobs);
                 result.valid_loss.push_back(vloss);
+                if (step.wants_stats()) {
+                    step.after_round(model.n_rounds(), round_sig, round_tot, vloss);
+                }
 
                 if (vloss < best_val - 1e-12) {
                     best_val = vloss;
@@ -607,7 +707,26 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         break;
                     }
                 }
+                if (pz_track && pz0_checkpoint(
+                                    params, es_pz0, model.n_rounds(), best_iter, pw,
+                                    [&](std::vector<float>& out) {
+                                        exp_step::row_losses(Objective::Multiclass,
+                                                             valid_scores.data(), valid_ds->n_rows,
+                                                             k_classes, y_valid, out);
+                                    },
+                                    pw_loss)) {
+                    break;
+                }
             }
+        }
+
+        if (pz_track && model.n_rounds() == static_cast<std::size_t>(params.n_estimators)) {
+            exp_step::row_losses(Objective::Multiclass, valid_scores.data(), valid_ds->n_rows,
+                                 k_classes, y_valid, pw_loss);
+            pz0_limit(params, model.n_rounds(), best_iter, pw, pw_loss, result);
+        }
+        if (step.active()) {
+            result.step_lr = step.history();
         }
 
         if (has_valid && params.early_stopping_rounds > 0 && best_iter > 0U) {
@@ -722,7 +841,26 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     int since_best = 0;
     const auto start_clock = std::chrono::steady_clock::now();
 
+    // MITER_EXP_ES / MITER_EXP_STEP (research switches, off by default; exp_step.hpp).
+    const exp_step::StepMode step_mode = exp_step::step_mode_from_env();
+    const bool es_pz0 =
+        exp_step::es_pz0_from_env() && has_valid && params.early_stopping_rounds > 0;
+    // STEP=refit needs the round-limit signal (the Python estimator refits), not the stop.
+    const bool pz_track = (es_pz0 || step_mode == exp_step::StepMode::Refit) && has_valid &&
+                          params.early_stopping_rounds > 0;
+    exp_step::StepController step(
+        step_mode, params.learning_rate,
+        std::getenv("MITER_EXP_STEP_LOG")); // NOLINT(concurrency-mt-unsafe)
+    const bool step_stats = step.wants_stats() && params.grow_policy == GrowPolicy::Symmetric;
+    ws.sym.step_stats = step_stats;
+    Params round_params = params;
+    exp_step::PairedWindow pw;
+    pw.init(valid_sample_weight);
+    std::vector<float> pw_loss;
+
     for (int t = 0; t < params.n_estimators; ++t) {
+        round_params.learning_rate = step.eta();
+        const Params& rp = step.active() ? round_params : params;
         if (params.time_limit > 0.0 && t > 0) {
             const double elapsed =
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - start_clock)
@@ -733,8 +871,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
 
         compute_gradients(objective, scores, y, sample_weight, g.data(), h.data(), params.n_jobs);
-        Tree tree = grow_tree(ds, g.data(), h.data(), params, static_cast<std::size_t>(t), ws,
+        Tree tree = grow_tree(ds, g.data(), h.data(), rp, static_cast<std::size_t>(t), ws,
                               scores.data(), ctr_active ? &ctr_ctx : nullptr);
+        const double round_sig = step_stats ? ws.sym.step_sig : 0.0;
+        const double round_tot = step_stats ? ws.sym.step_tot : 0.0;
         if (ctr_active) {
             finalize_pending_ctr_tables(ds, ctr_state, ctr_ctx.target_y, ctr_ctx.prior,
                                         ctr_ctx.sample_weight, params.ctr_prior_weight,
@@ -747,6 +887,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 compute_loss(objective, scores, y, sample_weight, params.n_jobs));
         }
 
+        if (!has_valid && step.wants_stats()) {
+            step.after_round(model.trees.size(), round_sig, round_tot,
+                             std::numeric_limits<double>::quiet_NaN());
+        }
         if (has_valid) {
             const std::int16_t* valid_codes =
                 (valid_ds->n_num_features > 0U) ? valid_ds->codes_col_major.data() : nullptr;
@@ -760,6 +904,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             const double vloss =
                 compute_loss(objective, valid_scores, y_valid, valid_sample_weight, params.n_jobs);
             result.valid_loss.push_back(vloss);
+            if (step.wants_stats()) {
+                step.after_round(model.trees.size(), round_sig, round_tot, vloss);
+            }
 
             if (vloss < best_val - 1e-12) {
                 best_val = vloss;
@@ -772,7 +919,25 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     break;
                 }
             }
+            if (pz_track && pz0_checkpoint(
+                                params, es_pz0, model.trees.size(), best_iter, pw,
+                                [&](std::vector<float>& out) {
+                                    exp_step::row_losses(objective, valid_scores.data(),
+                                                         valid_ds->n_rows, 0U, y_valid, out);
+                                },
+                                pw_loss)) {
+                break;
+            }
         }
+    }
+
+    if (pz_track && model.trees.size() == static_cast<std::size_t>(params.n_estimators)) {
+        exp_step::row_losses(objective, valid_scores.data(), valid_ds->n_rows, 0U, y_valid,
+                             pw_loss);
+        pz0_limit(params, model.trees.size(), best_iter, pw, pw_loss, result);
+    }
+    if (step.active()) {
+        result.step_lr = step.history();
     }
 
     if (has_valid && params.early_stopping_rounds > 0 && best_iter > 0U) {
