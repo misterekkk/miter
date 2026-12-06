@@ -630,14 +630,14 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
                            const double* parent_score, double lam, double min_h, std::int32_t min_c,
                            double min_gain, std::int64_t pmin, std::int64_t range, bool check_nan,
                            double& best_gain, std::int64_t& best_thr, bool& best_nan_left,
-                           bool& found, const HistBin* qh = nullptr,
-                           const double* leaf_q = nullptr) noexcept {
+                           bool& found, const HistBin* qh = nullptr, const double* leaf_q = nullptr,
+                           const UgNoise* pq = nullptr) noexcept {
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
     constexpr std::size_t kT = static_cast<std::size_t>(kObliqueBins - 1);
     constexpr std::size_t kNanBin = static_cast<std::size_t>(kObliqueBins);
     SymScanAccum acc;
     acc.run(hist, kStride, n_leaves, kT, kNanBin, check_nan, leaf_g, leaf_h, leaf_c, parent_score,
-            lam, min_h, min_c, qh, leaf_q);
+            lam, min_h, min_c, qh, leaf_q, pq);
 
     if (!check_nan) {
         int best_b = -1;
@@ -842,6 +842,8 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
 #endif
         const float* g2 = sym.ug_g2.data();
         const double* leaf_q = sym.ug_leaf_q;
+        const UgNoise pq_lv = ug_noise_of(sym);
+        const UgNoise* pq = (pq_lv.phi != nullptr) ? &pq_lv : nullptr;
         std::vector<ObliqueSplitCandidate> cands(m);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1) num_threads(nt) if (nt > 1)
@@ -919,7 +921,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             bool found = false;
             scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h,
                                   min_c, min_gain, pmin, range, c_nan_tot > 0, cg, thr, nl, found,
-                                  qhist, leaf_q);
+                                  qhist, leaf_q, pq);
             if (found) {
                 ObliqueSplitCandidate& cand = cands[j];
                 cand.gain = cg;

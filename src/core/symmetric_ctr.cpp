@@ -554,8 +554,17 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
         // MITER_EXP_UGAIN: a Q histogram (.g = sum of g^2) per job, always from all rows (the
         // CTR jobs keep no previous-level Q histograms; G and H may come from subtraction).
         const bool ug = sym.ucfg.mode > 0;
+        const UgNoise pq_lv = ug_noise_of(sym);
+        const UgNoise* pq = (pq_lv.phi != nullptr) ? &pq_lv : nullptr;
+        const bool eb_ctr = sym.ebcat.ctr && sym.ebcat_v_cur >= 0.0;
+        double eb_v[kSymMaxLeaves];
+        if (eb_ctr) {
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                eb_v[l] = (pq != nullptr) ? pq->phi[l] : sym.ebcat_v_cur;
+            }
+        }
         std::vector<HistBin> qbufs[kGroup];
-        if (ug) {
+        if (ug && !eb_ctr) {
             for (std::size_t k = 0; k < ng; ++k) {
                 qbufs[k].resize(n_leaves * strides[k]);
                 ugain_build_qhist(bins[k], rows, n_root, is_contiguous, leaf_ids, sym.ug_g2.data(),
@@ -591,22 +600,85 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             double ql_arr[kSymMaxLeaves] = {};
             std::int32_t cl_arr[kSymMaxLeaves] = {};
             CtrSplitCandidate cand;
+            // MITER_EXP_EBCAT=ctr: the CTR column's bins get the partition search's empirical-Bayes
+            // shrinkage (the same tau2 / shrunken sums / posterior-variance Q, with the same noise
+            // variance per leaf), so both categorical families are scored on shrunken statistics.
+            // tau2 = 0: no evidence that the CTR bins differ, no candidate from this job.
+            const bool eb = eb_ctr;
+            double eb_tau2 = 0.0;
+            double eb_m[kSymMaxLeaves];
+            double eb_lg[kSymMaxLeaves];
+            double eb_negv[kSymMaxLeaves];
+            double eb_ps[kSymMaxLeaves];
+            if (eb) {
+                eb_tau2 = ebcat_tau2(hist_f, n_leaves, stride, stride, leaf_c, sym.ebcat_v_cur,
+                                     eb_m, (pq != nullptr) ? eb_v : nullptr);
+                if (!(eb_tau2 > 0.0)) {
+                    job_results[ji] = CtrSplitCandidate{};
+                    continue;
+                }
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    eb_lg[l] = 0.0;
+                    eb_negv[l] = 0.0;
+                    if (leaf_c[l] <= 0) {
+                        continue;
+                    }
+                    for (std::size_t b = 0; b < stride; ++b) {
+                        const HistBin& hb = hist_f[l * stride + b];
+                        if (hb.c > 0) {
+                            eb_lg[l] += ebcat_shrunk_g(hb.g, hb.h, eb_m[l], eb_tau2, eb_v[l]);
+                            eb_negv[l] -= ebcat_post_var(hb.h, eb_tau2, eb_v[l]);
+                        }
+                    }
+                }
+                if (ug) {
+                    ugain_parent_scores(eb_lg, leaf_h, leaf_c, eb_negv, n_leaves, lam, eb_ps);
+                } else {
+                    for (std::size_t l = 0; l < n_leaves; ++l) {
+                        eb_ps[l] = (leaf_c[l] > 0 && (leaf_h[l] + lam) > 0.0)
+                                       ? (eb_lg[l] * eb_lg[l]) / (leaf_h[l] + lam)
+                                       : 0.0;
+                    }
+                }
+            }
             for (std::uint16_t b = 0U; b < nb; ++b) {
                 for (std::size_t l = 0; l < n_leaves; ++l) {
                     const HistBin& hb = hist_f[l * stride + b];
-                    gl_arr[l] += hb.g;
+                    if (eb) {
+                        if (hb.c > 0) {
+                            gl_arr[l] += ebcat_shrunk_g(hb.g, hb.h, eb_m[l], eb_tau2, eb_v[l]);
+                            ql_arr[l] -= ebcat_post_var(hb.h, eb_tau2, eb_v[l]);
+                        }
+                    } else {
+                        gl_arr[l] += hb.g;
+                    }
                     hl_arr[l] += hb.h;
                     cl_arr[l] += hb.c;
                 }
                 double raw_gain = 0.0;
                 bool ok = false;
-                if (ug) {
+                if (eb) {
+                    ok = ug ? eval_multi_leaf_gain_ug(gl_arr, hl_arr, cl_arr, ql_arr, eb_lg, leaf_h,
+                                                      leaf_c, eb_negv, eb_ps, n_leaves, lam, min_h,
+                                                      min_c, min_gain, raw_gain)
+                            : eval_multi_leaf_gain(gl_arr, hl_arr, cl_arr, eb_lg, leaf_h, leaf_c,
+                                                   eb_ps, n_leaves, lam, min_h, min_c, min_gain,
+                                                   raw_gain);
+                    if (ok) {
+                        // A gain within rounding of 0 is no gain (as the partition search).
+                        double ps = 0.0;
+                        for (std::size_t l = 0; l < n_leaves; ++l) {
+                            ps += std::fabs(eb_ps[l]);
+                        }
+                        ok = raw_gain > 1e-12 * ps;
+                    }
+                } else if (ug) {
                     for (std::size_t l = 0; l < n_leaves; ++l) {
                         ql_arr[l] += qbufs[k][l * stride + b].g;
                     }
                     ok = eval_multi_leaf_gain_ug(gl_arr, hl_arr, cl_arr, ql_arr, leaf_g, leaf_h,
                                                  leaf_c, sym.ug_leaf_q, parent_score, n_leaves, lam,
-                                                 min_h, min_c, min_gain, raw_gain);
+                                                 min_h, min_c, min_gain, raw_gain, pq);
                 } else {
                     ok = eval_multi_leaf_gain(gl_arr, hl_arr, cl_arr, leaf_g, leaf_h, leaf_c,
                                               parent_score, n_leaves, lam, min_h, min_c, min_gain,

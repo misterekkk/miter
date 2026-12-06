@@ -147,7 +147,9 @@ struct SymmetricWorkspace {
     // while it is on; MITER_EXP_QHIST cannot be combined. Histogram subtraction stays on: Q is
     // additive like G and H, so the large child's Q histogram is parent - small (ug_qprev).
     struct UGainConfig {
-        int mode = 0;   // 0 = off, 1 = debiased gain + stop at <= 0, 2 = also the LCB stop
+        // 0 = off, 1 = debiased gain + stop at <= 0, 2 = also the LCB stop, 3 = "pq": as 1 with
+        // the pooled-noise Q (core/exp_noise.hpp; also used by A2, PSEL / MAXT's nu, B2 and EBCAT).
+        int mode = 0;
         double z = 1.0; // MITER_EXP_UGAIN_Z (mode 2)
         // MITER_EXP_UGAIN_NOSUB=1 (test hook, read only while UGAIN is on): no histogram
         // subtraction, every Q / G / H histogram summed from the rows. Same model up to the last
@@ -160,6 +162,12 @@ struct SymmetricWorkspace {
     std::vector<HistBin> ug_qobl;      // Q histograms, mirrors oblique_thread_hists
     std::vector<std::int64_t> ug_proj; // oblique projections, n rows per thread
     const double* ug_leaf_q = nullptr; // Q per leaf of the current level (during the search)
+    // MITER_EXP_UGAIN=pq: the current level's noise model (core/exp_noise.hpp), set per level
+    // during the search: ug_phi[l] = leaf l's posterior noise per unit hessian, ug_d0 the level's
+    // prior degrees of freedom. ug_pq_active is false outside a pq search.
+    bool ug_pq_active = false;
+    double ug_d0 = 0.0;
+    std::array<double, 256> ug_phi{};
     // MITER_EXP_MAXT / MITER_EXP_PSEL (research switches, off by default; exp/maxt,
     // notes/maxt/PREREG.md). MAXT keeps a level at depth d >= floor only if its best gain is
     // > kappa * tau_d * nu_d, where nu_d = s^2 * rho is the level's null scale (pooled within-leaf
@@ -214,14 +222,30 @@ struct SymmetricWorkspace {
     // MITER_EXP_EBCAT (research switch, off by default; notes/idcat/EBCAT_PREREG_DRAFT.md): the
     // grouped (partition) categorical search runs on empirical-Bayes shrunken per-category
     // gradient sums (ebcat_tau2 / ebcat_shrunk_g in core/categorical.hpp), with the noise
-    // variance v = sum g^2 / sum h of each tree. Acts on leaf-wise trees too. Not combined with
-    // MITER_EXP_UGAIN or MITER_EXP_QHIST.
-    bool ebcat = false;
+    // variance v = sum g^2 / sum h of each tree (with MITER_EXP_UGAIN=pq: each leaf's posterior
+    // phi). Acts on leaf-wise trees too. Not combined with MITER_EXP_QHIST. With MITER_EXP_UGAIN a
+    // shrunken partition is scored by its posterior expected gain (notes/full/NOISE_AUDIT.md).
+    // Tokens (symmetric trees only): "ctr" = the CTR candidates' bins get the same shrinkage;
+    // "pen" = PSEL / A1 charge a shrunken partition the look-elsewhere penalty of its cut position
+    // only (an ordered family of min(C - 1, 2 max_cat_threshold) cuts), not the grouped one;
+    // "smooth" = the estimated prior replaces cat_smooth (ordering) and cat_l2 (gain) of a shrunken
+    // partition. "full" = 1,ctr,pen,smooth.
+    struct EbcatConfig {
+        bool on = false;
+        bool ctr = false;
+        bool pen = false;
+        bool smooth = false;
+    } ebcat;
+    double ebcat_v_cur = -1.0; // this tree's v while EBCAT is on (-1 = off)
 
     void prepare(const Dataset& ds, const Params& params);
 };
 
-// MITER_EXP_EBCAT: unset / "0" = off, "1" = on; throws std::invalid_argument on another value.
+// MITER_EXP_EBCAT: unset / "0" = off; "1" = on; or a comma list of 1, ctr, pen, smooth; "full" =
+// all four.
+// Throws std::invalid_argument on another value.
+SymmetricWorkspace::EbcatConfig ebcat_config_from_env();
+// MITER_EXP_EBCAT on (any accepted value but off).
 bool ebcat_from_env();
 
 // Reads and validates MITER_EXP_EBCAT, MITER_EXP_UGAIN (with _Z, _NOSUB), MITER_EXP_LOO_F,

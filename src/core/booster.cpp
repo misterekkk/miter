@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/exp_noise.hpp"
 #include "core/objective.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_tree.hpp"
@@ -482,6 +483,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 const double lr = params.learning_rate;
                 const bool loo_f = ws.sym.loo_f;
                 const int a2 = ws.sym.a2;
+                const bool a2_pq = a2 > 0 && ws.sym.ucfg.mode == 3; // MITER_EXP_UGAIN=pq
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1)                                                      \
     num_threads(n_threads) if (n_threads > 1 && n >= 8192U)
@@ -500,10 +502,22 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     }
                     // MITER_EXP_A2: class k's Q = sum of g_ik^2 per leaf (diagonal, as G and H).
                     double Q[kMaxSymLeaves] = {};
+                    double phi[kMaxSymLeaves] = {};
                     if (a2 > 0) {
                         for (std::size_t i = 0U; i < n; ++i) {
                             const auto gv = static_cast<double>(gk[i]);
                             Q[leaf_of[i]] += gv * gv;
+                        }
+                        if (a2_pq) {
+                            // Class k's pooled-noise Q = H_lk * phi_lk (Smyth fit over the leaves).
+                            double cnt[kMaxSymLeaves];
+                            for (std::size_t l = 0U; l < L; ++l) {
+                                cnt[l] = static_cast<double>(C[l]);
+                            }
+                            (void)exp_noise::fit_level(L, cnt, G, H, Q, phi);
+                            for (std::size_t l = 0U; l < L; ++l) {
+                                Q[l] = H[l] * phi[l];
+                            }
                         }
                     }
                     for (std::size_t l = 0U; l < L; ++l) {
@@ -526,8 +540,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                             double v =
                                 (C[l] > 0 && denom > 0.0) ? lr * (-(G[l] - gi) / denom) : 0.0;
                             if (a2 > 0 && v != 0.0) {
-                                v = lr * ((-(G[l] - gi) / denom) *
-                                          a2_leaf_factor(a2, G[l] - gi, Q[l] - gi * gi));
+                                const double q_loo =
+                                    a2_pq ? Q[l] - static_cast<double>(hk[i]) * phi[l]
+                                          : Q[l] - gi * gi;
+                                v = lr *
+                                    ((-(G[l] - gi) / denom) * a2_leaf_factor(a2, G[l] - gi, q_loo));
                             }
                             sk[i] += v;
                         }

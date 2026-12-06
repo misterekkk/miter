@@ -206,10 +206,18 @@ def test_bad_value_raises(policy: str, val: str) -> None:
         _fit("bin", 300, {"ebcat": val}, grow_policy=policy)
 
 
-@pytest.mark.parametrize("env", [{"ugain": "1"}, {"qhist": "6"}])
-def test_not_combined(env: dict[str, str]) -> None:
+def test_not_combined_with_qhist() -> None:
     with pytest.raises(Exception, match="MITER_EXP_EBCAT cannot be combined"):
-        _fit("bin", 300, {"ebcat": "1", **env})
+        _fit("bin", 300, {"ebcat": "1", "qhist": "6"})
+
+
+@pytest.mark.parametrize("ugain", ["1", "pq"])
+def test_combines_with_ugain(ugain: str) -> None:
+    # The shrunken partition is scored by its posterior expected gain (tests/python/test_exp_noise.py).
+    a = _pred(_fit("bin", 800, {"ebcat": "1", "ugain": ugain}), "bin", 800)
+    b = _pred(_fit("bin", 800, {"ugain": ugain}), "bin", 800)
+    assert np.isfinite(a).all()
+    assert not np.array_equal(a, b)
 
 
 def test_leafwise_does_not_warn() -> None:

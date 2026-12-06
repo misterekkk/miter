@@ -20,7 +20,56 @@ struct CatGroup {
 } // namespace
 
 double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
-                  const std::int32_t* leaf_c, double v, double* m_out) noexcept {
+                  const std::int32_t* leaf_c, double v, double* m_out,
+                  const double* v_leaf) noexcept {
+    if (v_leaf != nullptr) {
+        double q_dl = 0.0;
+        double df_v = 0.0;
+        double w_v = 0.0;
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            m_out[l] = 0.0;
+            if (leaf_c != nullptr && leaf_c[l] <= 0) {
+                continue;
+            }
+            const HistBin* lb = fh + l * stride;
+            double gl = 0.0;
+            double hl = 0.0;
+            double h2 = 0.0;
+            int used = 0;
+            for (std::size_t b = 0; b < nb; ++b) {
+                if (lb[b].c > 0 && lb[b].h > 0.0) {
+                    gl += lb[b].g;
+                    hl += lb[b].h;
+                    h2 += lb[b].h * lb[b].h;
+                    ++used;
+                }
+            }
+            if (used == 0 || !(hl > 0.0)) {
+                continue;
+            }
+            const double m = gl / hl;
+            m_out[l] = m;
+            const double vl = v_leaf[l];
+            if (!(vl > 0.0) || !std::isfinite(vl)) {
+                continue;
+            }
+            double dl = 0.0;
+            for (std::size_t b = 0; b < nb; ++b) {
+                if (lb[b].c > 0 && lb[b].h > 0.0) {
+                    const double dm = lb[b].g / lb[b].h - m;
+                    dl += lb[b].h * dm * dm;
+                }
+            }
+            q_dl += dl / vl;
+            df_v += static_cast<double>(used - 1);
+            w_v += (hl - h2 / hl) / vl;
+        }
+        if (!(w_v > 0.0)) {
+            return 0.0;
+        }
+        const double tau2 = (q_dl - df_v) / w_v;
+        return (tau2 > 0.0 && std::isfinite(tau2)) ? tau2 : 0.0;
+    }
     double d_sum = 0.0;
     double df = 0.0;
     double w_sum = 0.0;

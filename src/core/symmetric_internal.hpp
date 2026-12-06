@@ -15,6 +15,7 @@
 
 #include "core/categorical.hpp"
 #include "core/ctr.hpp"
+#include "core/exp_noise.hpp"
 #include "core/histogram.hpp"
 #include "core/oblique.hpp"
 #include "core/symmetric_tree.hpp"
@@ -28,6 +29,30 @@ constexpr std::size_t kSymMaxLeaves = 256U; // max_depth <= 8 => 2^8 = 256 leave
 constexpr std::int32_t kMissingProjSentinel = std::numeric_limits<std::int32_t>::min();
 constexpr std::uint8_t kMissingBinSentinel = static_cast<std::uint8_t>(kObliqueBins);
 constexpr std::uint64_t kPurposeExtraTrees = 3U;
+
+// MITER_EXP_UGAIN=pq: the level's noise model (core/exp_noise.hpp). phi[l] = parent leaf l's
+// posterior noise per unit hessian, d0 = the level's prior degrees of freedom. A child's Q becomes
+// exp_noise::child_q (pooled noise) and a parent's Q its H * phi. nullptr = UGAIN's own Q.
+struct UgNoise {
+    const double* phi = nullptr;
+    double d0 = std::numeric_limits<double>::infinity();
+};
+
+inline UgNoise ug_noise_of(const SymmetricWorkspace& sym) noexcept {
+    UgNoise pq;
+    if (sym.ug_pq_active) {
+        pq.phi = sym.ug_phi.data();
+        pq.d0 = sym.ug_d0;
+    }
+    return pq;
+}
+
+inline double ug_child_q(const UgNoise* pq, std::size_t l, double g, double h, std::int32_t c,
+                         double q) noexcept {
+    return (pq == nullptr)
+               ? q
+               : exp_noise::child_q(pq->phi[l], pq->d0, g, h, static_cast<double>(c), q);
+}
 
 // Exact 32-bit unsigned division floor((64 * d) / R) without 64-bit FastDiv64 when
 // 64 < R < 2^31 and 0 <= d < R (which holds for k_proj <= 3 whenever range < 2^31).
@@ -160,7 +185,7 @@ inline bool eval_multi_leaf_gain_ug(const double* gl_arr, const double* hl_arr,
                                     const std::int32_t* leaf_c, const double* leaf_q,
                                     const double* parent_score, std::size_t n_leaves, double lam,
                                     double min_h, std::int32_t min_c, double min_gain,
-                                    double& total_gain_out) noexcept {
+                                    double& total_gain_out, const UgNoise* pq = nullptr) noexcept {
     double total_gain = 0.0;
     bool any_split = false;
     for (std::size_t l = 0; l < n_leaves; ++l) {
@@ -182,8 +207,8 @@ inline bool eval_multi_leaf_gain_ug(const double* gl_arr, const double* hl_arr,
         }
         const double gl = gl_arr[l];
         const double gr = leaf_g[l] - gl;
-        const double ql = ql_arr[l];
-        const double qr = leaf_q[l] - ql;
+        const double ql = ug_child_q(pq, l, gl, hl, cl, ql_arr[l]);
+        const double qr = ug_child_q(pq, l, gr, hr, cr, leaf_q[l] - ql_arr[l]);
         total_gain += (gl * gl - ql) / (hl + lam) + (gr * gr - qr) / (hr + lam) - parent_score[l];
         any_split = true;
     }
@@ -197,10 +222,13 @@ inline bool eval_multi_leaf_gain_ug(const double* gl_arr, const double* hl_arr,
 // MITER_EXP_UGAIN: the parents' debiased scores (G^2 - Q) / (H + lam) (0 for empty leaves).
 inline void ugain_parent_scores(const double* leaf_g, const double* leaf_h,
                                 const std::int32_t* leaf_c, const double* leaf_q,
-                                std::size_t n_leaves, double lam, double* out) noexcept {
+                                std::size_t n_leaves, double lam, double* out,
+                                const UgNoise* pq = nullptr) noexcept {
     for (std::size_t l = 0; l < n_leaves; ++l) {
+        // MITER_EXP_UGAIN=pq: the parent's Q is H * its posterior phi.
+        const double q = (pq == nullptr) ? leaf_q[l] : leaf_h[l] * pq->phi[l];
         out[l] = (leaf_c[l] > 0 && (leaf_h[l] + lam) > 0.0)
-                     ? (leaf_g[l] * leaf_g[l] - leaf_q[l]) / (leaf_h[l] + lam)
+                     ? (leaf_g[l] * leaf_g[l] - q) / (leaf_h[l] + lam)
                      : 0.0;
     }
 }
@@ -561,7 +589,8 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
                                  double min_h, std::int32_t min_c, double* __restrict totB,
                                  std::uint8_t* __restrict badB, std::uint8_t* __restrict anyB,
                                  double* __restrict totA, std::uint8_t* __restrict badA,
-                                 std::uint8_t* __restrict anyA) noexcept {
+                                 std::uint8_t* __restrict anyA, const UgNoise* pq = nullptr,
+                                 std::size_t leaf = 0U) noexcept {
     if (lc <= 1) {
         return;
     }
@@ -582,8 +611,9 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
             return (hv <= 0.0 || hr <= hz) ? 0U : 2U;
         }
         const double gr = lg - gv;
-        const double qr = lq - qv;
-        term_out = (gv * gv - qv) / (hv + lam) + (gr * gr - qr) / (hr + lam) - ps;
+        const double qv2 = ug_child_q(pq, leaf, gv, hv, cv, qv);
+        const double qr = ug_child_q(pq, leaf, gr, hr, cr, lq - qv);
+        term_out = (gv * gv - qv2) / (hv + lam) + (gr * gr - qr) / (hr + lam) - ps;
         return 1U;
     };
     auto put = [](std::uint8_t st, double term, double* tot, std::uint8_t* bad, std::uint8_t* any,
@@ -637,8 +667,8 @@ struct SymScanAccum {
     void run(const HistBin* fh, std::size_t stride, std::size_t n_leaves, std::size_t T,
              std::size_t nan_bin, bool check_nan, const double* leaf_g, const double* leaf_h,
              const std::int32_t* leaf_c, const double* parent_score, double lam, double min_h,
-             std::int32_t min_c, const HistBin* qh = nullptr,
-             const double* leaf_q = nullptr) noexcept {
+             std::int32_t min_c, const HistBin* qh = nullptr, const double* leaf_q = nullptr,
+             const UgNoise* pq = nullptr) noexcept {
         const std::size_t nB = check_nan ? (T + 1U) : T;
         std::memset(static_cast<void*>(totB), 0, nB * sizeof(double));
         std::memset(static_cast<void*>(badB), 0, nB);
@@ -653,7 +683,7 @@ struct SymScanAccum {
             for (std::size_t l = 0; l < n_leaves; ++l) {
                 sym_accum_leaf_ugain(fh + l * stride, qh + l * stride, T, check_nan, nan_bin,
                                      leaf_g[l], leaf_h[l], leaf_c[l], leaf_q[l], parent_score[l],
-                                     lam, min_h, min_c, totB, badB, anyB, totA, badA, anyA);
+                                     lam, min_h, min_c, totB, badB, anyB, totA, badA, anyA, pq, l);
             }
             return;
         }
@@ -724,14 +754,13 @@ void reconstruct_sym_hist_from_small(HistBin* hist_f, const HistBin* prev_f,
                                      std::size_t stride,
                                      const std::int32_t* leaf_c = nullptr) noexcept;
 
-AxisSplitCandidate
-scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std::uint16_t nb, bool has_nan,
-                      std::size_t n_leaves, const HistBin* fh, const double* leaf_g,
-                      const double* leaf_h, const std::int32_t* leaf_c, const double* parent_score,
-                      double total_h, double lam, double min_h, std::int32_t min_c, double min_gain,
-                      const Params& params, std::size_t tree_index, int level,
-                      double gain_floor = -std::numeric_limits<double>::infinity(),
-                      const HistBin* qh = nullptr, const double* leaf_q = nullptr) noexcept;
+AxisSplitCandidate scan_sym_axis_feature(
+    const Dataset& ds, std::uint32_t f, std::uint16_t nb, bool has_nan, std::size_t n_leaves,
+    const HistBin* fh, const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c,
+    const double* parent_score, double total_h, double lam, double min_h, std::int32_t min_c,
+    double min_gain, const Params& params, std::size_t tree_index, int level,
+    double gain_floor = -std::numeric_limits<double>::infinity(), const HistBin* qh = nullptr,
+    const double* leaf_q = nullptr, const UgNoise* pq = nullptr) noexcept;
 
 CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::size_t n_leaves,
                                        const HistBin* fh, const double* leaf_g,
@@ -739,7 +768,8 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                                        double total_h, double lam, double min_h, std::int32_t min_c,
                                        double min_gain, const Params& params,
                                        const HistBin* qh = nullptr, const double* leaf_q = nullptr,
-                                       double ebcat_v = -1.0) noexcept;
+                                       double ebcat_v = -1.0, const UgNoise* pq = nullptr,
+                                       bool eb_own_prior = false) noexcept;
 
 std::size_t collect_small_pair_rows(const std::uint8_t* leaf_ids, const std::uint32_t* rows,
                                     std::size_t n_root, bool is_contiguous, const float* g_seq,
