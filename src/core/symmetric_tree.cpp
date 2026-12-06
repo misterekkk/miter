@@ -272,7 +272,8 @@ struct OsrqTreeLog {
             buf += line;
             std::ofstream f(cfg.log, std::ios::app);
             f << buf;
-        } catch (...) { // a diagnostic log never stops a fit
+        } catch (...) {
+            buf.clear(); // a diagnostic log never stops a fit: the lines are dropped
         }
     }
 };
