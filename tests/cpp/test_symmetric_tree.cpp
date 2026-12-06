@@ -509,6 +509,21 @@ TEST(SymmetricTree, ReconstructFromSmallChildInPlaceOnPairZero) {
     }
 }
 
+// Portable setenv / unsetenv for the MITER_EXP_* switches read at workspace preparation.
+namespace {
+void set_test_env(const char* key, const char* value) {
+#ifdef _WIN32
+    (void)_putenv_s(key, value == nullptr ? "" : value);
+#else
+    if (value == nullptr) {
+        (void)unsetenv(key); // NOLINT(concurrency-mt-unsafe)
+    } else {
+        (void)setenv(key, value, 1); // NOLINT(concurrency-mt-unsafe)
+    }
+#endif
+}
+} // namespace
+
 // With one oblique direction per level the sampled search (oblique_sample_rows) can only pick that
 // direction, so its exact refit on all rows must give the full search's split: the same tree. Held
 // for equal-width bins and for MITER_EXP_OBL_QBINS=1, whose refit must bin with the equal-count
@@ -551,7 +566,7 @@ TEST(SymmetricTree, SampledObliqueRefitEqualsFullSearchForOneDirection) {
         return miter::grow_tree(ds, g.data(), h.data(), prm, 0U, ws, scores.data());
     };
     for (const char* qb : {"0", "1"}) {
-        setenv("MITER_EXP_OBL_QBINS", qb, 1); // NOLINT(concurrency-mt-unsafe)
+        set_test_env("MITER_EXP_OBL_QBINS", qb);
         const miter::Tree full = grow(0);
         const miter::Tree samp = grow(2000); // stride 3: a 2,000-row sample
         ASSERT_EQ(full.nodes.size(), samp.nodes.size()) << "OBL_QBINS=" << qb;
@@ -571,5 +586,5 @@ TEST(SymmetricTree, SampledObliqueRefitEqualsFullSearchForOneDirection) {
         }
         EXPECT_GT(n_obl, 0U) << "OBL_QBINS=" << qb << ": no oblique split to compare";
     }
-    unsetenv("MITER_EXP_OBL_QBINS"); // NOLINT(concurrency-mt-unsafe)
+    set_test_env("MITER_EXP_OBL_QBINS", nullptr);
 }
