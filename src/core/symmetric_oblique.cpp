@@ -1577,7 +1577,11 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     const std::uint8_t* leaf_ids, std::size_t n_leaves, const float* g_seq, const float* h_seq,
     const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c,
     const double* parent_score, std::size_t tree_index, int level, const Params& params,
-    ObliqueScratch& scratch, SymmetricWorkspace& sym) {
+    ObliqueScratch& scratch, SymmetricWorkspace& sym, const std::int16_t* codes_override,
+    std::size_t n_rows_override) {
+    // codes_override (MITER_EXP_MVS): a column-major code matrix of exactly the n_root rows
+    // searched (contiguous); the strided sample is then gathered from it on every call.
+    const bool ov = codes_override != nullptr;
     const auto target = static_cast<std::size_t>(params.oblique_sample_rows);
     const std::size_t stride = (n_root + target - 1U) / target;
     const std::size_t n_s = (n_root + stride - 1U) / stride;
@@ -1619,12 +1623,13 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     // Without bagging the sampled rows are the same for every tree and level of this fit, so their
     // codes are gathered once into a contiguous matrix (bounded at 64M codes) and searched in
     // place.
-    const std::size_t n_all = ds.n_rows();
-    const std::size_t n_num = (n_all > 0U) ? ds.codes_col_major().size() / n_all : 0U;
+    const std::size_t n_all = ov ? n_rows_override : ds.n_rows();
+    const std::size_t n_num = (ds.n_rows() > 0U) ? ds.codes_col_major().size() / ds.n_rows() : 0U;
     constexpr std::size_t kMaxSampCodes = std::size_t{1} << 26U;
     const bool materialize = is_contiguous && n_root == n_all && n_num * n_s <= kMaxSampCodes;
+    // With codes_override the builder resets samp_codes_stride once per tree (MITER_EXP_MVS).
     if (materialize && sym.samp_codes_stride != stride) {
-        const std::int16_t* src = ds.codes_col_major().data();
+        const std::int16_t* src = ov ? codes_override : ds.codes_col_major().data();
         sym.samp_codes.resize(n_num * n_s);
         for (std::size_t f = 0; f < n_num; ++f) {
             const std::int16_t* col = src + f * n_all;
@@ -1636,14 +1641,14 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
         sym.samp_codes_stride = stride;
     }
     const ObliqueSplitCandidate pick =
-        materialize
-            ? find_sym_oblique_split(ds, sym.samp_rows.data(), n_s, true, sym.samp_leaf.data(),
-                                     n_leaves, sym.samp_g.data(), sym.samp_h.data(), sg, sh, sc,
-                                     sps, tree_index, level, ps, scratch, sym,
-                                     sym.samp_codes.data(), n_s)
-            : find_sym_oblique_split(ds, sym.samp_rows.data(), n_s, false, sym.samp_leaf.data(),
-                                     n_leaves, sym.samp_g.data(), sym.samp_h.data(), sg, sh, sc,
-                                     sps, tree_index, level, ps, scratch, sym);
+        materialize ? find_sym_oblique_split(ds, sym.samp_rows.data(), n_s, true,
+                                             sym.samp_leaf.data(), n_leaves, sym.samp_g.data(),
+                                             sym.samp_h.data(), sg, sh, sc, sps, tree_index, level,
+                                             ps, scratch, sym, sym.samp_codes.data(), n_s)
+                    : find_sym_oblique_split(ds, sym.samp_rows.data(), n_s, false,
+                                             sym.samp_leaf.data(), n_leaves, sym.samp_g.data(),
+                                             sym.samp_h.data(), sg, sh, sc, sps, tree_index, level,
+                                             ps, scratch, sym, codes_override, n_rows_override);
     ObliqueSplitCandidate best;
     if (!pick.valid) {
         return best;
@@ -1652,8 +1657,8 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     // Exact pass for the chosen direction on all rows, over fixed row chunks: per-chunk
     // projections, ranges and histograms in parallel, reduced in chunk order, so the sums do not
     // depend on the number of threads.
-    const std::size_t n_rows = ds.n_rows();
-    const std::int16_t* codes = ds.codes_col_major().data();
+    const std::size_t n_rows = ov ? n_rows_override : ds.n_rows();
+    const std::int16_t* codes = ov ? codes_override : ds.codes_col_major().data();
     const int k = pick.k;
     constexpr std::int64_t kNanProj = std::numeric_limits<std::int64_t>::min();
     constexpr std::size_t kRefitChunk = 32768U;

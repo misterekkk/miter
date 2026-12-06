@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/exp_mvs.hpp"
 #include "core/exp_noise.hpp"
 #include "core/exp_step.hpp"
 #include "core/objective.hpp"
@@ -529,9 +530,14 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     // K rounds, so each class's CTRs use every permutation in turn.
                     shared_ctx.perm_seq = static_cast<std::size_t>(t) / K;
                 }
+                // MITER_EXP_MVS: rows are scored on the L2 norm of the K class gradients.
+                ws.mvs_score_g = g.data();
+                ws.mvs_score_k = K;
                 Tree shape = grow_tree(ds, sketch_g.data(), sketch_h.data(), rp,
                                        static_cast<std::size_t>(t) * K, ws, nullptr,
                                        ctr_active ? &shared_ctx : nullptr);
+                ws.mvs_score_g = nullptr;
+                ws.mvs_score_k = 0U;
                 if (ctr_active) {
                     finalize_pending_ctr_tables(ds, ctr_state, shared_ctx.target_y,
                                                 shared_ctx.prior, shared_ctx.sample_weight,
@@ -540,14 +546,44 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 }
                 const std::size_t L = shape.n_leaves;
                 const std::uint8_t* leaf_of = ws.sym.leaf_ids.data();
+                // MITER_EXP_MVS: the structure was grown on a sample. Every row's leaf from the
+                // finished tree; leaf values from all rows (leaf=all) or the weighted sample.
+                const bool mvs = ws.mvs_active;
+                bool mvs_samp = false;
+                if (mvs) {
+                    mvs_route_all_rows(ds, params, shape, ws);
+                    leaf_of = ws.mvs_leaf_of.data();
+                    mvs_samp = !mvs_flags().leaf_all;
+                    if (mvs_flags().rule_eff && mvs_flags().leaf_all) {
+                        double G_sk[256] = {};
+                        double H_sk[256] = {};
+                        for (std::size_t i = 0U; i < n; ++i) {
+                            const std::size_t l = leaf_of[i];
+                            G_sk[l] += static_cast<double>(sketch_g[i]);
+                            H_sk[l] += static_cast<double>(sketch_h[i]);
+                        }
+                        mvs_update_eff(ws, L, G_sk, H_sk, params.lambda_l2);
+                    }
+                }
                 // One vector tree per round: the shared structure, K leaf values per leaf (in
                 // the oblivious form they replace the sketch's single values). Each class's sums
                 // run over the rows in order, so the classes can run in parallel exactly.
                 Tree tree = std::move(shape);
                 tree.leaf_values.assign(L * K, 0.0);
                 std::vector<std::int64_t> C(L, 0);
-                for (std::size_t i = 0U; i < n; ++i) {
-                    ++C[leaf_of[i]];
+                // MITER_EXP_MVS leaf=samp: leaf sums over the weighted sample (counts: its rows).
+                const std::uint8_t* mvs_lid = ws.sym.leaf_ids.data();
+                const std::uint32_t* mvs_rows = ws.row_indices.data();
+                const double* mvs_w = ws.mvs_wt.data();
+                const std::size_t mvs_m = ws.mvs_n_root;
+                if (mvs_samp) {
+                    for (std::size_t pos = 0U; pos < mvs_m; ++pos) {
+                        ++C[mvs_lid[pos]];
+                    }
+                } else {
+                    for (std::size_t i = 0U; i < n; ++i) {
+                        ++C[leaf_of[i]];
+                    }
                 }
                 double* lv = tree.leaf_values.data();
                 const float* gq = g.data();
@@ -569,18 +605,37 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     double val[kMaxSymLeaves] = {};
                     const float* gk = gq + k * n;
                     const float* hk = h_ptr + k * n;
-                    for (std::size_t i = 0U; i < n; ++i) {
-                        const std::size_t l = leaf_of[i];
-                        G[l] += static_cast<double>(gk[i]);
-                        H[l] += static_cast<double>(hk[i]);
+                    if (mvs_samp) {
+                        for (std::size_t pos = 0U; pos < mvs_m; ++pos) {
+                            const std::size_t i = mvs_rows[pos];
+                            const std::size_t l = mvs_lid[pos];
+                            G[l] += mvs_w[pos] * static_cast<double>(gk[i]);
+                            H[l] += mvs_w[pos] * static_cast<double>(hk[i]);
+                        }
+                    } else {
+                        for (std::size_t i = 0U; i < n; ++i) {
+                            const std::size_t l = leaf_of[i];
+                            G[l] += static_cast<double>(gk[i]);
+                            H[l] += static_cast<double>(hk[i]);
+                        }
                     }
                     // MITER_EXP_A2: class k's Q = sum of g_ik^2 per leaf (diagonal, as G and H).
                     double Q[kMaxSymLeaves] = {};
                     double phi[kMaxSymLeaves] = {};
                     if (a2 > 0 || step_stats) {
-                        for (std::size_t i = 0U; i < n; ++i) {
-                            const auto gv = static_cast<double>(gk[i]);
-                            Q[leaf_of[i]] += gv * gv;
+                        if (mvs_samp) {
+                            // MITER_EXP_MVS: the Horvitz-Thompson Q, sum over the sample of
+                            // (w g)^2 (notes/mvsx).
+                            for (std::size_t pos = 0U; pos < mvs_m; ++pos) {
+                                const double wg =
+                                    mvs_w[pos] * static_cast<double>(gk[mvs_rows[pos]]);
+                                Q[mvs_lid[pos]] += wg * wg;
+                            }
+                        } else {
+                            for (std::size_t i = 0U; i < n; ++i) {
+                                const auto gv = static_cast<double>(gk[i]);
+                                Q[leaf_of[i]] += gv * gv;
+                            }
                         }
                         if (a2_pq) {
                             // Class k's pooled-noise Q = H_lk * phi_lk (Smyth fit over the leaves).
@@ -652,6 +707,14 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         tree.nodes[first_leaf + l].leaf_value = 0.0;
                     }
                 }
+                if (mvs) {
+                    double mvs_leaf_abs = 0.0;
+                    for (const double v : tree.leaf_values) {
+                        mvs_leaf_abs += std::abs(v);
+                    }
+                    ws.mvs_last_leaf = mvs_leaf_abs / static_cast<double>(K * L);
+                    ws.mvs_active = false;
+                }
                 model.trees.push_back(std::move(tree));
             } else {
                 for (std::size_t k = 0; k < K; ++k) {
@@ -722,6 +785,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     since_best = 0;
                 } else {
                     ++since_best;
+                    if (mvs_flags().escalate > 0 && since_best % mvs_flags().escalate == 0) {
+                        ws.mvs_rate_mult *= 2.0; // MITER_EXP_MVS esc=: a larger sample on stalls
+                    }
                     if (params.early_stopping_rounds > 0 &&
                         since_best >= early_stopping_patience(params, best_iter)) {
                         break;
@@ -953,6 +1019,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 since_best = 0;
             } else {
                 ++since_best;
+                if (mvs_flags().escalate > 0 && since_best % mvs_flags().escalate == 0) {
+                    ws.mvs_rate_mult *= 2.0; // MITER_EXP_MVS esc=: a larger sample on stalls
+                }
                 if (params.early_stopping_rounds > 0 &&
                     since_best >= early_stopping_patience(params, best_iter)) {
                     break;

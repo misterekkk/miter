@@ -91,6 +91,7 @@ struct SymmetricWorkspace {
     std::vector<double> chunk_leaf_g;
     std::vector<double> chunk_leaf_h;
     std::vector<std::int32_t> chunk_leaf_c;
+    std::vector<double> mvs_rule_acc;
     // oblique_sample_rows: the strided sample and the exact refit of the winning direction.
     std::vector<std::uint32_t> samp_rows;
     std::vector<float> samp_g;
