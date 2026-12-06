@@ -698,6 +698,8 @@ NB_MODULE(_core, m) {
         .def_ro("step_lr", &miter::TrainResult::step_lr)
         .def_ro("valid_auc", &miter::TrainResult::valid_auc)
         .def_ro("group_effects", &miter::TrainResult::group_effects)
+        .def_ro("group_effect_var", &miter::TrainResult::group_effect_var)
+        .def_ro("re_tau2_by_class", &miter::TrainResult::re_tau2_by_class)
         .def_ro("re_tau2", &miter::TrainResult::re_tau2)
         .def_ro("re_phi", &miter::TrainResult::re_phi)
         .def_ro("best_iteration_metric", &miter::TrainResult::best_iteration_metric)

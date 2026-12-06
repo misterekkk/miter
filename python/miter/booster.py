@@ -13,7 +13,7 @@ from typing import Any, cast
 import numpy as np
 from numpy.typing import NDArray
 
-from miter import _core, _structure
+from miter import _core, _m5, _structure
 
 try:  # scikit-learn is optional: with it the estimators are real sklearn estimators
     from sklearn.base import BaseEstimator as _SklearnBase
@@ -1003,12 +1003,32 @@ class _BaseMiterEstimator(_SklearnBase):
         self.feature_importances_gain_ = result.model.feature_importances_gain()
         self.train_loss_ = list(result.train_loss)
         self.val_loss_ = list(result.valid_loss)
-        # fit(groups=) M5 (MITER_EXP_GT_M5): each training group's random intercept (link scale),
-        # which the model does not hold; a new group's is 0.
+        # fit(groups=) M5 (MITER_EXP_GT_M5, miter/_m5.py): each training group's random intercept
+        # (link scale) at the kept model, which the trees do not hold; predict(groups=) uses it.
         effects = list(result.group_effects)
+        self.__dict__.pop("_group_effects", None)
         if effects and struct["group_ids"] is not None:
-            self.group_effects_ = dict(zip(_structure.group_labels(struct), effects, strict=True))
-            self.group_effect_variance_ = float(result.re_tau2)
+            labels = _structure.group_labels(struct)
+            n_g = len(labels)
+            tau_k = list(result.re_tau2_by_class)
+            b = np.asarray(effects, dtype=np.float64)
+            v = np.asarray(list(result.group_effect_var), dtype=np.float64)
+            if tau_k:  # multiclass: class-major K x G -> G x K (one tau2 shared by the classes)
+                b = b.reshape(len(tau_k), n_g).T
+                v = v.reshape(len(tau_k), n_g).T
+            temporal = None
+            if os.environ.get("MITER_EXP_GT_M5_AR") == "1" and struct["time_values"] is not None and not tau_k:
+                # Temporal effects (miter/_m5.py): the groups' levels as an AR(1) series in time.
+                F = self._predict_raw(X) + (0.0 if off_arr is None else off_arr)
+                t_g, r_g, s2_g = _m5.group_series(
+                    np.asarray(F, dtype=np.float64), y_arr, np.ones(n_rows) if sw_arr is None else sw_arr,
+                    struct["group_ids"], n_g,
+                    struct["time_values"], self._objective == _core.Objective.Binary,
+                )
+                temporal = _m5.temporal_fit(t_g, r_g, s2_g)
+            self._group_effects = _m5.GroupEffects(labels, b, v, float(result.re_tau2), temporal)
+            self.group_effects_, self.group_effect_variance_ = self._group_effects.public()
+            self._model.estimator_params = _m5.store(self._model.estimator_params, self._group_effects)
         else:
             for attr in ("group_effects_", "group_effect_variance_"):
                 if hasattr(self, attr):
@@ -1170,6 +1190,20 @@ class _BaseMiterEstimator(_SklearnBase):
         assert total is not None
         return total
 
+    def _effect_offsets(self, X: Any, groups: Any, n: int, time: Any = None) -> tuple[Any, Any] | None:
+        """fit(groups=) M5: each row's group effect mean and variance (miter/_m5.py), or None when
+        the fit has no group effects (then groups= must be None)."""
+        eff: _m5.GroupEffects | None = getattr(self, "_group_effects", None)
+        if eff is None:
+            if groups is not None:
+                raise ValueError(
+                    "groups= at predict needs a model fitted with groups= and group random effects "
+                    "(MITER_EXP_GT_M5)"
+                )
+            return None
+        mu, s2, _ = eff.row_offsets(_m5.resolve_groups(X, groups, n), n, _m5.resolve_groups(X, time, n, "time"))
+        return mu, s2
+
     def __getstate__(self) -> dict[str, Any]:
         base = getattr(super(), "__getstate__", None)
         state = dict(base()) if _HAS_SKLEARN and base is not None else self.__dict__.copy()
@@ -1239,6 +1273,10 @@ class _BaseMiterEstimator(_SklearnBase):
         est.n_features_in_ = model.n_features
         est.feature_importances_ = model.feature_importances_split()
         est.feature_importances_gain_ = model.feature_importances_gain()
+        eff = _m5.load(model.estimator_params)
+        if eff is not None:
+            est._group_effects = eff
+            est.group_effects_, est.group_effect_variance_ = eff.public()
         return est
 
 _ESTIMATOR_PARAM_NAMES = frozenset(inspect.signature(_BaseMiterEstimator.__init__).parameters) - {"self"}
@@ -1355,6 +1393,17 @@ _PREDICT_DOC = """{summary}
             Same columns as in ``fit`` (by name for a DataFrame fit).
         num_iteration : int, optional
             Use the first ``num_iteration`` rounds; None or 0: ``best_iteration_``.
+        groups : array-like of shape (n_samples,) or column name, optional
+            Only for a fit with ``groups=`` and group random effects (research switch
+            MITER_EXP_GT_M5). Each row's group label: a group seen in ``fit`` adds its fitted
+            effect (``group_effects_``, the BLUP: already shrunk toward 0 by how much the group's
+            rows tell), a new label adds 0 (its expected effect). Classifiers add it to the raw
+            score before the sigmoid / softmax. Without ``groups`` every row is a new group.
+        time : array-like of shape (n_samples,) or column name, optional
+            Only with temporal group effects (research switch MITER_EXP_GT_M5_AR=1, fit with
+            ``time=``): each row's time. A new group then adds the forecast of the group level at
+            that time (the filtered last level times rho^k, k the steps after the last training
+            group; see miter/_m5.py) instead of 0; without ``time`` it is one step ahead.
 
         Returns
         -------
@@ -1404,12 +1453,13 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
         eval_init_score: Any = None,
     ) -> MiterRegressor:
         self.__dict__.pop("_s_members", None)
-        if os.environ.get("MITER_EXP_S", "") == "1" and init_score is None:
+        if os.environ.get("MITER_EXP_S", "") in ("1", "2") and init_score is None:
             # research switch (DRIFT's linear base model, miter/_exp_s.py)
             from miter import _exp_s
 
             _exp_s.fit_s(self, X, y, sample_weight=sample_weight, eval_set=eval_set,
-                         fit_kw=dict(categorical_feature=categorical_feature, groups=groups, time=time))
+                         fit_kw=dict(categorical_feature=categorical_feature, groups=groups, time=time),
+                         seasonal=os.environ["MITER_EXP_S"] == "2")
             return self
         self._fit_impl(
             X,
@@ -1426,8 +1476,12 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
 
     fit.__doc__ = _FIT_DOC.format(target="Target values (finite).")
 
-    def predict(self, X: Any, num_iteration: int | None = None) -> NDArray[np.float64]:
-        return self._predict_raw(X, num_iteration=num_iteration)
+    def predict(
+        self, X: Any, num_iteration: int | None = None, groups: Any = None, time: Any = None
+    ) -> NDArray[np.float64]:
+        raw = self._predict_raw(X, num_iteration=num_iteration)
+        off = self._effect_offsets(X, groups, raw.shape[0], time)
+        return raw if off is None or groups is None else raw + off[0]
 
     predict.__doc__ = _PREDICT_DOC.format(
         summary="Predicted values.", returns="ndarray of shape (n_samples,)"
@@ -1514,12 +1568,13 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
         eval_init_score: Any = None,
     ) -> MiterClassifier:
         self.__dict__.pop("_s_members", None)
-        if os.environ.get("MITER_EXP_S", "") == "1" and init_score is None:
+        if os.environ.get("MITER_EXP_S", "") in ("1", "2") and init_score is None:
             # research switch (DRIFT's linear base model, miter/_exp_s.py)
             from miter import _exp_s
 
             _exp_s.fit_s(self, X, y, sample_weight=sample_weight, eval_set=eval_set,
-                         fit_kw=dict(categorical_feature=categorical_feature, groups=groups, time=time))
+                         fit_kw=dict(categorical_feature=categorical_feature, groups=groups, time=time),
+                         seasonal=os.environ["MITER_EXP_S"] == "2")
             return self
         self._fit_impl(
             X,
@@ -1559,7 +1614,9 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
 
     save_model.__doc__ = _BaseMiterEstimator.save_model.__doc__
 
-    def predict_proba(self, X: Any, num_iteration: int | None = None) -> NDArray[np.float64]:
+    def predict_proba(
+        self, X: Any, num_iteration: int | None = None, groups: Any = None, time: Any = None
+    ) -> NDArray[np.float64]:
         """Class probabilities, one column per class of ``classes_``.
 
         Parameters
@@ -1568,6 +1625,10 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
             Same columns as in ``fit`` (by name for a DataFrame fit).
         num_iteration : int, optional
             Use the first ``num_iteration`` rounds; None or 0: ``best_iteration_``.
+        groups : array-like of shape (n_samples,) or column name, optional
+            Group labels for a fit with group random effects (MITER_EXP_GT_M5); see ``predict``.
+        time : array-like of shape (n_samples,) or column name, optional
+            With temporal group effects (MITER_EXP_GT_M5_AR): the rows' times; see ``predict``.
 
         Returns
         -------
@@ -1576,12 +1637,18 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
         # Raw scores through lignum; transformed via miter sigmoid or softmax.
         model = self._check_fitted()
         raw = self._predict_raw(X, num_iteration=num_iteration)
+        off = self._effect_offsets(X, groups, raw.shape[0], time)
+        if off is not None and groups is not None:
+            # Group random effects (miter/_m5.py): a group seen in fit adds its fitted effect.
+            raw = np.asarray(raw, dtype=np.float64) + off[0]
         if model.objective == _core.Objective.Multiclass:
             return _core.proba_softmax_from_raw(np.ascontiguousarray(raw, dtype=np.float64))
         return _core.proba_from_raw(np.ascontiguousarray(raw, dtype=np.float64))
 
-    def predict(self, X: Any, num_iteration: int | None = None) -> NDArray[Any]:
-        proba = self.predict_proba(X, num_iteration=num_iteration)
+    def predict(
+        self, X: Any, num_iteration: int | None = None, groups: Any = None, time: Any = None
+    ) -> NDArray[Any]:
+        proba = self.predict_proba(X, num_iteration=num_iteration, groups=groups, time=time)
         classes = getattr(self, "classes_", np.arange(proba.shape[1]))
         return classes[np.argmax(proba, axis=1)]
 

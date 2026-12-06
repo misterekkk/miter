@@ -23,6 +23,7 @@ KEYS = (
     "MITER_EXP_B2",
     "MITER_EXP_GT_ABL",
     "MITER_EXP_GT_M5",
+    "MITER_EXP_GT_M5_AR",
 )
 FULL = {
     "ugain": "pq",
@@ -207,3 +208,141 @@ def test_cre_keeps_x_correlated_group_effect_for_new_groups() -> None:
             est = _fit(X, y, n_est=150, **kw)
         err[name] = float(np.mean((est.predict(Xt) - ft) ** 2))
     assert err["cre"] < 1.25 * err["full"]
+
+
+def test_predict_groups_adds_blup_for_seen_groups_only() -> None:
+    """G5: known groups at test. predict(groups=) adds the BLUP of a seen group, 0 for a new one."""
+    X, y, f, g = _id_groups(120, 12, 7)
+    rng = np.random.default_rng(1)
+    b_true = pd.Series(y - f).groupby(g).mean()
+    with _env(**FULL, gt_m5="offset_cre"):
+        est = _fit(X, y, groups=g, n_est=80)
+    plain = est.predict(X)
+    seen = est.predict(X, groups=g)
+    np.testing.assert_allclose(seen - plain, [est.group_effects_[int(k)] for k in g])
+    new = est.predict(X, groups=g + 10**6)
+    np.testing.assert_array_equal(new, plain)
+    # a mix, and the groups given as a column name
+    mixed = np.where(rng.random(len(g)) < 0.5, g, -1)
+    Xg = X.assign(gcol=mixed)
+    with pytest.raises(ValueError, match="features"):
+        est.predict(Xg, groups="gcol")  # extra column: X must keep the fit's columns
+    out = est.predict(X, groups=mixed)
+    np.testing.assert_allclose(out - plain, [est.group_effects_.get(int(k), 0.0) for k in mixed])
+    # the fitted effects track the groups' true intercepts
+    assert np.corrcoef(b_true.to_numpy(), [est.group_effects_[k] for k in b_true.index])[0, 1] > 0.8
+
+
+def test_predict_groups_without_effects_raises() -> None:
+    X, y, _, g = _id_groups(30, 5, 8)
+    with _env(**FULL):
+        est = _fit(X, y)
+    with pytest.raises(ValueError, match="group random effects"):
+        est.predict(X, groups=g)
+
+
+def test_group_effects_survive_save_load_and_pickle(tmp_path: Any) -> None:
+    import pickle
+
+    X, y, _, g = _id_groups(60, 8, 9)
+    labels = np.array([f"user{v}" for v in g], dtype=object)
+    with _env(**FULL, gt_m5="offset_cre"):
+        est = _fit(X, y, groups=labels, n_est=40)
+    want = est.predict(X, groups=labels)
+    path = tmp_path / "m.json"
+    est.save_model(str(path))
+    for other in (MiterRegressor.load_model(str(path)), pickle.loads(pickle.dumps(est))):
+        assert other.group_effects_ == est.group_effects_
+        assert other.group_effect_variance_ == est.group_effect_variance_
+        np.testing.assert_array_equal(other.predict(X, groups=labels), want)
+
+
+def test_binary_proba_with_groups_is_sigmoid_of_raw_plus_effect() -> None:
+    rng = np.random.default_rng(10)
+    g = np.repeat(np.arange(150), 20)
+    x = rng.normal(size=(g.size, 2))
+    logit = 1.5 * x[:, 0] + rng.normal(0.0, 1.5, 150)[g]
+    y = (rng.random(g.size) < 1 / (1 + np.exp(-logit))).astype(int)
+    X = pd.DataFrame(x, columns=["a", "b"])
+    with _env(**FULL, gt_m5="offset_cre"):
+        est = _fit(X, y, cls=MiterClassifier, groups=g, n_est=60)
+    raw = est._predict_raw(X)
+    np.testing.assert_allclose(est.predict_proba(X)[:, 1], 1 / (1 + np.exp(-raw)))
+    bhat = np.array([est.group_effects_[int(k)] for k in g])
+    np.testing.assert_allclose(est.predict_proba(X, groups=g)[:, 1], 1 / (1 + np.exp(-(raw + bhat))))
+
+
+def test_multiclass_group_effects() -> None:
+    rng = np.random.default_rng(11)
+    g = np.repeat(np.arange(120), 15)
+    x = rng.normal(size=(g.size, 2))
+    b = rng.normal(0.0, 1.5, (120, 3))[g]
+    logits = np.c_[x[:, 0], -x[:, 0], 0.5 * x[:, 1]] + b
+    p = np.exp(logits - logits.max(1, keepdims=True))
+    p /= p.sum(1, keepdims=True)
+    y = np.array([rng.choice(3, p=row) for row in p])
+    X = pd.DataFrame(x, columns=["a", "b"])
+    with _env(**FULL, gt_m5="offset_cre"):
+        est = _fit(X, y, cls=MiterClassifier, groups=g, n_est=40)
+    assert len(est.group_effects_) == 120
+    assert est.group_effects_[0].shape == (3,)
+    assert isinstance(est.group_effect_variance_, float)
+    assert est.group_effect_variance_ > 0.2
+    for kw in ({}, {"groups": g}):
+        pr = est.predict_proba(X, **kw)
+        assert pr.shape == (g.size, 3)
+        np.testing.assert_allclose(pr.sum(axis=1), 1.0)
+
+
+def _panel(levels: np.ndarray, m: int, seed: int) -> tuple[pd.DataFrame, np.ndarray, np.ndarray, np.ndarray]:
+    """groups = time = era; each era adds its level."""
+    rng = np.random.default_rng(seed)
+    era = np.repeat(np.arange(len(levels)), m)
+    x = rng.normal(size=(len(era), 3))
+    f = np.sin(x[:, 0]) + 0.5 * x[:, 1] + levels[era]
+    X = pd.DataFrame(x, columns=["x0", "x1", "x2"])
+    return X, f + rng.normal(0.0, 1.0, len(era)), f, era
+
+
+def test_temporal_effects_forecast_the_last_level(tmp_path: Any) -> None:
+    """MITER_EXP_GT_M5_AR: persistent era levels -> a new era gets the filtered last level (rho near
+    1); iid levels -> rho near 0 and a new era gets ~0, the plain M5."""
+    import pickle
+
+    rng = np.random.default_rng(0)
+    walk = np.cumsum(rng.normal(0.0, 0.3, 70))
+    X, y, _, era = _panel(walk, 40, 1)
+    tr = era < 60
+    with _env(**FULL, gt_m5="offset_cre", gt_m5_ar="1"):
+        est = _fit(X[tr], y[tr], groups=era[tr], time=era[tr], n_est=60)
+    tp = est._group_effects.temporal
+    assert tp["rho_mean"] > 0.8
+    Xn, en = X[~tr], era[~tr]
+    plain = est.predict(Xn)
+    fc = est.predict(Xn, groups=en, time=en) - plain
+    last = np.mean(y[era == 59] - est.predict(X[era == 59]))
+    assert abs(fc[0] - last) < 0.35  # one step ahead ~ the last era's level
+    np.testing.assert_allclose(est.predict(Xn, groups=en) - plain, fc[en == 60][0])  # no time: one step
+    # seen eras keep their BLUP
+    seen = est.predict(X[tr], groups=era[tr]) - est.predict(X[tr])
+    np.testing.assert_allclose(seen, [est.group_effects_[int(k)] for k in era[tr]])
+    path = tmp_path / "m.json"
+    est.save_model(str(path))
+    for other in (MiterRegressor.load_model(str(path)), pickle.loads(pickle.dumps(est))):
+        np.testing.assert_array_equal(other.predict(Xn, groups=en, time=en), plain + fc)
+
+    X, y, _, era = _panel(rng.normal(0.0, 0.7, 70), 40, 2)
+    tr = era < 60
+    with _env(**FULL, gt_m5="offset_cre", gt_m5_ar="1"):
+        est = _fit(X[tr], y[tr], groups=era[tr], time=era[tr], n_est=60)
+    assert est._group_effects.temporal["rho_mean"] < 0.4
+    fc = est.predict(X[~tr], groups=era[~tr], time=era[~tr]) - est.predict(X[~tr])
+    assert np.max(np.abs(fc)) < 0.15
+
+
+def test_temporal_effects_off_without_switch() -> None:
+    X, y, _, era = _panel(np.linspace(0.0, 2.0, 30), 20, 3)
+    with _env(**FULL, gt_m5="offset_cre"):
+        est = _fit(X, y, groups=era, time=era, n_est=30)
+    assert est._group_effects.temporal is None
+    np.testing.assert_array_equal(est.predict(X, groups=era + 100, time=era + 100), est.predict(X))

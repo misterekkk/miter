@@ -29,20 +29,30 @@ from numpy.typing import NDArray
 
 
 class LinearBase:
-    """Ridge (unit penalty on standardised columns, intercept free) on numeric columns."""
+    """Ridge (unit penalty on standardised columns, intercept free) on numeric columns, plus
+    sin / cos columns of the time column at the given frequencies (cycles per time unit)."""
 
-    def __init__(self, cols: list[Any] | None) -> None:
+    def __init__(self, cols: list[Any] | None, freqs: list[float] | None = None, time_col: Any = None) -> None:
         self.cols = cols
+        self.freqs = list(freqs or [])
+        self.time_col = time_col
         self.coef: NDArray[np.float64] | None = None
 
-    def _z(self, X: Any) -> NDArray[np.float64]:
+    def _raw(self, X: Any) -> NDArray[np.float64]:
         Z = np.asarray(X[self.cols], dtype=np.float64)
-        return np.nan_to_num((Z - self.mu) / self.sd)
+        if self.freqs:
+            t = np.asarray(X[self.time_col], dtype=np.float64)
+            w = 2.0 * np.pi * np.asarray(self.freqs)[None, :] * t[:, None]
+            Z = np.c_[Z, np.sin(w), np.cos(w)]
+        return Z
+
+    def _z(self, X: Any) -> NDArray[np.float64]:
+        return np.nan_to_num((self._raw(X) - self.mu) / self.sd)
 
     def fit(self, X: Any, y: NDArray[np.float64], w: NDArray[np.float64] | None) -> LinearBase:
         if not self.cols:
             return self
-        Z = np.asarray(X[self.cols], dtype=np.float64)
+        Z = self._raw(X)
         self.mu = np.nanmean(Z, axis=0)
         self.sd = np.nanstd(Z, axis=0) + 1e-12
         Zs = np.c_[np.ones(len(Z)), np.nan_to_num((Z - self.mu) / self.sd)]
@@ -58,6 +68,63 @@ class LinearBase:
             return np.zeros(len(X))
         Z = self._z(X)
         return np.asarray(np.c_[np.ones(len(Z)), Z] @ self.coef, dtype=np.float64)
+
+
+def seasonal_frequencies(t: NDArray[np.float64], r: NDArray[np.float64], alpha: float = 0.05,
+                         max_peaks: int = 4) -> list[float]:
+    """Periodic components of the residual r over time t (MITER_EXP_S=2), found from the data.
+
+    The residual is averaged per distinct time value; on that series the Lomb-Scargle periodogram
+    (irregular times allowed) is scanned from 1 / span to the Nyquist-like 0.5 / (median spacing),
+    oversampled 5x. The null is red noise, not white: a drifting or level-shifted residual has
+    most of its power at low frequencies, and a white-noise test reads that as long "periods"
+    (dev: random walks got periods near the span and S got worse). So the normalised power is
+    divided by the AR(1) spectrum of the current residual, (1 - rho^2) / (1 - 2 rho cos w + rho^2)
+    with w = 2 pi f dt and rho its lag-1 autocorrelation (the REDFIT idea); under that null the
+    ratio z is ~Exp(1). The highest z is kept when its false-alarm probability over the
+    M ~ span * f_max independent frequencies, 1 - (1 - exp(-z))^M, is below alpha (the Fisher
+    g-test idea for irregular times); its sinusoid is removed and the scan repeats (harmonics and
+    further periods enter the same way). Returns the kept frequencies (cycles per time unit)."""
+    t = np.asarray(t, dtype=np.float64)
+    ut, inv = np.unique(t, return_inverse=True)
+    if len(ut) < 8:
+        return []
+    cnt = np.bincount(inv).astype(np.float64)
+    x = np.bincount(inv, weights=np.asarray(r, dtype=np.float64)) / cnt
+    span = ut[-1] - ut[0]
+    dt = float(np.median(np.diff(ut)))
+    f_max = 0.5 / dt
+    m_ind = max(int(span * f_max), 2)
+    freqs = np.linspace(1.0 / span, f_max, 5 * m_ind)
+    tc = ut - ut.mean()
+    x = x - np.average(x, weights=cnt)
+    found: list[float] = []
+    for _ in range(max_peaks):
+        var = float(np.average(x * x, weights=cnt))
+        if var <= 0:
+            break
+        rho = float(np.clip(np.sum(x[1:] * x[:-1]) / np.sum(x * x), -0.99, 0.99))
+        best_z, best_f = -1.0, 0.0
+        for lo in range(0, len(freqs), 256):
+            om = 2.0 * np.pi * freqs[lo:lo + 256][:, None]
+            tau = np.arctan2((cnt * np.sin(2 * om * tc)).sum(1), (cnt * np.cos(2 * om * tc)).sum(1)) / (2 * om[:, 0])
+            arg = om * (tc[None, :] - tau[:, None])
+            c, s_ = np.cos(arg), np.sin(arg)
+            pc = (cnt * x * c).sum(1) ** 2 / (cnt * c * c).sum(1)
+            ps = (cnt * x * s_).sum(1) ** 2 / (cnt * s_ * s_).sum(1)
+            red = (1.0 - rho * rho) / (1.0 - 2.0 * rho * np.cos(om[:, 0] * dt) + rho * rho)
+            z = (pc + ps) / (2.0 * var * cnt.sum() / len(ut)) / red
+            k = int(np.argmax(z))
+            if z[k] > best_z:
+                best_z, best_f = float(z[k]), float(freqs[lo + k])
+        fap = 1.0 - (1.0 - np.exp(-best_z)) ** m_ind
+        if fap > alpha:
+            break
+        found.append(best_f)
+        D = np.c_[np.sin(2 * np.pi * best_f * tc), np.cos(2 * np.pi * best_f * tc)]
+        coef = np.linalg.lstsq(D * np.sqrt(cnt)[:, None], x * np.sqrt(cnt), rcond=None)[0]
+        x = x - D @ coef
+    return found
 
 
 def soft_weights(losses: list[NDArray[np.float64]]) -> NDArray[np.float64]:
@@ -85,8 +152,10 @@ def _period_losses(raw: NDArray[np.float64], y: NDArray[np.float64], t: NDArray[
     return np.array([row[t == u].mean() for u in ts])
 
 
-def fit_s(est: Any, X: Any, y: Any, *, sample_weight: Any, eval_set: Any, fit_kw: dict[str, Any]) -> None:
-    """Fit the S mixture into est (a MiterRegressor or binary MiterClassifier)."""
+def fit_s(est: Any, X: Any, y: Any, *, sample_weight: Any, eval_set: Any, fit_kw: dict[str, Any],
+          seasonal: bool = False) -> None:
+    """Fit the S mixture into est (a MiterRegressor or binary MiterClassifier); seasonal
+    (MITER_EXP_S=2): with the detected-period candidate."""
     import pandas as pd
 
     time_col = fit_kw.get("time")
@@ -98,7 +167,7 @@ def fit_s(est: Any, X: Any, y: Any, *, sample_weight: Any, eval_set: Any, fit_kw
     binary = type(est).__name__ == "MiterClassifier"
     num = [c for c in X.columns if not isinstance(X[c].dtype, pd.CategoricalDtype)
            and np.issubdtype(np.asarray(X[c]).dtype, np.number)]
-    cands = {"none": None, "lin_not": [c for c in num if c != time_col], "lin_t": num}
+    cands: dict[str, Any] = {"none": None, "lin_not": [c for c in num if c != time_col], "lin_t": num}
     y_arr = np.asarray(y, dtype=np.float64)
     yv_arr = np.asarray(yv, dtype=np.float64)
     if binary:
@@ -107,11 +176,21 @@ def fit_s(est: Any, X: Any, y: Any, *, sample_weight: Any, eval_set: Any, fit_kw
         y_lin = np.log(np.clip((y_arr + p0) / 2, 1e-3, 1 - 1e-3) / np.clip(1 - (y_arr + p0) / 2, 1e-3, 1))
     else:
         y_lin = y_arr
+    sw = None if sample_weight is None else np.asarray(sample_weight)
+    freqs: list[float] = []
+    if seasonal:
+        # MITER_EXP_S=2: a fourth candidate, ridge on the numeric features + sin / cos of time at
+        # the periods the residual of the lin_t base shows (seasonal_frequencies); none found:
+        # it would equal lin_t and is not added.
+        lin = LinearBase(num).fit(X, y_lin, sw)
+        freqs = seasonal_frequencies(np.asarray(X[time_col], dtype=np.float64), y_lin - lin(X))
+        if freqs:
+            cands["season"] = num
     members = []
     losses = []
     tv = np.asarray(Xv[time_col])
     for name, cols in cands.items():
-        base = LinearBase(cols).fit(X, y_lin, None if sample_weight is None else np.asarray(sample_weight))
+        base = LinearBase(cols, freqs if name == "season" else None, time_col).fit(X, y_lin, sw)
         sub = copy.deepcopy(est)
         sub.__dict__.pop("_s_members", None)
         sub._fit_impl(X, y, sample_weight=sample_weight, eval_set=eval_set,
@@ -123,6 +202,7 @@ def fit_s(est: Any, X: Any, y: Any, *, sample_weight: Any, eval_set: Any, fit_kw
     w = soft_weights(losses)
     est._s_members = [(float(wk), name, base, sub) for wk, (name, base, sub) in zip(w, members, strict=True)]
     est.s_weights_ = {name: float(wk) for wk, (name, _, _) in zip(w, members, strict=True)}
+    est.s_periods_ = [1.0 / f for f in freqs]
     # the estimator's own fitted state is the heaviest member's (attributes, importances)
     top = members[int(np.argmax(w))][2]
     for k, v in top.__dict__.items():

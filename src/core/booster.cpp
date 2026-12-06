@@ -464,6 +464,36 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
 
         TrainResult result;
+        // fit(groups=) M5 for softmax (core/exp_re.hpp McRandomEffects): per-class random
+        // intercepts, gradients at F + b; offset mode for every variant.
+        exp_re::McRandomEffects mre;
+        std::vector<double> mre_scores;
+        bool mre_pending = false;
+        if (re_mode != exp_re::Mode::Off && ds.has_groups()) {
+            mre.init(re_cfg, ds.row_groups(), ds.n_groups(), scores, y, sample_weight, K,
+                     ds.group_covariates(), ds.n_group_covariates());
+        }
+        const auto mre_snapshot = [&]() {
+            result.group_effects.clear();
+            result.group_effect_var.clear();
+            result.re_tau2_by_class.clear();
+            for (const exp_re::RandomEffects& r : mre.cls) {
+                result.group_effects.insert(result.group_effects.end(), r.b.begin(), r.b.end());
+                if (r.pvar.empty()) {
+                    result.group_effect_var.insert(result.group_effect_var.end(), r.b.size(), 0.0);
+                } else {
+                    result.group_effect_var.insert(result.group_effect_var.end(), r.pvar.begin(),
+                                                   r.pvar.end());
+                }
+                result.re_tau2_by_class.push_back(r.tau2);
+            }
+            result.re_tau2 = 0.0;
+            for (const double v : result.re_tau2_by_class) {
+                result.re_tau2 += v / static_cast<double>(K);
+            }
+            result.re_phi = 1.0;
+            mre_pending = false;
+        };
         if (params.record_train_loss) {
             result.train_loss.reserve(static_cast<std::size_t>(params.n_estimators));
         }
@@ -510,8 +540,17 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 }
             }
 
-            compute_multiclass_gradients(scores.data(), n, k_classes, y, sample_weight, g.data(),
-                                         h.data(), params.n_jobs);
+            if (mre.active()) {
+                constexpr int kReFirstSteps = 20; // EM steps from the moment start
+                mre.update(scores, y, sample_weight, t == 0 ? kReFirstSteps : 1);
+                if (mre_pending) {
+                    mre_snapshot();
+                }
+                mre.offset_scores(scores, mre_scores);
+            }
+            compute_multiclass_gradients(mre.active() ? mre_scores.data() : scores.data(), n,
+                                         k_classes, y, sample_weight, g.data(), h.data(),
+                                         params.n_jobs);
             if (shared) {
                 // One symmetric structure per round, grown on a random projection of the K
                 // gradients (fresh Gaussian coefficients each round, unit hessians); each class
@@ -746,6 +785,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     best_val = vloss;
                     best_iter = model.n_rounds();
                     since_best = 0;
+                    mre_pending = mre.active();
                 } else {
                     ++since_best;
                     if (params.early_stopping_rounds > 0 &&
@@ -782,6 +822,15 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             prune_unused_ctr_tables(model);
         } else {
             model.best_iteration = model.n_rounds();
+        }
+
+        if (mre.active()) {
+            const bool kept_all =
+                !(has_valid && params.early_stopping_rounds > 0 && best_iter > 0U);
+            if (mre_pending || kept_all) {
+                mre.update(scores, y, sample_weight, 1);
+                mre_snapshot();
+            }
         }
 
         // Convert class-major scores [k * n + i] -> row-major [i * K + k] to match Evaluator.
@@ -942,6 +991,16 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
         ws.sym.re = &re;
     }
+    // The effects reported are those at the F of the kept model: b is re-estimated before every
+    // tree from the trees so far, so the b of round t + 1 belongs to the model of t + 1 trees.
+    bool re_pending = false;
+    const auto re_snapshot = [&]() {
+        result.group_effects = re.b;
+        result.group_effect_var = re.pvar.empty() ? std::vector<double>(re.b.size(), 0.0) : re.pvar;
+        result.re_tau2 = re.tau2;
+        result.re_phi = re.phi;
+        re_pending = false;
+    };
 
     for (int t = 0; t < params.n_estimators; ++t) {
         round_params.learning_rate = step.eta();
@@ -959,6 +1018,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             constexpr int kReFirstSteps = 20; // EM steps from the moment start
             re.update(scores, y, sample_weight, t == 0 ? kReFirstSteps : 1);
             re.log_round(t);
+            if (re_pending) { // the trees so far are the best model: b at its F
+                re_snapshot();
+            }
             re.offset_scores(scores, re_scores);
             compute_gradients(objective, re_scores, y, sample_weight, g.data(), h.data(),
                               params.n_jobs);
@@ -1016,6 +1078,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 best_val = vloss;
                 best_iter = model.trees.size();
                 since_best = 0;
+                re_pending = re.active();
             } else {
                 ++since_best;
                 if (params.early_stopping_rounds > 0 &&
@@ -1059,9 +1122,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     }
 
     if (re.active()) {
-        result.group_effects = re.b;
-        result.re_tau2 = re.tau2;
-        result.re_phi = re.phi;
+        const bool kept_all = !(has_valid && params.early_stopping_rounds > 0 && best_iter > 0U);
+        if (re_pending || kept_all) { // b at the F of the trees kept (one more EM step)
+            re.update(scores, y, sample_weight, 1);
+            re_snapshot();
+        }
     }
     ws.sym.re = nullptr;
     result.model = std::move(model);

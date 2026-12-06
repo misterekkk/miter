@@ -91,6 +91,15 @@ struct RandomEffects {
     void update(std::span<const double> scores, std::span<const double> y,
                 std::span<const double> sample_weight, int n_em);
 
+    // One Newton step for b and one EM step for tau2 from the per-group sums gsum / hsum (the
+    // gradient and hessian of the loss at F + b), filled by the caller; phi is left to the caller.
+    // Returns sum_g H_g Var(b_g | y) (the EM term of the regression phi). With cre b is projected
+    // onto X^T b = 0; tau2 stays the ML-type mean over all groups (the REML-type count over the
+    // n_groups - rank(X) free dimensions was tried and made new-group loss worse, see em_step).
+    double em_step();
+    // Var(b_g | y) after the last em_step: phi / (H_g + lambda).
+    std::vector<double> pvar;
+
     // MITER_EXP_GT_M5_LOG=path (research): appends "round tau2 phi lambda mean|b| orth_beta
     // schur_ok schur_fail".
     void log_round(int round) const;
@@ -113,6 +122,27 @@ struct RandomEffects {
 // above. Position t (0..n_pos) is row rows[t] (rows == nullptr: row t), in leaf leaf_ids[t], with
 // g[t] / h[t] at F + b. Returns false (w unspecified) when tau2 = 0 or the system is not positive
 // definite; the caller then keeps the plain Newton values.
+// Multiclass (softmax): one random intercept per (class, group), b_kg ~ N(0, tau2) (one variance
+// shared by the classes, see share_tau2), each class's b_k updated from the softmax gradients at F
+// + b (the diagonal Laplace approximation the booster itself uses for the per-class hessians). The
+// split search and the leaves see the gradients at F + b (offset); Schur / Whiten leaves are
+// single-output only, so a multiclass fit runs them as offset.
+struct McRandomEffects {
+    std::vector<RandomEffects> cls; // one per class
+    std::size_t n = 0U;
+    bool active() const noexcept { return !cls.empty() && cls.front().active(); }
+    void init(const Config& cfg, std::span<const std::uint32_t> groups, std::uint32_t n_grp,
+              std::span<const double> scores, std::span<const double> y,
+              std::span<const double> sample_weight, std::size_t k_classes,
+              std::span<const double> covariates, std::size_t q);
+    void update(std::span<const double> scores, std::span<const double> y,
+                std::span<const double> sample_weight, int n_em);
+    // One tau2 for all classes (their mean): see the definition.
+    void share_tau2();
+    // out[k * n + i] = scores[k * n + i] + b_k[grp[i]].
+    void offset_scores(std::span<const double> scores, std::vector<double>& out) const;
+};
+
 bool schur_leaf_values(const RandomEffects& re, const std::uint8_t* leaf_ids,
                        const std::uint32_t* rows, std::size_t n_pos, const float* g, const float* h,
                        std::size_t n_leaves, double lam, double* w_out);

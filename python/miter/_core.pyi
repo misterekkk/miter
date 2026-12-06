@@ -123,6 +123,8 @@ class TrainResult:
     valid_auc: list[float]
     best_iteration_metric: str
     group_effects: list[float]
+    group_effect_var: list[float]
+    re_tau2_by_class: list[float]
     re_tau2: float
     re_phi: float
     def final_train_scores(self) -> NDArray[np.float64]: ...

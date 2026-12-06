@@ -317,3 +317,48 @@ TEST(ExpRe, CreSchurOnCovariateDirectionIsPlainNewton) {
 }
 
 } // namespace
+
+TEST(ExpRe, MulticlassEffectsPerClass) {
+    // Class 2's logit has a group intercept (sd 1.5); classes 0 and 1 have none.
+    const std::uint32_t K = 150U;
+    const std::uint32_t m = 30U;
+    std::mt19937_64 rng(9U);
+    std::normal_distribution<double> nb(0.0, 1.5);
+    std::uniform_real_distribution<double> u(0.0, 1.0);
+    std::vector<std::uint32_t> grp;
+    std::vector<double> y;
+    for (std::uint32_t k = 0; k < K; ++k) {
+        const double b2 = nb(rng);
+        const double e0 = 1.0;
+        const double e1 = 1.0;
+        const double e2 = std::exp(b2);
+        for (std::uint32_t j = 0; j < m; ++j) {
+            const double r = u(rng) * (e0 + e1 + e2);
+            grp.push_back(k);
+            y.push_back(r < e0 ? 0.0 : (r < e0 + e1 ? 1.0 : 2.0));
+        }
+    }
+    const std::size_t n = y.size();
+    std::vector<double> scores(3U * n, 0.0);
+    miter::exp_re::Config cfg;
+    cfg.mode = Mode::Offset;
+    miter::exp_re::McRandomEffects mre;
+    mre.init(cfg, grp, K, scores, y, {}, 3U, {}, 0U);
+    mre.update(scores, y, {}, 200);
+    ASSERT_TRUE(mre.active());
+    // One shared tau2; class 2 against the others carries the group effect, so its effects are
+    // the largest and track the truth (b0 = b1 = 0 for every group).
+    EXPECT_DOUBLE_EQ(mre.cls[2].tau2, mre.cls[0].tau2);
+    EXPECT_GT(mre.cls[2].tau2, 0.2);
+    double a0 = 0.0;
+    double a2 = 0.0;
+    for (std::uint32_t k = 0; k < K; ++k) {
+        a0 += std::abs(mre.cls[0].b[k]);
+        a2 += std::abs(mre.cls[2].b[k]);
+    }
+    EXPECT_GT(a2, 1.5 * a0);
+    std::vector<double> out;
+    mre.offset_scores(scores, out);
+    ASSERT_EQ(out.size(), 3U * n);
+    EXPECT_DOUBLE_EQ(out[2U * n], mre.cls[2].b[grp[0]]);
+}

@@ -211,6 +211,40 @@ void RandomEffects::cre_project(std::vector<double>& v, const std::vector<double
     }
 }
 
+double RandomEffects::em_step() {
+    lambda = phi / tau2;
+    for (std::uint32_t k = 0; k < n_groups; ++k) {
+        const double den = hsum[k] + lambda;
+        b[k] -= (gsum[k] + lambda * b[k]) / den;
+    }
+    pvar.resize(n_groups);
+    for (std::uint32_t k = 0; k < n_groups; ++k) {
+        pvar[k] = phi / (hsum[k] + lambda); // posterior variance of b_k
+    }
+    if (cre && xq > 0U) {
+        // The Newton step under X^T b = 0 (b was feasible): project in the metric H + lambda.
+        std::vector<double> wk(n_groups);
+        for (std::uint32_t k = 0; k < n_groups; ++k) {
+            wk[k] = hsum[k] + lambda;
+        }
+        cre_project(b, wk);
+        // tau2 below divides by n_groups, not by the n_groups - rank(X) free dimensions of the
+        // constrained b with the constrained posterior variance (the REML-type count): that count
+        // estimated tau2 closer to the truth, but the new-group loss got worse (confirm seeds
+        // 200..209: binary +3.5% t 2.3, Mundlak +1.7% t 2.0; notes/grouped_temporal/m5, amendment 2
+        // R2 failed), so the ML-type update stays.
+    }
+    double t_acc = 0.0;
+    double hv_acc = 0.0;
+    for (std::uint32_t k = 0; k < n_groups; ++k) {
+        t_acc += b[k] * b[k] + pvar[k];
+        hv_acc += hsum[k] * pvar[k];
+    }
+    // EM for tau2 (ML type: over all n_groups).
+    tau2 = t_acc / static_cast<double>(n_groups);
+    return hv_acc;
+}
+
 void RandomEffects::update(std::span<const double> scores, std::span<const double> y,
                            std::span<const double> sample_weight, int n_em) {
     if (mode == Mode::Off) {
@@ -239,27 +273,7 @@ void RandomEffects::update(std::span<const double> scores, std::span<const doubl
                 hsum[k] += w * std::max(p * (1.0 - p), 1e-12);
             }
         }
-        lambda = phi / tau2;
-        double t_acc = 0.0;
-        double hv_acc = 0.0;
-        for (std::uint32_t k = 0; k < n_groups; ++k) {
-            const double den = hsum[k] + lambda;
-            b[k] -= (gsum[k] + lambda * b[k]) / den;
-        }
-        if (cre && xq > 0U) {
-            // The Newton step under X^T b = 0 (b was feasible): project in the metric H + lambda.
-            std::vector<double> wk(n_groups);
-            for (std::uint32_t k = 0; k < n_groups; ++k) {
-                wk[k] = hsum[k] + lambda;
-            }
-            cre_project(b, wk);
-        }
-        for (std::uint32_t k = 0; k < n_groups; ++k) {
-            const double v = phi / (hsum[k] + lambda); // posterior variance of b_k
-            t_acc += b[k] * b[k] + v;
-            hv_acc += hsum[k] * v;
-        }
-        tau2 = t_acc / static_cast<double>(n_groups);
+        const double hv_acc = em_step();
         if (regression) {
             // EM for the row noise: E sum w (y - F - b)^2 = sum w (y - F - b_hat)^2 + sum H_k v_k.
             double ss = 0.0;
@@ -342,6 +356,118 @@ void RandomEffects::offset_scores(std::span<const double> scores, std::vector<do
     for (std::size_t i = 0; i < n; ++i) {
         const std::uint32_t k = grp[i];
         out[i] = scores[i] + b[k] * split_share(k);
+    }
+}
+
+void McRandomEffects::init(const Config& cfg, std::span<const std::uint32_t> groups,
+                           std::uint32_t n_grp, std::span<const double> scores,
+                           std::span<const double> y, std::span<const double> sample_weight,
+                           std::size_t k_classes, std::span<const double> covariates,
+                           std::size_t q) {
+    n = y.size();
+    cls.assign(k_classes, RandomEffects{});
+    // Each class starts from the binary moments of its one-vs-rest indicator at the softmax
+    // probabilities of the initial scores (logit p_k, so sigmoid gives p_k back).
+    std::vector<double> sk(n);
+    std::vector<double> yk(n);
+    std::vector<double> p(k_classes);
+    for (std::size_t k = 0; k < k_classes; ++k) {
+        for (std::size_t i = 0; i < n; ++i) {
+            double mx = -std::numeric_limits<double>::infinity();
+            for (std::size_t c = 0; c < k_classes; ++c) {
+                mx = std::max(mx, scores[c * n + i]);
+            }
+            double z = 0.0;
+            for (std::size_t c = 0; c < k_classes; ++c) {
+                p[c] = std::exp(scores[c * n + i] - mx);
+                z += p[c];
+            }
+            const double pk = std::clamp(p[k] / z, 1e-12, 1.0 - 1e-12);
+            sk[i] = std::log(pk / (1.0 - pk));
+            yk[i] = (static_cast<std::size_t>(y[i]) == k) ? 1.0 : 0.0;
+        }
+        RandomEffects& r = cls[k];
+        r.init(cfg.mode == Mode::Off ? Mode::Off : Mode::Offset, false, groups, n_grp, sk, yk,
+               sample_weight);
+        r.cre = cfg.cre;
+        if (r.cre) {
+            r.set_covariates(covariates, q);
+        }
+    }
+    share_tau2();
+}
+
+void McRandomEffects::update(std::span<const double> scores, std::span<const double> y,
+                             std::span<const double> sample_weight, int n_em) {
+    if (!active()) {
+        return;
+    }
+    const std::size_t K = cls.size();
+    const bool has_w = !sample_weight.empty();
+    const std::uint32_t* grp = cls.front().grp;
+    std::vector<double> p(K);
+    for (int it = 0; it < n_em; ++it) {
+        for (RandomEffects& r : cls) {
+            std::fill(r.gsum.begin(), r.gsum.end(), 0.0);
+            std::fill(r.hsum.begin(), r.hsum.end(), 0.0);
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            const double w = has_w ? sample_weight[i] : 1.0;
+            const std::uint32_t g = grp[i];
+            double mx = -std::numeric_limits<double>::infinity();
+            for (std::size_t k = 0; k < K; ++k) {
+                p[k] = scores[k * n + i] + cls[k].b[g];
+                mx = std::max(mx, p[k]);
+            }
+            double z = 0.0;
+            for (std::size_t k = 0; k < K; ++k) {
+                p[k] = std::exp(p[k] - mx);
+                z += p[k];
+            }
+            const auto yi = static_cast<std::size_t>(y[i]);
+            for (std::size_t k = 0; k < K; ++k) {
+                const double pk = p[k] / z;
+                cls[k].gsum[g] += w * (pk - (yi == k ? 1.0 : 0.0));
+                cls[k].hsum[g] += w * std::max(pk * (1.0 - pk), 1e-12);
+            }
+        }
+        for (RandomEffects& r : cls) {
+            if (!(r.tau2 > 0.0)) {
+                std::fill(r.b.begin(), r.b.end(), 0.0);
+                r.lambda = std::numeric_limits<double>::infinity();
+                continue;
+            }
+            (void)r.em_step();
+        }
+        share_tau2();
+    }
+}
+
+void McRandomEffects::share_tau2() {
+    // Softmax is invariant to a shift common to the classes, so only the contrasts of b_g are
+    // identified. Independent per-class variances would let EM make any class the reference
+    // (its tau2 -> 0); one exchangeable prior N(0, tau2 I) over the classes keeps the posterior
+    // mode the centred (minimum-norm) representation and tau2 the variance of those contrasts.
+    double t = 0.0;
+    for (const RandomEffects& r : cls) {
+        t += r.tau2;
+    }
+    t /= static_cast<double>(cls.size());
+    for (RandomEffects& r : cls) {
+        r.tau2 = t;
+        r.lambda = (t > 0.0) ? r.phi / t : std::numeric_limits<double>::infinity();
+    }
+}
+
+void McRandomEffects::offset_scores(std::span<const double> scores,
+                                    std::vector<double>& out) const {
+    out.resize(scores.size());
+    const std::uint32_t* grp = cls.front().grp;
+    for (std::size_t k = 0; k < cls.size(); ++k) {
+        const double* b = cls[k].b.data();
+        for (std::size_t i = 0; i < n; ++i) {
+            out[k * n + i] = scores[k * n + i] + b[grp[i]];
+        }
     }
 }
 

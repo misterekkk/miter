@@ -35,9 +35,11 @@ struct TrainResult {
     /// validation set or no early stopping).
     std::string best_iteration_metric;
     /// fit(groups=) M5 (MITER_EXP_GT_M5, core/exp_re.hpp): each training group's random intercept
-    /// b_g (posterior mode on the link scale, after the last round trained; the model never holds
-    /// it) and the variance components; empty / NaN when M5 is off.
+    /// b_g (posterior mode on the link scale at the kept model: the F of best_iteration; the model
+    /// never holds it) and the variance components; empty / NaN when M5 is off.
     std::vector<double> group_effects;
+    std::vector<double> group_effect_var; // Var(b_g | y) per group (same layout)
+    std::vector<double> re_tau2_by_class; // multiclass: tau2 per class (group_effects class-major)
     double re_tau2 = std::numeric_limits<double>::quiet_NaN();
     double re_phi = std::numeric_limits<double>::quiet_NaN();
 };
