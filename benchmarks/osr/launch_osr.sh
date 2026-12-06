@@ -22,6 +22,9 @@ case "${1:-quality}" in
   cache)
     bash $R/devload.sh ;;
   quality)
+    # AMENDMENT_2 (draft): data provenance check before any fit (pickles, loaders, C_L pid map)
+    $PY $R/verify_dev.py check $DEV $S/dpc/bench $S/dpc/dp_suite.json $N/../depth_patience/large_data \
+        $R/loader_hashes.json || { echo "DATA CHECK FAILED: stop (AMENDMENT_2 §2)"; exit 1; }
     $PY $R/run_osr.py run --set gate --data $DEV --out $O $COMMON --workers $W || exit 1
     $PY $R/run_osr.py check-gate --out $O --set gate || { echo "GATE FAILED: stop, analyse (PREREG 5.1)"; exit 1; }
     $PY $R/run_osr.py run --set main --data $DEV --out $O $COMMON --workers $W || exit 1
