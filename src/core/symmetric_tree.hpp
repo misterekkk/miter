@@ -164,9 +164,11 @@ struct SymmetricWorkspace {
         bool nosub = false;
     } ucfg;
     std::vector<float> ug_g2;          // g^2 per row, in the order of g_seq
-    std::vector<HistBin> ug_qhist;     // Q histograms (.g = sum of g^2), mirrors axis_multi_hists
-    std::vector<HistBin> ug_qprev;     // previous level's Q histograms, mirrors prev_axis_hists
-    std::vector<HistBin> ug_qobl;      // Q histograms, mirrors oblique_thread_hists
+    // Q histograms: one double (the sum of g^2) per cell, at the same cell offsets as the HistBin
+    // buffers they mirror.
+    std::vector<double> ug_qhist;      // mirrors axis_multi_hists
+    std::vector<double> ug_qprev;      // previous level's, mirrors prev_axis_hists
+    std::vector<double> ug_qobl;       // mirrors oblique_thread_hists
     std::vector<std::int64_t> ug_proj; // oblique projections, n rows per thread
     const double* ug_leaf_q = nullptr; // Q per leaf of the current level (during the search)
     // Storage of the current level's Q per leaf (ug_leaf_q points here, never at the stack: GCC

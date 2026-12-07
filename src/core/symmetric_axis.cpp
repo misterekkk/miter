@@ -397,7 +397,7 @@ scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std::uint16_t nb, bool
                       const double* leaf_h, const std::int32_t* leaf_c, const double* parent_score,
                       double total_h, double lam, double min_h, std::int32_t min_c, double min_gain,
                       const Params& params, std::size_t tree_index, int level, double gain_floor,
-                      const HistBin* qh, const double* leaf_q, const UgNoise* pq) noexcept {
+                      const double* qh, const double* leaf_q, const UgNoise* pq) noexcept {
     AxisSplitCandidate cand;
     if (nb < 2U && !has_nan) {
         return cand;
@@ -539,7 +539,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                                        const HistBin* fh, const double* leaf_g,
                                        const double* leaf_h, const std::int32_t* leaf_c,
                                        double total_h, double lam, double min_h, std::int32_t min_c,
-                                       double min_gain, const Params& params, const HistBin* qh,
+                                       double min_gain, const Params& params, const double* qh,
                                        const double* leaf_q, double ebcat_v, const UgNoise* pq,
                                        bool eb_own_prior) noexcept {
     CatSplitCandidate cand;
@@ -592,7 +592,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                     gl[l] = hb.g;
                     hl[l] = hb.h;
                     cl[l] = hb.c;
-                    ql[l] = (qh != nullptr) ? qh[l * nb + b].g : 0.0;
+                    ql[l] = (qh != nullptr) ? qh[l * nb + b] : 0.0;
                 } else {
                     gl[l] = 0.0;
                     hl[l] = 0.0;
@@ -683,7 +683,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
             const HistBin& hb = fh[l * nb + b];
             return (hb.c > 0) ? -ebcat_post_var(hb.h, eb_tau2, eb_v[l]) : 0.0;
         }
-        return qh[l * nb + b].g;
+        return qh[l * nb + b];
     };
 
     CatGroup groups[256];

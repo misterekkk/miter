@@ -631,7 +631,7 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
                            const double* parent_score, double lam, double min_h, std::int32_t min_c,
                            double min_gain, std::int64_t pmin, std::int64_t range, bool check_nan,
                            double& best_gain, std::int64_t& best_thr, bool& best_nan_left,
-                           bool& found, const HistBin* qh = nullptr, const double* leaf_q = nullptr,
+                           bool& found, const double* qh = nullptr, const double* leaf_q = nullptr,
                            const std::int64_t* qedges = nullptr,
                            const UgNoise* pq = nullptr) noexcept {
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
@@ -914,9 +914,9 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 qe[kObliqueBins - 1] = pmax + 1;
             }
             HistBin* hist = sym.oblique_thread_hists.data() + tid * sym.max_level_leaves * kStride;
-            HistBin* qhist = sym.ug_qobl.data() + tid * sym.max_level_leaves * kStride;
+            double* qhist = sym.ug_qobl.data() + tid * sym.max_level_leaves * kStride;
             std::memset(static_cast<void*>(hist), 0, hist_elems * sizeof(HistBin));
-            std::memset(static_cast<void*>(qhist), 0, hist_elems * sizeof(HistBin));
+            std::memset(static_cast<void*>(qhist), 0, hist_elems * sizeof(double));
             // Pass 2: bins (the fast paths' floor((p - pmin) * 64 / range)) and the four sums.
             for (std::size_t t = 0; t < n_root; ++t) {
                 const std::int64_t pv = proj[t];
@@ -930,7 +930,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 hist[cell].g += static_cast<double>(g_seq[t]);
                 hist[cell].h += static_cast<double>(h_seq[t]);
                 hist[cell].c += 1;
-                qhist[cell].g += static_cast<double>(g2[t]);
+                qhist[cell] += static_cast<double>(g2[t]);
             }
             double cg = -std::numeric_limits<double>::infinity();
             std::int64_t thr = 0;

@@ -1,6 +1,7 @@
 // Research switches read from the environment at each symmetric fit: MITER_EXP_UGAIN's Q
 // histograms under histogram subtraction, MITER_EXP_A2 (leaf shrink) and MITER_EXP_LOO_F
 // (leave-one-out training scores).
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -84,7 +85,7 @@ TEST(ExpUgainTest, QHistogramBySubtractionEqualsDirectSums) {
         g2[t] = g[t] * g[t];
         rows[t] = static_cast<std::uint32_t>(t);
     }
-    std::vector<miter::HistBin> parent(2 * stride);
+    std::vector<double> parent(2 * stride);
     miter::sym_detail::ugain_build_qhist(col.data(), rows.data(), n, true, id1.data(), g2.data(),
                                          2U, stride, parent.data());
 
@@ -107,19 +108,25 @@ TEST(ExpUgainTest, QHistogramBySubtractionEqualsDirectSums) {
             s_g.push_back(g[t]);
         }
     }
-    std::vector<miter::HistBin> sub(4 * stride);
+    std::vector<double> sub(4 * stride);
     miter::sym_detail::ugain_build_qhist_small(col.data(), s_rows.data(), s_pairs.data(),
                                                s_g.data(), s_rows.size(), 2U, stride, sub.data());
-    miter::sym_detail::reconstruct_sym_hist_from_small(sub.data(), parent.data(), small_bit, 2U,
-                                                       stride, leaf_c);
+    // In place over the parent level (the path that keeps the level for the next one): the parent
+    // buffer is given room for the 4 leaves.
+    std::vector<double> inplace(4 * stride);
+    std::copy(parent.begin(), parent.end(), inplace.begin());
+    miter::sym_detail::ugain_reconstruct_q(inplace.data(), sub.data(), inplace.data(), small_bit,
+                                           2U, stride, leaf_c);
+    // Into the small children's buffer (the last level's path).
+    miter::sym_detail::ugain_reconstruct_q(sub.data(), sub.data(), parent.data(), small_bit, 2U,
+                                           stride, leaf_c);
 
-    std::vector<miter::HistBin> direct(4 * stride);
+    std::vector<double> direct(4 * stride);
     miter::sym_detail::ugain_build_qhist(col.data(), rows.data(), n, true, id2.data(), g2.data(),
                                          4U, stride, direct.data());
     for (std::size_t i = 0; i < 4U * stride; ++i) {
-        EXPECT_EQ(sub[i].g, direct[i].g) << "bin " << i;
-        EXPECT_EQ(sub[i].h, 0.0);
-        EXPECT_EQ(sub[i].c, 0);
+        EXPECT_EQ(sub[i], direct[i]) << "bin " << i;
+        EXPECT_EQ(inplace[i], direct[i]) << "bin " << i;
     }
 }
 

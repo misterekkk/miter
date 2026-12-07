@@ -2,6 +2,7 @@
 // split searches in symmetric_{axis,ctr,efb,oblique}.cpp export to symmetric_tree.cpp.
 #pragma once
 
+#include <bit>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -233,34 +234,68 @@ inline void ugain_parent_scores(const double* leaf_g, const double* leaf_h,
     }
 }
 
-// MITER_EXP_UGAIN: Q histogram of one feature column (.g = sum of g^2 per leaf and bin; h and c
-// are left 0). Rows in increasing t.
+// MITER_EXP_UGAIN: Q histogram of one feature column (the sum of g^2 per leaf and bin, one double
+// per cell). Rows in increasing t.
 inline void ugain_build_qhist(const std::uint8_t* col, const std::uint32_t* rows,
                               std::size_t n_root, bool is_contiguous, const std::uint8_t* leaf_ids,
                               const float* g2, std::size_t n_leaves, std::size_t stride,
-                              HistBin* qh) noexcept {
-    std::memset(static_cast<void*>(qh), 0, n_leaves * stride * sizeof(HistBin));
+                              double* qh) noexcept {
+    std::memset(static_cast<void*>(qh), 0, n_leaves * stride * sizeof(double));
     for (std::size_t t = 0; t < n_root; ++t) {
         const std::size_t r = is_contiguous ? t : rows[t];
-        qh[static_cast<std::size_t>(leaf_ids[t]) * stride + col[r]].g += static_cast<double>(g2[t]);
+        qh[static_cast<std::size_t>(leaf_ids[t]) * stride + col[r]] += static_cast<double>(g2[t]);
     }
 }
 
 // MITER_EXP_UGAIN with histogram subtraction: the Q histograms of the small children only, one
 // per pair p at [p * stride, (p + 1) * stride), from the small-row buffers
 // (collect_small_pair_rows, row order). g^2 is formed in float from small_g, the same value ug_g2
-// holds for that row. reconstruct_sym_hist_from_small then places them and sets each large child =
+// holds for that row. ugain_reconstruct_q then places them and sets each large child =
 // parent - small.
 inline void ugain_build_qhist_small(const std::uint8_t* col, const std::uint32_t* small_rows,
                                     const std::uint8_t* small_pairs, const float* small_g,
                                     std::size_t n_small, std::size_t n_pairs, std::size_t stride,
-                                    HistBin* qh) noexcept {
-    std::memset(static_cast<void*>(qh), 0, n_pairs * stride * sizeof(HistBin));
+                                    double* qh) noexcept {
+    std::memset(static_cast<void*>(qh), 0, n_pairs * stride * sizeof(double));
     for (std::size_t s = 0; s < n_small; ++s) {
         const float gv = small_g[s];
         const float g2 = gv * gv;
-        qh[static_cast<std::size_t>(small_pairs[s]) * stride + col[small_rows[s]]].g +=
+        qh[static_cast<std::size_t>(small_pairs[s]) * stride + col[small_rows[s]]] +=
             static_cast<double>(g2);
+    }
+}
+
+// The Q twin of reconstruct_sym_hist_from_small: the level's Q histogram of n_pairs * 2 leaves
+// into dst from the small children's (small, pair p at p * stride) and the previous level's
+// (prev): small child = small, large child = prev - small, the same values. dst may be small
+// (as reconstruct_sym_hist_from_small) or prev (in place, so the level needs no copy into the
+// next level's prev): pairs go right to left and each pair reads its slot before writing slots
+// 2p and 2p + 1 >= p, so no unread input is overwritten. Leaves without rows are left as they are.
+inline void ugain_reconstruct_q(double* dst, const double* small, const double* prev,
+                                const std::uint8_t* small_bit, std::size_t n_pairs,
+                                std::size_t stride, const std::int32_t* leaf_c) noexcept {
+    for (std::size_t p = n_pairs; p > 0U; --p) {
+        const std::size_t pp = p - 1U;
+        const std::size_t sb = small_bit[pp];
+        const std::size_t small_l = 2U * pp + sb;
+        const std::size_t large_l = 2U * pp + (1U - sb);
+        if (leaf_c != nullptr && leaf_c[small_l] == 0) {
+            if (leaf_c[large_l] > 0 && dst + large_l * stride != prev + pp * stride) {
+                std::memmove(static_cast<void*>(dst + large_l * stride),
+                             static_cast<const void*>(prev + pp * stride), stride * sizeof(double));
+            }
+            continue;
+        }
+        const double* src_small = small + pp * stride;
+        const double* src_prev = prev + pp * stride;
+        double* dst_small = dst + small_l * stride;
+        double* dst_large = dst + large_l * stride;
+        for (std::size_t b = 0U; b < stride; ++b) {
+            const double sv = src_small[b];
+            const double pv = src_prev[b];
+            dst_small[b] = sv;
+            dst_large[b] = pv - sv;
+        }
     }
 }
 
@@ -583,7 +618,7 @@ inline void sym_accum_leaf_dual_with_nan(const HistBin* __restrict hp, const His
 // same states as sym_accum_leaf_hybrid_no_nan / sym_accum_leaf_dual_with_nan (B: NaN rows right,
 // positions [0, T) or, with check_nan, [0, T]; A: NaN rows left, positions [0, T)). qp is the
 // leaf's Q histogram (.g = sum of g^2), lq the leaf's Q, ps its debiased parent score.
-inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __restrict qp,
+inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const double* __restrict qp,
                                  std::size_t T, bool check_nan, std::size_t nan_bin, double lg,
                                  double lh, std::int32_t lc, double lq, double ps, double lam,
                                  double min_h, std::int32_t min_c, double* __restrict totB,
@@ -596,7 +631,7 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
     }
     const double hz = 1e-12 * lh;
     const HistBin nb = check_nan ? hp[nan_bin] : HistBin{};
-    const double nq = check_nan ? qp[nan_bin].g : 0.0;
+    const double nq = check_nan ? qp[nan_bin] : 0.0;
     auto eval_state = [&](double gv, double hv, std::int32_t cv, double qv,
                           double& term_out) noexcept -> std::uint8_t {
         const std::int32_t cr = lc - cv;
@@ -630,24 +665,48 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
     double q = 0.0;
     std::int32_t c = 0;
     double term = 0.0;
+    // eval_state is a pure function of (g, h, c, q): where a bin adds nothing (an empty cell,
+    // most of them in deep levels) the running sums keep their bits and the previous bin's
+    // states and terms are reused, the same values as evaluating again.
+    std::uint64_t pg = 0U;
+    std::uint64_t ph = 0U;
+    std::uint64_t pqb = 0U;
+    std::int32_t pc = -1;
+    std::uint8_t stB = 0U;
+    std::uint8_t stA = 0U;
+    double termB = 0.0;
+    double termA = 0.0;
     for (std::size_t b = 0U; b < T; ++b) {
         g += hp[b].g;
         h += hp[b].h;
         c += hp[b].c;
-        q += qp[b].g;
+        q += qp[b];
         if (lc - c <= 0) {
             return;
         }
-        put(eval_state(g, h, c, q, term), term, totB, badB, anyB, b);
+        const auto ug = std::bit_cast<std::uint64_t>(g);
+        const auto uh = std::bit_cast<std::uint64_t>(h);
+        const auto uq = std::bit_cast<std::uint64_t>(q);
+        if (c != pc || ug != pg || uh != ph || uq != pqb) {
+            pc = c;
+            pg = ug;
+            ph = uh;
+            pqb = uq;
+            stB = eval_state(g, h, c, q, termB);
+            if (check_nan) {
+                stA = eval_state(g + nb.g, h + nb.h, c + nb.c, q + nq, termA);
+            }
+        }
+        put(stB, termB, totB, badB, anyB, b);
         if (check_nan) {
-            put(eval_state(g + nb.g, h + nb.h, c + nb.c, q + nq, term), term, totA, badA, anyA, b);
+            put(stA, termA, totA, badA, anyA, b);
         }
     }
     if (check_nan) {
         g += hp[T].g;
         h += hp[T].h;
         c += hp[T].c;
-        q += qp[T].g;
+        q += qp[T];
         if (lc - c <= 0) {
             return;
         }
@@ -667,7 +726,7 @@ struct SymScanAccum {
     void run(const HistBin* fh, std::size_t stride, std::size_t n_leaves, std::size_t T,
              std::size_t nan_bin, bool check_nan, const double* leaf_g, const double* leaf_h,
              const std::int32_t* leaf_c, const double* parent_score, double lam, double min_h,
-             std::int32_t min_c, const HistBin* qh = nullptr, const double* leaf_q = nullptr,
+             std::int32_t min_c, const double* qh = nullptr, const double* leaf_q = nullptr,
              const UgNoise* pq = nullptr) noexcept {
         const std::size_t nB = check_nan ? (T + 1U) : T;
         std::memset(static_cast<void*>(totB), 0, nB * sizeof(double));
@@ -759,7 +818,7 @@ AxisSplitCandidate scan_sym_axis_feature(
     const HistBin* fh, const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c,
     const double* parent_score, double total_h, double lam, double min_h, std::int32_t min_c,
     double min_gain, const Params& params, std::size_t tree_index, int level,
-    double gain_floor = -std::numeric_limits<double>::infinity(), const HistBin* qh = nullptr,
+    double gain_floor = -std::numeric_limits<double>::infinity(), const double* qh = nullptr,
     const double* leaf_q = nullptr, const UgNoise* pq = nullptr) noexcept;
 
 CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::size_t n_leaves,
@@ -767,7 +826,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                                        const double* leaf_h, const std::int32_t* leaf_c,
                                        double total_h, double lam, double min_h, std::int32_t min_c,
                                        double min_gain, const Params& params,
-                                       const HistBin* qh = nullptr, const double* leaf_q = nullptr,
+                                       const double* qh = nullptr, const double* leaf_q = nullptr,
                                        double ebcat_v = -1.0, const UgNoise* pq = nullptr,
                                        bool eb_own_prior = false) noexcept;
 

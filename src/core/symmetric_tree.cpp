@@ -1340,30 +1340,32 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             n_small = collect_small_pair_rows(leaf_ids, rows, n_root, is_contiguous, g_seq, h_seq,
                                               leaf_c, n_leaves, n_threads, sym, small_bit);
         }
-        // MITER_EXP_UGAIN: feature f's Q histogram into qh. With histogram subtraction (d >= 1)
-        // only the small children are summed and each large child = parent - small, as for G and
-        // H; the level is kept in ug_qprev for the next one.
+        // MITER_EXP_UGAIN: feature f's Q histogram; returns where it is (qh or the feature's
+        // ug_qprev slot). With histogram subtraction (d >= 1) only the small children are summed
+        // (into qh) and each large child = parent - small, as for G and H. When the next level
+        // needs this one as its parent it is built in the feature's ug_qprev slot directly (in
+        // place over the parent level, ugain_reconstruct_q), not copied there afterwards.
         const auto ug_build_q = [&](std::uint32_t f, const std::uint8_t* col, std::size_t stride,
-                                    HistBin* qh) noexcept {
-            HistBin* qprev =
+                                    double* qh) noexcept -> const double* {
+            double* qprev =
                 sym.use_axis_sub
                     ? (sym.ug_qprev.data() + sym.prev_axis_offsets[f] * sym.max_prev_leaves)
                     : nullptr;
             const std::size_t n_pairs = n_leaves / 2U;
+            const bool keep = qprev != nullptr && d + 1U < depth_limit;
             if (qprev != nullptr && d >= 1U) {
                 sym_detail::ugain_build_qhist_small(col, sym.small_rows.data(),
                                                     sym.small_pairs.data(), sym.small_g.data(),
                                                     n_small, n_pairs, stride, qh);
-                sym_detail::reconstruct_sym_hist_from_small(qh, qprev, small_bit, n_pairs, stride,
-                                                            leaf_c);
-            } else {
-                sym_detail::ugain_build_qhist(col, rows, n_root, is_contiguous, leaf_ids, ug_g2,
-                                              n_leaves, stride, qh);
+                double* dst = keep ? qprev : qh;
+                sym_detail::ugain_reconstruct_q(dst, qh, qprev, small_bit, n_pairs, stride,
+                                                leaf_c);
+                return dst;
             }
-            if (qprev != nullptr && d + 1U < depth_limit) {
-                std::memcpy(static_cast<void*>(qprev), static_cast<const void*>(qh),
-                            n_leaves * stride * sizeof(HistBin));
-            }
+            double* dst = keep ? qprev : qh;
+            sym_detail::ugain_build_qhist(col, rows, n_root, is_contiguous, leaf_ids, ug_g2,
+                                          n_leaves, stride, dst);
+            return dst;
         };
 
         // 1. Axis-aligned numeric splits (bundled features first: one pass per bundle).
@@ -1413,10 +1415,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                            d, depth_limit, n_leaves, stride, allow_wave, n_threads,
                                            n_small, small_bit, sym, hist_f, prev_f, leaf_c);
                 }
-                HistBin* qh_f = nullptr;
+                const double* qh_f = nullptr;
                 if (ug_mode > 0) {
-                    qh_f = sym.ug_qhist.data();
-                    ug_build_q(f, col, stride, qh_f);
+                    qh_f = ug_build_q(f, col, stride, sym.ug_qhist.data());
                 }
                 const AxisSplitCandidate c = scan_sym_axis_feature(
                     ds, f, nb, has_nan, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, parent_score,
@@ -1491,11 +1492,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 }
                 for (std::size_t gi = 0; gi < len; ++gi) {
                     const std::uint32_t f = active_num[i0 + gi];
-                    HistBin* qh_f = nullptr;
+                    const double* qh_f = nullptr;
                     if (ug_mode > 0) {
-                        qh_f = sym.ug_qhist.data() + (bufs - sym.axis_multi_hists.data()) +
-                               gi * hist_cap;
-                        ug_build_q(f, cols[gi], strides[gi], qh_f);
+                        qh_f = ug_build_q(f, cols[gi], strides[gi],
+                                          sym.ug_qhist.data() +
+                                              (bufs - sym.axis_multi_hists.data()) + gi * hist_cap);
                     }
                     const AxisSplitCandidate c = scan_sym_axis_feature(
                         ds, f, ws.layout.num_regular_bins[f], ws.layout.has_nan[f] != 0U, n_leaves,
@@ -1576,10 +1577,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     build_sym_feature_hist(col, rows, n_root, is_contiguous, leaf_ids, g_seq, h_seq,
                                            d, depth_limit, n_leaves, nb, false, 1, n_small,
                                            small_bit, sym, hist_f, prev_f, leaf_c);
-                    HistBin* qh_f = nullptr;
+                    const double* qh_f = nullptr;
                     if (ug_mode > 0) {
-                        qh_f = sym.ug_qhist.data() + tid * 4U * sym.max_level_leaves * 256U;
-                        ug_build_q(f, col, nb, qh_f);
+                        qh_f = ug_build_q(f, col, nb,
+                                          sym.ug_qhist.data() +
+                                              tid * 4U * sym.max_level_leaves * 256U);
                     }
                     cand_res[idx] = scan_sym_cat_feature(
                         f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
@@ -1607,10 +1609,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     build_sym_feature_hist(col, rows, n_root, is_contiguous, leaf_ids, g_seq, h_seq,
                                            d, depth_limit, n_leaves, nb, allow_wave, n_threads,
                                            n_small, small_bit, sym, hist_f, prev_f, leaf_c);
-                    HistBin* qh_f = nullptr;
+                    const double* qh_f = nullptr;
                     if (ug_mode > 0) {
-                        qh_f = sym.ug_qhist.data();
-                        ug_build_q(f, col, nb, qh_f);
+                        qh_f = ug_build_q(f, col, nb, sym.ug_qhist.data());
                     }
                     const CatSplitCandidate c = scan_sym_cat_feature(
                         f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,

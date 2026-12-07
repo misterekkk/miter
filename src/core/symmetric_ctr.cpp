@@ -563,7 +563,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                 eb_v[l] = (pq != nullptr) ? pq->phi[l] : sym.ebcat_v_cur;
             }
         }
-        std::vector<HistBin> qbufs[kGroup];
+        std::vector<double> qbufs[kGroup];
         if (ug && !eb_ctr) {
             for (std::size_t k = 0; k < ng; ++k) {
                 qbufs[k].resize(n_leaves * strides[k]);
@@ -674,7 +674,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                     }
                 } else if (ug) {
                     for (std::size_t l = 0; l < n_leaves; ++l) {
-                        ql_arr[l] += qbufs[k][l * stride + b].g;
+                        ql_arr[l] += qbufs[k][l * stride + b];
                     }
                     ok = eval_multi_leaf_gain_ug(gl_arr, hl_arr, cl_arr, ql_arr, leaf_g, leaf_h,
                                                  leaf_c, sym.ug_leaf_q, parent_score, n_leaves, lam,
