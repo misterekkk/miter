@@ -140,3 +140,46 @@ def test_pz0_does_not_stop_on_a_one_row_validation_set(monkeypatch):
     rounds, best = len(m.val_loss_), m.best_iteration_
     # Only the plain patience rule may stop it now (was: rounds 20 with best_iteration 20).
     assert rounds == 30 or rounds - best >= 5, (rounds, best)
+
+
+def _groups(j, feats):
+    n_in = j["n_features"] - len(j.get("dual_source", [])) if "n_features" in j else None
+    src = j.get("dual_source", [])
+    return [src[f - n_in] if (n_in is not None and f >= n_in) else f for f in feats]
+
+
+# Outside audit Bug 7: under QB=dual an oblique projection could combine a feature with its own copy
+# (w0 * linear(x) + w1 * quantile(x)), and feature_fraction gave a flagged feature two tickets.
+def test_dual_no_self_pairs_in_oblique_projections(monkeypatch):
+    _env(monkeypatch, {"MITER_EXP_QB": "dual"})
+    rng = np.random.default_rng(0)
+    X = np.exp(rng.standard_normal((1000, 10)) * 2.5)
+    y = np.log(X[:, 0]) - 0.5 * np.log(X[:, 1]) + 0.5 * rng.standard_normal(1000)
+    m = MiterRegressor(n_estimators=20, max_depth=6, m_mult=4, early_stopping_rounds=None, n_jobs=1,
+                       random_state=0).fit(X, y)
+    j = _json(m)
+    assert j.get("dual_source"), "no dual copies: the test lost its subject"
+    n_obl, bad = 0, 0
+    for t in j["trees"]:
+        for lv in t.get("levels", []):
+            if lv.get("kind") == "oblique":
+                n_obl += 1
+                g = _groups(j, lv["features"])
+                bad += len(set(g)) < len(g)
+    assert n_obl > 0
+    assert bad == 0, (bad, n_obl)  # was 2 of 16
+
+
+def test_dual_feature_fraction_draws_input_features(monkeypatch):
+    _env(monkeypatch, {"MITER_EXP_QB": "dual"})
+    rng = np.random.default_rng(1)
+    X = np.exp(rng.standard_normal((600, 4)) * 2.5)
+    y = np.log(X).sum(axis=1) + 0.3 * rng.standard_normal(600)
+    m = MiterRegressor(n_estimators=40, max_depth=3, m_mult=0, feature_fraction=0.25, early_stopping_rounds=None,
+                       n_jobs=1, random_state=0).fit(X, y)
+    j = _json(m)
+    assert len(j.get("dual_source", [])) == 4
+    # feature_fraction 0.25 of 4 inputs = 1 input feature per tree (with its copy); it drew 2 of the 8 codings.
+    for t in j["trees"]:
+        g = {gg for lv in t.get("levels", []) for gg in _groups(j, [lv["feature"]])}
+        assert len(g) <= 1, g

@@ -230,6 +230,42 @@ struct ObliqueScratch {
     std::vector<FastDiv64> active_divs;
     std::vector<ObliqueSplitCandidate> i64_candidates;
 
+    // MITER_EXP_QB=dual: per dataset feature, the input feature it codes (a dual copy's source,
+    // else the feature itself); empty without dual copies.
+    std::vector<std::uint32_t> feature_group;
+
+    /// MITER_EXP_QB=dual: a projection never combines a feature with its own dual copy (both code
+    /// the same column; outside audit 2026-12-07, Bug 7: 2 of 16 chosen oblique splits on 10
+    /// skewed features were such self-pairs). A pick that shares its input feature with an
+    /// earlier pick is re-drawn from the same candidate's stream; false if no valid set was found
+    /// in 64 draws (the candidate is skipped). Without dual copies nothing is drawn or changed.
+    template <class Rng>
+    bool separate_dual_pairs(std::uint32_t* picked, std::size_t k, std::size_t p_elig,
+                             Rng& rng) const noexcept {
+        if (feature_group.empty()) {
+            return true;
+        }
+        const auto grp = [&](std::uint32_t e) { return feature_group[eligible_features[e]]; };
+        for (std::size_t q = 1U; q < k; ++q) {
+            const auto clash = [&](std::uint32_t e) {
+                for (std::size_t r = 0U; r < q; ++r) {
+                    if (picked[r] == e || grp(picked[r]) == grp(e)) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            int tries = 0;
+            while (clash(picked[q])) {
+                if (++tries > 64) {
+                    return false;
+                }
+                picked[q] = static_cast<std::uint32_t>(rng.next_u64() % p_elig);
+            }
+        }
+        return true;
+    }
+
     void prepare(const Dataset& ds, const Params& params);
 
     /// Restrict the projection pool to features with selected[feature] != 0 and recompute cur_m

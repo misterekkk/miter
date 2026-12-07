@@ -61,18 +61,39 @@ std::uint32_t draw_bag(const Params& params, std::size_t tree_index, std::size_t
 // projection pool. Selected features keep ascending order, so iteration order is deterministic.
 void select_features(const Params& params, std::size_t tree_index, TreeWorkspace& ws) {
     const auto& all = ws.base_active_features;
-    const std::size_t k = fraction_count(all.size(), params.feature_fraction);
     std::vector<std::uint32_t>& perm = ws.feature_perm;
-    std::copy(all.begin(), all.end(), perm.begin());
+    const bool dual = !ws.dual_copy_source.empty();
+    // MITER_EXP_QB=dual: only input features are drawn; a copy follows its source below, so a
+    // flagged feature has one ticket, not two (outside audit 2026-12-07, Bug 7).
+    std::size_t n_draw = all.size();
+    if (dual) {
+        n_draw = 0U;
+        for (const std::uint32_t f : all) {
+            if (ws.dual_copy_source[f] == TreeWorkspace::kNotDualCopy) {
+                perm[n_draw++] = f;
+            }
+        }
+    } else {
+        std::copy(all.begin(), all.end(), perm.begin());
+    }
+    const std::size_t k = fraction_count(n_draw, params.feature_fraction);
     CounterRng rng(params.random_state, static_cast<std::uint64_t>(tree_index), 0U, 0U,
                    kPurposeFeatureFraction);
     for (std::size_t i = 0; i < k; ++i) {
-        const std::size_t j = i + static_cast<std::size_t>(rng.next_u64() % (perm.size() - i));
+        const std::size_t j = i + static_cast<std::size_t>(rng.next_u64() % (n_draw - i));
         std::swap(perm[i], perm[j]);
     }
     std::fill(ws.feature_selected.begin(), ws.feature_selected.end(), std::uint8_t{0});
     for (std::size_t i = 0; i < k; ++i) {
         ws.feature_selected[perm[i]] = 1U;
+    }
+    if (dual) {
+        for (const std::uint32_t f : all) {
+            const std::uint32_t src = ws.dual_copy_source[f];
+            if (src != TreeWorkspace::kNotDualCopy) {
+                ws.feature_selected[f] = ws.feature_selected[src];
+            }
+        }
     }
     auto narrow = [&](const std::vector<std::uint32_t>& src, std::vector<std::uint32_t>& dst) {
         dst.clear();
@@ -810,6 +831,14 @@ void TreeWorkspace::prepare(const Dataset& ds, const Params& params) {
     base_active_cat_features = layout.active_cat_features;
     feature_selected.assign(ds.n_features(), 1U);
     feature_perm.assign(base_active_features.size(), 0U);
+    dual_copy_source.clear();
+    if (!ds.dual_source().empty()) {
+        dual_copy_source.assign(ds.n_features(), kNotDualCopy);
+        const std::size_t n_in = ds.n_input_features();
+        for (std::size_t i = 0; i < ds.dual_source().size(); ++i) {
+            dual_copy_source[n_in + i] = static_cast<std::uint32_t>(ds.dual_source()[i]);
+        }
+    }
     feature_to_num_idx.assign(ds.n_features(), 0U);
     feature_to_cat_idx.assign(ds.n_features(), 0U);
     {

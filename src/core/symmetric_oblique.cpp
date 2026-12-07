@@ -776,6 +776,11 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             all_k_le3 = false;
         }
         rng.sample_k_distinct(p_elig, static_cast<std::size_t>(k), picked);
+        if (!scratch.separate_dual_pairs(picked, static_cast<std::size_t>(k), p_elig, rng)) {
+            scratch.cand_k[j] = 0U;
+            scratch.cand_meta[j].k = 0U;
+            continue;
+        }
         for (int q = 0; q < k; ++q) {
             raw_w[q] = rng.next_normal();
         }

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <numeric>
 
 #include "core/rng.hpp"
 #include "data/quantizer.hpp"
@@ -591,6 +592,15 @@ void ObliqueScratch::prepare(const Dataset& ds, const Params& params) {
 
     all_eligible_features = eligible_features;
     all_eligible_num_indices = eligible_num_indices;
+    feature_group.clear();
+    if (!ds.dual_source().empty()) {
+        feature_group.resize(ds.n_features());
+        std::iota(feature_group.begin(), feature_group.end(), std::uint32_t{0});
+        const std::size_t n_in = ds.n_input_features();
+        for (std::size_t i = 0; i < ds.dual_source().size(); ++i) {
+            feature_group[n_in + i] = static_cast<std::uint32_t>(ds.dual_source()[i]);
+        }
+    }
 
     const std::size_t p_elig = eligible_features.size();
     if (params.m_mult <= 0 || p_elig < 2U) {
@@ -708,6 +718,11 @@ ObliqueSplitCandidate find_best_oblique_split(const Dataset& ds, const std::int1
         }
 
         rng.sample_k_distinct(p_elig, static_cast<std::size_t>(k), picked);
+        if (!scratch.separate_dual_pairs(picked, static_cast<std::size_t>(k), p_elig, rng)) {
+            scratch.cand_k[j] = 0U;
+            scratch.cand_meta[j].k = 0U;
+            continue;
+        }
         for (int q = 0; q < k; ++q) {
             raw_w[q] = rng.next_normal();
         }

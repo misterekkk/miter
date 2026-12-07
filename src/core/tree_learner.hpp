@@ -55,6 +55,10 @@ struct TreeWorkspace {
     std::vector<std::uint32_t> base_active_cat_features;
     std::vector<std::uint8_t> feature_selected;
     std::vector<std::uint32_t> feature_perm;
+    // MITER_EXP_QB=dual: per feature, the source of a dual copy (kNotDualCopy otherwise); empty
+    // without copies. feature_fraction draws the input features and a copy follows its source.
+    static constexpr std::uint32_t kNotDualCopy = 0xFFFFFFFFU;
+    std::vector<std::uint32_t> dual_copy_source;
     // bagging_fraction: rows outside the bag of the current tree, and feature -> sub-indices.
     std::vector<std::uint32_t> oob_rows;
     // bagging_fraction with CTR splits: bit d of row r = row r's side (1 = right) of the tree's
