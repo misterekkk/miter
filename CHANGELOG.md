@@ -63,6 +63,12 @@ All notable changes to miter. The format follows
   (`honest_min_depth="off"`, `efb=False`, `ctr_min_cardinality=0`, `ctr_max_combo_partners=0`,
   `ctr_combo_min_rows=0`, `multiclass_trees="per_class"`, `early_stopping_rate=0`,
   `early_stopping_offset=0`, `record_train_loss=True`). Audit 2026-12-07 M1.
+- **TabArena adapter: the early-stopping rows get the `unseen_cat_to_nan` mapping too.** The
+  validation rows scored unseen categorical values as OTHER while the predictions of the same fold
+  mapped them to NaN, so the best round was chosen under another mapping. Only fits whose
+  validation rows hold such values change (their round count); `unseen_cat_to_nan=False` is
+  unchanged. Audit 2026-12-07 M6.
+
 - **Bagging with CTR splits: out-of-bag rows no longer see their own label; models with
   `bagging_fraction < 1` and categorical CTR features change.** After each tree, the rows left out
   of the bag got their training score from the full-data CTR table, which counts each row's own

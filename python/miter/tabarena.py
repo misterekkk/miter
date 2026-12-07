@@ -21,8 +21,10 @@ a categorical value that no training row of this model had becomes NaN. AutoGluo
 turns training levels seen once into NaN but passes the same values, and levels never seen, to the
 test rows as their own category, which miter would treat as OTHER (absent at every split). With
 the default both kinds follow the side miter learned for NaN, i.e. from the levels seen once
-(Good-Turing: unseen levels behave like rare ones). Training, early stopping and the trees are
-unchanged; ``False`` gives the previous predictions. Evidence: BeyondArena Lite, 28 tasks with
+(Good-Turing: unseen levels behave like rare ones). The early-stopping validation rows get the
+same mapping, so the best round is chosen under the mapping its predictions use (audit 2026-12-07
+M6; this changes the round count only on folds whose validation rows hold such values). Training
+rows and the trees grown are unchanged; ``False`` gives the previous models and predictions. Evidence: BeyondArena Lite, 28 tasks with
 such test rows x 3 outer splits, median -0.000%, mean -0.21%, worst +0.07%, no task worse beyond
 the noise band (notes: M1B_PREREG confirm, 2026-12-07).
 """
@@ -220,7 +222,7 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
             if sample_weight is not None:
                 fit_kwargs["sample_weight"] = sample_weight
             if has_val:
-                Xv = self._prep(self.preprocess(X_val))
+                Xv = self._prep_val(X_val)
                 yv = np.asarray(y_val, dtype=np.int64)
                 if self._present_classes is not None:
                     mask = np.isin(yv, self._present_classes)
@@ -237,9 +239,15 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
         if sample_weight is not None:
             fit_kwargs["sample_weight"] = sample_weight
         if has_val:
-            fit_kwargs["eval_set"] = [(self._prep(self.preprocess(X_val)), np.asarray(y_val, dtype=np.float64))]
+            fit_kwargs["eval_set"] = [(self._prep_val(X_val), np.asarray(y_val, dtype=np.float64))]
         self.model.fit(X, np.asarray(y, dtype=np.float64), **fit_kwargs)
         self.params_trained["n_estimators"] = int(self.model.best_iteration_)
+
+    def _prep_val(self, X_val: Any) -> Any:
+        """The early-stopping rows, prepared as prediction rows are (unseen values to NaN)."""
+        Xv = self._prep(self.preprocess(X_val))
+        seen = getattr(self, "_seen_levels", None)
+        return Xv if seen is None else _unseen_to_nan(Xv, seen)
 
     def _predict_proba(self, X: Any, **kwargs: Any) -> Any:
         X = self._prep(self.preprocess(X, **kwargs))
