@@ -352,29 +352,31 @@ void compact_small_chunk(const std::uint8_t* leaf_ids, const std::uint32_t* rows
 
 } // namespace
 
-void reconstruct_sym_hist_from_small(HistBin* hist_f, const HistBin* prev_f,
-                                     const std::uint8_t* small_bit, std::size_t n_pairs,
-                                     std::size_t stride, const std::int32_t* leaf_c) noexcept {
-    // Reconstruct right-to-left so in-place writes to 2*p / 2*p+1 never clobber unprocessed pairs.
+void reconstruct_sym_hist_into(HistBin* dst, const HistBin* small, const HistBin* prev_f,
+                               const std::uint8_t* small_bit, std::size_t n_pairs,
+                               std::size_t stride, const std::int32_t* leaf_c) noexcept {
+    // Right to left, so writes to slots 2*p / 2*p+1 never clobber an unprocessed pair's input
+    // (dst may be small or prev_f; slot p of either is read before slots 2p and 2p + 1 >= p are
+    // written, element by element).
     for (std::size_t p = n_pairs; p > 0U; --p) {
         const std::size_t pp = p - 1U;
         const std::size_t sb = small_bit[pp];
         const std::size_t small_l = 2U * pp + sb;
         const std::size_t large_l = 2U * pp + (1U - sb);
         if (leaf_c != nullptr && leaf_c[small_l] == 0) {
-            if (leaf_c[large_l] > 0) {
-                std::memcpy(static_cast<void*>(hist_f + large_l * stride),
+            if (leaf_c[large_l] > 0 && dst + large_l * stride != prev_f + pp * stride) {
+                std::memcpy(static_cast<void*>(dst + large_l * stride),
                             static_cast<const void*>(prev_f + pp * stride),
                             stride * sizeof(HistBin));
             }
             continue;
         }
-        const HistBin* src_small = hist_f + pp * stride;
-        const HistBin* __restrict src_prev = prev_f + pp * stride;
-        HistBin* dst_small = hist_f + small_l * stride;
-        // Not __restrict: for pair 0 with the small child on the right, dst_large is hist_f + 0,
-        // the same slot as src_small (each element is read before it is written).
-        HistBin* dst_large = hist_f + large_l * stride;
+        const HistBin* src_small = small + pp * stride;
+        const HistBin* src_prev = prev_f + pp * stride;
+        HistBin* dst_small = dst + small_l * stride;
+        // Not __restrict: for pair 0, dst_small or dst_large is slot 0, the same slot as src_small
+        // (dst = small) or src_prev (dst = prev_f) (each element is read before it is written).
+        HistBin* dst_large = dst + large_l * stride;
         for (std::size_t b = 0U; b < stride; ++b) {
             const HistBin sh = src_small[b];
             const HistBin ph = src_prev[b];
@@ -389,6 +391,12 @@ void reconstruct_sym_hist_from_small(HistBin* hist_f, const HistBin* prev_f,
 #endif
         }
     }
+}
+
+void reconstruct_sym_hist_from_small(HistBin* hist_f, const HistBin* prev_f,
+                                     const std::uint8_t* small_bit, std::size_t n_pairs,
+                                     std::size_t stride, const std::int32_t* leaf_c) noexcept {
+    reconstruct_sym_hist_into(hist_f, hist_f, prev_f, small_bit, n_pairs, stride, leaf_c);
 }
 
 AxisSplitCandidate
@@ -490,17 +498,8 @@ scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std::uint16_t nb, bool
             }
         }
         if (best_b >= 0 && cand.gain > gain_floor) {
-            double cum_hl = 0.0;
-            for (int b = 0; b <= best_b; ++b) {
-                for (std::size_t l = 0; l < n_leaves; ++l) {
-                    if (leaf_c[l] > 0) {
-                        const double hv = fh[l * stride + static_cast<std::size_t>(b)].h;
-                        if (hv != 0.0) {
-                            cum_hl += hv;
-                        }
-                    }
-                }
-            }
+            const double cum_hl = sym_cum_left_h(fh, stride, n_leaves, leaf_c,
+                                                 static_cast<std::size_t>(best_b));
             cand.nan_go_left = (cum_hl >= (total_h - cum_hl));
         }
     } else {
@@ -1093,7 +1092,7 @@ void build_sym_feature_hist(const std::uint8_t* col, const std::uint32_t* rows, 
 
 void build_sym_feature_hist_group(
     std::size_t n_feat, const std::uint8_t* const* cols, const std::size_t* strides,
-    HistBin* const* hist_fs, HistBin* const* prev_fs, const std::uint32_t* rows, std::size_t n_root,
+    HistBin** hist_fs, HistBin* const* prev_fs, const std::uint32_t* rows, std::size_t n_root,
     bool is_contiguous, const std::uint8_t* leaf_ids, const float* g_seq, const float* h_seq,
     std::size_t d, std::size_t depth_limit, std::size_t n_leaves, std::size_t n_small,
     const std::uint8_t* small_bit, SymmetricWorkspace& sym, const std::int32_t* leaf_c) noexcept {
@@ -1148,10 +1147,19 @@ void build_sym_feature_hist_group(
         }
         return;
     }
+    // A level the next one needs as its parent is written straight into prev_fs (in place over
+    // the parent level when subtracting) instead of being built in hist_fs and copied there;
+    // hist_fs[gi] then points at it. The small children are still summed in hist_fs.
+    const bool keep = sym.use_axis_sub && (d + 1U < depth_limit);
+    HistBin* out[4] = {};
+    for (std::size_t gi = 0; gi < n_feat; ++gi) {
+        out[gi] = keep ? prev_fs[gi] : hist_fs[gi];
+    }
     if (!use_sub || !empty_leaves) {
         const std::size_t l_cnt = use_sub ? n_pairs : n_leaves;
         for (std::size_t gi = 0; gi < n_feat; ++gi) {
-            zero_active_leaves(hist_fs[gi], l_cnt, strides[gi], use_sub ? nullptr : leaf_c);
+            zero_active_leaves(use_sub ? hist_fs[gi] : out[gi], l_cnt, strides[gi],
+                               use_sub ? nullptr : leaf_c);
         }
     } else {
         for (std::size_t gi = 0; gi < n_feat; ++gi) {
@@ -1168,38 +1176,38 @@ void build_sym_feature_hist_group(
             switch (n_feat) {
             case 4U:
                 build_axis_hist_multi<4U, true>(cols, rows, n_root, is_contiguous, leaf_ids,
-                                                strides, g_seq, h_seq, n_leaves, hist_fs);
+                                                strides, g_seq, h_seq, n_leaves, out);
                 break;
             case 3U:
                 build_axis_hist_multi<3U, true>(cols, rows, n_root, is_contiguous, leaf_ids,
-                                                strides, g_seq, h_seq, n_leaves, hist_fs);
+                                                strides, g_seq, h_seq, n_leaves, out);
                 break;
             case 2U:
                 build_axis_hist_multi<2U, true>(cols, rows, n_root, is_contiguous, leaf_ids,
-                                                strides, g_seq, h_seq, n_leaves, hist_fs);
+                                                strides, g_seq, h_seq, n_leaves, out);
                 break;
             default:
                 build_axis_hist_multi<1U, true>(cols, rows, n_root, is_contiguous, leaf_ids,
-                                                strides, g_seq, h_seq, n_leaves, hist_fs);
+                                                strides, g_seq, h_seq, n_leaves, out);
                 break;
             }
         } else {
             switch (n_feat) {
             case 4U:
                 build_axis_hist_multi<4U, false>(cols, rows, n_root, is_contiguous, leaf_ids,
-                                                 strides, g_seq, h_seq, n_leaves, hist_fs);
+                                                 strides, g_seq, h_seq, n_leaves, out);
                 break;
             case 3U:
                 build_axis_hist_multi<3U, false>(cols, rows, n_root, is_contiguous, leaf_ids,
-                                                 strides, g_seq, h_seq, n_leaves, hist_fs);
+                                                 strides, g_seq, h_seq, n_leaves, out);
                 break;
             case 2U:
                 build_axis_hist_multi<2U, false>(cols, rows, n_root, is_contiguous, leaf_ids,
-                                                 strides, g_seq, h_seq, n_leaves, hist_fs);
+                                                 strides, g_seq, h_seq, n_leaves, out);
                 break;
             default:
                 build_axis_hist_multi<1U, false>(cols, rows, n_root, is_contiguous, leaf_ids,
-                                                 strides, g_seq, h_seq, n_leaves, hist_fs);
+                                                 strides, g_seq, h_seq, n_leaves, out);
                 break;
             }
         }
@@ -1248,28 +1256,12 @@ void build_sym_feature_hist_group(
             }
         }
         for (std::size_t gi = 0; gi < n_feat; ++gi) {
-            reconstruct_sym_hist_from_small(hist_fs[gi], prev_fs[gi], small_bit, n_pairs,
-                                            strides[gi], leaf_c);
+            reconstruct_sym_hist_into(out[gi], hist_fs[gi], prev_fs[gi], small_bit, n_pairs,
+                                      strides[gi], leaf_c);
         }
     }
-    if (sym.use_axis_sub && (d + 1U < depth_limit)) {
-        if (!empty_leaves) {
-            for (std::size_t gi = 0; gi < n_feat; ++gi) {
-                std::memcpy(static_cast<void*>(prev_fs[gi]), static_cast<const void*>(hist_fs[gi]),
-                            n_leaves * strides[gi] * sizeof(HistBin));
-            }
-        } else {
-            for (std::size_t gi = 0; gi < n_feat; ++gi) {
-                const std::size_t st = strides[gi];
-                for (std::size_t l = 0; l < n_leaves; ++l) {
-                    if (leaf_c[l] > 0) {
-                        std::memcpy(static_cast<void*>(prev_fs[gi] + l * st),
-                                    static_cast<const void*>(hist_fs[gi] + l * st),
-                                    st * sizeof(HistBin));
-                    }
-                }
-            }
-        }
+    for (std::size_t gi = 0; gi < n_feat; ++gi) {
+        hist_fs[gi] = out[gi];
     }
 }
 

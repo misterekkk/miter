@@ -667,39 +667,105 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const double* __r
     double term = 0.0;
     // eval_state is a pure function of (g, h, c, q): where a bin adds nothing (an empty cell,
     // most of them in deep levels) the running sums keep their bits and the previous bin's
-    // states and terms are reused, the same values as evaluating again.
+    // states and terms are reused, the same values as evaluating again. A cell with c = 0 and
+    // g, h, q all +-0 adds nothing: the running sums start at +0 and a round-to-nearest sum is
+    // -0 only when both terms are -0, so they are never -0 and x + (+-0) = x.
+    const auto nonzero = [](const HistBin& cell, double qv) noexcept {
+        return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(cell.c)) |
+                (std::bit_cast<std::uint64_t>(cell.g) << 1U) |
+                (std::bit_cast<std::uint64_t>(cell.h) << 1U) |
+                (std::bit_cast<std::uint64_t>(qv) << 1U)) != 0U;
+    };
     std::uint64_t pg = 0U;
     std::uint64_t ph = 0U;
     std::uint64_t pqb = 0U;
-    std::int32_t pc = -1;
-    std::uint8_t stB = 0U;
-    std::uint8_t stA = 0U;
+    std::int32_t pc = 0;
     double termB = 0.0;
     double termA = 0.0;
-    for (std::size_t b = 0U; b < T; ++b) {
-        g += hp[b].g;
-        h += hp[b].h;
-        c += hp[b].c;
-        q += qp[b];
-        if (lc - c <= 0) {
-            return;
-        }
-        const auto ug = std::bit_cast<std::uint64_t>(g);
-        const auto uh = std::bit_cast<std::uint64_t>(h);
-        const auto uq = std::bit_cast<std::uint64_t>(q);
-        if (c != pc || ug != pg || uh != ph || uq != pqb) {
-            pc = c;
-            pg = ug;
-            ph = uh;
-            pqb = uq;
-            stB = eval_state(g, h, c, q, termB);
-            if (check_nan) {
-                stA = eval_state(g + nb.g, h + nb.h, c + nb.c, q + nq, termA);
+    std::uint8_t stB = eval_state(g, h, c, q, termB);
+    std::uint8_t stA = check_nan ? eval_state(g + nb.g, h + nb.h, c + nb.c, q + nq, termA) : 0U;
+    // Each bin: add its cell to the running sums (no rows left on the right: the scan ends, every
+    // later position has an empty right side), re-evaluate if they changed, record the states.
+    if (static_cast<std::size_t>(lc) * 12U < T) {
+        // Few rows: most cells are empty. Find the next non-empty cell, then give the run of
+        // empty bins before it the current states in tight loops (the same per-bin adds).
+        const auto fill = [](std::uint8_t st, double tv, double* __restrict tot,
+                             std::uint8_t* __restrict bad, std::uint8_t* __restrict any,
+                             std::size_t b0, std::size_t b1) noexcept {
+            if (st == 1U) {
+                for (std::size_t i = b0; i < b1; ++i) {
+                    tot[i] += tv;
+                }
+                std::memset(any + b0, 1, b1 - b0);
+            } else if (st == 2U) {
+                std::memset(bad + b0, 1, b1 - b0);
             }
+        };
+        std::size_t b0 = 0U;
+        while (b0 < T) {
+            std::size_t b = b0;
+            while (b < T && !nonzero(hp[b], qp[b])) {
+                ++b;
+            }
+            fill(stB, termB, totB, badB, anyB, b0, b);
+            if (check_nan) {
+                fill(stA, termA, totA, badA, anyA, b0, b);
+            }
+            if (b == T) {
+                break;
+            }
+            g += hp[b].g;
+            h += hp[b].h;
+            c += hp[b].c;
+            q += qp[b];
+            if (lc - c <= 0) {
+                return;
+            }
+            const auto ug = std::bit_cast<std::uint64_t>(g);
+            const auto uh = std::bit_cast<std::uint64_t>(h);
+            const auto uq = std::bit_cast<std::uint64_t>(q);
+            if (c != pc || ug != pg || uh != ph || uq != pqb) {
+                pc = c;
+                pg = ug;
+                ph = uh;
+                pqb = uq;
+                stB = eval_state(g, h, c, q, termB);
+                if (check_nan) {
+                    stA = eval_state(g + nb.g, h + nb.h, c + nb.c, q + nq, termA);
+                }
+            }
+            put(stB, termB, totB, badB, anyB, b);
+            if (check_nan) {
+                put(stA, termA, totA, badA, anyA, b);
+            }
+            b0 = b + 1U;
         }
-        put(stB, termB, totB, badB, anyB, b);
-        if (check_nan) {
-            put(stA, termA, totA, badA, anyA, b);
+    } else {
+        for (std::size_t b = 0U; b < T; ++b) {
+            g += hp[b].g;
+            h += hp[b].h;
+            c += hp[b].c;
+            q += qp[b];
+            if (lc - c <= 0) {
+                return;
+            }
+            const auto ug = std::bit_cast<std::uint64_t>(g);
+            const auto uh = std::bit_cast<std::uint64_t>(h);
+            const auto uq = std::bit_cast<std::uint64_t>(q);
+            if (c != pc || ug != pg || uh != ph || uq != pqb) {
+                pc = c;
+                pg = ug;
+                ph = uh;
+                pqb = uq;
+                stB = eval_state(g, h, c, q, termB);
+                if (check_nan) {
+                    stA = eval_state(g + nb.g, h + nb.h, c + nb.c, q + nq, termA);
+                }
+            }
+            put(stB, termB, totB, badB, anyB, b);
+            if (check_nan) {
+                put(stA, termA, totA, badA, anyA, b);
+            }
         }
     }
     if (check_nan) {
@@ -781,6 +847,63 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                    std::size_t depth_limit, std::size_t n_small, const std::uint8_t* small_bit,
                    int n_threads, SymmetricWorkspace& sym, const CtrGrowContext& ctr_ctx);
 
+// The hessian left of position b_last (the default direction of missing values): the sum, bin
+// b = 0..b_last outer and leaf l inner (leaves with rows), of every nonzero fh[l * stride + b].h,
+// in exactly that order. With many leaves the cells are read leaf by leaf (contiguous, not
+// strided across leaves), the nonzero values placed by bin (a counting sort, stable in l) and
+// then summed: the same additions in the same order.
+inline double sym_cum_left_h(const HistBin* fh, std::size_t stride, std::size_t n_leaves,
+                             const std::int32_t* leaf_c, std::size_t b_last) noexcept {
+    double cum = 0.0;
+    if (n_leaves <= 4U || b_last >= 256U) {
+        for (std::size_t b = 0; b <= b_last; ++b) {
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                if (leaf_c[l] > 0) {
+                    const double hv = fh[l * stride + b].h;
+                    if (hv != 0.0) {
+                        cum += hv;
+                    }
+                }
+            }
+        }
+        return cum;
+    }
+    thread_local std::vector<double> vals;
+    std::uint32_t start[257] = {};
+    std::size_t n_nz = 0U;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        if (leaf_c[l] > 0) {
+            const HistBin* row = fh + l * stride;
+            for (std::size_t b = 0; b <= b_last; ++b) {
+                const bool nz = row[b].h != 0.0;
+                start[b + 1U] += nz ? 1U : 0U;
+                n_nz += nz ? 1U : 0U;
+            }
+        }
+    }
+    if (vals.size() < n_nz) {
+        vals.resize(n_nz);
+    }
+    for (std::size_t b = 0; b <= b_last; ++b) {
+        start[b + 1U] += start[b];
+    }
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        if (leaf_c[l] > 0) {
+            const HistBin* row = fh + l * stride;
+            for (std::size_t b = 0; b <= b_last; ++b) {
+                const double hv = row[b].h;
+                if (hv != 0.0) {
+                    vals[start[b]++] = hv;
+                }
+            }
+        }
+    }
+    for (std::size_t i = 0; i < n_nz; ++i) {
+        cum += vals[i];
+    }
+    return cum;
+}
+
 inline bool any_empty_leaf(const std::int32_t* leaf_c, std::size_t n_leaves) noexcept {
     if (leaf_c == nullptr) {
         return false;
@@ -805,6 +928,12 @@ inline void zero_active_leaves(HistBin* dst, std::size_t n_leaves, std::size_t s
         }
     }
 }
+
+/// reconstruct_sym_hist_from_small into dst (= small, or = prev_f in place) from the small
+/// children's histograms in small (pair p at p * stride) and the previous level's (prev_f).
+void reconstruct_sym_hist_into(HistBin* dst, const HistBin* small, const HistBin* prev_f,
+                               const std::uint8_t* small_bit, std::size_t n_pairs,
+                               std::size_t stride, const std::int32_t* leaf_c) noexcept;
 
 /// Level histogram of n_pairs * 2 leaves from the small children's (first n_pairs * stride entries
 /// of hist_f) and the previous level's (prev_f): large = parent - small, written in place.
@@ -867,9 +996,10 @@ void expand_efb_member(const SymmetricWorkspace& sym, std::uint32_t f, std::size
                        const std::int32_t* leaf_c, HistBin* hist_f) noexcept;
 
 // build_sym_feature_hist for 1..4 features at once (no chunk waves), bit-identical to calling it
-// per feature with allow_wave = false.
+// per feature with allow_wave = false. When the next level keeps this one (histogram subtraction)
+// a feature's histogram is built in its prev_fs slot and hist_fs[gi] is set to point there.
 void build_sym_feature_hist_group(std::size_t n_feat, const std::uint8_t* const* cols,
-                                  const std::size_t* strides, HistBin* const* hist_fs,
+                                  const std::size_t* strides, HistBin** hist_fs,
                                   HistBin* const* prev_fs, const std::uint32_t* rows,
                                   std::size_t n_root, bool is_contiguous,
                                   const std::uint8_t* leaf_ids, const float* g_seq,

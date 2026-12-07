@@ -656,17 +656,8 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
             for (std::size_t l = 0; l < n_leaves; ++l) {
                 total_h_all += leaf_h[l];
             }
-            double cum_hl = 0.0;
-            for (int b = 0; b <= best_b; ++b) {
-                for (std::size_t l = 0; l < n_leaves; ++l) {
-                    if (leaf_c[l] > 0) {
-                        const double hv = hist[l * kStride + static_cast<std::size_t>(b)].h;
-                        if (hv != 0.0) {
-                            cum_hl += hv;
-                        }
-                    }
-                }
-            }
+            const double cum_hl = sym_cum_left_h(hist, kStride, n_leaves, leaf_c,
+                                                 static_cast<std::size_t>(best_b));
             best_nan_left = (cum_hl >= (total_h_all - cum_hl));
         }
     } else {
@@ -837,16 +828,31 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
     const std::size_t hist_elems = n_leaves * kStride;
 
     if (sym.ucfg.mode > 0) {
-        // MITER_EXP_UGAIN: every candidate through the exact int64 projection (the same bins and
+        // MITER_EXP_UGAIN: every candidate through one exact projection per row (the same bins and
         // thresholds as the fast paths), with a Q histogram next to each histogram.
 #ifdef _OPENMP
         const int nt = ((n_threads > 1) && (m >= 2U) && (n_root * m >= 32768U)) ? n_threads : 1;
+        const auto n_bufs = static_cast<std::size_t>(nt);
+#else
+        const std::size_t n_bufs = 1U;
 #endif
         const float* g2 = sym.ug_g2.data();
         const double* leaf_q = sym.ug_leaf_q;
         const UgNoise pq_lv = ug_noise_of(sym);
         const UgNoise* pq = (pq_lv.phi != nullptr) ? &pq_lv : nullptr;
         std::vector<ObliqueSplitCandidate> cands(m);
+        // Each thread's two histograms are zeroed once here; a candidate leaves them zeroed again
+        // (it clears the cells it filled, or all of them when that is cheaper), so every candidate
+        // starts from zeros, as with a memset per candidate.
+        for (std::size_t tb = 0; tb < n_bufs; ++tb) {
+            std::memset(static_cast<void*>(sym.oblique_thread_hists.data() +
+                                           tb * sym.max_level_leaves * kStride),
+                        0, hist_elems * sizeof(HistBin));
+            std::memset(
+                static_cast<void*>(sym.ug_qobl.data() + tb * sym.max_level_leaves * kStride), 0,
+                hist_elems * sizeof(double));
+        }
+        const bool sparse_clear = 4U * n_root < hist_elems;
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1) num_threads(nt) if (nt > 1)
 #endif
@@ -864,32 +870,73 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
 #else
             const std::size_t tid = 0U;
 #endif
-            // Pass 1: each row's projection (kMissing where a code is missing), min and max.
+            // Pass 1: each row's projection (kMissing where a code is missing), min and max; with
+            // MITER_EXP_OBL_QBINS also the valid projections in row order (vals).
             constexpr std::int64_t kMissing = std::numeric_limits<std::int64_t>::min();
             std::int64_t* proj = sym.ug_proj.data() + tid * n_rows;
+            std::int64_t* vals = sym.obl_qbins ? (sym.qb_buf.data() + 3U * tid * n_root) : nullptr;
             std::int64_t pmin = std::numeric_limits<std::int64_t>::max();
             std::int64_t pmax = std::numeric_limits<std::int64_t>::min();
             std::int32_t vcnt = 0;
-            const std::int16_t* col[kObliqueMaxK] = {};
-            for (std::uint8_t q = 0; q < k; ++q) {
-                col[q] = codes + static_cast<std::size_t>(fn[q]) * n_rows;
-            }
-            for (std::size_t t = 0; t < n_root; ++t) {
-                const std::size_t idx = is_contiguous ? t : leaf_rows[t];
-                std::int64_t acc = 0;
-                bool miss = false;
-                for (std::uint8_t q = 0; q < k; ++q) {
-                    const std::int16_t c = col[q][idx];
-                    miss = miss || (c == kQ16SignedNanCode);
-                    acc += static_cast<std::int64_t>(w[q]) * static_cast<std::int64_t>(c);
+            if (k <= 3U) {
+                // k <= 3: |w| <= 2^14 and |code| <= 2^15 keep the sum within int32 (as in the fast
+                // paths), so the int32 sum is the exact projection. k = 2 repeats column 0 with
+                // weight 0 (cand_meta).
+                const ObliqueCandMeta& cm = scratch.cand_meta[j];
+                const std::int16_t* c0 = codes + static_cast<std::size_t>(cm.fn[0]) * n_rows;
+                const std::int16_t* c1 = codes + static_cast<std::size_t>(cm.fn[1]) * n_rows;
+                const std::int16_t* c2 = codes + static_cast<std::size_t>(cm.fn[2]) * n_rows;
+                const std::int32_t w0 = cm.w[0];
+                const std::int32_t w1 = cm.w[1];
+                const std::int32_t w2 = cm.w[2];
+                std::int32_t lo = std::numeric_limits<std::int32_t>::max();
+                std::int32_t hi = std::numeric_limits<std::int32_t>::min();
+                std::size_t nv = 0U;
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    const std::size_t idx = is_contiguous ? t : leaf_rows[t];
+                    const std::int16_t a = c0[idx];
+                    const std::int16_t b = c1[idx];
+                    const std::int16_t c = c2[idx];
+                    const bool miss = (a == kQ16SignedNanCode) | (b == kQ16SignedNanCode) |
+                                      (c == kQ16SignedNanCode);
+                    const std::int32_t p32 = w0 * a + w1 * b + w2 * c;
+                    proj[t] = miss ? kMissing : static_cast<std::int64_t>(p32);
+                    lo = std::min(lo, miss ? std::numeric_limits<std::int32_t>::max() : p32);
+                    hi = std::max(hi, miss ? std::numeric_limits<std::int32_t>::min() : p32);
+                    if (vals != nullptr) {
+                        vals[nv] = p32;
+                        nv += miss ? 0U : 1U;
+                    }
+                    vcnt += miss ? 0 : 1;
                 }
-                if (miss) {
-                    proj[t] = kMissing;
-                } else {
-                    proj[t] = acc;
-                    pmin = std::min(pmin, acc);
-                    pmax = std::max(pmax, acc);
-                    ++vcnt;
+                pmin = lo;
+                pmax = hi;
+            } else {
+                const std::int16_t* col[kObliqueMaxK] = {};
+                for (std::uint8_t q = 0; q < k; ++q) {
+                    col[q] = codes + static_cast<std::size_t>(fn[q]) * n_rows;
+                }
+                std::size_t nv = 0U;
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    const std::size_t idx = is_contiguous ? t : leaf_rows[t];
+                    std::int64_t acc = 0;
+                    bool miss = false;
+                    for (std::uint8_t q = 0; q < k; ++q) {
+                        const std::int16_t c = col[q][idx];
+                        miss = miss || (c == kQ16SignedNanCode);
+                        acc += static_cast<std::int64_t>(w[q]) * static_cast<std::int64_t>(c);
+                    }
+                    if (miss) {
+                        proj[t] = kMissing;
+                    } else {
+                        proj[t] = acc;
+                        if (vals != nullptr) {
+                            vals[nv++] = acc;
+                        }
+                        pmin = std::min(pmin, acc);
+                        pmax = std::max(pmax, acc);
+                        ++vcnt;
+                    }
                 }
             }
             const std::int32_t c_nan_tot = static_cast<std::int32_t>(n_root) - vcnt;
@@ -899,34 +946,35 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             const std::int64_t range = pmax - pmin + 1;
             FastDiv64 div;
             div.prepare(static_cast<std::uint64_t>(range));
-            // MITER_EXP_OBL_QBINS: equal-count edges of the valid projections (qb_buf scratch).
+            ObliqueFastBin bdiv;
+            bdiv.init(div);
+            // p - pmin < range fits bin_diff's 32-bit argument (always for k <= 3).
+            const bool fits32 =
+                range <= static_cast<std::int64_t>(std::numeric_limits<std::uint32_t>::max());
+            // MITER_EXP_OBL_QBINS: equal-count edges of the valid projections (order statistics:
+            // the order of vals does not matter).
             std::int64_t qe[kObliqueBins] = {};
             if (sym.obl_qbins) {
-                std::int64_t* vals = sym.qb_buf.data() + 3U * tid * n_root;
-                std::size_t nv = 0U;
-                for (std::size_t t = 0; t < n_root; ++t) {
-                    if (proj[t] != kMissing) {
-                        vals[nv++] = proj[t];
-                    }
-                }
-                oblique_equal_count_edges_unsorted(vals, vals + n_root, nv, pmin, pmax, pmax + 1,
-                                                   qe);
+                oblique_equal_count_edges_unsorted(vals, vals + n_root,
+                                                   static_cast<std::size_t>(vcnt), pmin, pmax,
+                                                   pmax + 1, qe);
                 qe[kObliqueBins - 1] = pmax + 1;
             }
             HistBin* hist = sym.oblique_thread_hists.data() + tid * sym.max_level_leaves * kStride;
             double* qhist = sym.ug_qobl.data() + tid * sym.max_level_leaves * kStride;
-            std::memset(static_cast<void*>(hist), 0, hist_elems * sizeof(HistBin));
-            std::memset(static_cast<void*>(qhist), 0, hist_elems * sizeof(double));
-            // Pass 2: bins (the fast paths' floor((p - pmin) * 64 / range)) and the four sums.
+            // Pass 2: bins (the fast paths' floor((p - pmin) * 64 / range), via ObliqueFastBin,
+            // or the equal-count bin) and the four sums; proj[t] becomes the row's cell.
             for (std::size_t t = 0; t < n_root; ++t) {
                 const std::int64_t pv = proj[t];
-                const std::uint8_t b = (pv == kMissing) ? kMissingBinSentinel
-                                       : sym.obl_qbins
-                                           ? oblique_qbin_index64(qe, pv)
-                                           : static_cast<std::uint8_t>(
-                                                 div.div(static_cast<std::uint64_t>(pv - pmin) *
-                                                         static_cast<std::uint64_t>(kObliqueBins)));
+                const std::uint8_t b =
+                    (pv == kMissing) ? kMissingBinSentinel
+                    : sym.obl_qbins  ? oblique_qbin_index64(qe, pv)
+                    : fits32         ? bdiv.bin_diff(static_cast<std::uint32_t>(pv - pmin))
+                                     : static_cast<std::uint8_t>(
+                                    div.div(static_cast<std::uint64_t>(pv - pmin) *
+                                            static_cast<std::uint64_t>(kObliqueBins)));
                 const std::size_t cell = static_cast<std::size_t>(leaf_ids[t]) * kStride + b;
+                proj[t] = static_cast<std::int64_t>(cell);
                 hist[cell].g += static_cast<double>(g_seq[t]);
                 hist[cell].h += static_cast<double>(h_seq[t]);
                 hist[cell].c += 1;
@@ -939,6 +987,16 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             scan_sym_oblique_hist(hist, n_leaves, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h,
                                   min_c, min_gain, pmin, range, c_nan_tot > 0, cg, thr, nl, found,
                                   qhist, leaf_q, sym.obl_qbins ? qe : nullptr, pq);
+            if (sparse_clear) {
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    const auto cell = static_cast<std::size_t>(proj[t]);
+                    hist[cell] = HistBin{};
+                    qhist[cell] = 0.0;
+                }
+            } else {
+                std::memset(static_cast<void*>(hist), 0, hist_elems * sizeof(HistBin));
+                std::memset(static_cast<void*>(qhist), 0, hist_elems * sizeof(double));
+            }
             if (found) {
                 ObliqueSplitCandidate& cand = cands[j];
                 cand.gain = cg;
