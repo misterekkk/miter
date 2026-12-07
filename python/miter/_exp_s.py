@@ -30,16 +30,35 @@ from numpy.typing import NDArray
 
 class LinearBase:
     """Ridge (unit penalty on standardised columns, intercept free) on numeric columns, plus
-    sin / cos columns of the time column at the given frequencies (cycles per time unit)."""
+    sin / cos columns of the time column at the given frequencies (cycles per time unit). The
+    columns other than time enter by their training mid-rank (empirical CDF, bounded in [0, 1]);
+    time enters raw."""
 
     def __init__(self, cols: list[Any] | None, freqs: list[float] | None = None, time_col: Any = None) -> None:
         self.cols = cols
         self.freqs = list(freqs or [])
         self.time_col = time_col
         self.coef: NDArray[np.float64] | None = None
+        self.ref: dict[int, NDArray[np.float64]] | None = None  # sorted training values (not time)
 
     def _raw(self, X: Any) -> NDArray[np.float64]:
         Z = np.asarray(X[self.cols], dtype=np.float64)
+        if getattr(self, "ref", None) is not None:
+            # Every column but time enters by its training mid-rank in [0, 1] (the empirical CDF), so
+            # a heavy tail neither sets the slope nor, beyond the training range, multiplies it: on
+            # garments a ridge on raw `incentive` (train max 138, test rows 960 and 3600) gave a base
+            # of 11.6 (clipped to the range: still 1.2) on a target in [0, 1.1]
+            # (notes/grouped_temporal/verify). The time column stays raw: its slope is the trend the
+            # base exists to carry past the range.
+            Z = Z.copy()
+            for j, ref in self.ref.items():
+                v = Z[:, j]
+                ok = np.isfinite(v)
+                if len(ref):
+                    lo = np.searchsorted(ref, v[ok], side="left")
+                    hi = np.searchsorted(ref, v[ok], side="right")
+                    v[ok] = 0.5 * (lo + hi) / len(ref)
+                Z[:, j] = v
         if self.freqs:
             t = np.asarray(X[self.time_col], dtype=np.float64)
             w = 2.0 * np.pi * np.asarray(self.freqs)[None, :] * t[:, None]
@@ -52,6 +71,9 @@ class LinearBase:
     def fit(self, X: Any, y: NDArray[np.float64], w: NDArray[np.float64] | None) -> LinearBase:
         if not self.cols:
             return self
+        self.ref = None
+        Z0 = np.asarray(X[self.cols], dtype=np.float64)
+        self.ref = {j: np.sort(Z0[np.isfinite(Z0[:, j]), j]) for j, c in enumerate(self.cols) if c != self.time_col}
         Z = self._raw(X)
         self.mu = np.nanmean(Z, axis=0)
         self.sd = np.nanstd(Z, axis=0) + 1e-12
@@ -182,7 +204,7 @@ def fit_s(est: Any, X: Any, y: Any, *, sample_weight: Any, eval_set: Any, fit_kw
         # MITER_EXP_S=2: a fourth candidate, ridge on the numeric features + sin / cos of time at
         # the periods the residual of the lin_t base shows (seasonal_frequencies); none found:
         # it would equal lin_t and is not added.
-        lin = LinearBase(num).fit(X, y_lin, sw)
+        lin = LinearBase(num, None, time_col).fit(X, y_lin, sw)
         freqs = seasonal_frequencies(np.asarray(X[time_col], dtype=np.float64), y_lin - lin(X))
         if freqs:
             cands["season"] = num

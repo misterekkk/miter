@@ -212,11 +212,23 @@ void RandomEffects::cre_project(std::vector<double>& v, const std::vector<double
 }
 
 double RandomEffects::em_step() {
+    newton_step(step);
+    for (std::uint32_t k = 0; k < n_groups; ++k) {
+        b[k] += step[k];
+    }
+    return em_finish();
+}
+
+void RandomEffects::newton_step(std::vector<double>& out) {
     lambda = phi / tau2;
+    out.resize(n_groups);
     for (std::uint32_t k = 0; k < n_groups; ++k) {
         const double den = hsum[k] + lambda;
-        b[k] -= (gsum[k] + lambda * b[k]) / den;
+        out[k] = -((gsum[k] + lambda * b[k]) / den);
     }
+}
+
+double RandomEffects::em_finish() {
     pvar.resize(n_groups);
     for (std::uint32_t k = 0; k < n_groups; ++k) {
         pvar[k] = phi / (hsum[k] + lambda); // posterior variance of b_k
@@ -431,15 +443,99 @@ void McRandomEffects::update(std::span<const double> scores, std::span<const dou
                 cls[k].hsum[g] += w * std::max(pk * (1.0 - pk), 1e-12);
             }
         }
+        bool any_active = false;
         for (RandomEffects& r : cls) {
             if (!(r.tau2 > 0.0)) {
                 std::fill(r.b.begin(), r.b.end(), 0.0);
                 r.lambda = std::numeric_limits<double>::infinity();
+                r.step.assign(r.n_groups, 0.0);
                 continue;
             }
-            (void)r.em_step();
+            r.newton_step(r.step);
+            any_active = true;
+        }
+        if (any_active) {
+            backtrack_softmax(scores, y, sample_weight);
+        }
+        for (RandomEffects& r : cls) {
+            if (r.tau2 > 0.0) {
+                (void)r.em_finish();
+            }
         }
         share_tau2();
+    }
+}
+
+void McRandomEffects::backtrack_softmax(std::span<const double> scores, std::span<const double> y,
+                                        std::span<const double> sample_weight) {
+    // As RandomEffects::backtrack_logloss, for the softmax: the per-class Newton steps of group g
+    // (diagonal hessian) are halved together until the group's penalised softmax loss
+    // sum_i w (lse(F_i + b_g) - (F_iy + b_gy)) + sum_k lambda_k b_gk^2 / 2 does not increase. A
+    // class absent from a group has p ~ 0 there, so its diagonal hessian is ~0 and the full step
+    // overshoots without bound (ghanas, 6 of 29 day-eras of one class: tau2 ~ 1e23).
+    const std::size_t K = cls.size();
+    const std::uint32_t G = cls.front().n_groups;
+    const std::uint32_t* grp = cls.front().grp;
+    const bool has_w = !sample_weight.empty();
+    std::vector<double> bb(static_cast<std::size_t>(G) * K);
+    std::vector<double> b0(bb.size());
+    for (std::size_t k = 0; k < K; ++k) {
+        for (std::uint32_t g = 0; g < G; ++g) {
+            b0[g * K + k] = cls[k].b[g];
+            bb[g * K + k] = cls[k].b[g] + cls[k].step[g];
+        }
+    }
+    std::vector<double> s(K);
+    const auto objective = [&](const std::vector<double>& bv, std::vector<double>& out) {
+        out.assign(G, 0.0);
+        for (std::size_t i = 0; i < n; ++i) {
+            const double w = has_w ? sample_weight[i] : 1.0;
+            const std::uint32_t g = grp[i];
+            double mx = -std::numeric_limits<double>::infinity();
+            for (std::size_t k = 0; k < K; ++k) {
+                s[k] = scores[k * n + i] + bv[g * K + k];
+                mx = std::max(mx, s[k]);
+            }
+            double z = 0.0;
+            for (std::size_t k = 0; k < K; ++k) {
+                z += std::exp(s[k] - mx);
+            }
+            out[g] += w * (mx + std::log(z) - s[static_cast<std::size_t>(y[i])]);
+        }
+        for (std::uint32_t g = 0; g < G; ++g) {
+            for (std::size_t k = 0; k < K; ++k) {
+                const double v = bv[g * K + k];
+                if (std::isfinite(cls[k].lambda)) {
+                    out[g] += 0.5 * cls[k].lambda * v * v;
+                }
+            }
+        }
+    };
+    std::vector<double> j0;
+    std::vector<double> j1;
+    objective(b0, j0);
+    constexpr int kMaxHalve = 60;
+    for (int it = 0; it <= kMaxHalve; ++it) {
+        objective(bb, j1);
+        bool any = false;
+        for (std::uint32_t g = 0; g < G; ++g) {
+            if (!(j1[g] <= j0[g])) {
+                any = true;
+                for (std::size_t k = 0; k < K; ++k) {
+                    double& st = cls[k].step[g];
+                    st *= 0.5;
+                    bb[g * K + k] = (it == kMaxHalve) ? b0[g * K + k] : b0[g * K + k] + st;
+                }
+            }
+        }
+        if (!any) {
+            break;
+        }
+    }
+    for (std::size_t k = 0; k < K; ++k) {
+        for (std::uint32_t g = 0; g < G; ++g) {
+            cls[k].b[g] = bb[g * K + k];
+        }
     }
 }
 

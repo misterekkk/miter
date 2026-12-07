@@ -97,6 +97,12 @@ struct RandomEffects {
     // onto X^T b = 0; tau2 stays the ML-type mean over all groups (the REML-type count over the
     // n_groups - rank(X) free dimensions was tried and made new-group loss worse, see em_step).
     double em_step();
+    // em_step in two halves, for losses whose Newton step is not the exact mode: newton_step
+    // sets lambda and out = the Newton step of each b_g; the caller moves b (e.g. backtracked)
+    // and em_finish does the rest of em_step (posterior variances, cre projection, tau2).
+    void newton_step(std::vector<double>& out);
+    double em_finish();
+    std::vector<double> step; // scratch: the last Newton step per group
     // Var(b_g | y) after the last em_step: phi / (H_g + lambda).
     std::vector<double> pvar;
 
@@ -137,6 +143,10 @@ struct McRandomEffects {
               std::span<const double> covariates, std::size_t q);
     void update(std::span<const double> scores, std::span<const double> y,
                 std::span<const double> sample_weight, int n_em);
+    // b_k += step_k (each class's Newton step), halved per group until the group's penalised
+    // softmax loss does not increase (exp_re.cpp).
+    void backtrack_softmax(std::span<const double> scores, std::span<const double> y,
+                           std::span<const double> sample_weight);
     // One tau2 for all classes (their mean): see the definition.
     void share_tau2();
     // out[k * n + i] = scores[k * n + i] + b_k[grp[i]].
