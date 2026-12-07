@@ -677,7 +677,9 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     maxt = maxt_config_from_env();
     u2 = u2_config_from_env(ucfg.mode, maxt.psel, maxt.on);
     a1_codes.clear();
-    if (u2.a1 > 0) {
+    // Also for PSEL: its look-elsewhere counts are the codes that hold training rows (audit
+    // 2026-12-07 LEAF #1/#2), not the encoder's or the binner's code range.
+    if (u2.a1 > 0 || maxt.psel) {
         const std::size_t p = ds.n_features();
         a1_codes.assign(p, 0.0);
         const std::uint8_t* bins = ds.bins_col_major().data();
@@ -1407,16 +1409,21 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 return a1_pen(oh ? exp_a1::Family::OneHot : exp_a1::Family::Grouped, n_cats, gain,
                               oh ? std::size_t{2} : std::size_t{3});
             }
-            if (ebcat_pen && ws.layout.num_regular_bins[f] >
-                                 static_cast<std::size_t>(std::max(params.max_cat_to_onehot, 0))) {
-                // MITER_EXP_EBCAT=pen: an EB-shrunken partition only chose a cut position.
-                return psel ? pen_nu * psel_pen_ordered(ebcat_cuts(ws.layout.num_regular_bins[f]),
-                                                        n_leaves)
-                            : 0.0;
+            if (!psel) {
+                return 0.0;
             }
-            return psel ? pen_nu * psel_pen_cat(ws.layout.num_regular_bins[f],
-                                                params.max_cat_to_onehot, n_leaves)
-                        : 0.0;
+            // The categories that hold training rows: C real levels (+ OTHER / MISSING only when
+            // rows map there), as meff_sim calibrated the tables and the scan counts n_used. The
+            // encoder's code range is C + 2, which charged a yes/no column as a 4-way family
+            // (audit 2026-12-07 LEAF #1).
+            const auto n_cats = static_cast<std::size_t>(sym.a1_codes[f]);
+            if (ebcat_pen &&
+                n_cats > static_cast<std::size_t>(std::max(params.max_cat_to_onehot, 0))) {
+                // MITER_EXP_EBCAT=pen: an EB-shrunken partition only chose a cut position.
+                return pen_nu *
+                       psel_pen_ordered(ebcat_cuts(static_cast<double>(n_cats)), n_leaves);
+            }
+            return pen_nu * psel_pen_cat(n_cats, params.max_cat_to_onehot, n_leaves);
         };
         const auto& active_num = ws.layout.active_num_features;
         const std::size_t n_num_act = active_num.size();

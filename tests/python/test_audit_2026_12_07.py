@@ -223,3 +223,27 @@ def test_leafwise_ebcat_smooth_token_acts(monkeypatch):
     p2 = MiterRegressor(**kw).fit(X, y).predict(X)
     assert not np.array_equal(p1, p2)  # was identical: leaf-wise read only on/off
 
+
+
+# Our audit LEAF #1: PSEL and EBCAT=pen counted a categorical's encoder codes (C levels + OTHER + MISSING), not its
+# C levels. A 3-level and a 2-level column offering the same root cut with the same gain tied (column order won);
+# with C = the levels that hold rows the 2-level column (fewer candidates) must win.
+@pytest.mark.parametrize("env", [{"MITER_EXP_PSEL": "1"}, {"MITER_EXP_PSEL": "1", "MITER_EXP_EBCAT": "pen"}])
+def test_psel_counts_categorical_levels_not_encoder_codes(monkeypatch, env):
+    import pandas as pd
+    from miter import MiterClassifier
+
+    _env(monkeypatch, env)
+    wins = 0
+    for seed in range(10):
+        rng = np.random.default_rng(seed)
+        n = 400
+        lo = rng.random(n) < 0.5
+        y = (rng.random(n) < np.where(lo, 0.3, 0.7)).astype(int)
+        b = np.where(lo, "lo", np.where(rng.random(n) < 0.5, "hi1", "hi2"))
+        a = np.where(lo, "lo", "hi")
+        X = pd.DataFrame({"B3": pd.Series(b).astype("category"), "A2": pd.Series(a).astype("category")})
+        m = MiterClassifier(n_estimators=1, max_depth=1, random_state=seed, n_jobs=1, early_stopping_rounds=None)
+        lv = _json(m.fit(X, y))["trees"][0]["levels"][0]
+        wins += lv["feature"] == 1
+    assert wins == 10, wins  # EBCAT=pen: was 0 of 10 (B3 won every tie)
