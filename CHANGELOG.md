@@ -8,6 +8,13 @@ All notable changes to miter. The format follows
 
 ### Added
 
+- **TabArena adapter: categorical values unseen in training predict as NaN** (wrapper
+  hyperparameter `unseen_cat_to_nan`, default `True`; the library is unchanged). AutoGluon turns
+  training levels seen once into NaN but passes the same values, and new levels, to test rows as
+  their own category, which miter treated as OTHER. They now follow the NaN side, learned from the
+  once-seen levels. Trees and training are unchanged; `False` gives the previous predictions.
+  Evidence: BeyondArena Lite, 28 tasks with such test rows x 3 outer splits: median -0.000%, mean
+  -0.21%, worst +0.07%, no harm.
 - **`honest_min_depth`, default `"auto"`: small binary models change.** Honest split selection for
   symmetric trees: each tree chooses its levels on half of the rows and keeps a level deeper than
   this value only if its gain on the other half is positive (leaf values use all rows). `"auto"`

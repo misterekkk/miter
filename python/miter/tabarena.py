@@ -5,9 +5,9 @@ neither is a dependency of miter. Usage inside a TabArena experiment::
 
     from miter.tabarena import MiterModel, generate_configs_miter_v12
 
-The wrapper adds nothing to miter's own behaviour: categorical columns (pandas ``category``, as
-AutoGluon produces them; ``object`` columns are cast to ``category``) go to miter's native K1
-handling (and optional C++20 online ordered CTRs when configured), NaN stays NaN (miter handles
+Apart from the unseen-category mapping below, the wrapper adds nothing to miter's own behaviour:
+categorical columns (pandas ``category``, as AutoGluon produces them; ``object`` columns are cast
+to ``category``) go to miter's native K1 handling (and optional C++20 online ordered CTRs when configured), NaN stays NaN (miter handles
 it natively), and TabArena's ``time_limit`` is forwarded to miter's ``time_limit``. Early stopping
 uses the bagging fold's validation set with the patience AutoGluon gives its own GBDTs
 (``early_stopping_rounds="adaptive"``, the default here, from
@@ -16,32 +16,25 @@ max(20, 300 * 10,000 / n); round(0.3 * best round + 20))). An int gives a fixed 
 
 Multiclass uses miter's native C++20 softmax objective (vector leaves).
 
-Experimental switch ``MITER_EXP_UNSEEN_NAN=1`` (read at fit; unset or ``0`` = off, identical to
-the wrapper without it): at prediction, a categorical value that no training row of this model
-had becomes NaN. AutoGluon's preprocessing turns training levels seen once into NaN but passes
-the same values, and levels never seen, to the test rows as their own category, which miter
-treats as OTHER (absent at every split). With the switch both kinds follow the side miter learned
-for NaN, i.e. from the levels seen once (Good-Turing: unseen levels behave like rare ones).
-Training, early stopping and the trees are unchanged.
+Unseen categories (wrapper hyperparameter ``unseen_cat_to_nan``, default ``True``): at prediction,
+a categorical value that no training row of this model had becomes NaN. AutoGluon's preprocessing
+turns training levels seen once into NaN but passes the same values, and levels never seen, to the
+test rows as their own category, which miter would treat as OTHER (absent at every split). With
+the default both kinds follow the side miter learned for NaN, i.e. from the levels seen once
+(Good-Turing: unseen levels behave like rare ones). Training, early stopping and the trees are
+unchanged; ``False`` gives the previous predictions. Evidence: BeyondArena Lite, 28 tasks with
+such test rows x 3 outer splits, median -0.000%, mean -0.21%, worst +0.07%, no task worse beyond
+the noise band (notes: M1B_PREREG confirm, 2026-12-07).
 """
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 import numpy as np
 from autogluon.common.features.types import R_CATEGORY, R_FLOAT, R_INT, R_OBJECT
 from autogluon.core.constants import BINARY, MULTICLASS, REGRESSION
 from autogluon.core.models import AbstractModel
-
-
-def _unseen_nan_from_env() -> bool:
-    """MITER_EXP_UNSEEN_NAN: unset or "0" = off, "1" = on; anything else is an error."""
-    value = os.environ.get("MITER_EXP_UNSEEN_NAN", "0")
-    if value not in ("0", "1"):
-        raise ValueError(f"MITER_EXP_UNSEEN_NAN={value!r}: expected 0 or 1")
-    return value == "1"
 
 
 def _seen_levels(X: Any) -> dict[str, Any]:
@@ -72,6 +65,7 @@ _DEFAULTS: dict[str, Any] = {
     "learning_rate": 0.05,
     "early_stopping_rounds": "adaptive",  # AutoGluon's patience for its GBDTs
     "k_proj": 0,
+    "unseen_cat_to_nan": True,  # wrapper-only: categorical values unseen in training predict as NaN
 }
 
 # Hyperparameters forwarded to the estimator when present in a config (others are rejected).
@@ -206,9 +200,12 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
         **kwargs: Any,
     ) -> None:
         del kwargs
-        params = self._get_model_params()
+        params = dict(self._get_model_params())
+        unseen_cat_to_nan = params.pop("unseen_cat_to_nan", True)
+        if not isinstance(unseen_cat_to_nan, bool):
+            raise ValueError(f"unseen_cat_to_nan={unseen_cat_to_nan!r}: expected True or False")
         X = self._prep(self.preprocess(X, is_train=True))
-        self._seen_levels: dict[str, Any] | None = _seen_levels(X) if _unseen_nan_from_env() else None
+        self._seen_levels: dict[str, Any] | None = _seen_levels(X) if unseen_cat_to_nan else None
         has_val = X_val is not None
         if self.problem_type == MULTICLASS:
             y_arr = np.asarray(y, dtype=np.int64)

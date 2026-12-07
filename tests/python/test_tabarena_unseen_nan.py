@@ -1,4 +1,4 @@
-"""MITER_EXP_UNSEEN_NAN (TabArena wrapper): categorical values no training row had predict as NaN."""
+"""TabArena wrapper ``unseen_cat_to_nan`` (default on): categorical values no training row had predict as NaN."""
 
 from __future__ import annotations
 
@@ -64,17 +64,16 @@ def _data(n: int, seed: int) -> tuple[pd.DataFrame, np.ndarray]:
     return df, y
 
 
-def _model(mod: Any, problem_type: str = "binary") -> Any:
+def _model(mod: Any, problem_type: str = "binary", unseen: Any = None) -> Any:
     m = mod.MiterModel()
     m.problem_type = problem_type
     m.random_seed = 0
     m.params_trained = {}
     m.preprocess = lambda X, **kw: X
-    m._get_model_params = lambda: {
-        "n_estimators": 30,
-        "learning_rate": 0.1,
-        "k_proj": 0,
-    }
+    params: dict[str, Any] = {"n_estimators": 30, "learning_rate": 0.1, "k_proj": 0}
+    if unseen is not None:
+        params["unseen_cat_to_nan"] = unseen
+    m._get_model_params = lambda: dict(params)
     return m
 
 
@@ -88,16 +87,15 @@ def _test_rows() -> pd.DataFrame:
     return df
 
 
-def test_env_values(tabarena: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("MITER_EXP_UNSEEN_NAN", raising=False)
-    assert tabarena._unseen_nan_from_env() is False
-    monkeypatch.setenv("MITER_EXP_UNSEEN_NAN", "0")
-    assert tabarena._unseen_nan_from_env() is False
-    monkeypatch.setenv("MITER_EXP_UNSEEN_NAN", "1")
-    assert tabarena._unseen_nan_from_env() is True
-    monkeypatch.setenv("MITER_EXP_UNSEEN_NAN", "yes")
-    with pytest.raises(ValueError, match="MITER_EXP_UNSEEN_NAN"):
-        tabarena._unseen_nan_from_env()
+def test_default_is_on_and_value_is_checked(tabarena: Any) -> None:
+    assert tabarena._DEFAULTS["unseen_cat_to_nan"] is True
+    X, y = _data(200, 1)
+    m = _model(tabarena)
+    m._fit(X, y)
+    assert m._seen_levels is not None  # key absent from the params: on
+    bad = _model(tabarena, unseen="yes")
+    with pytest.raises(ValueError, match="unseen_cat_to_nan"):
+        bad._fit(X, y)
 
 
 def test_unseen_to_nan_maps_only_unseen_values(tabarena: Any) -> None:
@@ -127,22 +125,17 @@ def test_unseen_to_nan_maps_only_unseen_values(tabarena: Any) -> None:
 
 @pytest.mark.parametrize("problem_type", ["binary", "regression"])
 def test_off_is_the_plain_wrapper_and_on_predicts_unseen_as_nan(
-    tabarena: Any, monkeypatch: pytest.MonkeyPatch, problem_type: str
+    tabarena: Any, problem_type: str
 ) -> None:
     X, y = _data(600, 0)
     if problem_type == "regression":
         y = y.astype(float) + X["x"].to_numpy()
     Xt = _test_rows()
-    monkeypatch.delenv("MITER_EXP_UNSEEN_NAN", raising=False)
-    off = _model(tabarena, problem_type)
+    off = _model(tabarena, problem_type, unseen=False)
     off._fit(X, y)
     assert off._seen_levels is None
-    monkeypatch.setenv("MITER_EXP_UNSEEN_NAN", "1")
-    on = _model(tabarena, problem_type)
+    on = _model(tabarena, problem_type, unseen=True)
     on._fit(X, y)
-    monkeypatch.delenv(
-        "MITER_EXP_UNSEEN_NAN"
-    )  # read at fit: prediction does not need the switch
     # training is unchanged: the same trees
     from miter import _core
 
