@@ -1526,8 +1526,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     const std::uint32_t f = active_num[i0 + gi];
                     const double* qh_f = nullptr;
                     const double* lqh[kSymMaxLeaves];
-                    double* qbuf =
-                        sym.ug_qhist.data() + (bufs - sym.axis_multi_hists.data()) + gi * hist_cap;
+                    // (ug_qhist is empty without UGAIN: no pointer into it then.)
+                    double* qbuf = (ug_mode > 0)
+                                       ? sym.ug_qhist.data() +
+                                             (bufs - sym.axis_multi_hists.data()) + gi * hist_cap
+                                       : nullptr;
                     const std::size_t st = strides[gi];
                     if (ug_mode > 0 && axis_plan.on && !is_efb(f)) {
                         // The Q histograms in the G/H slot layout (no parent copies).
