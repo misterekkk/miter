@@ -794,14 +794,18 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // MITER_EXP_B2: no level stop at gain <= min_gain_to_split (any valid split is taken; the
     // levels are pruned after growth).
     // SFLIP shadows grow with the normal min_gain (they must match MITER_EXP_MAXT alone), except
-    // with MITER_EXP_A1=sf. A1-SF ranks every feasible family by its calibrated p-value, including
+    // with MITER_EXP_B2=sf and MITER_EXP_A1=sf. Under B2=sf the fit's levels are scored against
+    // tau_d at any gain, so the shadows must reach depth d under the same rule: with the normal
+    // min_gain a shadow stopped at its first level of debiased gain <= 0, tau_d averaged only
+    // the shadows still growing (biased up) and was 0 where none reached d (outside audit
+    // 2026-12-07, Bug 3). A1-SF ranks every feasible family by its calibrated p-value, including
     // one whose best gain is <= min_gain_to_split (with MITER_EXP_UGAIN's debiased gain, a one-cut
     // feature's is <= 0 about 2/3 of the time under the null, so dropping those would bias the
     // choice against it however well it is calibrated); the shadows count them in their class's
     // null too. min_gain_to_split stays the level's existence test: the level is grown only if
     // some family's gain is above it (below, a1sf_level_gain), as before.
     std::optional<Params> b2_params;
-    if ((sym.u2.b2 > 0 && !sym.maxt_in_cal) || sym.u2.a1 == 3) {
+    if ((sym.u2.b2 > 0 && (!sym.maxt_in_cal || sym.u2.b2 == 3)) || sym.u2.a1 == 3) {
         b2_params.emplace(params_in);
         b2_params->min_gain_to_split = -std::numeric_limits<double>::infinity();
     }
@@ -842,6 +846,14 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
         for (std::size_t d = 0; d < sym.maxt_tau.size(); ++d) {
             const int c = sym.maxt_cnt[d];
+            if (c == 0 && d > 0U) {
+                // No shadow reached depth d (every leaf below 2 x min_data_in_leaf): the bar
+                // carries over from depth d - 1 instead of dropping to 0 (no bar at all).
+                sym.maxt_tau[d] = sym.maxt_tau[d - 1U];
+                sym.maxt_raw[d] = sym.maxt_raw[d - 1U];
+                sym.maxt_nu[d] = sym.maxt_nu[d - 1U];
+                continue;
+            }
             sym.maxt_tau[d] = (c > 0) ? sum_tau[d] / c : 0.0;
             sym.maxt_raw[d] = (c > 0) ? sum_raw[d] / c : 0.0;
             sym.maxt_nu[d] = (c > 0) ? sum_nu[d] / c : 0.0;

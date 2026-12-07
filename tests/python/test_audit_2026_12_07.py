@@ -56,3 +56,29 @@ def test_pz0_is_scale_free_for_huge_targets(monkeypatch):
         m = MiterRegressor(**kw).fit(X[:80], y[:80] * c, eval_set=[(X[80:], y[80:] * c)])
         rounds.append(len(m.val_loss_))
     assert rounds[0] == rounds[1], rounds  # was 40 vs 20: inf - inf = NaN, z = 0 stopped at the first checkpoint
+
+
+# Outside audit Bug 3: under B2=sf the MAXT shadows stopped at min_gain 0 (the fit's trees use -inf), so tau_d
+# averaged only the surviving shadows and fell to 0 where none reached depth d (no bar at all there).
+def test_maxt_shadows_reach_every_depth_under_b2_sf(monkeypatch, tmp_path):
+    log = tmp_path / "maxt.log"
+    _env(monkeypatch, dict(FULL, MITER_EXP_MAXT_LOG=str(log)))
+    rng = np.random.default_rng(42)
+    n = 60
+    X = rng.standard_normal((n, 4))
+    X[:50, 0] = rng.standard_normal(50) * 0.1
+    X[50:, 0] = 5.0
+    y = (X[:, 0] > 2.0) * 5.0 + rng.standard_normal(n) * 0.2
+    MiterRegressor(n_estimators=5, max_depth=8, min_data_in_leaf=8, lambda_l2=1.0, m_mult=0, n_jobs=1,
+                   random_state=0, early_stopping_rounds=None).fit(X, y)
+    line = log.read_text().strip().splitlines()[0]
+    lv = {}
+    for tok in line.split():
+        if tok.startswith("d") and ":tau=" in tok:
+            d, rest = tok.split(":", 1)
+            kv = dict(x.split("=") for x in rest.split(","))
+            lv[int(d[1:])] = (float(kv["tau"]), int(kv["cnt"]))
+    assert len(lv) == 8
+    assert lv[1][1] == 16, lv  # every shadow grows past a level of non-positive debiased gain (was 15)
+    taus = [lv[d][0] for d in range(8)]
+    assert all(t > 0.0 for t in taus), taus  # no depth without a bar (was 0 at d6, d7)
