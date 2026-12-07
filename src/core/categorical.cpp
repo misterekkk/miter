@@ -115,7 +115,8 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
 
 CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const HistBin* hist,
                                       double parent_g, double parent_h, std::int32_t parent_c,
-                                      const Params& params, double ebcat_v) noexcept {
+                                      const Params& params, double ebcat_v,
+                                      bool eb_own_prior) noexcept {
     CatSplitCandidate best;
     if (layout.active_cat_features.empty() || parent_c < 2 * params.min_data_in_leaf) {
         return best;
@@ -239,7 +240,10 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
             continue;
         }
 
-        const double smooth = params.cat_smooth;
+        // MITER_EXP_EBCAT=smooth: the estimated prior replaces cat_smooth and cat_l2 (as on
+        // symmetric trees; leaf-wise trees ignored the token: outside audit 2026-12-07, Bug 8).
+        const bool own_prior = eb && eb_own_prior;
+        const double smooth = own_prior ? 0.0 : params.cat_smooth;
         for (int q = 0; q < n_groups; ++q) {
             const double denom = groups[q].h + smooth;
             groups[q].score = (denom > 0.0) ? (groups[q].g / denom) : 0.0;
@@ -252,7 +256,7 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
             return a.bin < b.bin;
         });
 
-        const double lam2 = lam + params.cat_l2;
+        const double lam2 = lam + (own_prior ? 0.0 : params.cat_l2);
         // The parent is scored with the same L2 as the children, as in the symmetric learner (E19).
         const double parent_score2 = (eb_parent_g * eb_parent_g) / (parent_h + lam2);
         const int lim = std::min(std::max(params.max_cat_threshold, 1), n_groups - 1);

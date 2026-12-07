@@ -796,7 +796,8 @@ SplitChoice evaluate_leaf_splits(const Dataset& ds, LeafState& leaf, const std::
 
     if (!ws.layout.active_cat_features.empty()) {
         choice.cat = find_best_cat_split(ws.layout, ws.pool.slot(leaf.hist_slot), leaf.g_sum,
-                                         leaf.h_sum, parent_c, params, ws.ebcat_v);
+                                         leaf.h_sum, parent_c, params, ws.ebcat_v,
+                                         ws.ebcat_smooth);
         // Fixed tie-breaking order: axis < categorical < oblique.
         if (choice.cat.valid && (!choice.valid || choice.cat.gain > choice.gain)) {
             choice.kind = NodeKind::Categorical;
@@ -867,6 +868,7 @@ void TreeWorkspace::prepare(const Dataset& ds, const Params& params) {
     if (params.grow_policy == GrowPolicy::Symmetric) {
         sym.prepare(ds, params);
         ebcat = false;
+        ebcat_smooth = false;
         ebcat_v = -1.0;
         pool.reset(0U, 0U);
         axis_wave_hists.resize(0U);
@@ -889,7 +891,11 @@ void TreeWorkspace::prepare(const Dataset& ds, const Params& params) {
     // The research switches act on symmetric trees only (MITER_EXP_EBCAT excepted); their values
     // are still validated here so a typo raises for every grow policy.
     validate_exp_switches_from_env();
-    ebcat = ebcat_from_env();
+    {
+        const auto ec = ebcat_config_from_env();
+        ebcat = ec.on;
+        ebcat_smooth = ec.smooth;
+    }
     ebcat_v = -1.0;
     const std::size_t slots = static_cast<std::size_t>(std::max(params.num_leaves, 1)) + 1U;
     pool.reset(slots, layout.total_bins);

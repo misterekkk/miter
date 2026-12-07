@@ -183,3 +183,43 @@ def test_dual_feature_fraction_draws_input_features(monkeypatch):
     for t in j["trees"]:
         g = {gg for lv in t.get("levels", []) for gg in _groups(j, [lv["feature"]])}
         assert len(g) <= 1, g
+
+
+# Outside audit Bug 8: on leaf-wise trees the warning said MITER_EXP_STEP is ignored (twice) while STEP=refit ran,
+# EBCAT's smooth token was silently ignored, and a STEP=refit fit could take 2 x time_limit.
+def _leafwise_cat_data(seed=0, n=400):
+    import pandas as pd
+
+    rng = np.random.default_rng(seed)
+    c = rng.integers(0, 30, n)
+    eff = rng.standard_normal(30)
+    X = pd.DataFrame({"x": rng.standard_normal(n), "c": pd.Categorical(c.astype(str))})
+    y = eff[c] + 0.5 * X["x"].to_numpy() + rng.standard_normal(n)
+    return X, y
+
+
+def test_leafwise_step_refit_warning_tells_the_truth(monkeypatch):
+    import warnings
+
+    _env(monkeypatch, {"MITER_EXP_STEP": "refit"})
+    X, y = _reg_data()
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        m = MiterRegressor(grow_policy="leafwise", n_estimators=20, learning_rate=0.01, early_stopping_rounds=5,
+                           early_stopping_rate=0.0, early_stopping_offset=0, n_jobs=1,
+                           random_state=0).fit(X[:80], y[:80], eval_set=[(X[80:], y[80:])])
+    msgs = [str(x.message) for x in w if "leafwise" in str(x.message)]
+    assert msgs == [], msgs  # was: "MITER_EXP_STEP set ... ignored" twice, while the refit ran
+    assert m.step_refit_
+
+
+def test_leafwise_ebcat_smooth_token_acts(monkeypatch):
+    X, y = _leafwise_cat_data()
+    kw = dict(grow_policy="leafwise", n_estimators=30, cat_smooth=50.0, cat_l2=50.0, max_cat_to_onehot=1,
+              early_stopping_rounds=None, n_jobs=1, random_state=0)
+    _env(monkeypatch, {"MITER_EXP_EBCAT": "1"})
+    p1 = MiterRegressor(**kw).fit(X, y).predict(X)
+    _env(monkeypatch, {"MITER_EXP_EBCAT": "1,smooth"})
+    p2 = MiterRegressor(**kw).fit(X, y).predict(X)
+    assert not np.array_equal(p1, p2)  # was identical: leaf-wise read only on/off
+

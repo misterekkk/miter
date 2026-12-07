@@ -6,6 +6,7 @@ import inspect
 import json
 import os
 import threading
+import time
 import warnings
 from collections.abc import Sequence
 from typing import Any, cast
@@ -563,7 +564,6 @@ _EXP_SYMMETRIC_SWITCHES = (
     "MITER_EXP_A1",
     "MITER_EXP_B2",
     "MITER_EXP_OBL_QBINS",
-    "MITER_EXP_STEP",
 )
 
 
@@ -571,6 +571,14 @@ def _warn_exp_switches_leafwise() -> None:
     """One warning per fit when a research switch is set but the trees are leaf-wise (it has no effect
     there; its value is still validated by the core, so an invalid value raises)."""
     on = [k for k in _EXP_SYMMETRIC_SWITCHES if os.environ.get(k, "") not in ("", "0")]
+    # MITER_EXP_STEP=refit is Python-side and runs for every grow policy; "snr" needs the symmetric
+    # trees' statistics. MITER_EXP_EBCAT acts on leaf-wise categorical splits too (with "smooth"),
+    # but its "pen" and "ctr" tokens are symmetric only (outside audit 2026-12-07, Bug 8).
+    if os.environ.get("MITER_EXP_STEP", "") == "snr":
+        on.append("MITER_EXP_STEP=snr")
+    eb = [t.strip() for t in os.environ.get("MITER_EXP_EBCAT", "").split(",")]
+    if "full" in eb or "pen" in eb or "ctr" in eb:
+        on.append("MITER_EXP_EBCAT's pen/ctr tokens")
     if on:
         warnings.warn(
             f"{', '.join(on)} set but grow_policy='leafwise': these research switches act on symmetric "
@@ -876,10 +884,14 @@ class _BaseMiterEstimator(_SklearnBase):
         eval_set: Sequence[tuple[Any, Any]] | None = None,
         categorical_feature: str | Sequence[int | str] | None = "auto",
         _lr_scale: float = 1.0,
+        _time_limit: float | None = None,
     ) -> _core.TrainResult:
         given = (X, y, sample_weight)
+        t_start = time.monotonic()
         params = self._build_params()
         params.learning_rate *= _lr_scale  # MITER_EXP_STEP=refit's second fit (research switch)
+        if _time_limit is not None:
+            params.time_limit = _time_limit  # the refit gets what is left of time_limit
         name = type(self).__name__
         n_rows, _ = _check_input_X(X, name=name)
         y = _check_target(y, n_rows, name=name)
@@ -941,7 +953,7 @@ class _BaseMiterEstimator(_SklearnBase):
             valid_ds_inner = ds.transform(X_val)._inner
             y_val_arr = self._encode_targets(y_val, is_fit=False)
 
-        if self.grow_policy == "leafwise":
+        if self.grow_policy == "leafwise" and _lr_scale == 1.0:  # once per fit, not again for a refit
             _warn_exp_switches_leafwise()
         result = _core.fit_booster(
             ds._inner,
@@ -977,6 +989,13 @@ class _BaseMiterEstimator(_SklearnBase):
             z = float(result.es_limit_z)
             self.step_first_limit_z_ = z
             self.step_refit_ = bool(z > _LIMIT_Z)
+            # With time_limit the two fits share it: the refit runs only when what is left covers
+            # another fit as long as the first, and gets only that (it took up to 2 x time_limit).
+            left = None
+            if self.step_refit_ and params.time_limit > 0.0:
+                spent = time.monotonic() - t_start
+                left = params.time_limit - spent
+                self.step_refit_ = left >= spent
             if self.step_refit_:
                 result = self._fit_impl(
                     given[0],
@@ -985,6 +1004,7 @@ class _BaseMiterEstimator(_SklearnBase):
                     eval_set=eval_set,
                     categorical_feature=categorical_feature,
                     _lr_scale=2.0,
+                    _time_limit=left,
                 )
                 self.step_refit_ = True
                 self.step_first_limit_z_ = z

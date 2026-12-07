@@ -66,9 +66,12 @@ inline double ebcat_shrunk_g(double g, double h, double m, double tau2, double v
  *
  * Uses zero heap allocations inside the hot loop (at most 255 codes per categorical feature).
  * ebcat_v >= 0: MITER_EXP_EBCAT is on with the tree's noise variance v (grouped search only).
+ * eb_own_prior (MITER_EXP_EBCAT's smooth token): a shrunken partition drops cat_smooth and cat_l2,
+ * as in the symmetric learner (scan_sym_cat_feature).
  */
 CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const HistBin* hist,
                                       double parent_g, double parent_h, std::int32_t parent_c,
-                                      const Params& params, double ebcat_v = -1.0) noexcept;
+                                      const Params& params, double ebcat_v = -1.0,
+                                      bool eb_own_prior = false) noexcept;
 
 } // namespace miter

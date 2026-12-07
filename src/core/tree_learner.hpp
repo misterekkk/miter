@@ -37,6 +37,7 @@ struct TreeWorkspace {
     // MITER_EXP_EBCAT on leaf-wise trees (read once per fit), and the current tree's noise
     // variance v = sum g^2 / sum h over its rows (-1 = off). Symmetric trees use sym.ebcat.
     bool ebcat = false;
+    bool ebcat_smooth = false; // its "smooth" token
     double ebcat_v = -1.0;
 
     // Leaf-contiguous working buffers for large datasets (bagging_fraction == 1.0): eliminates
