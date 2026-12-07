@@ -737,6 +737,21 @@ def _exp_step_attributes(est: Any, result: _core.TrainResult) -> None:
         est.val_auc_ = list(result.valid_auc)
 
 
+# Parameters added since miter 0.1.0, with the value that reproduces the behaviour of a model
+# fitted before each was added (audit 2026-12-07 M1). Used for pickles that lack them.
+_PICKLE_PARAM_DEFAULTS: dict[str, Any] = {
+    "efb": False,
+    "ctr_min_cardinality": 0,
+    "ctr_max_combo_partners": 0,
+    "ctr_combo_min_rows": 0,
+    "multiclass_trees": "per_class",
+    "honest_min_depth": "off",
+    "early_stopping_rate": 0.0,
+    "early_stopping_offset": 0,
+    "record_train_loss": True,
+}
+
+
 class _BaseMiterEstimator(_SklearnBase):
     """Shared training, prediction, parameter, and JSON I/O logic."""
 
@@ -1284,6 +1299,11 @@ class _BaseMiterEstimator(_SklearnBase):
         state = dict(state)
         state.pop("_train_scores_", None)  # held by pickles of earlier versions; no longer kept
         model_json = state.pop("_model_json", None)
+        # An estimator pickled by an older miter lacks the parameters added since; without them
+        # repr, get_params, clone and fit raise AttributeError. Each gets the value that gives the
+        # old behaviour (not today's default: "off", not "auto", for honest_min_depth).
+        for name, value in _PICKLE_PARAM_DEFAULTS.items():
+            state.setdefault(name, value)
         base = getattr(super(), "__setstate__", None)
         if _HAS_SKLEARN and base is not None:
             base(state)

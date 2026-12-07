@@ -113,6 +113,12 @@ All notable changes to miter. The format follows
   configurations), and older miter versions ignore the entry. `record_train_loss` is not stored.
   In C++, a file without `honest_min_depth` now loads as off (`kHonestOff`), as the fit used,
   instead of `kHonestAuto`. Predictions do not change. Audit MODEL#4.
+- **Estimators pickled by an older miter can be re-parameterised again.** They predicted, but
+  `repr`, `get_params`, `clone` and `fit` raised `AttributeError` for the parameters added since
+  0.1.0. Unpickling now fills each missing one with the value that gives the old behaviour
+  (`honest_min_depth="off"`, `efb=False`, `ctr_min_cardinality=0`, `ctr_max_combo_partners=0`,
+  `ctr_combo_min_rows=0`, `multiclass_trees="per_class"`, `early_stopping_rate=0`,
+  `early_stopping_offset=0`, `record_train_loss=True`). Audit 2026-12-07 M1.
 
 - **Two saves of one model path no longer share a temporary file.** `save_model` writes to a
   temporary file and renames it; the name came from the address of a local variable, which two
