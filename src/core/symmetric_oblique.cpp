@@ -637,9 +637,15 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
     constexpr std::size_t kT = static_cast<std::size_t>(kObliqueBins - 1);
     constexpr std::size_t kNanBin = static_cast<std::size_t>(kObliqueBins);
+    const HistBin* lfh[kSymMaxLeaves];
+    const double* lqh[kSymMaxLeaves];
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        lfh[l] = hist + l * kStride;
+        lqh[l] = (qh != nullptr) ? qh + l * kStride : nullptr;
+    }
     SymScanAccum acc;
-    acc.run(hist, kStride, n_leaves, kT, kNanBin, check_nan, leaf_g, leaf_h, leaf_c, parent_score,
-            lam, min_h, min_c, qh, leaf_q, pq);
+    acc.run(lfh, n_leaves, kT, kNanBin, check_nan, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h,
+            min_c, (qh != nullptr) ? lqh : nullptr, leaf_q, pq);
 
     if (!check_nan) {
         int best_b = -1;
@@ -656,8 +662,8 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
             for (std::size_t l = 0; l < n_leaves; ++l) {
                 total_h_all += leaf_h[l];
             }
-            best_nan_left = sym_nan_go_left(hist, kStride, n_leaves, leaf_c,
-                                            static_cast<std::size_t>(best_b), total_h_all);
+            best_nan_left = sym_nan_go_left(lfh, n_leaves, leaf_c, static_cast<std::size_t>(best_b),
+                                            total_h_all);
         }
     } else {
         for (int b = 0; b < kObliqueBins - 1; ++b) {

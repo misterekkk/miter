@@ -2,6 +2,7 @@
 // split searches in symmetric_{axis,ctr,efb,oblique}.cpp export to symmetric_tree.cpp.
 #pragma once
 
+#include <array>
 #include <bit>
 #include <cassert>
 #include <cmath>
@@ -827,10 +828,11 @@ struct SymScanAccum {
     std::uint8_t badA[kMaxBins];
     std::uint8_t anyA[kMaxBins];
 
-    void run(const HistBin* fh, std::size_t stride, std::size_t n_leaves, std::size_t T,
-             std::size_t nan_bin, bool check_nan, const double* leaf_g, const double* leaf_h,
-             const std::int32_t* leaf_c, const double* parent_score, double lam, double min_h,
-             std::int32_t min_c, const double* qh = nullptr, const double* leaf_q = nullptr,
+    // lfh[l] / lqh[l]: leaf l's histogram and Q histogram (lqh null: no UGAIN).
+    void run(const HistBin* const* lfh, std::size_t n_leaves, std::size_t T, std::size_t nan_bin,
+             bool check_nan, const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c,
+             const double* parent_score, double lam, double min_h, std::int32_t min_c,
+             const double* const* lqh = nullptr, const double* leaf_q = nullptr,
              const UgNoise* pq = nullptr) noexcept {
         const std::size_t nB = check_nan ? (T + 1U) : T;
         std::memset(static_cast<void*>(totB), 0, nB * sizeof(double));
@@ -841,17 +843,17 @@ struct SymScanAccum {
             std::memset(static_cast<void*>(badA), 0, T);
             std::memset(static_cast<void*>(anyA), 0, T);
         }
-        if (qh != nullptr) {
+        if (lqh != nullptr) {
             // MITER_EXP_UGAIN: parent_score holds the debiased parent scores.
             for (std::size_t l = 0; l < n_leaves; ++l) {
-                sym_accum_leaf_ugain(fh + l * stride, qh + l * stride, T, check_nan, nan_bin,
-                                     leaf_g[l], leaf_h[l], leaf_c[l], leaf_q[l], parent_score[l],
-                                     lam, min_h, min_c, totB, badB, anyB, totA, badA, anyA, pq, l);
+                sym_accum_leaf_ugain(lfh[l], lqh[l], T, check_nan, nan_bin, leaf_g[l], leaf_h[l],
+                                     leaf_c[l], leaf_q[l], parent_score[l], lam, min_h, min_c, totB,
+                                     badB, anyB, totA, badA, anyA, pq, l);
             }
             return;
         }
         for (std::size_t l = 0; l < n_leaves; ++l) {
-            const HistBin* hp = fh + l * stride;
+            const HistBin* hp = lfh[l];
             if (!check_nan) {
                 sym_accum_leaf_hybrid_no_nan<false>(hp, T, leaf_g[l], leaf_h[l], leaf_c[l],
                                                     parent_score[l], lam, min_h, min_c, totB, badB,
@@ -886,18 +888,18 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                    int n_threads, SymmetricWorkspace& sym, const CtrGrowContext& ctr_ctx);
 
 // The hessian left of position b_last (the default direction of missing values): the sum, bin
-// b = 0..b_last outer and leaf l inner (leaves with rows), of every nonzero fh[l * stride + b].h,
+// b = 0..b_last outer and leaf l inner (leaves with rows), of every nonzero lfh[l][b].h,
 // in exactly that order. With many leaves the cells are read leaf by leaf (contiguous, not
 // strided across leaves), the nonzero values placed by bin (a counting sort, stable in l) and
 // then summed: the same additions in the same order.
-inline double sym_cum_left_h(const HistBin* fh, std::size_t stride, std::size_t n_leaves,
+inline double sym_cum_left_h(const HistBin* const* lfh, std::size_t n_leaves,
                              const std::int32_t* leaf_c, std::size_t b_last) noexcept {
     double cum = 0.0;
     if (n_leaves <= 4U || b_last >= 256U) {
         for (std::size_t b = 0; b <= b_last; ++b) {
             for (std::size_t l = 0; l < n_leaves; ++l) {
                 if (leaf_c[l] > 0) {
-                    const double hv = fh[l * stride + b].h;
+                    const double hv = lfh[l][b].h;
                     if (hv != 0.0) {
                         cum += hv;
                     }
@@ -911,7 +913,7 @@ inline double sym_cum_left_h(const HistBin* fh, std::size_t stride, std::size_t 
     std::size_t n_nz = 0U;
     for (std::size_t l = 0; l < n_leaves; ++l) {
         if (leaf_c[l] > 0) {
-            const HistBin* row = fh + l * stride;
+            const HistBin* row = lfh[l];
             for (std::size_t b = 0; b <= b_last; ++b) {
                 const bool nz = row[b].h != 0.0;
                 start[b + 1U] += nz ? 1U : 0U;
@@ -927,7 +929,7 @@ inline double sym_cum_left_h(const HistBin* fh, std::size_t stride, std::size_t 
     }
     for (std::size_t l = 0; l < n_leaves; ++l) {
         if (leaf_c[l] > 0) {
-            const HistBin* row = fh + l * stride;
+            const HistBin* row = lfh[l];
             for (std::size_t b = 0; b <= b_last; ++b) {
                 const double hv = row[b].h;
                 if (hv != 0.0) {
@@ -948,7 +950,7 @@ inline double sym_cum_left_h(const HistBin* fh, std::size_t stride, std::size_t 
 // the same n terms in any orders differ by at most 2 * gamma_n * sum|h| (gamma_n = n u / (1 - n u),
 // u = 2^-53); the margin below is several times that plus the rounding of the comparison itself,
 // so a decision taken from E is the one the exact-order sum gives.
-inline bool sym_nan_go_left(const HistBin* fh, std::size_t stride, std::size_t n_leaves,
+inline bool sym_nan_go_left(const HistBin* const* lfh, std::size_t n_leaves,
                             const std::int32_t* leaf_c, std::size_t b_last,
                             double total_h) noexcept {
     double est = 0.0;
@@ -956,7 +958,7 @@ inline bool sym_nan_go_left(const HistBin* fh, std::size_t stride, std::size_t n
     std::size_t n_terms = 0U;
     for (std::size_t l = 0; l < n_leaves; ++l) {
         if (leaf_c[l] > 0) {
-            const HistBin* row = fh + l * stride;
+            const HistBin* row = lfh[l];
             for (std::size_t b = 0; b <= b_last; ++b) {
                 const double hv = row[b].h;
                 est += hv;
@@ -976,7 +978,7 @@ inline bool sym_nan_go_left(const HistBin* fh, std::size_t stride, std::size_t n
     if (nu < 1e-3 && margin < -slack) {
         return false;
     }
-    const double cum = sym_cum_left_h(fh, stride, n_leaves, leaf_c, b_last);
+    const double cum = sym_cum_left_h(lfh, n_leaves, leaf_c, b_last);
     return cum >= (total_h - cum);
 }
 
@@ -1018,13 +1020,16 @@ void reconstruct_sym_hist_from_small(HistBin* hist_f, const HistBin* prev_f,
                                      std::size_t stride,
                                      const std::int32_t* leaf_c = nullptr) noexcept;
 
-AxisSplitCandidate scan_sym_axis_feature(
-    const Dataset& ds, std::uint32_t f, std::uint16_t nb, bool has_nan, std::size_t n_leaves,
-    const HistBin* fh, const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c,
-    const double* parent_score, double total_h, double lam, double min_h, std::int32_t min_c,
-    double min_gain, const Params& params, std::size_t tree_index, int level,
-    double gain_floor = -std::numeric_limits<double>::infinity(), const double* qh = nullptr,
-    const double* leaf_q = nullptr, const UgNoise* pq = nullptr) noexcept;
+// lfh[l] / lqh[l]: leaf l's histogram and (MITER_EXP_UGAIN, else null) Q histogram.
+AxisSplitCandidate
+scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std::uint16_t nb, bool has_nan,
+                      std::size_t n_leaves, const HistBin* const* lfh, const double* leaf_g,
+                      const double* leaf_h, const std::int32_t* leaf_c, const double* parent_score,
+                      double total_h, double lam, double min_h, std::int32_t min_c, double min_gain,
+                      const Params& params, std::size_t tree_index, int level,
+                      double gain_floor = -std::numeric_limits<double>::infinity(),
+                      const double* const* lqh = nullptr, const double* leaf_q = nullptr,
+                      const UgNoise* pq = nullptr) noexcept;
 
 CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::size_t n_leaves,
                                        const HistBin* fh, const double* leaf_g,
@@ -1071,18 +1076,86 @@ void expand_efb_member(const SymmetricWorkspace& sym, std::uint32_t f, std::size
                        std::size_t n_leaves, const double* leaf_g, const double* leaf_h,
                        const std::int32_t* leaf_c, HistBin* hist_f) noexcept;
 
-// build_sym_feature_hist for 1..4 features at once (no chunk waves), bit-identical to calling it
-// per feature with allow_wave = false. When the next level keeps this one (histogram subtraction)
-// a feature's histogram is built in its prev_fs slot and hist_fs[gi] is set to point there.
-void build_sym_feature_hist_group(std::size_t n_feat, const std::uint8_t* const* cols,
-                                  const std::size_t* strides, HistBin** hist_fs,
-                                  HistBin* const* prev_fs, const std::uint32_t* rows,
-                                  std::size_t n_root, bool is_contiguous,
-                                  const std::uint8_t* leaf_ids, const float* g_seq,
-                                  const float* h_seq, std::size_t d, std::size_t depth_limit,
-                                  std::size_t n_leaves, std::size_t n_small,
-                                  const std::uint8_t* small_bit, SymmetricWorkspace& sym,
-                                  const std::int32_t* leaf_c = nullptr) noexcept;
+// Slot-mapped axis histograms (histogram subtraction, the grouped numeric features): a level kept
+// for the next one lives in the feature's prev_fs region, leaf l at slot[l] * stride. A large
+// child takes its parent's slot (subtracted in place, or the parent itself when the small child
+// is empty, never copied); a small child takes the lowest slot no parent with rows holds. The
+// last level (not kept) leaves its small children in hist_fs at pair l / 2. where[l]: 0 = no rows,
+// 1 = prev_fs slot, 2 = hist_fs at pair l / 2.
+struct AxisSlotPlan {
+    bool on = false;   // the slot layout is in use (else leaf l at l * stride of hist_fs)
+    bool keep = false; // the next level needs this one as its parent
+    std::array<std::uint16_t, kSymMaxLeaves> slot{};
+    std::array<std::uint8_t, kSymMaxLeaves> where{};
+};
+
+// The plan of level d; prev_slot holds the previous level's slots and is updated when kept.
+inline void plan_axis_slots(AxisSlotPlan& plan, bool on, std::size_t d, std::size_t depth_limit,
+                            std::size_t n_leaves, const std::int32_t* leaf_c,
+                            const std::uint8_t* small_bit,
+                            std::array<std::uint16_t, kSymMaxLeaves>& prev_slot) noexcept {
+    plan.on = on;
+    plan.keep = on && (d + 1U < depth_limit);
+    if (!on) {
+        return;
+    }
+    if (d == 0U) {
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            plan.slot[l] = static_cast<std::uint16_t>(l);
+            plan.where[l] = (leaf_c[l] > 0) ? 1U : 0U;
+        }
+    } else {
+        const std::size_t n_pairs = n_leaves / 2U;
+        std::array<std::uint8_t, kSymMaxLeaves> used{};
+        for (std::size_t p = 0; p < n_pairs; ++p) {
+            if (leaf_c[2U * p] + leaf_c[2U * p + 1U] > 0) {
+                used[prev_slot[p]] = 1U;
+            }
+        }
+        std::size_t next_free = 0U;
+        for (std::size_t p = 0; p < n_pairs; ++p) {
+            const std::size_t s_l = 2U * p + small_bit[p];
+            const std::size_t l_l = 2U * p + (1U - small_bit[p]);
+            plan.slot[s_l] = 0U;
+            plan.slot[l_l] = 0U;
+            plan.where[s_l] = 0U;
+            plan.where[l_l] = 0U;
+            if (leaf_c[l_l] > 0) {
+                plan.slot[l_l] = prev_slot[p];
+                plan.where[l_l] = 1U;
+            }
+            if (leaf_c[s_l] > 0) {
+                if (plan.keep) {
+                    while (used[next_free] != 0U) {
+                        ++next_free;
+                    }
+                    used[next_free] = 1U;
+                    plan.slot[s_l] = static_cast<std::uint16_t>(next_free);
+                    plan.where[s_l] = 1U;
+                } else {
+                    plan.where[s_l] = 2U;
+                }
+            }
+        }
+    }
+    if (plan.keep) {
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            prev_slot[l] = plan.slot[l];
+        }
+    }
+}
+
+// build_sym_feature_hist for 1..4 features at once (no chunk waves), the same sums as calling it
+// per feature with allow_wave = false. Leaf l's histogram of feature gi is at
+// leaf_fh[gi * kSymMaxLeaves + l]: in hist_fs at l * stride without a slot plan (plan.on false),
+// else where the plan puts it.
+void build_sym_feature_hist_group(
+    std::size_t n_feat, const std::uint8_t* const* cols, const std::size_t* strides,
+    HistBin* const* hist_fs, HistBin* const* prev_fs, const std::uint32_t* rows, std::size_t n_root,
+    bool is_contiguous, const std::uint8_t* leaf_ids, const float* g_seq, const float* h_seq,
+    std::size_t d, std::size_t depth_limit, std::size_t n_leaves, std::size_t n_small,
+    const std::uint8_t* small_bit, SymmetricWorkspace& sym, const std::int32_t* leaf_c,
+    const AxisSlotPlan& plan, const HistBin** leaf_fh) noexcept;
 
 // Histograms per task (4, 2 or 1) when n_tasks histograms are spread over nt threads: the largest
 // group that does not raise the per-thread work, i.e. rounds(g) * g <= rounds(1), where

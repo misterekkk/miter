@@ -1340,6 +1340,13 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             n_small = collect_small_pair_rows(leaf_ids, rows, n_root, is_contiguous, g_seq, h_seq,
                                               leaf_c, n_leaves, n_threads, sym, small_bit);
         }
+        // The grouped numeric features' slot-mapped histograms (the same plan every feature, the
+        // whole tree: the active features are fixed per tree).
+        sym_detail::AxisSlotPlan axis_plan;
+        if (n_num_act > 1U) {
+            sym_detail::plan_axis_slots(axis_plan, sym.use_axis_sub && !sym.q_int, d, depth_limit,
+                                        n_leaves, leaf_c, small_bit, sym.axis_slot_prev);
+        }
         // MITER_EXP_UGAIN: feature f's Q histogram; returns where it is (qh or the feature's
         // ug_qprev slot). With histogram subtraction (d >= 1) only the small children are summed
         // (into qh) and each large child = parent - small, as for G and H. When the next level
@@ -1418,11 +1425,17 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 if (ug_mode > 0) {
                     qh_f = ug_build_q(f, col, stride, sym.ug_qhist.data());
                 }
+                const HistBin* lfh[kSymMaxLeaves];
+                const double* lqh[kSymMaxLeaves];
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    lfh[l] = hist_f + l * stride;
+                    lqh[l] = (qh_f != nullptr) ? qh_f + l * stride : nullptr;
+                }
                 const AxisSplitCandidate c = scan_sym_axis_feature(
-                    ds, f, nb, has_nan, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, parent_score,
+                    ds, f, nb, has_nan, n_leaves, lfh, leaf_g, leaf_h, leaf_c, parent_score,
                     total_h, lam, min_h, min_c, min_gain, params, tree_index, static_cast<int>(d),
-                    rank_fam ? -std::numeric_limits<double>::infinity() : choice.axis.gain, qh_f,
-                    ug_lq, pqp);
+                    rank_fam ? -std::numeric_limits<double>::infinity() : choice.axis.gain,
+                    (qh_f != nullptr) ? lqh : nullptr, ug_lq, pqp);
                 if (c.valid) {
                     const double sc = c.gain - axis_pen(f, c.gain);
                     if (sc > axis_score) {
@@ -1481,13 +1494,18 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                          sym.prev_axis_offsets[f] * sym.max_prev_leaves)
                                       : nullptr;
                 }
+                const HistBin* leaf_fh[kAxisGroup * kSymMaxLeaves];
                 if (is_efb(active_num[i0])) {
                     expand_efb_member(sym, active_num[i0], strides[0], n_leaves, leaf_g, leaf_h,
                                       leaf_c, hist_fs[0]);
+                    for (std::size_t l = 0; l < n_leaves; ++l) {
+                        leaf_fh[l] = hist_fs[0] + l * strides[0];
+                    }
                 } else {
-                    build_sym_feature_hist_group(
-                        len, cols, strides, hist_fs, prev_fs, rows, n_root, is_contiguous, leaf_ids,
-                        g_seq, h_seq, d, depth_limit, n_leaves, n_small, small_bit, sym, leaf_c);
+                    build_sym_feature_hist_group(len, cols, strides, hist_fs, prev_fs, rows, n_root,
+                                                 is_contiguous, leaf_ids, g_seq, h_seq, d,
+                                                 depth_limit, n_leaves, n_small, small_bit, sym,
+                                                 leaf_c, axis_plan, leaf_fh);
                 }
                 for (std::size_t gi = 0; gi < len; ++gi) {
                     const std::uint32_t f = active_num[i0 + gi];
@@ -1497,11 +1515,15 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                           sym.ug_qhist.data() +
                                               (bufs - sym.axis_multi_hists.data()) + gi * hist_cap);
                     }
+                    const double* lqh[kSymMaxLeaves];
+                    for (std::size_t l = 0; l < n_leaves; ++l) {
+                        lqh[l] = (qh_f != nullptr) ? qh_f + l * strides[gi] : nullptr;
+                    }
                     const AxisSplitCandidate c = scan_sym_axis_feature(
                         ds, f, ws.layout.num_regular_bins[f], ws.layout.has_nan[f] != 0U, n_leaves,
-                        hist_fs[gi], leaf_g, leaf_h, leaf_c, parent_score, total_h, lam, min_h,
-                        min_c, min_gain, params, tree_index, static_cast<int>(d), floor_gain, qh_f,
-                        ug_lq, pqp);
+                        leaf_fh + gi * kSymMaxLeaves, leaf_g, leaf_h, leaf_c, parent_score, total_h,
+                        lam, min_h, min_c, min_gain, params, tree_index, static_cast<int>(d),
+                        floor_gain, (qh_f != nullptr) ? lqh : nullptr, ug_lq, pqp);
                     cand_res[i0 + gi] = c;
                     if (!par && !rank_fam && c.valid && c.gain > floor_gain) {
                         floor_gain = c.gain;

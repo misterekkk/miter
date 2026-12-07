@@ -80,6 +80,9 @@ struct SymmetricWorkspace {
     std::vector<std::int64_t> qb_buf;
     AlignedBuffer<HistBin> wave_hists;
     std::vector<std::size_t> prev_axis_offsets;
+    // The previous level's slots of the grouped numeric features' prev_axis_hists
+    // (sym_detail::AxisSlotPlan): leaf l of a kept level at slot axis_slot_prev[l].
+    std::array<std::uint16_t, 256> axis_slot_prev{};
     AlignedBuffer<HistBin> prev_axis_hists;
     AlignedBuffer<std::uint32_t> small_rows;
     AlignedBuffer<std::uint8_t> small_pairs;
