@@ -646,9 +646,16 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     if (eb) {
         for (std::size_t l = 0; l < n_leaves; ++l) {
             eb_v[l] = (pq != nullptr) ? pq->phi[l] : ebcat_v;
+            // With the Q channel: the noise within this feature's categories (LEAF #3).
+            if (qh != nullptr && leaf_c[l] > 0) {
+                const double vw = ebcat_within_v(fh + l * nb, qh + l * nb, nb);
+                if (vw > 0.0) {
+                    eb_v[l] = vw;
+                }
+            }
         }
         eb_tau2 = ebcat_tau2(fh, n_leaves, nb, nb, leaf_c, ebcat_v, eb_m,
-                             (pq != nullptr) ? eb_v : nullptr);
+                             (pq != nullptr || qh != nullptr) ? eb_v : nullptr);
         if (!(eb_tau2 > 0.0)) {
             return cand;
         }

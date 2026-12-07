@@ -3,6 +3,7 @@
 #include <miter/model.hpp>
 #include <miter/params.hpp>
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -36,6 +37,32 @@ struct CatSplitCandidate {
 double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
                   const std::int32_t* leaf_c, double v, double* m_out,
                   const double* v_leaf = nullptr) noexcept;
+
+// MITER_EXP_EBCAT with the Q channel (MITER_EXP_UGAIN): one leaf's noise variance per unit hessian
+// from the spread within its categories, sum_b (Q_b - G_b^2 / n_b) n_b / H_b / (n - C_used), with
+// Q_b the bin's sum of g^2 (qb[b].g). The leaf's total spread (phi_l, or sum g^2 / sum h) also
+// holds the between-category signal that tau2 measures, which biased tau2 low (-6 % at 16 rows per
+// level, -33 % at 3) and fired the tau2 = 0 gate too often (audit 2026-12-07 LEAF #3). Returns
+// -1 when there is no within-category degree of freedom or the estimate is not positive.
+inline double ebcat_within_v(const HistBin* fb, const HistBin* qb, std::size_t nb) noexcept {
+    double ss = 0.0;
+    std::int64_t n = 0;
+    std::int64_t used = 0;
+    for (std::size_t b = 0; b < nb; ++b) {
+        if (fb[b].c > 0 && fb[b].h > 0.0) {
+            const auto c = static_cast<double>(fb[b].c);
+            const double within = qb[b].g - fb[b].g * fb[b].g / c;
+            ss += (within > 0.0 ? within : 0.0) * c / fb[b].h;
+            n += fb[b].c;
+            ++used;
+        }
+    }
+    if (n - used < 1) {
+        return -1.0;
+    }
+    const double v = ss / static_cast<double>(n - used);
+    return (v > 0.0 && std::isfinite(v)) ? v : -1.0;
+}
 
 // MITER_EXP_EBCAT with MITER_EXP_UGAIN: the posterior variance of a bin's shrunken gradient sum,
 // v h B with B = tau2 h / (tau2 h + v) (the noise left in h * theta given the data). A partition's

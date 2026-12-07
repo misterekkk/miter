@@ -497,3 +497,20 @@ TEST(CategoricalTest, EbcatTau2AndShrunkenSearch) {
     EXPECT_NEAR(m2[0], 0.5, 1e-15);
     EXPECT_NEAR(m2[1], -0.5, 1e-15);
 }
+
+TEST(CategoricalTest, EbcatWithinCategoryNoiseVariance) {
+    // Audit 2026-12-07 LEAF #3: the noise variance comes from the spread within the categories.
+    // Category 0: g = 1, 2, 3; category 1: g = 11, 12, 13 (h = 1): within SS 2 + 2 over
+    // df = 6 - 2 -> v = 1. The leaf's total spread (about 30) also holds the categories' gap.
+    std::vector<miter::HistBin> fb{{6.0, 3.0, 3}, {36.0, 3.0, 3}, {0.0, 0.0, 0}};
+    const std::vector<miter::HistBin> qb{{14.0, 0.0, 0}, {434.0, 0.0, 0}, {0.0, 0.0, 0}};
+    EXPECT_NEAR(miter::ebcat_within_v(fb.data(), qb.data(), 3U), 1.0, 1e-12);
+    // h = 2 per row: per unit hessian the same rows give v / 2.
+    fb[0].h = 6.0;
+    fb[1].h = 6.0;
+    EXPECT_NEAR(miter::ebcat_within_v(fb.data(), qb.data(), 3U), 0.5, 1e-12);
+    // One row per category: no within-category degree of freedom.
+    const std::vector<miter::HistBin> f1{{1.0, 1.0, 1}, {5.0, 1.0, 1}};
+    const std::vector<miter::HistBin> q1{{1.0, 0.0, 0}, {25.0, 0.0, 0}};
+    EXPECT_EQ(miter::ebcat_within_v(f1.data(), q1.data(), 2U), -1.0);
+}
