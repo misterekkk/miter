@@ -4,6 +4,7 @@
 
 #include <bit>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -902,6 +903,44 @@ inline double sym_cum_left_h(const HistBin* fh, std::size_t stride, std::size_t 
         cum += vals[i];
     }
     return cum;
+}
+
+// The missing-value direction of a split after bin b_last: cum >= total_h - cum, with cum the
+// sum sym_cum_left_h forms. Decided from a leaf-by-leaf sum E of the same terms (one contiguous
+// pass) when E's rounding cannot change the answer, else from sym_cum_left_h itself. Two sums of
+// the same n terms in any orders differ by at most 2 * gamma_n * sum|h| (gamma_n = n u / (1 - n u),
+// u = 2^-53); the margin below is several times that plus the rounding of the comparison itself,
+// so a decision taken from E is the one the exact-order sum gives.
+inline bool sym_nan_go_left(const HistBin* fh, std::size_t stride, std::size_t n_leaves,
+                            const std::int32_t* leaf_c, std::size_t b_last,
+                            double total_h) noexcept {
+    double est = 0.0;
+    double abs_sum = 0.0;
+    std::size_t n_terms = 0U;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        if (leaf_c[l] > 0) {
+            const HistBin* row = fh + l * stride;
+            for (std::size_t b = 0; b <= b_last; ++b) {
+                const double hv = row[b].h;
+                est += hv;
+                abs_sum += std::abs(hv);
+                n_terms += (hv != 0.0) ? 1U : 0U;
+            }
+        }
+    }
+    constexpr double kU = 0x1p-53;
+    const double nu = static_cast<double>(n_terms + 1U) * kU;
+    const double err = 4.0 * nu * abs_sum + 1e-290;
+    const double margin = est - (total_h - est);
+    const double slack = 2.0 * err + 8.0 * kU * (std::abs(est) + std::abs(total_h) + err) + 1e-290;
+    if (nu < 1e-3 && margin > slack) {
+        return true;
+    }
+    if (nu < 1e-3 && margin < -slack) {
+        return false;
+    }
+    const double cum = sym_cum_left_h(fh, stride, n_leaves, leaf_c, b_last);
+    return cum >= (total_h - cum);
 }
 
 inline bool any_empty_leaf(const std::int32_t* leaf_c, std::size_t n_leaves) noexcept {

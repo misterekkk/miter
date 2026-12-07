@@ -656,9 +656,8 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
             for (std::size_t l = 0; l < n_leaves; ++l) {
                 total_h_all += leaf_h[l];
             }
-            const double cum_hl =
-                sym_cum_left_h(hist, kStride, n_leaves, leaf_c, static_cast<std::size_t>(best_b));
-            best_nan_left = (cum_hl >= (total_h_all - cum_hl));
+            best_nan_left = sym_nan_go_left(hist, kStride, n_leaves, leaf_c,
+                                            static_cast<std::size_t>(best_b), total_h_all);
         }
     } else {
         for (int b = 0; b < kObliqueBins - 1; ++b) {

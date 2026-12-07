@@ -498,9 +498,8 @@ scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std::uint16_t nb, bool
             }
         }
         if (best_b >= 0 && cand.gain > gain_floor) {
-            const double cum_hl =
-                sym_cum_left_h(fh, stride, n_leaves, leaf_c, static_cast<std::size_t>(best_b));
-            cand.nan_go_left = (cum_hl >= (total_h - cum_hl));
+            cand.nan_go_left = sym_nan_go_left(fh, stride, n_leaves, leaf_c,
+                                               static_cast<std::size_t>(best_b), total_h);
         }
     } else {
         for (std::uint16_t b = 0; b + 1U < nb; ++b) {
@@ -1096,6 +1095,9 @@ void build_sym_feature_hist_group(
     bool is_contiguous, const std::uint8_t* leaf_ids, const float* g_seq, const float* h_seq,
     std::size_t d, std::size_t depth_limit, std::size_t n_leaves, std::size_t n_small,
     const std::uint8_t* small_bit, SymmetricWorkspace& sym, const std::int32_t* leaf_c) noexcept {
+    if (n_feat == 0U || n_feat > 4U) {
+        return;
+    }
     const bool use_sub = sym.use_axis_sub && (d >= 1U);
     const std::size_t n_pairs = n_leaves / 2U;
     const bool empty_leaves = any_empty_leaf(leaf_c, n_leaves);
