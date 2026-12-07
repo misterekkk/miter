@@ -206,6 +206,15 @@ SymmetricWorkspace::UGainConfig ugain_config_from_env() {
             throw std::invalid_argument("MITER_EXP_UGAIN_NOSUB: expected 0 or 1, got " + ns);
         }
     }
+    const char* dv = std::getenv("MITER_EXP_UGAIN_D0"); // NOLINT(concurrency-mt-unsafe)
+    if (dv != nullptr && *dv != '\0') {
+        const std::string ds(dv);
+        if (ds == "inf") {
+            cfg.d0inf = true;
+        } else if (ds != "0") {
+            throw std::invalid_argument("MITER_EXP_UGAIN_D0: expected 0 or inf, got " + ds);
+        }
+    }
     return cfg;
 }
 
@@ -530,6 +539,21 @@ bool ebcat_from_env() {
 }
 
 // MITER_EXP_OBL_QBINS: unset / "0" = off, "1" = on.
+int leaf_tr_from_env() {
+    const char* v = std::getenv("MITER_EXP_LEAFTR"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0') {
+        return 0;
+    }
+    const std::string s(v);
+    if (s == "0") {
+        return 0;
+    }
+    if (s == "log") {
+        return 1;
+    }
+    throw std::invalid_argument("MITER_EXP_LEAFTR: expected 0 or log, got " + s);
+}
+
 bool obl_qbins_from_env() {
     const char* v = std::getenv("MITER_EXP_OBL_QBINS"); // NOLINT(concurrency-mt-unsafe)
     if (v == nullptr || *v == '\0' || std::string(v) == "0") {
@@ -546,6 +570,7 @@ void validate_exp_switches_from_env() {
     (void)ebcat_from_env();
     (void)loo_f_from_env();
     (void)a2_from_env();
+    (void)leaf_tr_from_env();
     const int ug = ugain_config_from_env().mode;
     const auto mcfg = maxt_config_from_env();
     (void)u2_config_from_env(ug, mcfg.psel, mcfg.on);
@@ -2161,11 +2186,20 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
 
     double leaf_vals[kSymMaxLeaves] = {};
     const double lr = params.learning_rate;
+    const int leaf_tr = sym.leaf_tr;
     for (std::size_t l = 0; l < n_final_leaves; ++l) {
         const double denom = leaf_h[l] + lam;
         double val = (leaf_c[l] > 0 && denom > 0.0) ? (lr * (-leaf_g[l] / denom)) : 0.0;
         if (a2 > 0 && val != 0.0) {
             val = lr * ((-leaf_g[l] / denom) * a2_leaf_factor(a2, leaf_g[l], leaf_q2[l]));
+        }
+        if (leaf_tr > 0 && val != 0.0) {
+            // MITER_EXP_LEAFTR: the trust-region transform of the step before lr.
+            double step = -leaf_g[l] / denom;
+            if (a2 > 0) {
+                step *= a2_leaf_factor(a2, leaf_g[l], leaf_q2[l]);
+            }
+            val = lr * leaf_tr_step(leaf_tr, step);
         }
         leaf_vals[l] = val;
         if (!compact) {
@@ -2194,6 +2228,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                          ? leaf_q2[l] - static_cast<double>(h_exact[t]) * a2_phi[l]
                                          : leaf_q2[l] - gi * gi;
                 v = lr * ((-(leaf_g[l] - gi) / denom) * a2_leaf_factor(a2, leaf_g[l] - gi, q_loo));
+            }
+            if (leaf_tr > 0 && v != 0.0) {
+                v = lr * leaf_tr_step(leaf_tr, v / lr); // MITER_EXP_LEAFTR, as the stored leaf
             }
             train_scores[bagging ? rows[t] : t] += v;
         }

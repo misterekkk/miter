@@ -42,7 +42,8 @@ inline UgNoise ug_noise_of(const SymmetricWorkspace& sym) noexcept {
     UgNoise pq;
     if (sym.ug_pq_active) {
         pq.phi = sym.ug_phi.data();
-        pq.d0 = sym.ug_d0;
+        // MITER_EXP_UGAIN_D0=inf: every candidate child's Q = H_c * phi_p.
+        pq.d0 = sym.ucfg.d0inf ? std::numeric_limits<double>::infinity() : sym.ug_d0;
     }
     return pq;
 }

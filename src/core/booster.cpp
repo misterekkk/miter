@@ -396,6 +396,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         TreeWorkspace ws;
         ws.prepare(ds, params);
         ws.honest_min_depth = honest_min_depth;
+        ws.sym.leaf_tr = leaf_tr_from_env(); // MITER_EXP_LEAFTR: log loss (softmax)
 
         bool ctr_active =
             ((params.max_ctr_complexity > 0 || params.max_ctr_complexity == kCtrComplexityAuto) &&
@@ -558,6 +559,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 const double lr = rp.learning_rate;
                 const bool loo_f = ws.sym.loo_f;
                 const int a2 = ws.sym.a2;
+                const int leaf_tr = ws.sym.leaf_tr;                 // MITER_EXP_LEAFTR
                 const bool a2_pq = a2 > 0 && ws.sym.ucfg.mode == 3; // MITER_EXP_UGAIN=pq
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1)                                                      \
@@ -615,6 +617,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         if (a2 > 0 && val[l] != 0.0) {
                             val[l] = lr * ((-G[l] / denom) * a2_leaf_factor(a2, G[l], Q[l]));
                         }
+                        if (leaf_tr > 0 && val[l] != 0.0) {
+                            val[l] = lr * leaf_tr_step(leaf_tr, val[l] / lr);
+                        }
                         lv[l * K + k] = val[l];
                     }
                     double* sk = sc + k * n;
@@ -634,6 +639,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                                           : Q[l] - gi * gi;
                                 v = lr *
                                     ((-(G[l] - gi) / denom) * a2_leaf_factor(a2, G[l] - gi, q_loo));
+                            }
+                            if (leaf_tr > 0 && v != 0.0) {
+                                v = lr * leaf_tr_step(leaf_tr, v / lr);
                             }
                             sk[i] += v;
                         }
@@ -829,6 +837,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     TreeWorkspace ws;
     ws.prepare(ds, params);
     ws.honest_min_depth = honest_min_depth;
+    // MITER_EXP_LEAFTR: log loss only; squared loss keeps the Newton step (R = 0).
+    ws.sym.leaf_tr = (objective == Objective::Binary) ? leaf_tr_from_env() : 0;
 
     bool ctr_active =
         ((params.max_ctr_complexity > 0 || params.max_ctr_complexity == kCtrComplexityAuto) &&

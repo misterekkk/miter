@@ -162,6 +162,12 @@ struct SymmetricWorkspace {
         // subtraction, every Q / G / H histogram summed from the rows. Same model up to the last
         // bit of the sums; the tests compare the two paths.
         bool nosub = false;
+        // MITER_EXP_UGAIN_D0=inf (research switch, read only with UGAIN=pq; notes/design_light):
+        // a candidate child's pooled noise is H_c * phi_p (the parent's posterior phi), i.e.
+        // exp_noise::child_q with d0 = +inf, instead of the child's own spread moderated on the
+        // level's fitted d0. The level's phi_l (parents, A2, PSEL / MAXT's nu, B2, EBCAT) is
+        // unchanged.
+        bool d0inf = false;
     } ucfg;
     std::vector<float> ug_g2;          // g^2 per row, in the order of g_seq
     std::vector<HistBin> ug_qhist;     // Q histograms (.g = sum of g^2), mirrors axis_multi_hists
@@ -267,6 +273,11 @@ struct SymmetricWorkspace {
     // step_sig = sum_l (G_l^2 - Q_l) / (H_l + lambda) and step_tot = sum_l G_l^2 / (H_l + lambda)
     // (Q_l = sum of g^2 over the leaf's rows; 0 for an empty tree), for the model-level step.
     bool step_stats = false;
+    // MITER_EXP_LEAFTR (research switch, off by default; set by the booster for binary and
+    // multiclass log loss only, 0 for regression; notes/design_light): each leaf's step before
+    // the learning rate, v = -G / (H + lambda) (times the A2 factor), becomes
+    // leaf_tr_step(leaf_tr, v). Symmetric trees and the shared multiclass path.
+    int leaf_tr = 0;
     double step_sig = 0.0;
     double step_tot = 0.0;
 
@@ -312,6 +323,26 @@ inline double a2_leaf_factor(int mode, double G, double Q) noexcept {
         return 1.0;
     }
     return (f > 0.0) ? f : 0.0;
+}
+
+// MITER_EXP_LEAFTR: unset / "0" = off, "log" = 1 (the log-damped Newton step). Throws
+// std::invalid_argument on another value.
+int leaf_tr_from_env();
+
+// MITER_EXP_LEAFTR: the leaf step after the trust-region transform. mode 1 ("log"):
+// sign(v) * log(1 + |v|), v = the Newton step -G / (H + lambda) in score units (before the
+// learning rate). Derivation (notes/design_light/REPORT.md): log loss and each softmax coordinate
+// satisfy |l'''| <= l'' (self-concordance constant R = 1), so the leaf's loss is bounded above by
+// f(0) + G v + H (e^|v| - |v| - 1) (H = the objective's hessian sum, which is >= the true
+// curvature; with lambda > 0, H + lambda); the minimiser of that bound is sign(-G) log(1 + |G| /
+// H). It equals Newton for small steps (log(1 + x) = x - x^2 / 2 + ...), never steps past the
+// bound's minimum, and for a pure leaf at probability p moves the score by log(1 + 1 / p) (to about
+// 1/2), not by -G/H ~ 1 / p. No constant: R = 1 is a property of the loss. mode 0: v unchanged.
+inline double leaf_tr_step(int mode, double v) noexcept {
+    if (mode != 1 || !(v != 0.0) || !std::isfinite(v)) {
+        return v;
+    }
+    return std::copysign(std::log1p(std::fabs(v)), v);
 }
 
 // MITER_EXP_B2: the depth K in [0, grown] that maximises the summed debiased gain of the kept
