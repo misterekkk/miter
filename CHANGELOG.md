@@ -266,6 +266,15 @@ All notable changes to miter. The format follows
   CTR target meets every permutation). Binary and regression models are unchanged. (audit
   2026-12-05, CTR#2)
 
+- **Bagging with CTR splits: out-of-bag rows no longer see their own label; models with
+  `bagging_fraction < 1` and categorical CTR features change.** After each tree, the rows left out
+  of the bag got their training score from the full-data CTR table, which counts each row's own
+  label, so later trees learned from that leak (audit CTR#4). Out-of-bag rows now follow each CTR
+  split by the ordered (online) CTR the split was chosen on, as the in-bag rows do. On pure noise
+  with 2-row category levels, one tree on a 10% bag moved the training loss up to 0.05 from log 2;
+  it now stays within 0.004. Models without bagging, or without CTR splits, are unchanged;
+  how saved models predict is unchanged.
+
 - **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
   `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was
   silently capped, so it returned the best-iteration prediction. CatBoost (which also keeps only

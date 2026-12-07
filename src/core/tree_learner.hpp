@@ -57,6 +57,10 @@ struct TreeWorkspace {
     std::vector<std::uint32_t> feature_perm;
     // bagging_fraction: rows outside the bag of the current tree, and feature -> sub-indices.
     std::vector<std::uint32_t> oob_rows;
+    // bagging_fraction with CTR splits: bit d of row r = row r's side (1 = right) of the tree's
+    // CTR split at level d, from the ordered (online) CTR the split was chosen on. Out-of-bag rows
+    // follow these bits instead of the full-data CTR table, which holds their own label.
+    std::vector<std::uint8_t> oob_ctr_bits;
     std::vector<std::size_t> feature_to_num_idx;
     std::vector<std::size_t> feature_to_cat_idx;
 
