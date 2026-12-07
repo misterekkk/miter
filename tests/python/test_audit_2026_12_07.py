@@ -7,7 +7,6 @@ from typing import Any
 
 import numpy as np
 import pytest
-
 from miter import MiterClassifier, MiterRegressor
 
 sklearn = pytest.importorskip("sklearn")
