@@ -202,9 +202,11 @@ struct SymmetricWorkspace {
         int reps = 16;           // SFLIP shadow growths
         bool replace_h3 = false; // h3=replace: honest_min_depth is ignored while MAXT is on
         bool psel = false;       // MITER_EXP_PSEL set
+        bool recal = false;      // recal=1: SFLIP re-run at trees 1, 2, 4, 8, ... (exp/widediag)
     } maxt;
-    bool maxt_in_cal = false;     // a SFLIP shadow growth is running
-    bool maxt_calibrated = false; // tau_d known for this fit
+    std::size_t maxt_last_cal = 0; // tree index of the last SFLIP calibration
+    bool maxt_in_cal = false;      // a SFLIP shadow growth is running
+    bool maxt_calibrated = false;  // tau_d known for this fit
     std::array<double, 8> maxt_tau{};
     std::array<double, 8> maxt_raw{}; // mean best gain of the shadows (diagnostic)
     std::array<double, 8> maxt_nu{};  // mean nu_d of the shadows (diagnostic)

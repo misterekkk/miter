@@ -278,6 +278,11 @@ SymmetricWorkspace::MaxtConfig maxt_config_from_env() {
                     throw std::invalid_argument("MITER_EXP_MAXT: h3 must be stack or replace");
                 }
                 cfg.replace_h3 = (val == "replace");
+            } else if (key == "recal") {
+                if (val != "0" && val != "1") {
+                    throw std::invalid_argument("MITER_EXP_MAXT: recal must be 0 or 1");
+                }
+                cfg.recal = (val == "1");
             } else {
                 throw std::invalid_argument("MITER_EXP_MAXT: unknown key " + key);
             }
@@ -734,6 +739,7 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     }
     maxt_in_cal = false;
     maxt_calibrated = false;
+    maxt_last_cal = 0U;
     maxt_tau.fill(0.0);
     maxt_raw.fill(0.0);
     maxt_nu.fill(0.0);
@@ -847,7 +853,17 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // sign-flipped gradients (same rows, features, oblique directions, CTR candidates, lambda and
     // min-data limits; nothing recorded in the model or the CTR state), giving tau_d.
     // MITER_EXP_A1=sf runs the same shadows (MAXT's reps) to calibrate its family classes.
+    // recal=1 (exp/widediag): the null of the best gain depends on the current gradients (their
+    // spread and tails), which change as the fit absorbs the signal; a bar from tree 0 only can sit
+    // far above every later level (Internet-Ads: no level beat it after tree ~50). The shadows are
+    // re-run at trees 1, 2, 4, 8, ... (a doubling schedule: O(log T) calibrations).
+    if (sym.maxt.on && sym.maxt.recal && sym.maxt_calibrated && !sym.maxt_in_cal &&
+        tree_index > 0U && (tree_index & (tree_index - 1U)) == 0U &&
+        tree_index != sym.maxt_last_cal) {
+        sym.maxt_calibrated = false;
+    }
     if ((sym.maxt.on || sym.u2.a1 == 3) && !sym.maxt_calibrated && !sym.maxt_in_cal) {
+        sym.maxt_last_cal = tree_index;
         const auto t0 = std::chrono::steady_clock::now();
         sym.maxt_in_cal = true;
         sym.maxt_gflip.resize(n);
