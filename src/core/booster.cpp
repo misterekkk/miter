@@ -812,10 +812,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             result.best_iteration_metric = "logloss";
             model.best_iteration = best_iter;
             model.trees.resize(best_iter * model.trees_per_round());
-            prune_unused_ctr_tables(model);
         } else {
             model.best_iteration = model.n_rounds();
         }
+        // Tables no kept tree uses (cut rounds; a CTR level H3 rejected) are dropped in every fit.
+        prune_unused_ctr_tables(model);
 
         // Convert class-major scores [k * n + i] -> row-major [i * K + k] to match Evaluator.
         std::vector<double> row_major_scores(K * n);
@@ -1050,10 +1051,12 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
         model.best_iteration = keep;
         model.trees.resize(keep);
-        prune_unused_ctr_tables(model);
     } else {
         model.best_iteration = model.trees.size();
     }
+    // Tables no kept tree uses (cut rounds; a CTR level H3 rejected) are dropped in every fit
+    // (outside audit 2026-12-07, Bug 4: they stayed in fits without early stopping).
+    prune_unused_ctr_tables(model);
 
     result.model = std::move(model);
     result.final_train_scores = std::move(scores);

@@ -82,3 +82,29 @@ def test_maxt_shadows_reach_every_depth_under_b2_sf(monkeypatch, tmp_path):
     assert lv[1][1] == 16, lv  # every shadow grows past a level of non-positive debiased gain (was 15)
     taus = [lv[d][0] for d in range(8)]
     assert all(t > 0.0 for t in taus), taus  # no depth without a bar (was 0 at d6, d7)
+
+
+def _ctr_tables_used(j):
+    used = set()
+    for t in j["trees"]:
+        for nd in t.get("levels", t.get("nodes", [])):
+            if nd.get("kind") == "ctr":
+                used.add(nd.get("ctr_id", nd.get("feature")))
+    return len(j.get("ctr_tables", [])), len(used)
+
+
+# Outside audit Bug 4: B2=sf registered CTR tables for the levels it then pruned; without early stopping they
+# stayed in the model (and their gain fed the CTR partners' ranking of later trees).
+def test_b2_pruned_levels_leave_no_ctr_tables(monkeypatch):
+    import pandas as pd
+
+    _env(monkeypatch, FULL)
+    rng = np.random.default_rng(7)
+    n = 200
+    df = pd.DataFrame({"x0": rng.standard_normal(n), "c0": pd.Categorical([f"a{i % 20}" for i in range(n)]),
+                       "c1": pd.Categorical([f"b{(i * 7) % 25}" for i in range(n)])})
+    y = rng.standard_normal(n)
+    m = MiterRegressor(n_estimators=20, max_depth=8, lambda_l2=1.0, early_stopping_rounds=None, n_jobs=1,
+                       random_state=0).fit(df, y)
+    n_tables, n_used = _ctr_tables_used(_json(m))
+    assert n_tables == n_used, (n_tables, n_used)  # was 2 stored, 1 used

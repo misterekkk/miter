@@ -1179,6 +1179,16 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     const std::int16_t* codes_base = (p_num > 0U) ? ds.codes_col_major().data() : nullptr;
 
     std::array<SymSplitChoice, 8> level_splits{};
+    // MITER_EXP_B2: the levels it prunes leave no trace in the CTR state (outside audit
+    // 2026-12-07, Bug 4). Their CTR splits are registered after the prune (kept levels only), and
+    // cat_split_gain (the CTR combination partners' ranking for later trees) is rebuilt from the
+    // kept levels; during growth it still sees every grown level, as before.
+    const bool b2_defer_ctr = sym.u2.b2 > 0 && !sym.maxt_in_cal && ctr_ctx != nullptr &&
+                              ctr_ctx->state != nullptr && ctr_ctx->model != nullptr;
+    std::vector<double> b2_cat_gain_before;
+    if (b2_defer_ctr) {
+        b2_cat_gain_before = ctr_ctx->state->cat_split_gain;
+    }
     // MITER_EXP_B2: per kept level, its debiased gain and the chosen family's penalty.
     std::array<double, 8> b2_gain{};
     std::array<double, 8> b2_sf_score{};
@@ -1802,9 +1812,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         if (choice.kind == NodeKind::Categorical) {
             add_unique_ctr_proj(used_projs, CtrProjection{{choice.cat.feature}});
         } else if (choice.kind == NodeKind::Ctr && !in_cal) {
-            choice.ctr_id = ctr_ctx->state->register_ctr(choice.ctr.proj, choice.ctr.kind,
-                                                         ctr_ctx->target_id, choice.ctr.prior_id,
-                                                         choice.ctr.prior_value, *ctr_ctx->model);
+            if (!b2_defer_ctr) {
+                choice.ctr_id = ctr_ctx->state->register_ctr(
+                    choice.ctr.proj, choice.ctr.kind, ctr_ctx->target_id, choice.ctr.prior_id,
+                    choice.ctr.prior_value, *ctr_ctx->model);
+            }
             add_unique_ctr_proj(used_projs, choice.ctr.proj);
         } else if (choice.kind == NodeKind::Ctr) {
             add_unique_ctr_proj(used_projs, choice.ctr.proj); // SFLIP shadow: not registered
@@ -2092,6 +2104,41 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 }
                 (void)std::fprintf(fh, "\n");
                 (void)std::fclose(fh); // NOLINT(cppcoreguidelines-owning-memory)
+            }
+        }
+    }
+
+    if (b2_defer_ctr && allow_ctr) {
+        std::vector<double>& gain = ctr_ctx->state->cat_split_gain;
+        bool rebuild = false;
+        for (std::size_t d = actual_depth; d < level_splits.size(); ++d) {
+            const NodeKind k = level_splits[d].kind;
+            rebuild = rebuild || k == NodeKind::Categorical || k == NodeKind::Ctr;
+        }
+        if (rebuild && gain.size() == b2_cat_gain_before.size()) {
+            gain = b2_cat_gain_before;
+            for (std::size_t d = 0U; d < actual_depth; ++d) {
+                const SymSplitChoice& sp = level_splits[d];
+                if (sp.kind == NodeKind::Categorical) {
+                    if (sp.cat.feature < gain.size()) {
+                        gain[sp.cat.feature] += sp.gain;
+                    }
+                } else if (sp.kind == NodeKind::Ctr) {
+                    const auto& feats = sp.ctr.proj.cat_features;
+                    for (const std::uint32_t f : feats) {
+                        if (f < gain.size()) {
+                            gain[f] += sp.gain / static_cast<double>(feats.size());
+                        }
+                    }
+                }
+            }
+        }
+        for (std::size_t d = 0U; d < actual_depth; ++d) {
+            SymSplitChoice& sp = level_splits[d];
+            if (sp.kind == NodeKind::Ctr) {
+                sp.ctr_id = ctr_ctx->state->register_ctr(sp.ctr.proj, sp.ctr.kind,
+                                                         ctr_ctx->target_id, sp.ctr.prior_id,
+                                                         sp.ctr.prior_value, *ctr_ctx->model);
             }
         }
     }
