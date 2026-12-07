@@ -72,6 +72,7 @@ struct RandomEffects {
     std::vector<double> b;              // per group
     std::vector<double> gsum;           // scratch per group
     std::vector<double> hsum;
+    std::vector<double> b_at_g; // b when gsum / hsum were taken (the last em_step)
     double tau2 = 0.0;
     double phi = 1.0;
     double lambda = 0.0;   // phi / tau2 (inf when tau2 = 0)
@@ -99,6 +100,13 @@ struct RandomEffects {
     double em_step();
     // Var(b_g | y) after the last em_step: phi / (H_g + lambda).
     std::vector<double> pvar;
+    // The REML-type tau2 for reporting (does not change the fit): with cre, b over its
+    // n_groups - rank(X) free dimensions with the constrained posterior variance; without cre,
+    // tau2 itself. Training keeps the ML-type tau2 (see em_step).
+    [[nodiscard]] double reml_tau2() const;
+    // One REML-type evaluation at the current b and pvar (reml_tau2 iterates it to its fixed
+    // point).
+    [[nodiscard]] double reml_once() const;
 
     // MITER_EXP_GT_M5_LOG=path (research): appends "round tau2 phi lambda mean|b| orth_beta
     // schur_ok schur_fail".

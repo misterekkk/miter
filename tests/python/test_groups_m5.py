@@ -346,3 +346,30 @@ def test_temporal_effects_off_without_switch() -> None:
         est = _fit(X, y, groups=era, time=era, n_est=30)
     assert est._group_effects.temporal is None
     np.testing.assert_array_equal(est.predict(X, groups=era + 100, time=era + 100), est.predict(X))
+
+
+def test_temporal_effects_absorb_eval_eras() -> None:
+    """eval_groups= / eval_time=: the eval_set eras join the level series (a time holdout's latest
+    eras), the trees do not change, and without the switch nothing changes."""
+    rng = np.random.default_rng(4)
+    walk = np.cumsum(rng.normal(0.0, 0.3, 80))
+    X, y, _, era = _panel(walk, 30, 5)
+    tr, va = era < 55, (era >= 55) & (era < 70)
+    kw = dict(groups=era[tr], time=era[tr], eval_set=[(X[va], y[va])])
+    with _env(**FULL, gt_m5="offset_cre", gt_m5_ar="1"):
+        plain = _fit(X[tr], y[tr], n_est=40, **kw)
+        withv = _fit(X[tr], y[tr], n_est=40, eval_groups=era[va], eval_time=era[va], **kw)
+    assert plain._group_effects.temporal["t_last"] == 54.0
+    assert withv._group_effects.temporal["t_last"] == 69.0
+    Xn, en = X[era >= 70], era[era >= 70]
+    np.testing.assert_array_equal(plain.predict(Xn), withv.predict(Xn))  # same trees
+    lev = withv.predict(Xn, groups=en, time=en) - withv.predict(Xn)
+    want = np.mean(y[era == 69] - withv.predict(X[era == 69]))
+    assert abs(lev[0] - want) < 0.35
+    with _env(**FULL, gt_m5="offset_cre"):
+        a = _fit(X[tr], y[tr], n_est=40, **kw)
+        b = _fit(X[tr], y[tr], n_est=40, eval_groups=era[va], eval_time=era[va], **kw)
+    assert a._group_effects.temporal is None and b._group_effects.temporal is None
+    np.testing.assert_array_equal(a.predict(Xn, groups=en), b.predict(Xn, groups=en))
+    with pytest.raises(ValueError, match="go together"):
+        _fit(X[tr], y[tr], n_est=5, eval_groups=era[va], **kw)

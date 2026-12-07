@@ -283,6 +283,40 @@ TEST(ExpRe, CreConstraintHoldsAndRemovesConfoundedPart) {
     EXPECT_LT(re.tau2, 0.6); // u only (0.3), not 4 + 0.3
 }
 
+TEST(ExpRe, RemlTau2CountsOnlyTheFreeDimensions) {
+    // 40 groups, 24 pure-noise group covariates (+ the constant): the constraint takes 25 of the
+    // 40 directions of b. The ML-type tau2 (training) is biased low; the reported REML-type
+    // reml_tau2() over the 15 free dimensions is not, and reporting it leaves the fit alone.
+    const std::uint32_t K = 40U;
+    const std::size_t q = 24U;
+    double ml = 0.0;
+    double reml = 0.0;
+    const int reps = 20;
+    for (int r = 0; r < reps; ++r) {
+        Sim s = simulate(K, 20U, 1.0, 1.0, 100U + static_cast<std::uint32_t>(r));
+        std::vector<double> cov(K * q);
+        std::mt19937_64 rng(7U + static_cast<std::uint32_t>(r));
+        std::normal_distribution<double> nd(0.0, 1.0);
+        for (double& c : cov) {
+            c = nd(rng);
+        }
+        RandomEffects re;
+        re.init(Mode::Offset, true, s.grp, K, s.f, s.y, {});
+        re.cre = true;
+        re.set_covariates(cov, q);
+        re.update(s.f, s.y, {}, 200);
+        const std::vector<double> b = re.b;
+        const double t = re.tau2;
+        ml += t / reps;
+        reml += re.reml_tau2() / reps;
+        EXPECT_EQ(re.b, b);
+        EXPECT_EQ(re.tau2, t);
+    }
+    EXPECT_LT(ml, 0.7);
+    EXPECT_GT(reml, 0.75);
+    EXPECT_LT(reml, 1.3);
+}
+
 TEST(ExpRe, CreSchurOnCovariateDirectionIsPlainNewton) {
     // Groups lie wholly in leaf (k % 2) and the covariate is that parity: b cannot move along the
     // leaf contrast nor the mean, so the joint step is the plain Newton step of the gradients.

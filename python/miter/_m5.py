@@ -132,6 +132,16 @@ def group_series(F: NDArray[np.float64], y: NDArray[np.float64], sw: NDArray[np.
     return t, r, within / w
 
 
+def match_labels(labels: list[Any], new: Any) -> tuple[NDArray[np.int64], int]:
+    """Codes of the labels `new` against the training labels; unseen labels get codes after them.
+    Returns (codes, total number of groups)."""
+    index = {_label(x): i for i, x in enumerate(labels)}
+    codes = np.empty(len(new), dtype=np.int64)
+    for i, g in enumerate(new):
+        codes[i] = index.setdefault(_label(g), len(index))
+    return codes, len(index)
+
+
 def temporal_fit(t: NDArray[np.float64], r: NDArray[np.float64], s2: NDArray[np.float64]) -> dict[str, Any]:
     """Kalman likelihood of the AR(1) level model on the (rho, log q) grid; the filtered last level
     of each grid point and its posterior weight (only weights above 1e-9 are kept)."""

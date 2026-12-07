@@ -485,7 +485,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     result.group_effect_var.insert(result.group_effect_var.end(), r.pvar.begin(),
                                                    r.pvar.end());
                 }
-                result.re_tau2_by_class.push_back(r.tau2);
+                result.re_tau2_by_class.push_back(r.reml_tau2());
             }
             result.re_tau2 = 0.0;
             for (const double v : result.re_tau2_by_class) {
@@ -997,7 +997,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     const auto re_snapshot = [&]() {
         result.group_effects = re.b;
         result.group_effect_var = re.pvar.empty() ? std::vector<double>(re.b.size(), 0.0) : re.pvar;
-        result.re_tau2 = re.tau2;
+        result.re_tau2 = re.reml_tau2(); // reported REML-type; the fit used the ML-type tau2
         result.re_phi = re.phi;
         re_pending = false;
     };

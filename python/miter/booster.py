@@ -879,6 +879,8 @@ class _BaseMiterEstimator(_SklearnBase):
         time: Any = None,
         init_score: Any = None,
         eval_init_score: Any = None,
+        eval_groups: Any = None,
+        eval_time: Any = None,
         _lr_scale: float = 1.0,
     ) -> _core.TrainResult:
         given = (X, y, sample_weight)
@@ -968,6 +970,16 @@ class _BaseMiterEstimator(_SklearnBase):
                 if isinstance(ev, (list, tuple)) and len(ev) == 1 and np.ndim(ev[0]) == 1:
                     ev = ev[0]  # one array per eval_set pair, as LightGBM
                 voff_arr = _check_offset(ev, n_val, "eval_init_score")
+        if (eval_groups is None) != (eval_time is None):
+            raise ValueError("eval_groups and eval_time go together")
+        eval_struct = None
+        if eval_groups is not None:
+            if not eval_set:
+                raise ValueError("eval_groups / eval_time need eval_set")
+            eval_struct = (
+                _m5.resolve_groups(X_val, eval_groups, n_val, "eval_groups"),
+                _structure.time_to_float(np.asarray(_m5.resolve_groups(X_val, eval_time, n_val, "eval_time"))),
+            )
 
         if self.grow_policy == "leafwise":
             _warn_exp_switches_leafwise()
@@ -1020,10 +1032,21 @@ class _BaseMiterEstimator(_SklearnBase):
             if os.environ.get("MITER_EXP_GT_M5_AR") == "1" and struct["time_values"] is not None and not tau_k:
                 # Temporal effects (miter/_m5.py): the groups' levels as an AR(1) series in time.
                 F = self._predict_raw(X) + (0.0 if off_arr is None else off_arr)
+                Fa, ya = np.asarray(F, dtype=np.float64), y_arr
+                wa = np.ones(n_rows) if sw_arr is None else sw_arr
+                gida, ta, n_all = struct["group_ids"].astype(np.int64), struct["time_values"], n_g
+                if eval_struct is not None:
+                    # eval_groups / eval_time: the eval_set rows join the level series (the latest
+                    # eras usually sit there); their labels are matched to the training groups.
+                    Fv = self._predict_raw(X_val) + (0.0 if voff_arr is None else voff_arr)
+                    gid_v, n_all = _m5.match_labels(labels, eval_struct[0])
+                    Fa = np.r_[Fa, np.asarray(Fv, dtype=np.float64)]
+                    ya = np.r_[ya, np.asarray(y_val_arr, dtype=np.float64)]
+                    wa = np.r_[wa, np.ones(n_val)]
+                    gida = np.r_[gida, gid_v]
+                    ta = np.r_[ta, eval_struct[1]]
                 t_g, r_g, s2_g = _m5.group_series(
-                    np.asarray(F, dtype=np.float64), y_arr, np.ones(n_rows) if sw_arr is None else sw_arr,
-                    struct["group_ids"], n_g,
-                    struct["time_values"], self._objective == _core.Objective.Binary,
+                    Fa, ya, wa, gida, n_all, ta, self._objective == _core.Objective.Binary
                 )
                 temporal = _m5.temporal_fit(t_g, r_g, s2_g)
             self._group_effects = _m5.GroupEffects(labels, b, v, float(result.re_tau2), temporal)
@@ -1074,6 +1097,8 @@ class _BaseMiterEstimator(_SklearnBase):
                     time=time,
                     init_score=init_score,
                     eval_init_score=eval_init_score,
+                    eval_groups=eval_groups,
+                    eval_time=eval_time,
                     _lr_scale=2.0,
                 )
                 self.step_refit_ = True
@@ -1379,6 +1404,10 @@ _FIT_DOC = """Fit the model.
             only.
         eval_init_score : array-like of shape (n_val,), optional
             The same for the ``eval_set`` rows (needs ``init_score``).
+        eval_groups, eval_time : array-like of shape (n_val,) or column names, optional
+            The ``eval_set`` rows' groups and times (both or neither). Used only by temporal
+            group effects (research switch MITER_EXP_GT_M5_AR): the eval rows join the series of
+            group levels, so a time holdout's latest eras count. The trees never see them.
 
         Returns
         -------
@@ -1451,6 +1480,8 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
         time: Any = None,
         init_score: Any = None,
         eval_init_score: Any = None,
+        eval_groups: Any = None,
+        eval_time: Any = None,
     ) -> MiterRegressor:
         self.__dict__.pop("_s_members", None)
         if os.environ.get("MITER_EXP_S", "") in ("1", "2") and init_score is None:
@@ -1471,6 +1502,8 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
             time=time,
             init_score=init_score,
             eval_init_score=eval_init_score,
+            eval_groups=eval_groups,
+            eval_time=eval_time,
         )
         return self
 
@@ -1566,6 +1599,8 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
         time: Any = None,
         init_score: Any = None,
         eval_init_score: Any = None,
+        eval_groups: Any = None,
+        eval_time: Any = None,
     ) -> MiterClassifier:
         self.__dict__.pop("_s_members", None)
         if os.environ.get("MITER_EXP_S", "") in ("1", "2") and init_score is None:
@@ -1586,6 +1621,8 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
             time=time,
             init_score=init_score,
             eval_init_score=eval_init_score,
+            eval_groups=eval_groups,
+            eval_time=eval_time,
         )
         # The class labels go into the model file, so that load_model restores classes_.
         labels = _class_labels_to_text(np.asarray(self.classes_))

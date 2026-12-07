@@ -212,6 +212,7 @@ void RandomEffects::cre_project(std::vector<double>& v, const std::vector<double
 }
 
 double RandomEffects::em_step() {
+    b_at_g = b; // the b at which gsum was taken (reml_tau2 moves gsum along with b)
     lambda = phi / tau2;
     for (std::uint32_t k = 0; k < n_groups; ++k) {
         const double den = hsum[k] + lambda;
@@ -243,6 +244,70 @@ double RandomEffects::em_step() {
     // EM for tau2 (ML type: over all n_groups).
     tau2 = t_acc / static_cast<double>(n_groups);
     return hv_acc;
+}
+
+double RandomEffects::reml_once() const {
+    if (!cre || xq == 0U || pvar.size() != n_groups || n_groups == 0U) {
+        return tau2;
+    }
+    // b lies in X^T b = 0: its constrained posterior V_c = V - V X C^-1 X^T V (C = X^T V X,
+    // V = diag(pvar)) has diagonal v_g - v_g^2 x_g^T C^-1 x_g, and the constraint takes
+    // rank = sum_g v_g x_g^T C^-1 x_g directions (collinear columns count once).
+    const std::size_t q = xq;
+    std::vector<double> C(q * q, 0.0);
+    for (std::uint32_t k = 0; k < n_groups; ++k) {
+        const double* x = xbar.data() + k * q;
+        for (std::size_t i = 0; i < q; ++i) {
+            for (std::size_t j = 0; j <= i; ++j) {
+                C[i * q + j] += x[i] * x[j] * pvar[k];
+            }
+        }
+    }
+    chol_jitter(C, q);
+    std::vector<double> sol(q);
+    double rank = 0.0;
+    double t_acc = 0.0;
+    for (std::uint32_t k = 0; k < n_groups; ++k) {
+        const double* x = xbar.data() + k * q;
+        std::copy(x, x + q, sol.begin());
+        chol_solve(C, q, sol.data());
+        double hq = 0.0;
+        for (std::size_t i = 0; i < q; ++i) {
+            hq += x[i] * sol[i];
+        }
+        rank += pvar[k] * hq;
+        t_acc += b[k] * b[k] + std::max(0.0, pvar[k] - pvar[k] * pvar[k] * hq);
+    }
+    const double free_dims = static_cast<double>(n_groups) - rank;
+    return (free_dims > 0.5) ? t_acc / free_dims : 0.0;
+}
+
+double RandomEffects::reml_tau2() const {
+    if (!cre || xq == 0U || pvar.size() != n_groups || n_groups == 0U) {
+        return tau2;
+    }
+    // The REML fixed point on a copy: b and its variance at the REML tau2, the gradient sums
+    // carried by their quadratic model (gsum + hsum * step; exact for the squared loss).
+    RandomEffects c = *this;
+    const auto carry = [&c, this]() {
+        for (std::uint32_t k = 0; k < n_groups; ++k) {
+            c.gsum[k] += c.hsum[k] * (c.b[k] - c.b_at_g[k]);
+        }
+    };
+    carry();
+    double t = c.reml_once();
+    for (int it = 0; it < 100 && t > 0.0; ++it) {
+        c.tau2 = t;
+        (void)c.em_step();
+        carry();
+        const double t1 = c.reml_once();
+        const bool done = std::abs(t1 - t) <= 1e-8 * (1.0 + t);
+        t = t1;
+        if (done) {
+            break;
+        }
+    }
+    return t;
 }
 
 void RandomEffects::update(std::span<const double> scores, std::span<const double> y,
