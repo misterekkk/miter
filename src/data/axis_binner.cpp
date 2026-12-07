@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "data/quantizer.hpp"
@@ -98,6 +99,32 @@ void add_rare_value_edges(const std::vector<std::size_t>& run_end,
     }
 }
 
+/**
+ * Removes every edge whose bin below it holds no training code (an edge at or below the smallest
+ * code, or a second edge between the same two distinct codes). The partition of the training rows
+ * is unchanged and at most `run_code.size() - 1` edges remain. Called only when the rare-value
+ * edges pushed the count past max_bin - 1: a quantile edge at the smallest code (a column whose
+ * minimum holds more than 1/max_bin of the rows) plus a border at each of max_bin distinct codes
+ * gave max_bin edges, 256 bins, a NaN bin that wrapped to 0 in uint8 and histograms one bin past
+ * their 256-bin buffers (outside audit 2026-12-07, Bug 1). Other columns keep their edges.
+ */
+void drop_empty_bin_edges(const std::vector<std::uint16_t>& run_code,
+                          std::vector<std::uint16_t>& edges) {
+    std::vector<std::uint16_t> kept;
+    kept.reserve(edges.size());
+    std::size_t j = 0U; // first distinct code >= the previous kept edge
+    for (const std::uint16_t e : edges) {
+        // The bin [previous kept edge, e) holds a code iff run_code[j] < e.
+        if (j < run_code.size() && run_code[j] < e) {
+            kept.push_back(e);
+            while (j < run_code.size() && run_code[j] < e) {
+                ++j;
+            }
+        }
+    }
+    edges = std::move(kept);
+}
+
 } // namespace
 
 AxisBinner AxisBinner::fit(std::span<const std::uint16_t> codes, int max_bin) {
@@ -167,6 +194,12 @@ AxisBinner AxisBinner::fit(std::span<const std::uint16_t> codes, int max_bin) {
     }
     if (n_distinct <= static_cast<std::size_t>(max_bin)) {
         add_rare_value_edges(run_end, run_code, binner.edges);
+        if (binner.edges.size() > static_cast<std::size_t>(max_bin) - 1U) {
+            drop_empty_bin_edges(run_code, binner.edges);
+        }
+    }
+    if (binner.edges.size() > static_cast<std::size_t>(max_bin) - 1U) {
+        throw std::logic_error("AxisBinner::fit: more than max_bin bins");
     }
     binner.num_bins = static_cast<std::uint16_t>(binner.edges.size() + 1U);
     return binner;

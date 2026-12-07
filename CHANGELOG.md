@@ -256,7 +256,12 @@ All notable changes to miter. The format follows
   also get a border at each distinct code the quantiles skipped, when both sides keep at least 3
   rows (LightGBM's `min_data_in_bin`). Existing borders are kept, so features whose values were
   already apart, and features with more than `max_bin` distinct codes, are unchanged. (audit
-  2026-12-05, DATA#2)
+  2026-12-05, DATA#2) A feature never gets more than `max_bin` bins: with exactly `max_bin`
+  distinct codes and a minimum held by more than 1/`max_bin` of the rows (a quantile border at
+  the minimum, below which no row lies) the borders made `max_bin + 1` bins, the NaN bin wrapped
+  to bin 0 (NaN rows trained as the smallest value, predicted by `nan_go_left`) and histograms ran
+  past their buffers. Borders with no row below them are now dropped in that case only (outside
+  audit 2026-12-07, Bug 1).
 
 - **Multiclass CTR splits now use every CTR permutation.** The permutation was
   `tree_index % ctr_n_permutations` with multiclass tree index `t * K (+ k)`: shared rounds with `K`

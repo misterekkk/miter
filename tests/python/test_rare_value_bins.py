@@ -74,3 +74,25 @@ def test_model_uses_a_rare_flag():
     m = MiterRegressor(n_estimators=50, n_jobs=1, early_stopping_rounds=None).fit(flag.reshape(-1, 1), y)
     p = m.predict(np.array([[0.0], [1.0]]))
     assert p[1] - p[0] > 3.0  # before: one bin, the same prediction for both values
+
+
+def test_never_more_than_max_bin_bins_and_nan_keeps_its_bin():
+    # Outside audit 2026-12-07, Bug 1: value 0 on 500 rows puts a quantile edge at the minimum (an
+    # empty bin 0); 254 more values on 3 rows each (255 distinct = max_bin) got a rare-value border
+    # each, so 256 bins, the NaN bin wrapped to 0 (NaN rows trained as value 0's bin while predict
+    # sends them by nan_go_left) and the histograms ran one bin past their 256-bin buffers.
+    col = np.concatenate([np.zeros(500), np.repeat(np.arange(1, 255, dtype=np.float64), 3), np.full(20, np.nan)])
+    ds = Dataset(col.reshape(-1, 1), max_bin=255, n_jobs=1)
+    assert len(ds.bin_edges(0)) <= 254
+    assert ds.num_bins_for_feature(0) <= 256  # regular bins + the NaN bin
+    bins = ds.bins[:, 0]
+    assert bins[-1] != bins[0]  # a NaN row is not in value 0's bin
+    assert len(set(bins[:500 + 3 * 254].tolist())) == 255  # every value keeps its own bin
+    # Training and prediction agree on the NaN rows (they hold the signal).
+    y = np.where(np.isnan(col), 100.0, 0.0)
+    m = MiterRegressor(n_estimators=20, learning_rate=0.5, max_depth=2, m_mult=0, n_jobs=1, random_state=0,
+                       early_stopping_rounds=None)
+    m.fit(col.reshape(-1, 1), y)
+    p = m.predict(col.reshape(-1, 1))
+    assert np.all(p[-20:] > 90.0), p[-20:]
+    assert np.all(np.abs(p[:-20]) < 10.0)

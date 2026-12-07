@@ -49,6 +49,34 @@ TEST(AxisBinnerTest, RareValuesGetTheirOwnBinWithAtLeastThreeRows) {
     EXPECT_EQ(miter::AxisBinner::fit(lv).edges, (std::vector<std::uint16_t>{0, 1, 2, 3, 4}));
 }
 
+TEST(AxisBinnerTest, NeverMoreThanMaxBinBins) {
+    // Outside audit 2026-12-07 Bug 1: code 0 on 500 rows (a quantile edge at the minimum, an empty
+    // bin 0) and 254 more codes on 3 rows each (255 distinct = max_bin): the rare-value borders
+    // gave 255 edges, 256 bins, nan_bin() wrapped to 0 and histograms overran 256-bin buffers.
+    std::vector<std::uint16_t> codes(500, 0);
+    for (std::uint16_t v = 1; v <= 254; ++v) {
+        codes.insert(codes.end(), 3, v);
+    }
+    codes.push_back(miter::kQ16NanCode);
+    const auto binner = miter::AxisBinner::fit(codes, 255);
+    EXPECT_EQ(binner.edges.size(), 254U);
+    EXPECT_EQ(binner.num_bins, 255);
+    EXPECT_EQ(binner.nan_bin(), 255);
+    for (std::uint16_t v = 0; v <= 254; ++v) {
+        EXPECT_EQ(binner.bin(v), v); // every value its own bin, none empty
+    }
+    EXPECT_EQ(binner.bin(miter::kQ16NanCode), 255);
+    // Smaller max_bin, same shape: never above max_bin bins.
+    for (int mb = 2; mb <= 255; ++mb) {
+        std::vector<std::uint16_t> c2(static_cast<std::size_t>(4 * mb), 0);
+        for (int v = 1; v < mb; ++v) {
+            c2.insert(c2.end(), 3, static_cast<std::uint16_t>(v));
+        }
+        const auto b2 = miter::AxisBinner::fit(c2, mb);
+        EXPECT_LE(static_cast<int>(b2.num_bins), mb) << "max_bin " << mb;
+    }
+}
+
 TEST(AxisBinnerTest, InterpolatedEdgesBetweenTwoValues) {
     // {0, 100}, q = .25/.5/.75 -> 25, 50, 75 (linear interpolation, not one bin per value).
     const std::vector<std::uint16_t> codes{100, 0};
