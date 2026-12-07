@@ -5,9 +5,9 @@ neither is a dependency of miter. Usage inside a TabArena experiment::
 
     from miter.tabarena import MiterModel, generate_configs_miter_v12
 
-The wrapper adds nothing to miter's own behaviour: categorical columns (pandas ``category``, as
-AutoGluon produces them; ``object`` columns are cast to ``category``) go to miter's native K1
-handling (and optional C++20 online ordered CTRs when configured), NaN stays NaN (miter handles
+Apart from the unseen-category mapping below, the wrapper adds nothing to miter's own behaviour:
+categorical columns (pandas ``category``, as AutoGluon produces them; ``object`` columns are cast
+to ``category``) go to miter's native K1 handling (and optional C++20 online ordered CTRs when configured), NaN stays NaN (miter handles
 it natively), and TabArena's ``time_limit`` is forwarded to miter's ``time_limit``. Early stopping
 uses the bagging fold's validation set with the patience AutoGluon gives its own GBDTs
 (``early_stopping_rounds="adaptive"``, the default here, from
@@ -15,6 +15,16 @@ uses the bagging fold's validation set with the patience AutoGluon gives its own
 max(20, 300 * 10,000 / n); round(0.3 * best round + 20))). An int gives a fixed patience.
 
 Multiclass uses miter's native C++20 softmax objective (vector leaves).
+
+Unseen categories (wrapper hyperparameter ``unseen_cat_to_nan``, default ``True``): at prediction,
+a categorical value that no training row of this model had becomes NaN. AutoGluon's preprocessing
+turns training levels seen once into NaN but passes the same values, and levels never seen, to the
+test rows as their own category, which miter would treat as OTHER (absent at every split). With
+the default both kinds follow the side miter learned for NaN, i.e. from the levels seen once
+(Good-Turing: unseen levels behave like rare ones). Training, early stopping and the trees are
+unchanged; ``False`` gives the previous predictions. Evidence: BeyondArena Lite, 28 tasks with
+such test rows x 3 outer splits, median -0.000%, mean -0.21%, worst +0.07%, no task worse beyond
+the noise band (notes: M1B_PREREG confirm, 2026-12-07).
 """
 
 from __future__ import annotations
@@ -26,11 +36,36 @@ from autogluon.common.features.types import R_CATEGORY, R_FLOAT, R_INT, R_OBJECT
 from autogluon.core.constants import BINARY, MULTICLASS, REGRESSION
 from autogluon.core.models import AbstractModel
 
+
+def _seen_levels(X: Any) -> dict[str, Any]:
+    """The values each categorical column takes in the training rows."""
+    import pandas as pd
+
+    return {c: pd.Index(X[c].dropna().unique().tolist()) for c in X.columns if isinstance(X[c].dtype, pd.CategoricalDtype)}
+
+
+def _unseen_to_nan(X: Any, seen: dict[str, Any]) -> Any:
+    """X with every categorical value absent from ``seen`` set to NaN (a copy only when needed)."""
+    copied = False
+    for c, levels in seen.items():
+        if c not in X.columns:
+            continue
+        col = X[c]
+        mask = col.notna().to_numpy() & ~col.isin(levels).to_numpy()
+        if mask.any():
+            if not copied:
+                X = X.copy()
+                copied = True
+            X[c] = col.where(~mask)
+    return X
+
+
 _DEFAULTS: dict[str, Any] = {
     "n_estimators": 10000,
     "learning_rate": 0.05,
     "early_stopping_rounds": "adaptive",  # AutoGluon's patience for its GBDTs
     "k_proj": 0,
+    "unseen_cat_to_nan": True,  # wrapper-only: categorical values unseen in training predict as NaN
 }
 
 # Hyperparameters forwarded to the estimator when present in a config (others are rejected).
@@ -165,8 +200,12 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
         **kwargs: Any,
     ) -> None:
         del kwargs
-        params = self._get_model_params()
+        params = dict(self._get_model_params())
+        unseen_cat_to_nan = params.pop("unseen_cat_to_nan", True)
+        if not isinstance(unseen_cat_to_nan, bool):
+            raise ValueError(f"unseen_cat_to_nan={unseen_cat_to_nan!r}: expected True or False")
         X = self._prep(self.preprocess(X, is_train=True))
+        self._seen_levels: dict[str, Any] | None = _seen_levels(X) if unseen_cat_to_nan else None
         has_val = X_val is not None
         if self.problem_type == MULTICLASS:
             y_arr = np.asarray(y, dtype=np.int64)
@@ -204,6 +243,9 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
 
     def _predict_proba(self, X: Any, **kwargs: Any) -> Any:
         X = self._prep(self.preprocess(X, **kwargs))
+        seen = getattr(self, "_seen_levels", None)
+        if seen is not None:
+            X = _unseen_to_nan(X, seen)
         if self.problem_type == MULTICLASS:
             proba = self.model.predict_proba(X)
             present = getattr(self, "_present_classes", None)
