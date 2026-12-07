@@ -57,6 +57,12 @@ All notable changes to miter. The format follows
   byte-identical, and older miter versions ignore the entry. `record_train_loss` is not stored. In
   C++, a file without `honest_min_depth` now loads as off (`kHonestOff`), as the fit used, instead
   of `kHonestAuto`. Predictions do not change. Audit 2026-12-07 M2 (ported from MODEL#4).
+- **Estimators pickled by an older miter can be re-parameterised again.** They predicted, but
+  `repr`, `get_params`, `clone` and `fit` raised `AttributeError` for the parameters added since
+  0.1.0. Unpickling now fills each missing one with the value that gives the old behaviour
+  (`honest_min_depth="off"`, `efb=False`, `ctr_min_cardinality=0`, `ctr_max_combo_partners=0`,
+  `ctr_combo_min_rows=0`, `multiclass_trees="per_class"`, `early_stopping_rate=0`,
+  `early_stopping_offset=0`, `record_train_loss=True`). Audit 2026-12-07 M1.
 - **Bagging with CTR splits: out-of-bag rows no longer see their own label; models with
   `bagging_fraction < 1` and categorical CTR features change.** After each tree, the rows left out
   of the bag got their training score from the full-data CTR table, which counts each row's own

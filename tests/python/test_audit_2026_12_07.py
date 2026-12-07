@@ -39,6 +39,29 @@ def _clf(**kw: Any) -> MiterClassifier:
     return MiterClassifier(**base)
 
 
+def test_old_pickle_gets_the_parameters_added_since() -> None:
+    # M1: an estimator pickled before these parameters existed predicted, but repr, get_params,
+    # clone and fit raised AttributeError.
+    X, y = _binary(300)
+    est = _clf().fit(X, y)
+    state = est.__getstate__()
+    for name in _NEW_SINCE_0_1:
+        state.pop(name, None)
+    old = MiterClassifier.__new__(MiterClassifier)
+    old.__setstate__(state)
+    np.testing.assert_array_equal(old.predict_proba(X), est.predict_proba(X))
+    params = old.get_params()
+    assert params["honest_min_depth"] == "off"  # the old behaviour, not today's "auto"
+    assert params["efb"] is False and params["ctr_min_cardinality"] == 0
+    assert params["multiclass_trees"] == "per_class"
+    repr(old)
+    clone(old).fit(X, y)
+    old.fit(X, y)
+    # A current pickle keeps its own values.
+    new = pickle.loads(pickle.dumps(_clf(honest_min_depth=5).fit(X, y)))
+    assert new.get_params()["honest_min_depth"] == 5
+
+
 @pytest.mark.parametrize("n", [300, 1500])
 def test_load_model_gives_back_honest_auto(tmp_path: Any, n: int) -> None:
     # M2: "auto" was stored resolved (3 or off) and came back as 3 or "off", so
