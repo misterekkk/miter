@@ -1,0 +1,58 @@
+"""Regression tests for the 2026-12-07 audits (ours: notes/audit_2026-12-07; outside: Gemini, Bugs 1-8).
+
+Each test reproduces a confirmed finding on exp/r3-dual 3e8c487 and fails there."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+from miter import MiterRegressor
+from miter import _core as mc
+
+EXP = ("MITER_EXP_UGAIN", "MITER_EXP_A2", "MITER_EXP_MAXT", "MITER_EXP_B2", "MITER_EXP_EBCAT", "MITER_EXP_QB",
+       "MITER_EXP_OBL_QBINS", "MITER_EXP_ES", "MITER_EXP_STEP", "MITER_EXP_PSEL")
+FULL = {"MITER_EXP_UGAIN": "pq", "MITER_EXP_A2": "1", "MITER_EXP_MAXT": "kappa=1,h3=replace", "MITER_EXP_B2": "sf",
+        "MITER_EXP_EBCAT": "full", "MITER_EXP_QB": "dual", "MITER_EXP_OBL_QBINS": "1", "MITER_EXP_ES": "pz0",
+        "MITER_EXP_STEP": "refit", "MITER_EXP_PSEL": "1"}
+
+
+def _env(monkeypatch, env):
+    for k in EXP:
+        monkeypatch.delenv(k, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+
+
+def _json(m):
+    return json.loads(mc.model_to_json(m._model, 0))
+
+
+def _reg_data(n=120, seed=0):
+    rng = np.random.default_rng(seed)
+    X = rng.standard_normal((n, 4))
+    y = 2.0 * X[:, 0] - 1.5 * X[:, 1] + 0.1 * rng.standard_normal(n)
+    return X, y
+
+
+# Outside audit Bug 2: float32 g^2 (UGAIN) and float32 squared errors (ES=pz0) overflowed for |y| > ~1.8e19.
+@pytest.mark.parametrize("ug", ["1", "pq"])
+def test_ugain_refuses_gradients_past_float32_g2(monkeypatch, ug):
+    _env(monkeypatch, {"MITER_EXP_UGAIN": ug})
+    X, y = _reg_data()
+    kw = dict(n_estimators=3, max_depth=4, m_mult=0, n_jobs=1, random_state=0, early_stopping_rounds=None)
+    with pytest.raises(ValueError, match="MITER_EXP_UGAIN"):
+        MiterRegressor(**kw).fit(X, y * 1e20)  # was: UGAIN=1 depth 0 trees, pq silently without debiasing
+    MiterRegressor(**kw).fit(X, y * 1e15)  # within the bound: fits
+
+
+def test_pz0_is_scale_free_for_huge_targets(monkeypatch):
+    _env(monkeypatch, {"MITER_EXP_ES": "pz0"})
+    X, y = _reg_data()
+    kw = dict(n_estimators=40, max_depth=3, m_mult=0, early_stopping_rounds=10, n_jobs=1, random_state=0)
+    rounds = []
+    for c in (1.0, 1e20):
+        m = MiterRegressor(**kw).fit(X[:80], y[:80] * c, eval_set=[(X[80:], y[80:] * c)])
+        rounds.append(len(m.val_loss_))
+    assert rounds[0] == rounds[1], rounds  # was 40 vs 20: inf - inf = NaN, z = 0 stopped at the first checkpoint

@@ -132,6 +132,63 @@ void pz0_limit(const Params& params, std::size_t rounds, std::size_t best_iter,
     }
 }
 
+/// MITER_EXP_UGAIN keeps each row's g^2 in float32 (SymmetricWorkspace::ug_g2), which overflows
+/// to +inf past |g| = 2^64 (about 1.8e19): every UGAIN gain became NaN (UGAIN=1: no split at all)
+/// or the pq noise fit dropped every leaf (UGAIN=pq: no debiasing, no PSEL/MAXT/B2 bar), silently
+/// (outside audit 2026-12-07, Bug 2). |g| <= max weight x (|score| + |y|) for squared error and
+/// <= max weight for log loss, so the fit refuses max weight x max(|y|) above 2^60 (16x headroom
+/// for scores outside the target range) with a message instead. Fits within the bound are unchanged.
+void check_ugain_gradient_range(Objective objective, std::span<const double> y,
+                                std::span<const double> sample_weight) {
+    const char* v = std::getenv("MITER_EXP_UGAIN"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
+        return;
+    }
+    double w_max = sample_weight.empty() ? 1.0 : 0.0;
+    for (const double w : sample_weight) {
+        w_max = std::max(w_max, w);
+    }
+    double y_max = 1.0;
+    if (objective == Objective::Regression) {
+        y_max = 0.0;
+        for (const double yi : y) {
+            y_max = std::max(y_max, std::abs(yi));
+        }
+    }
+    constexpr double kUgainMaxGradScale = 0x1p60;
+    if (w_max * y_max > kUgainMaxGradScale) {
+        throw std::invalid_argument(
+            "MITER_EXP_UGAIN: max sample_weight x max |y| exceeds 2^60 (1.15e18), where the "
+            "float32 g^2 of its noise channel overflows; rescale the target or the weights");
+    }
+}
+
+/// MITER_EXP_ES=pz0: the power-of-two factor of the per-row squared errors kept in float32 for
+/// the paired z. 1 (no change) unless (16 max |y|)^2 exceeds 2^120: the squared errors of targets
+/// near the 1e30 limit overflowed float32 to +inf, before - now gave NaN and z = 0 stopped the fit
+/// at the first checkpoint (outside audit 2026-12-07, Bug 2). z does not depend on the scale (a
+/// power of two scales every float exactly).
+double pz0_loss_scale(Objective objective, std::span<const double> y,
+                      std::span<const double> y_valid) {
+    if (objective != Objective::Regression) {
+        return 1.0;
+    }
+    double m = 0.0;
+    for (const double v : y) {
+        m = std::max(m, std::abs(v));
+    }
+    for (const double v : y_valid) {
+        m = std::max(m, std::abs(v));
+    }
+    const double bound = 16.0 * m;
+    if (!(bound * bound > 0x1p120)) {
+        return 1.0;
+    }
+    int e = 0;
+    (void)std::frexp(bound, &e); // bound < 2^e
+    return std::ldexp(1.0, 120 - 2 * e);
+}
+
 void prune_unused_ctr_tables(Model& model) {
     if (model.ctr_tables.empty()) {
         return;
@@ -320,6 +377,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         std::span<const double> valid_sample_weight, const Params& params) {
     validate_params(params);
     const int honest_min_depth = resolve_honest_min_depth(params, objective, ds.n_rows());
+    check_ugain_gradient_range(objective, y, sample_weight);
     if (y.size() != ds.n_rows()) {
         throw std::invalid_argument("Target array y length must match dataset n_rows");
     }
@@ -889,6 +947,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     exp_step::PairedWindow pw;
     pw.init(valid_sample_weight);
     std::vector<float> pw_loss;
+    const double pz_scale = pz_track ? pz0_loss_scale(objective, y, y_valid) : 1.0;
 
     for (int t = 0; t < params.n_estimators; ++t) {
         round_params.learning_rate = step.eta();
@@ -964,7 +1023,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                                 params, es_pz0, model.trees.size(), best_iter, pw,
                                 [&](std::vector<float>& out) {
                                     exp_step::row_losses(objective, valid_scores.data(),
-                                                         valid_ds->n_rows, 0U, y_valid, out);
+                                                         valid_ds->n_rows, 0U, y_valid, out,
+                                                         pz_scale);
                                 },
                                 pw_loss)) {
                 break;
@@ -974,7 +1034,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
 
     if (pz_track && model.trees.size() == static_cast<std::size_t>(params.n_estimators)) {
         exp_step::row_losses(objective, valid_scores.data(), valid_ds->n_rows, 0U, y_valid,
-                             pw_loss);
+                             pw_loss, pz_scale);
         pz0_limit(params, model.trees.size(), best_iter, pw, pw_loss, result);
     }
     if (step.active()) {
