@@ -497,8 +497,8 @@ void qhist_quantize(SymmetricWorkspace& sym, const float* g_seq, const float* h_
 
 } // namespace
 
-// MITER_EXP_EBCAT: unset / "0" = off, "1" = on, or a comma list of 1, ctr, pen, smooth ("full" =
-// all).
+// MITER_EXP_EBCAT: unset / "0" = off, "1" = on, or a comma list of 1, ctr, ctr=trend, pen, smooth
+// ("full" = 1,ctr,pen,smooth).
 SymmetricWorkspace::EbcatConfig ebcat_config_from_env() {
     SymmetricWorkspace::EbcatConfig cfg;
     const char* v = std::getenv("MITER_EXP_EBCAT"); // NOLINT(concurrency-mt-unsafe)
@@ -512,12 +512,14 @@ SymmetricWorkspace::EbcatConfig ebcat_config_from_env() {
         const std::size_t end = std::min(s.find(',', pos), s.size());
         const std::string tok = s.substr(pos, end - pos);
         const bool full = tok == "full";
-        cfg.ctr = cfg.ctr || full || tok == "ctr";
+        const bool trend = tok == "ctr=trend";
+        cfg.ctr = cfg.ctr || full || tok == "ctr" || trend;
+        cfg.ctr_trend = cfg.ctr_trend || trend;
         cfg.pen = cfg.pen || full || tok == "pen";
         cfg.smooth = cfg.smooth || full || tok == "smooth";
-        if (!full && tok != "1" && tok != "ctr" && tok != "pen" && tok != "smooth") {
+        if (!full && !trend && tok != "1" && tok != "ctr" && tok != "pen" && tok != "smooth") {
             throw std::invalid_argument("MITER_EXP_EBCAT: expected 0, 1, full or a comma list of "
-                                        "1, ctr, pen, smooth; got " +
+                                        "1, ctr, ctr=trend, pen, smooth; got " +
                                         s);
         }
         pos = end + 1U;

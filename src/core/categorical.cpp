@@ -113,6 +113,81 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
     return (tau2 > 0.0 && std::isfinite(tau2)) ? tau2 : 0.0;
 }
 
+double ebcat_tau2_trend(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
+                        const std::int32_t* leaf_c, const double* x, const double* v_leaf,
+                        double* m_out, double* beta_out, double* xbar_out,
+                        double* sxx_out) noexcept {
+    double q_dl = 0.0;
+    double df = 0.0;
+    double w_sum = 0.0;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        m_out[l] = 0.0;
+        beta_out[l] = 0.0;
+        xbar_out[l] = 0.0;
+        sxx_out[l] = 0.0;
+        if (leaf_c != nullptr && leaf_c[l] <= 0) {
+            continue;
+        }
+        const HistBin* lb = fh + l * stride;
+        double gl = 0.0;
+        double hl = 0.0;
+        double hx = 0.0;
+        double h2 = 0.0;
+        int used = 0;
+        for (std::size_t b = 0; b < nb; ++b) {
+            if (lb[b].c > 0 && lb[b].h > 0.0) {
+                gl += lb[b].g;
+                hl += lb[b].h;
+                hx += lb[b].h * x[b];
+                h2 += lb[b].h * lb[b].h;
+                ++used;
+            }
+        }
+        if (used == 0 || !(hl > 0.0)) {
+            continue;
+        }
+        const double m = gl / hl;
+        const double xbar = hx / hl;
+        double sxx = 0.0;
+        double sxy = 0.0;
+        double h2dx2 = 0.0;
+        for (std::size_t b = 0; b < nb; ++b) {
+            if (lb[b].c > 0 && lb[b].h > 0.0) {
+                const double dx = x[b] - xbar;
+                sxx += lb[b].h * dx * dx;
+                sxy += dx * (lb[b].g - lb[b].h * m);
+                h2dx2 += lb[b].h * lb[b].h * dx * dx;
+            }
+        }
+        const bool line = used >= 2 && sxx > 0.0 && std::isfinite(sxx);
+        const double beta = line ? sxy / sxx : 0.0;
+        m_out[l] = m;
+        beta_out[l] = beta;
+        xbar_out[l] = xbar;
+        sxx_out[l] = line ? sxx : 0.0;
+        const double vl = v_leaf[l];
+        if (!(vl > 0.0) || !std::isfinite(vl)) {
+            continue;
+        }
+        double dl = 0.0;
+        for (std::size_t b = 0; b < nb; ++b) {
+            if (lb[b].c > 0 && lb[b].h > 0.0) {
+                const double r = lb[b].g / lb[b].h - m - beta * (x[b] - xbar);
+                dl += lb[b].h * r * r;
+            }
+        }
+        const double wl = hl - h2 / hl - (line ? h2dx2 / sxx : 0.0);
+        q_dl += dl / vl;
+        df += static_cast<double>(used - (line ? 2 : 1));
+        w_sum += std::max(wl, 0.0) / vl;
+    }
+    if (!(w_sum > 0.0)) {
+        return 0.0;
+    }
+    const double tau2 = (q_dl - df) / w_sum;
+    return (tau2 > 0.0 && std::isfinite(tau2)) ? tau2 : 0.0;
+}
+
 CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const HistBin* hist,
                                       double parent_g, double parent_h, std::int32_t parent_c,
                                       const Params& params, double ebcat_v,

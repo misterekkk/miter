@@ -44,6 +44,156 @@ struct CtrScoreJob {
     const CtrCachedCol* col = nullptr;
 };
 
+// MITER_EXP_EBCAT=ctr=trend: one CTR job scored on an empirical-Bayes meta-regression of its bins.
+// A CTR column is ordered (its value estimates the target mean), so the prior of a bin's true
+// gradient mean is the leaf's h-weighted line in the bin's CTR value x_b (mid-point of its borders;
+// the two end bins extend the neighbouring gap), not the leaf mean the exchangeable `ctr` token
+// uses:
+//   m_lb = G_l / H_l + beta_l (x_b - xbar_l), tau2 = ebcat_tau2_trend (DL on the residuals).
+// Each bin's sum is shrunk toward its point on the line (ebcat_shrunk_g with m = m_lb) and, with
+// MITER_EXP_UGAIN, carries its posterior variance as minus its Q (as `ctr`). The fitted slope is
+// itself noise: the deviation of a threshold's left sum from the line is beta_l S_l with
+// S_l = sum_{b <= t} h_b (x_b - xbar_l), whose sampling variance v_l S_l^2 / Sxx_l is charged to
+// both children, so the trend's part of the gain is scored by the unbiased (beta^2 - v / Sxx) S^2
+// (1 / H_L + 1 / H_R): a slope indistinguishable from 0 earns nothing. There is no early exit at
+// tau2 = 0: the bins then sit on the line and only the (charged) trend can split.
+CtrSplitCandidate score_ctr_job_trend(const HistBin* hist_f, std::size_t stride, std::uint16_t nb,
+                                      const float* borders, std::size_t n_leaves,
+                                      const double* leaf_h, const std::int32_t* leaf_c,
+                                      const double* eb_v, bool ug, double lam, double min_h,
+                                      std::int32_t min_c, double min_gain, double denom,
+                                      const CtrScoreJob& job, const CtrProjection& proj) {
+    CtrSplitCandidate cand;
+    if (nb == 0U || stride != static_cast<std::size_t>(nb) + 1U) {
+        return cand;
+    }
+    // Bin positions: bin b holds the values in (borders[b - 1], borders[b]]. Only the spacing
+    // matters (the fit is invariant to an affine map of x).
+    std::array<double, 256> xb{};
+    for (std::size_t b = 0; b < stride; ++b) {
+        if (nb == 1U) {
+            xb[b] = static_cast<double>(b);
+        } else if (b == 0U) {
+            const double b0 = borders[0];
+            xb[b] = b0 - 0.5 * (static_cast<double>(borders[1]) - b0);
+        } else if (b == nb) {
+            const double bl = borders[nb - 1U];
+            xb[b] = bl + 0.5 * (bl - static_cast<double>(borders[nb - 2U]));
+        } else {
+            xb[b] = 0.5 * (static_cast<double>(borders[b - 1U]) + static_cast<double>(borders[b]));
+        }
+    }
+    double m[kSymMaxLeaves];
+    double beta[kSymMaxLeaves];
+    double xbar[kSymMaxLeaves];
+    double sxx[kSymMaxLeaves];
+    const double tau2 = ebcat_tau2_trend(hist_f, n_leaves, stride, stride, leaf_c, xb.data(), eb_v,
+                                         m, beta, xbar, sxx);
+    // A leaf without a positive noise variance keeps its sums (no shrinkage, no charge).
+    const auto shrunk = [&](std::size_t l, std::size_t b, const HistBin& hb) {
+        return (eb_v[l] > 0.0)
+                   ? ebcat_shrunk_g(hb.g, hb.h, m[l] + beta[l] * (xb[b] - xbar[l]), tau2, eb_v[l])
+                   : hb.g;
+    };
+    // Parents: shrunken totals and (with UGAIN) minus their posterior variance.
+    double lg[kSymMaxLeaves];
+    double lq[kSymMaxLeaves];
+    double ps[kSymMaxLeaves];
+    double ps_abs = 0.0;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        lg[l] = 0.0;
+        lq[l] = 0.0;
+        ps[l] = 0.0;
+        if (leaf_c[l] <= 0) {
+            continue;
+        }
+        for (std::size_t b = 0; b < stride; ++b) {
+            const HistBin& hb = hist_f[l * stride + b];
+            if (hb.c > 0) {
+                lg[l] += shrunk(l, b, hb);
+                if (ug) {
+                    lq[l] -= ebcat_post_var(hb.h, tau2, eb_v[l]);
+                }
+            }
+        }
+        if ((leaf_h[l] + lam) > 0.0) {
+            ps[l] = (lg[l] * lg[l] - lq[l]) / (leaf_h[l] + lam);
+        }
+        ps_abs += std::fabs(ps[l]);
+    }
+    double gl[kSymMaxLeaves] = {};
+    double hl[kSymMaxLeaves] = {};
+    double ql[kSymMaxLeaves] = {};
+    double sl[kSymMaxLeaves] = {};
+    std::int32_t cl[kSymMaxLeaves] = {};
+    for (std::uint16_t b = 0U; b < nb; ++b) {
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            const HistBin& hb = hist_f[l * stride + b];
+            if (leaf_c[l] > 0 && hb.c > 0) {
+                gl[l] += shrunk(l, b, hb);
+                if (ug) {
+                    ql[l] -= ebcat_post_var(hb.h, tau2, eb_v[l]);
+                }
+                if (hb.h > 0.0) {
+                    sl[l] += hb.h * (xb[b] - xbar[l]);
+                }
+            }
+            hl[l] += hb.h;
+            cl[l] += hb.c;
+        }
+        // As eval_multi_leaf_gain_ug (no pooled noise), plus the slope charge on both children.
+        double gain = 0.0;
+        bool any = false;
+        bool bad = false;
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            const std::int32_t c_l = cl[l];
+            const std::int32_t c_r = leaf_c[l] - c_l;
+            if (c_l <= 0 || c_r <= 0) {
+                continue;
+            }
+            if (c_l < min_c || c_r < min_c) {
+                bad = true;
+                break;
+            }
+            const double h_l = hl[l];
+            const double h_r = leaf_h[l] - h_l;
+            if (h_l < min_h || h_r < min_h) {
+                if (h_l <= 0.0 || h_r <= 1e-12 * leaf_h[l]) {
+                    continue;
+                }
+                bad = true;
+                break;
+            }
+            const double g_l = gl[l];
+            const double g_r = lg[l] - g_l;
+            const double q_l = ql[l];
+            const double q_r = lq[l] - q_l;
+            const double charge =
+                (sxx[l] > 0.0 && eb_v[l] > 0.0) ? eb_v[l] * sl[l] * sl[l] / sxx[l] : 0.0;
+            gain += (g_l * g_l - q_l - charge) / (h_l + lam) +
+                    (g_r * g_r - q_r - charge) / (h_r + lam) - ps[l];
+            any = true;
+        }
+        if (bad || !any || !(gain > min_gain) || !(gain > 1e-12 * ps_abs)) {
+            continue;
+        }
+        const double scored_gain = gain / denom;
+        if (scored_gain > min_gain && (!cand.valid || scored_gain > cand.gain)) {
+            cand.valid = true;
+            cand.gain = scored_gain;
+            cand.kind = job.kind;
+            cand.prior_id = job.prior_id;
+            cand.prior_value = job.prior_value;
+            cand.bin_idx = static_cast<std::uint8_t>(b);
+            cand.threshold = borders[b];
+        }
+    }
+    if (cand.valid) {
+        cand.proj = proj;
+    }
+    return cand;
+}
+
 void compute_ctr_miss_group(const Dataset& ds, const CtrProjection& proj,
                             std::span<const std::uint32_t> perm, const CtrGrowContext& ctr_ctx,
                             const Params& params, CtrMissGroup& mg, CtrThreadScratch& ts) {
@@ -605,6 +755,12 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             // variance per leaf), so both categorical families are scored on shrunken statistics.
             // tau2 = 0: no evidence that the CTR bins differ, no candidate from this job.
             const bool eb = eb_ctr;
+            if (eb && sym.ebcat.ctr_trend) {
+                job_results[ji] = score_ctr_job_trend(hist_f, stride, nb, col.borders.data(),
+                                                      n_leaves, leaf_h, leaf_c, eb_v, ug, lam,
+                                                      min_h, min_c, min_gain, denom, job, proj);
+                continue;
+            }
             double eb_tau2 = 0.0;
             double eb_m[kSymMaxLeaves];
             double eb_lg[kSymMaxLeaves];
