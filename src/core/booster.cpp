@@ -7,12 +7,15 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/exp_lamloo.hpp"
 #include "core/exp_noise.hpp"
 #include "core/exp_step.hpp"
 #include "core/objective.hpp"
@@ -68,6 +71,65 @@ int resolve_honest_min_depth(const Params& params, Objective objective, std::siz
     }
     return params.honest_min_depth;
 }
+
+/// MITER_EXP_LAMLOO (core/exp_lamloo.hpp), the booster's side: the lagged lambda of each class's
+/// next split search (gain=lag: tree t searches with lambda_{t-1}, tree 0 with lambda_l2; a tree
+/// that chose +inf or had no information keeps the previous value) and the diagnostic log
+/// (MITER_EXP_LAMLOO_LOG: "t k gain_lambda chosen_lambda criterion n_eval" per tree and class).
+class LamLooLag {
+public:
+    LamLooLag(const Params& params, std::size_t n_classes)
+        : cfg_(exp_lamloo::config_from_env()), lag_(n_classes, params.lambda_l2) {
+        if (cfg_.mode > 0 && params.grow_policy == GrowPolicy::Symmetric) {
+            const char* path = std::getenv("MITER_EXP_LAMLOO_LOG"); // NOLINT(concurrency-mt-unsafe)
+            if (path != nullptr && *path != '\0') {
+                log_ = std::fopen(path, "a"); // NOLINT(cppcoreguidelines-owning-memory)
+                if (log_ != nullptr) {
+                    (void)std::fprintf(log_, "fit mode=%d gain_lag=%d K=%zu lambda_l2=%.9g\n",
+                                       cfg_.mode, cfg_.gain_lag ? 1 : 0, n_classes,
+                                       params.lambda_l2);
+                }
+            }
+        }
+    }
+    ~LamLooLag() {
+        if (log_ != nullptr) {
+            (void)std::fclose(log_); // NOLINT(cppcoreguidelines-owning-memory)
+        }
+    }
+    LamLooLag(const LamLooLag&) = delete;
+    LamLooLag& operator=(const LamLooLag&) = delete;
+    LamLooLag(LamLooLag&&) = delete;
+    LamLooLag& operator=(LamLooLag&&) = delete;
+
+    [[nodiscard]] bool on() const noexcept { return cfg_.mode > 0; }
+    [[nodiscard]] int mode() const noexcept { return cfg_.mode; }
+    /// The parameters of class k's next split search: rp itself, or a copy with the lagged lambda.
+    const Params& search_params(const Params& rp, std::size_t k) {
+        if (cfg_.mode == 0 || !cfg_.gain_lag) {
+            return rp;
+        }
+        buf_ = rp;
+        buf_.lambda_l2 = lag_[k];
+        return buf_;
+    }
+    void record(std::size_t t, std::size_t k, double gain_lambda, double chosen, double crit,
+                std::size_t n_eval) {
+        if (log_ != nullptr) {
+            (void)std::fprintf(log_, "%zu %zu %.9g %.9g %.9g %zu\n", t, k, gain_lambda, chosen,
+                               crit, n_eval);
+        }
+        if (std::isfinite(chosen)) {
+            lag_[k] = chosen;
+        }
+    }
+
+private:
+    exp_lamloo::Config cfg_;
+    std::vector<double> lag_;
+    Params buf_;
+    std::FILE* log_ = nullptr;
+};
 
 /// Rounds without improvement after which training stops. best_iter counts rounds (1 for the
 /// first), so AutoGluon's best_round, counted from 0, is best_iter - 1.
@@ -530,6 +592,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         std::vector<float> pw_loss;
         std::vector<double> cls_sig(step_stats ? K : 0U);
         std::vector<double> cls_tot(step_stats ? K : 0U);
+        LamLooLag lamloo(params, K);
+        constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+        std::vector<double> ll_lam(lamloo.on() ? K : 0U, kNaN);
+        std::vector<double> ll_crit(lamloo.on() ? K : 0U, 0.0);
+        std::vector<std::size_t> ll_n(lamloo.on() ? K : 0U, 0U);
 
         for (int t = 0; t < params.n_estimators; ++t) {
             round_params.learning_rate = step.eta();
@@ -619,6 +686,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 const bool loo_f = ws.sym.loo_f;
                 const int a2 = ws.sym.a2;
                 const bool a2_pq = a2 > 0 && ws.sym.ucfg.mode == 3; // MITER_EXP_UGAIN=pq
+                // MITER_EXP_LAMLOO: each class's own leaf lambda on the shared structure (rows of
+                // half B only when honest; the sketch search kept lambda_l2).
+                const bool ll_on = lamloo.on();
+                const std::uint8_t* ll_b =
+                    (ll_on && lamloo.mode() == 2) ? ws.sym.honest_b.data() : nullptr;
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1)                                                      \
     num_threads(n_threads) if (n_threads > 1 && n >= 8192U)
@@ -669,9 +741,49 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         cls_sig[k] = sig;
                         cls_tot[k] = tot;
                     }
+                    double lam_k = lam;
+                    if (ll_on) {
+                        exp_lamloo::Rows rr;
+                        double h_sum = 0.0;
+                        double n_nonempty = 0.0;
+                        for (std::size_t l = 0U; l < L; ++l) {
+                            if (C[l] > 0) {
+                                h_sum += H[l];
+                                n_nonempty += 1.0;
+                            }
+                        }
+                        for (std::size_t i = 0U; i < n; ++i) {
+                            if (ll_b != nullptr && ll_b[i] == 0U) {
+                                continue;
+                            }
+                            const std::size_t l = leaf_of[i];
+                            if (C[l] < 2) {
+                                continue;
+                            }
+                            const auto gi = static_cast<double>(gk[i]);
+                            const auto hi = static_cast<double>(hk[i]);
+                            const double g_loo = G[l] - gi;
+                            double f = 1.0;
+                            if (a2 > 0) {
+                                const double q_loo = a2_pq ? Q[l] - hi * phi[l] : Q[l] - gi * gi;
+                                f = a2_leaf_factor(a2, g_loo, q_loo);
+                            }
+                            rr.push(g_loo * f, H[l] - hi, gi, hi);
+                        }
+                        const exp_lamloo::Choice ch = exp_lamloo::choose(
+                            rr, n_nonempty > 0.0 ? h_sum / n_nonempty : 0.0);
+                        ll_lam[k] = ch.lambda;
+                        ll_crit[k] = ch.crit;
+                        ll_n[k] = rr.size();
+                        if (!std::isnan(ch.lambda)) {
+                            lam_k = ch.lambda;
+                        }
+                    }
                     for (std::size_t l = 0U; l < L; ++l) {
-                        const double denom = H[l] + lam;
-                        val[l] = (C[l] > 0 && denom > 0.0) ? lr * (-G[l] / denom) : 0.0;
+                        const double denom = H[l] + lam_k;
+                        val[l] = (C[l] > 0 && denom > 0.0 && std::isfinite(denom))
+                                     ? lr * (-G[l] / denom)
+                                     : 0.0;
                         if (a2 > 0 && val[l] != 0.0) {
                             val[l] = lr * ((-G[l] / denom) * a2_leaf_factor(a2, G[l], Q[l]));
                         }
@@ -707,6 +819,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     round_sig += cls_sig[k];
                     round_tot += cls_tot[k];
                 }
+                for (std::size_t k = 0U; k < ll_lam.size(); ++k) {
+                    lamloo.record(static_cast<std::size_t>(t), k, lam, ll_lam[k], ll_crit[k],
+                                  ll_n[k]);
+                }
                 if (!tree.oblivious) {
                     const std::size_t first_leaf = tree.nodes.size() - L;
                     for (std::size_t l = 0U; l < L; ++l) {
@@ -728,9 +844,15 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         ctr_ctx.is_unit_target = true;
                         ctr_ctx.perm_seq = static_cast<std::size_t>(t); // one per round
                     }
-                    Tree tree = grow_tree(ds, g.data() + k * n, h.data() + k * n, rp,
+                    ws.sym.lamloo_lambda = std::numeric_limits<double>::quiet_NaN();
+                    const Params& tp = lamloo.search_params(rp, k);
+                    Tree tree = grow_tree(ds, g.data() + k * n, h.data() + k * n, tp,
                                           static_cast<std::size_t>(t) * K + k, ws,
                                           scores.data() + k * n, ctr_active ? &ctr_ctx : nullptr);
+                    if (lamloo.on()) {
+                        lamloo.record(static_cast<std::size_t>(t), k, tp.lambda_l2,
+                                      ws.sym.lamloo_lambda, ws.sym.lamloo_crit, ws.sym.lamloo_n);
+                    }
                     if (step_stats) {
                         round_sig += ws.sym.step_sig;
                         round_tot += ws.sym.step_tot;
@@ -951,6 +1073,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     pw.init(valid_sample_weight);
     std::vector<float> pw_loss;
     const double pz_scale = pz_track ? pz0_loss_scale(objective, y, y_valid) : 1.0;
+    LamLooLag lamloo(params, 1U);
 
     for (int t = 0; t < params.n_estimators; ++t) {
         round_params.learning_rate = step.eta();
@@ -965,8 +1088,14 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
 
         compute_gradients(objective, scores, y, sample_weight, g.data(), h.data(), params.n_jobs);
-        Tree tree = grow_tree(ds, g.data(), h.data(), rp, static_cast<std::size_t>(t), ws,
+        ws.sym.lamloo_lambda = std::numeric_limits<double>::quiet_NaN();
+        const Params& tp = lamloo.search_params(rp, 0U);
+        Tree tree = grow_tree(ds, g.data(), h.data(), tp, static_cast<std::size_t>(t), ws,
                               scores.data(), ctr_active ? &ctr_ctx : nullptr);
+        if (lamloo.on()) {
+            lamloo.record(static_cast<std::size_t>(t), 0U, tp.lambda_l2, ws.sym.lamloo_lambda,
+                          ws.sym.lamloo_crit, ws.sym.lamloo_n);
+        }
         const double round_sig = step_stats ? ws.sym.step_sig : 0.0;
         const double round_tot = step_stats ? ws.sym.step_tot : 0.0;
         if (ctr_active) {

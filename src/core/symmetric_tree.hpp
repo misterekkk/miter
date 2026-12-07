@@ -7,10 +7,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/exp_lamloo.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/histogram.hpp"
 #include "core/oblique.hpp"
@@ -237,6 +239,16 @@ struct SymmetricWorkspace {
     // MITER_EXP_LOO_F (research switch, off by default): the training scores move by each row's
     // leave-one-out leaf value; the stored leaves (prediction, validation) are unchanged.
     bool loo_f = false;
+
+    // MITER_EXP_LAMLOO (research switch, off by default; core/exp_lamloo.hpp): each tree's leaf
+    // lambda is chosen by leave-one-out ("honest": on the rows the split search did not see).
+    // lamloo_lambda = the last real tree's choice (NaN = none / no information), lamloo_crit its
+    // held-out criterion, lamloo_n the evaluation rows that carried information.
+    exp_lamloo::Config lamloo;
+    exp_lamloo::Rows lamloo_rows;
+    double lamloo_lambda = std::numeric_limits<double>::quiet_NaN();
+    double lamloo_crit = 0.0;
+    std::size_t lamloo_n = 0U;
 
     // MITER_EXP_A2 (research switch, off by default): each leaf value is shrunk by the factor
     // a2_leaf_factor(a2, G, Q), Q = sum of g^2 over the leaf's rows (the same g whose sum is G).

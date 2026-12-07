@@ -546,6 +546,7 @@ void validate_exp_switches_from_env() {
     (void)ebcat_from_env();
     (void)loo_f_from_env();
     (void)a2_from_env();
+    (void)exp_lamloo::config_from_env();
     const int ug = ugain_config_from_env().mode;
     const auto mcfg = maxt_config_from_env();
     (void)u2_config_from_env(ug, mcfg.psel, mcfg.on);
@@ -652,6 +653,14 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     }
     if (a2 > 0 && qcfg.bits > 0) {
         throw std::invalid_argument("MITER_EXP_A2 cannot be combined with MITER_EXP_QHIST");
+    }
+    lamloo = exp_lamloo::config_from_env();
+    lamloo_lambda = std::numeric_limits<double>::quiet_NaN();
+    if (lamloo.mode > 0 && qcfg.bits > 0) {
+        throw std::invalid_argument("MITER_EXP_LAMLOO cannot be combined with MITER_EXP_QHIST");
+    }
+    if (lamloo.mode > 0 && loo_f) {
+        throw std::invalid_argument("MITER_EXP_LAMLOO cannot be combined with MITER_EXP_LOO_F");
     }
     if (ucfg.mode > 0) {
         if (qcfg.bits > 0) {
@@ -967,8 +976,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // quantize honest trees.
     const bool honest = ws.honest_min_depth >= 0 && !(sym.maxt.on && sym.maxt.replace_h3);
     const auto honest_from = static_cast<std::size_t>(honest ? ws.honest_min_depth : 0);
+    // MITER_EXP_LAMLOO=honest: the same halves (fresh per tree), without H3's depth check; lambda
+    // is judged on half B.
+    const bool lamloo_honest = sym.lamloo.mode == 2;
+    const bool honest_search = honest || lamloo_honest;
     const std::uint8_t* in_b = nullptr;
-    if (honest) {
+    if (honest_search) {
         sym.honest_g.resize(n_root);
         sym.honest_h.resize(n_root);
         sym.honest_b.resize(n_root);
@@ -985,7 +998,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         in_b = sym.honest_b.data();
     }
     sym.q_int = false;
-    if (sym.qcfg.bits > 0 && n_root > 0U && !honest) {
+    if (sym.qcfg.bits > 0 && n_root > 0U && !honest_search) {
         qhist_quantize(
             sym, g_seq, h_seq, rows, is_contiguous, n_root, params, tree_index,
             std::min(resolve_num_threads(params.n_jobs), static_cast<int>(sym.max_threads)));
@@ -2153,8 +2166,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
     }
 
-    // honest_min_depth: leaf values on all rows.
-    if (honest) {
+    // honest_min_depth (and MITER_EXP_LAMLOO=honest): leaf values on all rows.
+    if (honest_search) {
         const std::size_t n_lv = std::size_t{1} << actual_depth;
         std::fill(leaf_g, leaf_g + n_lv, 0.0);
         std::fill(leaf_h, leaf_h + n_lv, 0.0);
@@ -2230,7 +2243,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
     }
 
-    if (sym.qcfg.bits > 0 && sym.qcfg.renew && n_root > 0U && !honest) {
+    if (sym.qcfg.bits > 0 && sym.qcfg.renew && n_root > 0U && !honest_search) {
         // Leaf values from the exact gradients (the split search saw the quantized ones): per
         // chunk sums reduced in chunk order, as advance_sym_leaves does.
         const std::size_t n_chunks = (n_root + kDetChunkRows - 1U) / kDetChunkRows;
@@ -2305,11 +2318,57 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         sym.step_tot = tot;
     }
 
+    // MITER_EXP_LAMLOO: this tree's leaf lambda, chosen by the leave-one-out second-order loss
+    // of its own leaves (all rows, or half B when honest): row i of leaf l is judged by
+    // -(G_l - g_i) / (H_l - h_i + lambda), times A2's factor of the same leave-one-out sums. Rows
+    // alone in their leaf carry no information and are left out. Serial, in row order.
+    double lam_leaf = lam;
+    if (sym.lamloo.mode > 0 && !in_cal) {
+        exp_lamloo::Rows& lr_rows = sym.lamloo_rows;
+        lr_rows.clear();
+        double h_sum = 0.0;
+        double n_nonempty = 0.0;
+        for (std::size_t l = 0; l < n_final_leaves; ++l) {
+            if (leaf_c[l] > 0) {
+                h_sum += leaf_h[l];
+                n_nonempty += 1.0;
+            }
+        }
+        for (std::size_t t = 0; t < n_root; ++t) {
+            if (lamloo_honest && in_b[t] == 0U) {
+                continue;
+            }
+            const std::uint8_t l = leaf_ids[t];
+            if (leaf_c[l] < 2) {
+                continue;
+            }
+            const auto gi = static_cast<double>(g_exact[t]);
+            const auto hi = static_cast<double>(h_exact[t]);
+            const double g_loo = leaf_g[l] - gi;
+            double f = 1.0;
+            if (a2 > 0) {
+                const double q_loo = a2_pq ? leaf_q2[l] - hi * a2_phi[l] : leaf_q2[l] - gi * gi;
+                f = a2_leaf_factor(a2, g_loo, q_loo);
+            }
+            lr_rows.push(g_loo * f, leaf_h[l] - hi, gi, hi);
+        }
+        const exp_lamloo::Choice ch =
+            exp_lamloo::choose(lr_rows, n_nonempty > 0.0 ? h_sum / n_nonempty : 0.0);
+        sym.lamloo_lambda = ch.lambda;
+        sym.lamloo_crit = ch.crit;
+        sym.lamloo_n = lr_rows.size();
+        if (!std::isnan(ch.lambda)) {
+            lam_leaf = ch.lambda;
+        }
+    }
+
     double leaf_vals[kSymMaxLeaves] = {};
     const double lr = params.learning_rate;
     for (std::size_t l = 0; l < n_final_leaves; ++l) {
-        const double denom = leaf_h[l] + lam;
-        double val = (leaf_c[l] > 0 && denom > 0.0) ? (lr * (-leaf_g[l] / denom)) : 0.0;
+        const double denom = leaf_h[l] + lam_leaf;
+        double val = (leaf_c[l] > 0 && denom > 0.0 && std::isfinite(denom))
+                         ? (lr * (-leaf_g[l] / denom))
+                         : 0.0;
         if (a2 > 0 && val != 0.0) {
             val = lr * ((-leaf_g[l] / denom) * a2_leaf_factor(a2, leaf_g[l], leaf_q2[l]));
         }
