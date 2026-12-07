@@ -1394,8 +1394,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             return n_cats <= static_cast<double>(std::max(params.max_cat_to_onehot, 0));
         };
         const auto axis_pen = [&](std::uint32_t f, double gain) {
-            const double k = (a1 > 0) ? sym.a1_codes[f] - 1.0
-                                      : static_cast<double>(ws.layout.num_regular_bins[f]) - 1.0;
+            // k = the cut positions between bins that hold rows (A1, and PSEL: the quantile
+            // interpolation leaves empty bins on low-cardinality columns, which are no candidates;
+            // audit 2026-12-07 LEAF #2).
+            const double k = (a1 > 0 || psel)
+                                 ? sym.a1_codes[f] - 1.0
+                                 : static_cast<double>(ws.layout.num_regular_bins[f]) - 1.0;
             return fam_pen_ordered(k, gain, axis_cls(k));
         };
         const auto cat_pen = [&](std::uint32_t f, double gain) {

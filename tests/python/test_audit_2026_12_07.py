@@ -247,3 +247,25 @@ def test_psel_counts_categorical_levels_not_encoder_codes(monkeypatch, env):
         lv = _json(m.fit(X, y))["trees"][0]["levels"][0]
         wins += lv["feature"] == 1
     assert wins == 10, wins  # EBCAT=pen: was 0 of 10 (B3 won every tie)
+
+
+# Our audit LEAF #2: PSEL's axis count k was the binner's bins - 1, and on low-cardinality numerics the quantile
+# interpolation leaves empty bins: a 3-valued numeric (2 real cuts) was charged like a 4-5-way family and lost to a
+# 2-level categorical offering the same cut.
+def test_psel_axis_count_ignores_empty_bins(monkeypatch):
+    import pandas as pd
+    from miter import MiterClassifier
+
+    _env(monkeypatch, {"MITER_EXP_PSEL": "1"})
+    kinds = []
+    for seed in range(10):
+        rng = np.random.default_rng(seed)
+        n = 400
+        xn = rng.integers(0, 3, n)
+        hi = xn >= 1
+        y = (rng.random(n) < np.where(hi, 0.7, 0.3)).astype(int)
+        X = pd.DataFrame({"x_num": xn.astype(float), "x_cat": pd.Series(np.where(hi, "hi", "lo")).astype("category")})
+        m = MiterClassifier(n_estimators=1, max_depth=1, random_state=seed, n_jobs=1, early_stopping_rounds=None)
+        kinds.append(_json(m.fit(X, y))["trees"][0]["levels"][0]["kind"])
+    # Same cut, same gain; k = 2 cuts vs C = 2 one-hot levels: equal penalty, the first column (axis) keeps the tie.
+    assert kinds.count("axis") == 10, kinds  # was 4 of 10
