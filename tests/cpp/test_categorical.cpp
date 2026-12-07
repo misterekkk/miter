@@ -497,3 +497,85 @@ TEST(CategoricalTest, EbcatTau2AndShrunkenSearch) {
     EXPECT_NEAR(m2[0], 0.5, 1e-15);
     EXPECT_NEAR(m2[1], -0.5, 1e-15);
 }
+
+// MITER_EXP_EBCAT=ctr=trend: the meta-regression DerSimonian-Laird estimate around a per-leaf line.
+TEST(CategoricalTest, EbcatTau2Trend) {
+    // Six ordered bins of 20 rows (h = 1 each) whose means lie on the line 0.3 (b - 2.5): no
+    // spread around the line (tau2 = 0), while the exchangeable estimate (spread around the leaf
+    // mean) sees between-bin variance.
+    std::vector<miter::HistBin> hist(6);
+    const double x[6] = {0.0, 1.0, 2.0, 3.0, 4.0, 5.0};
+    for (int b = 0; b < 6; ++b) {
+        hist[static_cast<std::size_t>(b)] = {20.0 * 0.3 * (b - 2.5), 20.0, 20};
+    }
+    const double v1[1] = {1.0};
+    double m = 9.0;
+    double beta = 9.0;
+    double xbar = 9.0;
+    double sxx = 9.0;
+    EXPECT_EQ(
+        miter::ebcat_tau2_trend(hist.data(), 1U, 6U, 6U, nullptr, x, v1, &m, &beta, &xbar, &sxx),
+        0.0);
+    EXPECT_NEAR(m, 0.0, 1e-14);
+    EXPECT_NEAR(beta, 0.3, 1e-14);
+    EXPECT_NEAR(xbar, 2.5, 1e-14);
+    EXPECT_NEAR(sxx, 350.0, 1e-10);
+    double me = 0.0;
+    EXPECT_GT(miter::ebcat_tau2(hist.data(), 1U, 6U, 6U, nullptr, 1.0, &me), 0.2);
+
+    // Four bins (x = 0..3, h = 20) on the line 0.1 + 0.2 (x - 1.5) plus residuals
+    // 0.2 * (+1, -1, -1, +1) (orthogonal to 1 and x): D = 20 * 4 * 0.04 = 3.2, df = 4 - 2,
+    // W = 80 - 4 * 400 / 80 - 400 * 5 / (20 * 5) = 40, tau2 = (3.2 - 2) / 40 = 0.03.
+    std::vector<miter::HistBin> h4(4);
+    const double r[4] = {0.2, -0.2, -0.2, 0.2};
+    for (int b = 0; b < 4; ++b) {
+        h4[static_cast<std::size_t>(b)] = {20.0 * (0.1 + 0.2 * (b - 1.5) + r[b]), 20.0, 20};
+    }
+    const double t4 =
+        miter::ebcat_tau2_trend(h4.data(), 1U, 4U, 4U, nullptr, x, v1, &m, &beta, &xbar, &sxx);
+    EXPECT_NEAR(t4, 0.03, 1e-12);
+    EXPECT_NEAR(m, 0.1, 1e-14);
+    EXPECT_NEAR(beta, 0.2, 1e-14);
+    // Affine map of x: same tau2 and leaf mean, slope / 3, Sxx * 9.
+    const double xa[4] = {7.0, 10.0, 13.0, 16.0};
+    double ma = 0.0;
+    double ba = 0.0;
+    double xba = 0.0;
+    double sa = 0.0;
+    EXPECT_NEAR(
+        miter::ebcat_tau2_trend(h4.data(), 1U, 4U, 4U, nullptr, xa, v1, &ma, &ba, &xba, &sa), t4,
+        1e-12);
+    EXPECT_NEAR(ba, beta / 3.0, 1e-14);
+    EXPECT_NEAR(sa, 9.0 * sxx, 1e-9);
+    EXPECT_NEAR(xba, 11.5, 1e-12);
+    // Twice the noise variance: D / v = 1.6 < df, no evidence around the line.
+    const double v2[1] = {2.0};
+    EXPECT_EQ(
+        miter::ebcat_tau2_trend(h4.data(), 1U, 4U, 4U, nullptr, x, v2, &m, &beta, &xbar, &sxx),
+        0.0);
+
+    // Two leaves: the first is skipped (leaf_c 0), the second has one bin (no line: beta 0,
+    // Sxx 0); a leaf with v <= 0 keeps its fit but adds nothing to tau2.
+    std::vector<miter::HistBin> two(8);
+    for (int b = 0; b < 4; ++b) {
+        two[static_cast<std::size_t>(b)] = h4[static_cast<std::size_t>(b)];
+    }
+    two[4U + 2U] = {3.0, 10.0, 10};
+    const std::int32_t lc[2] = {0, 10};
+    double m2[2] = {};
+    double b2[2] = {};
+    double x2[2] = {};
+    double s2[2] = {};
+    const double vv[2] = {1.0, 1.0};
+    EXPECT_EQ(miter::ebcat_tau2_trend(two.data(), 2U, 4U, 4U, lc, x, vv, m2, b2, x2, s2), 0.0);
+    EXPECT_EQ(m2[0], 0.0);
+    EXPECT_EQ(b2[0], 0.0);
+    EXPECT_NEAR(m2[1], 0.3, 1e-15);
+    EXPECT_EQ(b2[1], 0.0);
+    EXPECT_EQ(s2[1], 0.0);
+    const double vz[2] = {1.0, 0.0};
+    const std::int32_t lc2[2] = {80, 10};
+    EXPECT_NEAR(miter::ebcat_tau2_trend(two.data(), 2U, 4U, 4U, lc2, x, vz, m2, b2, x2, s2), 0.03,
+                1e-12);
+    EXPECT_NEAR(b2[0], 0.2, 1e-14);
+}

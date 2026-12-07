@@ -226,3 +226,83 @@ def test_leafwise_does_not_warn() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
         _fit("bin", 300, {"ebcat": "1"}, grow_policy="leafwise")
+
+
+# MITER_EXP_EBCAT=ctr=trend (tracker ebcat-ctr-token): the CTR bins are shrunk toward a per-leaf
+# line in the CTR value (an empirical-Bayes meta-regression), not toward the leaf mean.
+
+
+def _ctr_splits(m: Any, tmp: Path) -> int:
+    f = tmp / "c.json"
+    m.save_model(str(f))
+    return sum(
+        nd.get("kind") == "ctr"
+        for t in json.loads(f.read_text())["trees"]
+        for nd in t.get("levels", []) + t.get("nodes", [])
+    )
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_ctr_trend_changes_the_model_and_is_deterministic(kind: str) -> None:
+    full = _pred(_fit(kind, 800, {"ebcat": "full", "ugain": "pq"}), kind, 800)
+    tr = _pred(_fit(kind, 800, {"ebcat": "full,ctr=trend", "ugain": "pq"}), kind, 800)
+    assert np.isfinite(tr).all()
+    assert not np.array_equal(full, tr)
+    np.testing.assert_array_equal(
+        tr, _pred(_fit(kind, 800, {"ebcat": "full,ctr=trend", "ugain": "pq"}), kind, 800)
+    )
+    # "ctr=trend" implies ctr: the same model as "1,ctr,ctr=trend".
+    np.testing.assert_array_equal(
+        _pred(_fit(kind, 800, {"ebcat": "ctr=trend"}), kind, 800),
+        _pred(_fit(kind, 800, {"ebcat": "1,ctr,ctr=trend"}), kind, 800),
+    )
+
+
+@pytest.mark.parametrize("ugain", ["", "pq"])
+def test_ctr_trend_without_ctr_features_is_bit_identical(ugain: str) -> None:
+    # Only the CTR jobs change: without CTR candidates the model is that of "full".
+    env = {"ugain": ugain} if ugain else {}
+    a = _pred(_fit("bin", 800, {"ebcat": "full", **env}, max_ctr_complexity=0), "bin", 800)
+    b = _pred(
+        _fit("bin", 800, {"ebcat": "full,ctr=trend", **env}, max_ctr_complexity=0), "bin", 800
+    )
+    np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize("val", ["ctr=foo", "trend", "ctr=", "full,ctr=Trend"])
+def test_ctr_trend_bad_value_raises(val: str) -> None:
+    with pytest.raises(Exception, match="MITER_EXP_EBCAT"):
+        _fit("bin", 300, {"ebcat": val})
+
+
+@pytest.mark.parametrize("kind", ["reg", "mc"])
+def test_ctr_trend_thread_count_independent(kind: str) -> None:
+    env = {"ebcat": "full,ctr=trend", "ugain": "pq"}
+    a = _pred(_fit(kind, 40000, env, n_estimators=6, n_jobs=1), kind, 40000)
+    b = _pred(_fit(kind, 40000, env, n_estimators=6, n_jobs=4), kind, 40000)
+    np.testing.assert_array_equal(a, b)
+
+
+def test_ctr_trend_save_load() -> None:
+    m = _fit("bin", 600, {"ebcat": "full,ctr=trend", "ugain": "pq"})
+    p = _pred(m, "bin", 600)
+    np.testing.assert_array_equal(p, _pred(pickle.loads(pickle.dumps(m)), "bin", 600))
+
+
+def test_ctr_trend_noise_and_signal(tmp_path: Path) -> None:
+    # 100 levels, 15 rows each. Pure noise: well under half the CTR splits made without the ctr
+    # token (the trend is one charged degree of freedom, like an ordered feature under UGAIN;
+    # "full" removes a little more). A weak per-level effect (+-0.3 sd): the exchangeable
+    # shrinkage removes most CTR splits; the trend (the CTR's order is the signal) keeps more.
+    kw: dict[str, Any] = dict(n_estimators=30, n_jobs=1, early_stopping_rounds=None)
+    counts: dict[tuple[float, str], int] = {}
+    for signal in (0.0, 0.3):
+        for seed in range(2):
+            X, y = _noise_cat(1500, 100, seed, signal)
+            for eb in ("full", "full,ctr=trend", "1,pen,smooth"):
+                with _env(ebcat=eb, ugain="pq"):
+                    m = MiterRegressor(random_state=seed, **kw).fit(X, y)
+                key = (signal, eb)
+                counts[key] = counts.get(key, 0) + _ctr_splits(m, tmp_path)
+    assert counts[(0.0, "full,ctr=trend")] <= 0.5 * counts[(0.0, "1,pen,smooth")], counts
+    assert counts[(0.3, "full,ctr=trend")] > counts[(0.3, "full")], counts

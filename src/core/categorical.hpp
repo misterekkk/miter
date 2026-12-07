@@ -37,6 +37,22 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
                   const std::int32_t* leaf_c, double v, double* m_out,
                   const double* v_leaf = nullptr) noexcept;
 
+// MITER_EXP_EBCAT=ctr=trend: the DerSimonian-Laird estimate of an empirical-Bayes meta-regression
+// for an ordered column (a CTR's bins). Per leaf l, the bin means y_b = g_b / h_b (b < nb, h_b > 0)
+// are fitted by the h-weighted line m_l + beta_l (x_b - xbar_l) in the bins' positions x[b]; tau2
+// is the variance of the true bin means around that line:
+//   D = sum h (y_b - m_l - beta_l (x_b - xbar_l))^2 / v_l, df = sum_l (bins of l - p_l),
+//   W = sum_l (H_l - sum h^2 / H_l - sum h^2 (x - xbar_l)^2 / Sxx_l) / v_l,
+//   tau2 = max(0, (D - df) / W), Sxx_l = sum h (x - xbar_l)^2, p_l = 2 (1 when Sxx_l = 0, then
+//   beta_l = 0). W is the meta-regression's trace of the weights minus the hat-matrix term.
+// Out per leaf (0 for skipped leaves): m_out = G_l / H_l, beta_out, xbar_out, sxx_out. v_leaf[l]
+// is leaf l's noise variance (leaves with v_l <= 0 count for the fit but not for tau2). The result
+// does not change under an affine map of x. leaf_c as ebcat_tau2.
+double ebcat_tau2_trend(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
+                        const std::int32_t* leaf_c, const double* x, const double* v_leaf,
+                        double* m_out, double* beta_out, double* xbar_out,
+                        double* sxx_out) noexcept;
+
 // MITER_EXP_EBCAT with MITER_EXP_UGAIN: the posterior variance of a bin's shrunken gradient sum,
 // v h B with B = tau2 h / (tau2 h + v) (the noise left in h * theta given the data). A partition's
 // score is then its posterior expected gain, sum over children (G~^2 + V) / (H + lambda) minus the

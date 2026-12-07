@@ -254,10 +254,15 @@ struct SymmetricWorkspace {
     // "pen" = PSEL / A1 charge a shrunken partition the look-elsewhere penalty of its cut position
     // only (an ordered family of min(C - 1, 2 max_cat_threshold) cuts), not the grouped one;
     // "smooth" = the estimated prior replaces cat_smooth (ordering) and cat_l2 (gain) of a shrunken
-    // partition. "full" = 1,ctr,pen,smooth.
+    // partition. "full" = 1,ctr,pen,smooth. "ctr=trend" (implies ctr; tracker ebcat-ctr-token,
+    // notes/ugain2/ebtrend/): the CTR bins are shrunk toward a per-leaf weighted line in the bin's
+    // CTR value instead of the leaf mean (an empirical-Bayes meta-regression; ebcat_tau2_trend),
+    // the job is kept at tau2 = 0, and each threshold is charged the slope's sampling variance
+    // (unbiased estimate of the trend's gain).
     struct EbcatConfig {
         bool on = false;
         bool ctr = false;
+        bool ctr_trend = false;
         bool pen = false;
         bool smooth = false;
     } ebcat;
@@ -273,8 +278,8 @@ struct SymmetricWorkspace {
     void prepare(const Dataset& ds, const Params& params);
 };
 
-// MITER_EXP_EBCAT: unset / "0" = off; "1" = on; or a comma list of 1, ctr, pen, smooth; "full" =
-// all four.
+// MITER_EXP_EBCAT: unset / "0" = off; "1" = on; or a comma list of 1, ctr, ctr=trend, pen, smooth;
+// "full" = 1,ctr,pen,smooth.
 // Throws std::invalid_argument on another value.
 SymmetricWorkspace::EbcatConfig ebcat_config_from_env();
 // MITER_EXP_EBCAT on (any accepted value but off).
