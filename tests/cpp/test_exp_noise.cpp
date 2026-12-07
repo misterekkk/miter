@@ -375,6 +375,16 @@ TEST(ExpNoise, EbleafMlContrasts) {
     EXPECT_NEAR(((ta - x) / (va * va) + (tb - x) / (vb * vb)) * va * va, 0.0, 1e-9);
 }
 
+// MITER_EXP_EBLEAF sand / sand1: sand keeps Q; sand1 keeps the centered part plus (G / n)^2.
+TEST(ExpNoise, EbleafSandQ) {
+    EXPECT_EQ(en::sand_q(1, 2.98, -2.988, 3.0), 2.98);
+    // Three identical rows: centered part 0, so sand1 = (G / n)^2.
+    const double g = -0.996;
+    EXPECT_NEAR(en::sand_q(2, 3.0 * g * g, 3.0 * g, 3.0), g * g, 1e-12);
+    EXPECT_NEAR(en::sand_q(2, 5.0, 2.0, 1.0), 5.0, 1e-12); // one row: Q itself
+    EXPECT_GE(en::sand_q(2, 4.0, 4.0, 4.0), 0.0);
+}
+
 // MITER_EXP_EBCAT=unb: the sampling-noise variance of a shrunken sum with fixed weights. One leaf:
 // the pooled model's cell variance equals the per-cell B^2 h v; B -> 1 gives h v (UGAIN's Q).
 TEST(ExpNoise, EbcatNoiseVarianceOfShrunkenSum) {

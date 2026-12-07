@@ -250,8 +250,10 @@ struct SymmetricWorkspace {
     // (exp_noise::ebleaf_post) instead of -G / (H + lambda) (and instead of A2's factor).
     // 0 = off, 1 = "flat0", 2 = "flat", 3 = "hier", 4 = "hier0" (see ebleaf_post).
     int ebleaf = 0;
-    // Tokens ",sand" (sandwich leaf noise sum g^2 / H^2) and ",ml" (ML tau^2 on sibling contrasts).
-    bool ebleaf_sand = false;
+    // Tokens ",sand" (1: sandwich leaf noise sum g^2 / H^2; ",sand1" = 2: the sandwich with the
+    // leaf's own signal kept to one row's worth, (sum g^2 - G^2 (n - 1) / n^2) / H^2) and ",ml" (ML
+    // tau^2 on sibling contrasts).
+    int ebleaf_sand = 0;
     bool ebleaf_ml = false;
     // MITER_EXP_SHRINK_DUMP (diagnostic, research only): append each fitted tree's final leaf
     // statistics and row leaf ids to this file (binary; notes/full/shrink/scripts).

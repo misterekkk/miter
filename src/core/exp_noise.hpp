@@ -179,6 +179,16 @@ inline double child_q(double phi_p, double d0, double G, double H, double c, dou
     return H * (d0 * phi_p + S * c / H) / (d0 + c - 1.0);
 }
 
+// MITER_EXP_EBLEAF sand (1): a leaf's noise variance of G is Q = sum g^2 (sandwich). sand1 (2):
+// Q - G^2 (n - 1) / n^2, the centered sum of squares plus one row's worth of the leaf's own signal
+// (G / n)^2; >= (G / n)^2 >= 0 since Q >= G^2 / n. n = rows.
+inline double sand_q(int kind, double Q, double G, double n) noexcept {
+    if (kind == 2 && n > 0.0) {
+        return std::max(Q - G * G * (n - 1.0) / (n * n), 0.0);
+    }
+    return Q;
+}
+
 // MITER_EXP_EBLEAF ml: level k's between-sibling variance tau^2 by maximum likelihood on the
 // sibling contrasts (see ebleaf_post). Node sums laid out depth by depth (depth j at 2^j - 1).
 // start: the moments estimate (fixed-point start). Returns >= 0.

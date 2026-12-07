@@ -241,13 +241,15 @@ int a2_from_env() {
     throw std::invalid_argument("MITER_EXP_A2: expected 0, 1 or soft, got " + s);
 }
 
-// MITER_EXP_EBLEAF: unset / "0" = off; else "MODE[,sand][,ml]" with MODE "flat0" = 1, "flat" = 2,
-// "hier" = 3, "hier0" = 4 (exp_noise::ebleaf_post). sand: each leaf's noise is the sandwich
+// MITER_EXP_EBLEAF: unset / "0" = off; else "MODE[,sand|,sand1][,ml]" with MODE "flat0" = 1, "flat"
+// = 2, "hier" = 3, "hier0" = 4 (exp_noise::ebleaf_post). sand: each leaf's noise is the sandwich
 // (misspecification-robust) variance sum g^2 / H^2 of its Newton step instead of the Smyth phi / H.
-// ml: per-level tau^2 by maximum likelihood on sibling contrasts (hier modes only).
+// sand1: the same with the leaf's own signal counted as one row's worth: sum g^2 - G^2 (n - 1) /
+// n^2 = (centered sum of squares) + (mean g)^2 (exploratory, HIER0FIX follow-up). ml: per-level
+// tau^2 by maximum likelihood on sibling contrasts (hier modes only).
 struct EbleafConfig {
     int mode = 0;
-    bool sand = false;
+    int sand = 0;
     bool ml = false;
 };
 
@@ -263,7 +265,7 @@ EbleafConfig ebleaf_from_env() {
     }
     const auto bad = [&s]() {
         return std::invalid_argument(
-            "MITER_EXP_EBLEAF: expected 0 or flat0|flat|hier|hier0 [,sand][,ml], got " + s);
+            "MITER_EXP_EBLEAF: expected 0 or flat0|flat|hier|hier0 [,sand|,sand1][,ml], got " + s);
     };
     std::size_t pos = 0U;
     bool first = true;
@@ -285,7 +287,9 @@ EbleafConfig ebleaf_from_env() {
             }
             first = false;
         } else if (tok == "sand") {
-            cfg.sand = true;
+            cfg.sand = 1;
+        } else if (tok == "sand1") {
+            cfg.sand = 2;
         } else if (tok == "ml") {
             cfg.ml = true;
         } else {
@@ -2252,15 +2256,20 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             (void)exp_noise::fit_level(n_final_leaves, cnt, leaf_g, leaf_h, leaf_q2, eb_phi);
             if (ebleaf > 0) {
                 double sand_phi[kSymMaxLeaves];
-                if (sym.ebleaf_sand) {
+                if (sym.ebleaf_sand > 0) {
                     // MITER_EXP_EBLEAF sand: sum g^2 / H per unit hessian (noise sum g^2 / H^2).
                     for (std::size_t l = 0; l < n_final_leaves; ++l) {
-                        sand_phi[l] = (leaf_h[l] > 0.0) ? leaf_q2[l] / leaf_h[l] : 0.0;
+                        sand_phi[l] =
+                            (leaf_h[l] > 0.0)
+                                ? exp_noise::sand_q(sym.ebleaf_sand, leaf_q2[l], leaf_g[l],
+                                                    static_cast<double>(leaf_c[l])) /
+                                      leaf_h[l]
+                                : 0.0;
                     }
                 }
                 exp_noise::ebleaf_post(ebleaf, actual_depth, leaf_g, leaf_h,
-                                       sym.ebleaf_sand ? sand_phi : eb_phi, lvl_bar.data(), eb_post,
-                                       nullptr, sym.ebleaf_ml);
+                                       (sym.ebleaf_sand > 0) ? sand_phi : eb_phi, lvl_bar.data(),
+                                       eb_post, nullptr, sym.ebleaf_ml);
             }
         }
         if (a2_pq) {

@@ -626,9 +626,13 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                             Q2[leaf_of[i]] += gv * gv;
                         }
                         double eb_phi[kMaxSymLeaves] = {};
-                        if (ws.sym.ebleaf_sand) {
+                        if (ws.sym.ebleaf_sand > 0) {
                             for (std::size_t l = 0U; l < L; ++l) {
-                                eb_phi[l] = (H[l] > 0.0) ? Q2[l] / H[l] : 0.0;
+                                eb_phi[l] = (H[l] > 0.0)
+                                                ? exp_noise::sand_q(ws.sym.ebleaf_sand, Q2[l], G[l],
+                                                                    static_cast<double>(C[l])) /
+                                                      H[l]
+                                                : 0.0;
                             }
                         } else {
                             double cnt[kMaxSymLeaves];

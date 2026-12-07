@@ -167,7 +167,9 @@ def mc_fit(n_classes: int, n_jobs: int = 1, **kv: str) -> np.ndarray:
     return m.predict_proba(X)
 
 
-@pytest.mark.parametrize("mode", ["hier0", "hier0,sand", "hier0,sand,ml"])
+@pytest.mark.parametrize(
+    "mode", ["hier0", "hier0,sand", "hier0,sand,ml", "hier0,sand1"]
+)
 def test_ebleaf_acts_on_shared_multiclass(mode: str) -> None:
     # 5 classes: one shared structure per round (booster's vector-leaf path). EBLEAF used to be a
     # no-op there (R2_DIAG §2.5).
