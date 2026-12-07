@@ -599,6 +599,8 @@ def _exp_step_attributes(est: Any, result: _core.TrainResult) -> None:
     ``probe_inconclusive_`` (MITER_EXP_PROBE=zk: probes without one whose end was not significantly
     worse than the best round; rolled back like found ones; MITER_EXP_PROBE=ek: probes whose k x stage
     was inconclusive and that ran the k/2 x stage).
+    MITER_EXP_ACCEL=sig / win:A:B: ``step_lr_``, ``step_rounds_``, ``accel_blocks_`` and
+    ``accel_fast_blocks_`` (sig's decision blocks and those it ran at twice the step).
     MITER_EXP_ESPICK=auc: a binary fit with a validation set and early stopping keeps the round with
     the best validation AUC up to the stop (the stop rule stays on the log-loss; with
     MITER_EXP_STEP=refit the pick is on the refit's curve). ``best_iteration_metric_`` names the
@@ -633,6 +635,14 @@ def _exp_step_attributes(est: Any, result: _core.TrainResult) -> None:
         est.probe_count_ = int(result.probe_count)
         est.probe_found_ = int(result.probe_found)
         est.probe_inconclusive_ = int(result.probe_inconclusive)
+    if os.environ.get("MITER_EXP_ACCEL", "") not in ("", "0"):
+        # MITER_EXP_ACCEL: the step of every round trained, the rounds trained, and (sig) the
+        # decision blocks and those run at 2x (empty / 0 without a validation set or early
+        # stopping).
+        est.step_lr_ = list(result.step_lr)
+        est.step_rounds_ = int(result.step_rounds)
+        est.accel_blocks_ = int(result.probe_count)
+        est.accel_fast_blocks_ = int(result.probe_found)
     if os.environ.get("MITER_EXP_ESPICK", "") not in ("", "0"):
         est.best_iteration_metric_ = result.best_iteration_metric or None
         est.val_auc_ = list(result.valid_auc)

@@ -9,6 +9,11 @@
 //                      when its end is significantly worse than the best round (paired z).
 //                      "ek": two-scale probe (k x, then k/2 x) with a two-sided (equivalence)
 //                      decision.
+//   MITER_EXP_ACCEL=...  step acceleration within one fit, patience in travel (class Accel):
+//                      "win:A:B" the step is 2x while the travel is in [A, B) (oracle windows),
+//                      "sig" the step is 2x for the next block when the honest look-ahead along
+//                      the last block's direction is significantly better (paired z on the
+//                      validation rows), else the base step.
 //   MITER_EXP_STEP_LOG=path  diagnostic: one line per round (round, step, signal, total, val loss).
 //   MITER_EXP_ESPICK=auc  binary objective: keep the round with the best validation AUC (the stop
 //                      rule stays on the log-loss; exp/aucpick).
@@ -546,6 +551,118 @@ private:
 
 /// One-sided 2.5 % normal quantile: the "still significantly improving at the round limit" bar.
 inline constexpr double kLimitZ = 1.959963984540054;
+
+/// MITER_EXP_ACCEL: 0 = off (unset, "" or "0"), 1 = "win:A:B", 2 = "sig".
+struct AccelSpec {
+    int mode = 0;
+    std::size_t a = 0U; ///< win: first travel at 2x (a multiple of Accel::kBlock)
+    std::size_t b = 0U; ///< win: first travel back at 1x (a multiple of Accel::kBlock)
+};
+
+inline AccelSpec accel_from_env() {
+    const char* v = std::getenv("MITER_EXP_ACCEL"); // NOLINT(concurrency-mt-unsafe)
+    AccelSpec s;
+    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
+        return s;
+    }
+    const std::string str(v);
+    if (str == "sig") {
+        s.mode = 2;
+        return s;
+    }
+    const auto bad = [&]() {
+        return std::invalid_argument(
+            "MITER_EXP_ACCEL: expected 0, sig or win:A:B (0 <= A <= B travel rounds, multiples "
+            "of 10), got " +
+            str);
+    };
+    if (str.rfind("win:", 0) != 0U) {
+        throw bad();
+    }
+    const std::size_t colon = str.find(':', 4U);
+    if (colon == std::string::npos) {
+        throw bad();
+    }
+    const long a = parse_int_or(str.substr(4U, colon - 4U).c_str(), -1);
+    const long b = parse_int_or(str.substr(colon + 1U).c_str(), -1);
+    if (a < 0 || b < a || a % 10 != 0 || b % 10 != 0 || b > 100000000L) {
+        throw bad();
+    }
+    s.mode = 1;
+    s.a = static_cast<std::size_t>(a);
+    s.b = static_cast<std::size_t>(b);
+    return s;
+}
+
+/// MITER_EXP_ACCEL: a step that rises to 2x the learning rate within one fit and comes back.
+///
+/// Progress is counted in travel, tau = sum_t eta_t / base (integer: the multiple is 1 or 2), and
+/// so are the early-stopping patience (travel since the best round >= the adaptive patience of
+/// the travel at the best round) and MITER_EXP_ES=pz0's windows: at the base step all the time
+/// both are today's rules exactly. Decisions fall on block ends, tau a multiple of kBlock = 10
+/// (pz0's first checkpoint spacing); a 2x stretch starts on one, so travel always meets them.
+/// - win:A:B: 2x while A <= tau < B (fixed windows; with A, B from a previous fit's best round
+///   they are oracle arms, e.g. early or late acceleration at equal travel).
+/// - sig: at each block end, with D = the validation scores now minus those one block ago (the
+///   last block's update on the validation rows, which no tree was fit on), the paired per-row
+///   d_i = loss_i(now) - loss_i(now + D) asks "would one more block of the same travel along the
+///   current direction still lower the validation loss?". The next block runs at 2x only when
+///   mean(d) - z se(d) > 0 (z = kLimitZ, one-sided 2.5 %): significant evidence that a longer
+///   step still pays; otherwise at the base step. The first block (no history) is at the base
+///   step, so the fit always starts small.
+class Accel {
+public:
+    static constexpr std::size_t kBlock = 10U;
+
+    Accel(AccelSpec spec, double base_lr) : spec_(spec), base_(base_lr) { plan_window(); }
+
+    [[nodiscard]] bool on() const { return spec_.mode != 0; }
+    [[nodiscard]] bool sig() const { return spec_.mode == 2; }
+    [[nodiscard]] double eta() const { return base_ * static_cast<double>(mult_); }
+
+    /// After a round trained at eta(); `improved`: a new best validation loss.
+    void after_round(bool improved) {
+        tau_ += mult_;
+        lr_.push_back(eta());
+        if (improved) {
+            tau_best_ = tau_;
+        }
+        plan_window();
+    }
+    [[nodiscard]] std::size_t tau() const { return tau_; }
+    [[nodiscard]] std::size_t tau_best() const { return tau_best_; }
+    [[nodiscard]] std::size_t since_best() const { return tau_ - tau_best_; }
+    /// sig: true after the round that ends a block (the caller then calls decide()).
+    [[nodiscard]] bool block_end() const { return sig() && tau_ > 0U && tau_ % kBlock == 0U; }
+    /// sig: the look-ahead's mean improvement and its standard error; sets the next block's step.
+    void decide(double mean, double se) {
+        const bool fast = se > 0.0 ? mean - kLimitZ * se > 0.0 : mean > 0.0;
+        mult_ = fast ? 2U : 1U;
+        ++blocks_;
+        if (fast) {
+            ++fast_blocks_;
+        }
+    }
+    [[nodiscard]] const std::vector<double>& lr() const { return lr_; }
+    [[nodiscard]] std::size_t blocks() const { return blocks_; }
+    [[nodiscard]] std::size_t fast_blocks() const { return fast_blocks_; }
+
+private:
+    void plan_window() {
+        if (spec_.mode == 1) {
+            mult_ = (tau_ >= spec_.a && tau_ < spec_.b) ? 2U : 1U;
+        }
+    }
+
+    AccelSpec spec_;
+    double base_;
+    std::size_t mult_ = 1U;
+    std::size_t tau_ = 0U;
+    std::size_t tau_best_ = 0U;
+    std::size_t blocks_ = 0U;
+    std::size_t fast_blocks_ = 0U;
+    std::vector<double> lr_;
+};
 
 /// MITER_EXP_STEP: the learning rate of each round. See StepController::after_round.
 class StepController {

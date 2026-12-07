@@ -489,6 +489,23 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         std::vector<float> pw_best;
         std::vector<double> path_valid; // MITER_EXP_PROBE=ek: scores at the stage's lowest loss
         std::vector<float> pw_path;
+        // MITER_EXP_ACCEL (exp_step.hpp, class Accel): needs a validation set and early stopping.
+        const exp_step::AccelSpec accel_spec = exp_step::accel_from_env();
+        exp_step::Accel accel(has_valid && params.early_stopping_rounds > 0 ? accel_spec
+                                                                            : exp_step::AccelSpec{},
+                              params.learning_rate);
+        if (accel_spec.mode != 0 && (step_mode == exp_step::StepMode::Snr ||
+                                     step_mode == exp_step::StepMode::Ladder || probe.on())) {
+            throw std::invalid_argument("MITER_EXP_ACCEL cannot be combined with "
+                                        "MITER_EXP_STEP=snr / ladder or MITER_EXP_PROBE");
+        }
+        std::vector<double> accel_prev; // sig: validation scores at the last block end
+        std::vector<double> accel_ext;
+        std::vector<float> accel_loss_now;
+        std::vector<float> accel_loss_ext;
+        if (accel.sig()) {
+            accel_prev = valid_scores;
+        }
         int n_iter_limit = params.n_estimators; // + rounds a probe rollback discarded
         std::vector<double> cls_sig(step_stats ? K : 0U);
         std::vector<double> cls_tot(step_stats ? K : 0U);
@@ -496,9 +513,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         for (int t = 0; t < n_iter_limit; ++t) {
             round_params.learning_rate = ladder.on()      ? ladder.eta()
                                          : probe.active() ? params.learning_rate * probe.multiple()
+                                         : accel.on()     ? accel.eta()
                                                           : step.eta();
-            const Params& rp =
-                (step.active() || ladder.on() || probe.active()) ? round_params : params;
+            const Params& rp = (step.active() || ladder.on() || probe.active() || accel.on())
+                                   ? round_params
+                                   : params;
             // MITER_EXP_PROBE: rounds are numbered by the model's own count, so after a probe's
             // rollback the fit replays exactly the rounds it would have trained without the probe.
             const int t_id = probe.on() ? static_cast<int>(model.n_rounds()) : t;
@@ -784,6 +803,43 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     }
                     continue;
                 }
+                if (accel.on()) {
+                    // MITER_EXP_ACCEL: as in the single-output loop below.
+                    const bool improved = vloss < best_val - 1e-12;
+                    accel.after_round(improved);
+                    if (improved) {
+                        best_val = vloss;
+                        best_iter = model.n_rounds();
+                    } else if (accel.since_best() >=
+                               static_cast<std::size_t>(
+                                   early_stopping_patience(params, accel.tau_best()))) {
+                        break;
+                    }
+                    const auto mc_rows = [&](const std::vector<double>& sc,
+                                             std::vector<float>& out) {
+                        exp_step::row_losses(Objective::Multiclass, sc.data(), valid_ds->n_rows,
+                                             k_classes, y_valid, out);
+                    };
+                    if (pz_track &&
+                        pz0_checkpoint(
+                            params, es_pz0, accel.tau(), accel.tau_best(), pw,
+                            [&](std::vector<float>& out) { mc_rows(valid_scores, out); },
+                            pw_loss)) {
+                        break;
+                    }
+                    if (accel.block_end()) {
+                        accel_ext.resize(valid_scores.size());
+                        for (std::size_t i = 0U; i < valid_scores.size(); ++i) {
+                            accel_ext[i] = 2.0 * valid_scores[i] - accel_prev[i];
+                        }
+                        mc_rows(valid_scores, accel_loss_now);
+                        mc_rows(accel_ext, accel_loss_ext);
+                        const auto d = pw.mean_se(accel_loss_now, &accel_loss_ext);
+                        accel.decide(d.mean, d.se);
+                        accel_prev = valid_scores;
+                    }
+                    continue;
+                }
                 if (probe.active()) {
                     // MITER_EXP_PROBE: as in the single-output loop below.
                     bool back = vloss < best_val - 1e-12;
@@ -916,7 +972,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         if (pz_track && ran_all) {
             exp_step::row_losses(Objective::Multiclass, valid_scores.data(), valid_ds->n_rows,
                                  k_classes, y_valid, pw_loss);
-            pz0_limit(params, model.n_rounds(), best_iter, pw, pw_loss, result);
+            pz0_limit(params, accel.on() ? accel.tau() : model.n_rounds(),
+                      accel.on() ? accel.tau_best() : best_iter, pw, pw_loss, result);
         }
         if (step.active()) {
             result.step_lr = step.history();
@@ -924,6 +981,13 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         if (ladder.on()) {
             result.step_lr = ladder.lr();
             result.step_rounds = trained;
+        }
+        if (accel.on()) {
+            // MITER_EXP_ACCEL: probe_count / probe_found carry sig's blocks / 2x blocks.
+            result.step_lr = accel.lr();
+            result.step_rounds = trained;
+            result.probe_count = accel.blocks();
+            result.probe_found = accel.fast_blocks();
         }
         if (probe.on()) {
             result.step_rounds = trained;
@@ -1094,13 +1158,32 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     std::vector<float> pw_best;
     std::vector<double> path_valid; // MITER_EXP_PROBE=ek: scores at the stage's lowest loss
     std::vector<float> pw_path;
+    // MITER_EXP_ACCEL (exp_step.hpp, class Accel): needs a validation set and early stopping.
+    const exp_step::AccelSpec accel_spec = exp_step::accel_from_env();
+    exp_step::Accel accel(has_valid && params.early_stopping_rounds > 0 ? accel_spec
+                                                                        : exp_step::AccelSpec{},
+                          params.learning_rate);
+    if (accel_spec.mode != 0 && (step_mode == exp_step::StepMode::Snr ||
+                                 step_mode == exp_step::StepMode::Ladder || probe.on())) {
+        throw std::invalid_argument("MITER_EXP_ACCEL cannot be combined with "
+                                    "MITER_EXP_STEP=snr / ladder or MITER_EXP_PROBE");
+    }
+    std::vector<double> accel_prev; // sig: validation scores at the last block end
+    std::vector<double> accel_ext;
+    std::vector<float> accel_loss_now;
+    std::vector<float> accel_loss_ext;
+    if (accel.sig()) {
+        accel_prev = valid_scores;
+    }
     int n_iter_limit = params.n_estimators; // + rounds a probe rollback discarded
 
     for (int t = 0; t < n_iter_limit; ++t) {
         round_params.learning_rate = ladder.on()      ? ladder.eta()
                                      : probe.active() ? params.learning_rate * probe.multiple()
+                                     : accel.on()     ? accel.eta()
                                                       : step.eta();
-        const Params& rp = (step.active() || ladder.on() || probe.active()) ? round_params : params;
+        const Params& rp =
+            (step.active() || ladder.on() || probe.active() || accel.on()) ? round_params : params;
         // MITER_EXP_PROBE: rounds numbered by the model's own count (see the multiclass loop).
         const int t_id = probe.on() ? static_cast<int>(model.trees.size()) : t;
         if (params.time_limit > 0.0 && t > 0) {
@@ -1196,6 +1279,40 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         },
                         pw_loss)) {
                     break;
+                }
+                continue;
+            }
+            if (accel.on()) {
+                // MITER_EXP_ACCEL: patience and pz0 in travel; sig decides the next block's step
+                // at each block end (exp_step.hpp, class Accel).
+                const bool improved = vloss < best_val - 1e-12;
+                accel.after_round(improved);
+                if (improved) {
+                    best_val = vloss;
+                    best_iter = model.trees.size();
+                } else if (accel.since_best() >= static_cast<std::size_t>(early_stopping_patience(
+                                                     params, accel.tau_best()))) {
+                    break;
+                }
+                const auto so_rows = [&](const std::vector<double>& sc, std::vector<float>& out) {
+                    exp_step::row_losses(objective, sc.data(), valid_ds->n_rows, 0U, y_valid, out);
+                };
+                if (pz_track &&
+                    pz0_checkpoint(
+                        params, es_pz0, accel.tau(), accel.tau_best(), pw,
+                        [&](std::vector<float>& out) { so_rows(valid_scores, out); }, pw_loss)) {
+                    break;
+                }
+                if (accel.block_end()) {
+                    accel_ext.resize(valid_scores.size());
+                    for (std::size_t i = 0U; i < valid_scores.size(); ++i) {
+                        accel_ext[i] = 2.0 * valid_scores[i] - accel_prev[i];
+                    }
+                    so_rows(valid_scores, accel_loss_now);
+                    so_rows(accel_ext, accel_loss_ext);
+                    const auto d = pw.mean_se(accel_loss_now, &accel_loss_ext);
+                    accel.decide(d.mean, d.se);
+                    accel_prev = valid_scores;
                 }
                 continue;
             }
@@ -1337,7 +1454,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     if (pz_track && ran_all) {
         exp_step::row_losses(objective, valid_scores.data(), valid_ds->n_rows, 0U, y_valid,
                              pw_loss);
-        pz0_limit(params, model.trees.size(), best_iter, pw, pw_loss, result);
+        pz0_limit(params, accel.on() ? accel.tau() : model.trees.size(),
+                  accel.on() ? accel.tau_best() : best_iter, pw, pw_loss, result);
     }
     if (step.active()) {
         result.step_lr = step.history();
@@ -1345,6 +1463,13 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     if (ladder.on()) {
         result.step_lr = ladder.lr();
         result.step_rounds = trained;
+    }
+    if (accel.on()) {
+        // MITER_EXP_ACCEL: probe_count / probe_found carry sig's blocks / 2x blocks.
+        result.step_lr = accel.lr();
+        result.step_rounds = trained;
+        result.probe_count = accel.blocks();
+        result.probe_found = accel.fast_blocks();
     }
     if (probe.on()) {
         result.step_rounds = trained;
