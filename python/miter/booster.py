@@ -597,7 +597,8 @@ def _exp_step_attributes(est: Any, result: _core.TrainResult) -> None:
     ``step_rounds_`` (rounds trained, including those a rollback discarded). MITER_EXP_PROBE=k:
     ``step_rounds_``, ``probe_count_``, ``probe_found_`` (probes that found a new best) and
     ``probe_inconclusive_`` (MITER_EXP_PROBE=zk: probes without one whose end was not significantly
-    worse than the best round; rolled back like found ones).
+    worse than the best round; rolled back like found ones; MITER_EXP_PROBE=ek: probes whose k x stage
+    was inconclusive and that ran the k/2 x stage).
     MITER_EXP_ESPICK=auc: a binary fit with a validation set and early stopping keeps the round with
     the best validation AUC up to the stop (the stop rule stays on the log-loss; with
     MITER_EXP_STEP=refit the pick is on the refit's curve). ``best_iteration_metric_`` names the

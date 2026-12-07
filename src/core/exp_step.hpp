@@ -7,6 +7,8 @@
 //   MITER_EXP_PROBE=k  the tail of the early-stopping patience window is searched at k x the
 //                      step (class Probe). "zk": a probe without a new best stops the fit only
 //                      when its end is significantly worse than the best round (paired z).
+//                      "ek": two-scale probe (k x, then k/2 x) with a two-sided (equivalence)
+//                      decision.
 //   MITER_EXP_STEP_LOG=path  diagnostic: one line per round (round, step, signal, total, val loss).
 //   MITER_EXP_ESPICK=auc  binary objective: keep the round with the best validation AUC (the stop
 //                      rule stays on the log-loss; exp/aucpick).
@@ -232,16 +234,18 @@ private:
 };
 
 /// MITER_EXP_PROBE: 0 = off (unset, "" or "0"), else the probe's step multiple k (an integer >= 2),
-/// written "k" or "zk" (see probe_z_from_env).
+/// written "k", "zk" (see probe_z_from_env) or "ek" (k even, >= 4; see probe_e_from_env).
 inline int probe_from_env() {
     const char* v = std::getenv("MITER_EXP_PROBE"); // NOLINT(concurrency-mt-unsafe)
     if (v == nullptr || *v == '\0' || std::string(v) == "0") {
         return 0;
     }
-    const long k = parse_int_or(*v == 'z' ? v + 1 : v, 0);
-    if (k < 2 || k > 64) {
-        throw std::invalid_argument("MITER_EXP_PROBE: expected 0 or an integer in [2, 64], got " +
-                                    std::string(v));
+    const bool e = *v == 'e';
+    const long k = parse_int_or((*v == 'z' || e) ? v + 1 : v, 0);
+    if (k < 2 || k > 64 || (e && (k < 4 || k % 2 != 0))) {
+        throw std::invalid_argument(
+            "MITER_EXP_PROBE: expected 0, k, zk (k in [2, 64]) or ek (k even in [4, 64]), got " +
+            std::string(v));
     }
     return static_cast<int>(k);
 }
@@ -252,6 +256,18 @@ inline int probe_from_env() {
 inline bool probe_z_from_env() {
     const char* v = std::getenv("MITER_EXP_PROBE"); // NOLINT(concurrency-mt-unsafe)
     return v != nullptr && *v == 'z';
+}
+
+/// MITER_EXP_PROBE=ek: two-scale probe with a two-sided decision (class Probe, e mode). Stage 1 is
+/// the k x probe; along a stage the path's lowest validation loss (round t*) is kept. With
+/// d_i = loss_best_i - loss_t*_i (paired per row), mean m and standard error se, and delta = the
+/// standard error of the validation loss at the best round (one-SE rule): equivalent
+/// (m + z se < delta) -> stop; significantly better (m - z se > 0; also checked at every new best
+/// during a stage) -> roll back and go on; else inconclusive: stage 1 -> stage 2, the k/2 x probe
+/// from the same snapshot for as many rounds; stage 2 -> roll back if it saw a new best, else stop.
+inline bool probe_e_from_env() {
+    const char* v = std::getenv("MITER_EXP_PROBE"); // NOLINT(concurrency-mt-unsafe)
+    return v != nullptr && *v == 'e';
 }
 
 /// MITER_EXP_PROBE=k: a cheaper search of the early-stopping patience window.
@@ -268,14 +284,37 @@ inline bool probe_z_from_env() {
 /// small step would have found.
 class Probe {
 public:
-    explicit Probe(int k, bool z = false) : k_(k), z_(z) {}
+    explicit Probe(int k, bool z = false, bool e = false) : k_(k), z_(z), e_(e) {}
 
     [[nodiscard]] bool on() const { return k_ > 0; }
     [[nodiscard]] bool active() const { return active_; }
-    [[nodiscard]] double multiple() const { return static_cast<double>(k_); }
+    [[nodiscard]] double multiple() const { return static_cast<double>(stage2_ ? k_ / 2 : k_); }
     /// MITER_EXP_PROBE=zk: the stop needs a significant paired z (the caller keeps the best
     /// round's validation scores).
     [[nodiscard]] bool z_mode() const { return on() && z_; }
+    /// MITER_EXP_PROBE=ek: two-scale, two-sided (the caller keeps the best round's and the path
+    /// minimum's validation scores).
+    [[nodiscard]] bool e_mode() const { return on() && e_; }
+    [[nodiscard]] bool keeps_best() const { return on() && (z_ || e_); }
+    [[nodiscard]] bool stage2() const { return stage2_; }
+    /// e mode: true when vloss is the stage's lowest so far (the caller keeps its scores).
+    [[nodiscard]] bool path_low(double vloss) {
+        if (vloss < path_min_) {
+            path_min_ = vloss;
+            return true;
+        }
+        return false;
+    }
+    void saw_new_best() { saw_ = true; }
+    [[nodiscard]] bool saw() const { return saw_; }
+    /// e mode: stage 1 was inconclusive; the caller restores the snapshot, stage 2 runs at k/2 x.
+    void start_stage2() {
+        stage2_ = true;
+        left_ = stage_len_;
+        path_min_ = std::numeric_limits<double>::infinity();
+        saw_ = false;
+        ++inconclusive_;
+    }
 
     /// After a normal round with no new best, s rounds since the best, patience p.
     [[nodiscard]] bool should_start(int s, int p) const {
@@ -287,6 +326,10 @@ public:
         start_rounds_ = rounds_now;
         saved_since_ = s;
         left_ = (p - s + k_ - 1) / k_;
+        stage_len_ = left_;
+        stage2_ = false;
+        path_min_ = std::numeric_limits<double>::infinity();
+        saw_ = false;
         ++probes_;
     }
     /// After a probe round without a new best: true when the probe is used up (stop).
@@ -294,6 +337,7 @@ public:
     /// The probe found a new best: the caller rolls back to start_rounds().
     void found() {
         active_ = false;
+        stage2_ = false;
         used_ = true;
         ++found_;
     }
@@ -301,6 +345,7 @@ public:
     /// round; the caller rolls back to start_rounds() as for found().
     void inconclusive() {
         active_ = false;
+        stage2_ = false;
         used_ = true;
         ++inconclusive_;
     }
@@ -316,7 +361,12 @@ public:
 private:
     int k_;
     bool z_;
+    bool e_;
     bool active_ = false;
+    bool stage2_ = false;
+    bool saw_ = false;
+    int stage_len_ = 0;
+    double path_min_ = std::numeric_limits<double>::infinity();
     bool used_ = false;
     std::size_t start_rounds_ = 0U;
     int saved_since_ = 0;
@@ -412,6 +462,44 @@ public:
             }
         }
         return best;
+    }
+
+    struct MeanSe {
+        double mean;
+        double se;
+    };
+    /// Weighted mean of before - now and its standard error (the same estimator as z). With
+    /// now = nullptr: the mean of `before` and its standard error.
+    [[nodiscard]] MeanSe mean_se(const std::vector<float>& before,
+                                 const std::vector<float>* now) const {
+        const std::size_t n = before.size();
+        const bool has_w = !w_.empty();
+        auto d = [&](std::size_t i) {
+            return static_cast<double>(before[i]) -
+                   (now != nullptr ? static_cast<double>((*now)[i]) : 0.0);
+        };
+        double sw = 0.0;
+        double sw2 = 0.0;
+        double sd = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double w = has_w ? w_[i] : 1.0;
+            sw += w;
+            sw2 += w * w;
+            sd += w * d(i);
+        }
+        if (n < 2U || !(sw > 0.0)) {
+            return {0.0, 0.0};
+        }
+        const double mean = sd / sw;
+        double ss = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double w = has_w ? w_[i] : 1.0;
+            const double e = d(i) - mean;
+            ss += w * e * e;
+        }
+        const double n_eff = sw * sw / sw2;
+        const double var = ss / sw * n_eff / std::max(n_eff - 1.0, 1.0);
+        return {mean, var > 0.0 ? std::sqrt(var / n_eff) : 0.0};
     }
 
     /// Paired z of before - now (> 0: improvement). +inf when every row improved by the same

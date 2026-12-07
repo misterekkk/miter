@@ -484,9 +484,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         exp_step::Probe probe(has_valid && params.early_stopping_rounds > 0 && !ladder_on
                                   ? exp_step::probe_from_env()
                                   : (static_cast<void>(exp_step::probe_from_env()), 0),
-                              exp_step::probe_z_from_env());
+                              exp_step::probe_z_from_env(), exp_step::probe_e_from_env());
         std::vector<double> best_valid; // MITER_EXP_PROBE=zk: validation scores at the best round
         std::vector<float> pw_best;
+        std::vector<double> path_valid; // MITER_EXP_PROBE=ek: scores at the stage's lowest loss
+        std::vector<float> pw_path;
         int n_iter_limit = params.n_estimators; // + rounds a probe rollback discarded
         std::vector<double> cls_sig(step_stats ? K : 0U);
         std::vector<double> cls_tot(step_stats ? K : 0U);
@@ -786,6 +788,60 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     // MITER_EXP_PROBE: as in the single-output loop below.
                     bool back = vloss < best_val - 1e-12;
                     bool inconclusive = false;
+                    if (probe.e_mode()) {
+                        const auto rows = [&](const std::vector<double>& sc,
+                                              std::vector<float>& out) {
+                            exp_step::row_losses(Objective::Multiclass, sc.data(), valid_ds->n_rows,
+                                                 k_classes, y_valid, out);
+                        };
+                        if (probe.path_low(vloss)) {
+                            path_valid = valid_scores;
+                        }
+                        if (back) {
+                            probe.saw_new_best();
+                            rows(best_valid, pw_best);
+                            rows(valid_scores, pw_loss);
+                            const auto d = pw.mean_se(pw_best, &pw_loss);
+                            back = d.mean - exp_step::kLimitZ * d.se > 0.0;
+                        }
+                        bool stage2 = false;
+                        if (!back && probe.tick()) {
+                            rows(best_valid, pw_best);
+                            rows(path_valid, pw_path);
+                            const auto d = pw.mean_se(pw_best, &pw_path);
+                            const double delta = pw.mean_se(pw_best, nullptr).se;
+                            if (d.mean + exp_step::kLimitZ * d.se < delta) {
+                                break;
+                            }
+                            if (d.mean - exp_step::kLimitZ * d.se > 0.0) {
+                                back = true;
+                            } else if (!probe.stage2()) {
+                                stage2 = true;
+                            } else if (probe.saw()) {
+                                back = true;
+                            } else {
+                                break;
+                            }
+                        }
+                        if (back || stage2) {
+                            const std::size_t keep = probe.start_rounds();
+                            n_iter_limit += static_cast<int>(model.n_rounds() - keep);
+                            model.trees.resize(keep * model.trees_per_round());
+                            scores = snap_scores;
+                            valid_scores = snap_valid;
+                            result.valid_loss.resize(keep);
+                            if (params.record_train_loss) {
+                                result.train_loss.resize(keep);
+                            }
+                            if (stage2) {
+                                probe.start_stage2();
+                            } else {
+                                since_best = probe.saved_since();
+                                probe.found();
+                            }
+                        }
+                        continue;
+                    }
                     if (!back && probe.tick()) {
                         if (!probe.z_mode()) {
                             break;
@@ -823,7 +879,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     best_iter = model.n_rounds();
                     since_best = 0;
                     probe.new_best();
-                    if (probe.z_mode()) {
+                    if (probe.keeps_best()) {
                         best_valid = valid_scores;
                     }
                 } else {
@@ -1033,9 +1089,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     exp_step::Probe probe(has_valid && params.early_stopping_rounds > 0 && !ladder_on
                               ? exp_step::probe_from_env()
                               : (static_cast<void>(exp_step::probe_from_env()), 0),
-                          exp_step::probe_z_from_env());
+                          exp_step::probe_z_from_env(), exp_step::probe_e_from_env());
     std::vector<double> best_valid; // MITER_EXP_PROBE=zk: validation scores at the best round
     std::vector<float> pw_best;
+    std::vector<double> path_valid; // MITER_EXP_PROBE=ek: scores at the stage's lowest loss
+    std::vector<float> pw_path;
     int n_iter_limit = params.n_estimators; // + rounds a probe rollback discarded
 
     for (int t = 0; t < n_iter_limit; ++t) {
@@ -1145,6 +1203,63 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 // MITER_EXP_PROBE: a look-ahead round at k x the step (exp_step.hpp, Probe).
                 bool back = vloss < best_val - 1e-12;
                 bool inconclusive = false;
+                if (probe.e_mode()) {
+                    // MITER_EXP_PROBE=ek: two-scale probe, two-sided decision.
+                    const auto rows = [&](const std::vector<double>& sc, std::vector<float>& out) {
+                        exp_step::row_losses(objective, sc.data(), valid_ds->n_rows, 0U, y_valid,
+                                             out);
+                    };
+                    if (probe.path_low(vloss)) {
+                        path_valid = valid_scores;
+                    }
+                    if (back) {
+                        probe.saw_new_best();
+                        rows(best_valid, pw_best);
+                        rows(valid_scores, pw_loss);
+                        const auto d = pw.mean_se(pw_best, &pw_loss);
+                        back = d.mean - exp_step::kLimitZ * d.se > 0.0;
+                    }
+                    bool stage2 = false;
+                    if (!back && probe.tick()) {
+                        rows(best_valid, pw_best);
+                        rows(path_valid, pw_path);
+                        const auto d = pw.mean_se(pw_best, &pw_path);
+                        const double delta = pw.mean_se(pw_best, nullptr).se;
+                        if (d.mean + exp_step::kLimitZ * d.se < delta) {
+                            break; // equivalent: no meaningful improvement on this path
+                        }
+                        if (d.mean - exp_step::kLimitZ * d.se > 0.0) {
+                            back = true;
+                        } else if (!probe.stage2()) {
+                            stage2 = true;
+                        } else if (probe.saw()) {
+                            back = true;
+                        } else {
+                            break;
+                        }
+                    }
+                    if (back || stage2) {
+                        const std::size_t keep = probe.start_rounds();
+                        n_iter_limit += static_cast<int>(model.trees.size() - keep);
+                        model.trees.resize(keep);
+                        scores = snap_scores;
+                        valid_scores = snap_valid;
+                        result.valid_loss.resize(keep);
+                        if (params.record_train_loss) {
+                            result.train_loss.resize(keep);
+                        }
+                        if (pick_auc) {
+                            result.valid_auc.resize(keep);
+                        }
+                        if (stage2) {
+                            probe.start_stage2();
+                        } else {
+                            since_best = probe.saved_since();
+                            probe.found();
+                        }
+                    }
+                    continue;
+                }
                 if (!back && probe.tick()) {
                     if (!probe.z_mode()) {
                         break;
@@ -1187,7 +1302,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 best_iter = model.trees.size();
                 since_best = 0;
                 probe.new_best();
-                if (probe.z_mode()) {
+                if (probe.keeps_best()) {
                     best_valid = valid_scores;
                 }
             } else {

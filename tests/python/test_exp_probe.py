@@ -83,7 +83,7 @@ def test_off_is_unchanged(kind: str) -> None:
 
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("es", [None, "pz0"])
-@pytest.mark.parametrize("pv", ["4", "z4"])
+@pytest.mark.parametrize("pv", ["4", "z4", "e4"])
 def test_probe_keeps_todays_path_and_can_only_stop_earlier(kind: str, es: str | None, pv: str) -> None:
     base = _fit(kind, {"MITER_EXP_ES": es})
     m = _fit(kind, {"MITER_EXP_ES": es, "MITER_EXP_PROBE": pv})
@@ -96,10 +96,11 @@ def test_probe_keeps_todays_path_and_can_only_stop_earlier(kind: str, es: str | 
     b = m.best_iteration_
     assert b <= base.best_iteration_
     assert m.val_loss_[:b] == base.val_loss_[:b]
-    assert m.step_rounds_ <= len(base.val_loss_) + m.step_rounds_ - len(m.val_loss_)
+    # (Rounds trained are not bounded by today's: with ES=pz0 a probe can run past the round where
+    # today's pz0 window stop fires, because pz0 is not evaluated on probe rounds.)
     if b == base.best_iteration_:
         np.testing.assert_array_equal(_pred(base, kind), _pred(m, kind))
-    if m.probe_found_ + m.probe_inconclusive_ == 0:
+    if m.probe_found_ + m.probe_inconclusive_ == 0 and es is None:
         assert m.step_rounds_ <= len(base.val_loss_)
 
 
@@ -193,6 +194,7 @@ def test_ladder_descends_to_the_base_step(kind: str) -> None:
 
 @pytest.mark.parametrize("var,val", [("MITER_EXP_PROBE", "1"), ("MITER_EXP_PROBE", "x"),
                                      ("MITER_EXP_PROBE", "z1"), ("MITER_EXP_PROBE", "z"),
+                                     ("MITER_EXP_PROBE", "e2"), ("MITER_EXP_PROBE", "e5"),
                                      ("MITER_EXP_LADDER_TOP", "3"), ("MITER_EXP_STEP", "ladders")])
 def test_bad_values_raise(var: str, val: str) -> None:
     env = {var: val}
@@ -200,3 +202,27 @@ def test_bad_values_raise(var: str, val: str) -> None:
         env["MITER_EXP_STEP"] = "ladder"
     with pytest.raises(ValueError, match=var):
         _fit("reg", env, n_estimators=5)
+
+
+@pytest.mark.parametrize("kind,seed", [("bin", 11), ("mc5", 9), ("reg", 11)])
+def test_probe_e_two_scale_replays_todays_rounds(kind: str, seed: int) -> None:
+    # e mode: a rollback (significant improvement ahead, or a stage-2 path with a new best) replays
+    # today's rounds; a stop cuts at today's best round or an earlier one; deterministic over threads.
+    X, y, est = _data(kind, 600, seed=20 + seed)
+    Xv, yv, _ = _data(kind, 300, seed=40 + seed)
+    kw: dict[str, Any] = dict(n_estimators=3000, random_state=seed, early_stopping_rounds=60, learning_rate=0.05)
+    with _env(), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        base = est(n_jobs=1, **kw).fit(X, y, eval_set=[(Xv, yv)])
+    ms = []
+    for nj in (1, 4):
+        with _env(MITER_EXP_PROBE="e4"), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            ms.append(est(n_jobs=nj, **kw).fit(X, y, eval_set=[(Xv, yv)]))
+    m = ms[0]
+    assert m.probe_count_ >= 1
+    assert m.val_loss_ == ms[1].val_loss_ and m.step_rounds_ == ms[1].step_rounds_
+    b = m.best_iteration_
+    assert b <= base.best_iteration_ and m.val_loss_[:b] == base.val_loss_[:b]
+    if b == base.best_iteration_:
+        np.testing.assert_array_equal(_pred(base, kind), _pred(m, kind))
