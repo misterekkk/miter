@@ -178,6 +178,33 @@ struct SymmetricWorkspace {
     bool ug_pq_active = false;
     double ug_d0 = 0.0;
     std::array<double, 256> ug_phi{};
+    // MITER_EXP_SMALLH (research switch, off by default; needs MITER_EXP_UGAIN=pq): every
+    // estimate that uses a unit's hessian sum H as its information uses the secant information
+    // exp_noise::sec_h(G, H, sh_r) instead (leaf values, the debiased gains and their pooled Q,
+    // the Smyth fit, A2, B2, nu, the EBCAT weights), and MAXT / A1-SF are calibrated once per
+    // gradient stream (each class of per-class multiclass trees) instead of once per fit.
+    // smallh = the switch is set (read by prepare); sh_r = the loss's R, set by the booster for
+    // each fit: 1 for binary log loss, 1/2 for softmax (miter's hessian 2p(1-p)), 0 for squared
+    // loss and for the shared multiclass sketch (unit hessians). sh_r = 0: no change at all.
+    // smallh_eb ("eb" token): each tree's leaf values are the posterior means under one prior
+    // N(0, tau^2) fitted over its leaves, -G / (H~ + lambda + phi_l / tau^2), in place of A2's
+    // per-leaf factor (exp_noise::leaf_tau2).
+    bool smallh = false;
+    bool smallh_eb = false;
+    double sh_r = 0.0;
+    // SMALLH: the stream of the next tree (the class of a per-class multiclass tree, else 0); the
+    // calibration of each stream is kept in maxt_streams while another stream's is in use.
+    std::size_t maxt_stream = 0U;
+    std::size_t maxt_loaded = 0U;
+    struct MaxtStreamCal {
+        bool calibrated = false;
+        std::array<double, 8> tau{};
+        std::array<double, 8> raw{};
+        std::array<double, 8> nu{};
+        std::array<int, 8> cnt{};
+        std::array<std::array<exp_a1::SfCal, 8>, 4> a1sf{};
+    };
+    std::vector<MaxtStreamCal> maxt_streams;
     // MITER_EXP_MAXT / MITER_EXP_PSEL (research switches, off by default; exp/maxt,
     // notes/maxt/PREREG.md). MAXT keeps a level at depth d >= floor only if its best gain is
     // > kappa * tau_d * nu_d, where nu_d = s^2 * rho is the level's null scale (pooled within-leaf
@@ -282,6 +309,15 @@ bool ebcat_from_env();
 
 // MITER_EXP_OBL_QBINS: unset / "0" = off, "1" = on; throws std::invalid_argument on another value.
 bool obl_qbins_from_env();
+
+// MITER_EXP_SMALLH: unset / "0" = off (0), "1" = on (1), "eb" = on with the pooled leaf prior
+// (2; exp_noise::leaf_tau2). Throws std::invalid_argument on another value, and when it is on
+// without MITER_EXP_UGAIN=pq (its gains are the pooled-noise debiased gains).
+int smallh_from_env();
+
+// MITER_EXP_SMALLH's R for an objective (exp_noise::sec_h): 1 binary, 1/2 multiclass (miter's
+// softmax hessian 2p(1-p)), 0 regression.
+double smallh_loss_r(Objective objective) noexcept;
 
 // Reads and validates MITER_EXP_OBL_QBINS, MITER_EXP_EBCAT, MITER_EXP_UGAIN (with _Z, _NOSUB),
 // MITER_EXP_LOO_F, MITER_EXP_A2, MITER_EXP_MAXT / _PSEL and MITER_EXP_A1 / _B2; throws

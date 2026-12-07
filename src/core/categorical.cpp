@@ -20,8 +20,10 @@ struct CatGroup {
 } // namespace
 
 double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
-                  const std::int32_t* leaf_c, double v, double* m_out,
-                  const double* v_leaf) noexcept {
+                  const std::int32_t* leaf_c, double v, double* m_out, const double* v_leaf,
+                  double sh_r) noexcept {
+    // MITER_EXP_SMALLH: a bin's precision is its secant information (sh_r = 0: its h).
+    const auto bh = [sh_r](const HistBin& hb) { return exp_noise::sec_h(hb.g, hb.h, sh_r); };
     if (v_leaf != nullptr) {
         double q_dl = 0.0;
         double df_v = 0.0;
@@ -38,9 +40,10 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
             int used = 0;
             for (std::size_t b = 0; b < nb; ++b) {
                 if (lb[b].c > 0 && lb[b].h > 0.0) {
+                    const double hb = bh(lb[b]);
                     gl += lb[b].g;
-                    hl += lb[b].h;
-                    h2 += lb[b].h * lb[b].h;
+                    hl += hb;
+                    h2 += hb * hb;
                     ++used;
                 }
             }
@@ -56,8 +59,9 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
             double dl = 0.0;
             for (std::size_t b = 0; b < nb; ++b) {
                 if (lb[b].c > 0 && lb[b].h > 0.0) {
-                    const double dm = lb[b].g / lb[b].h - m;
-                    dl += lb[b].h * dm * dm;
+                    const double hb = bh(lb[b]);
+                    const double dm = lb[b].g / hb - m;
+                    dl += hb * dm * dm;
                 }
             }
             q_dl += dl / vl;
@@ -85,9 +89,10 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
         int used = 0;
         for (std::size_t b = 0; b < nb; ++b) {
             if (lb[b].c > 0 && lb[b].h > 0.0) {
+                const double hb = bh(lb[b]);
                 gl += lb[b].g;
-                hl += lb[b].h;
-                h2 += lb[b].h * lb[b].h;
+                hl += hb;
+                h2 += hb * hb;
                 ++used;
             }
         }
@@ -98,8 +103,9 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
         m_out[l] = m;
         for (std::size_t b = 0; b < nb; ++b) {
             if (lb[b].c > 0 && lb[b].h > 0.0) {
-                const double dm = lb[b].g / lb[b].h - m;
-                d_sum += lb[b].h * dm * dm;
+                const double hb = bh(lb[b]);
+                const double dm = lb[b].g / hb - m;
+                d_sum += hb * dm * dm;
             }
         }
         df += static_cast<double>(used - 1);

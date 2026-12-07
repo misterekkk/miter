@@ -108,3 +108,105 @@ TEST(ExpNoise, EbcatPerLeafNoiseAndPosteriorVariance) {
     EXPECT_NEAR(miter::ebcat_post_var(20.0, 0.1, 2.0), 2.0 * 20.0 * (2.0 / 4.0), 1e-12);
     EXPECT_EQ(miter::ebcat_post_var(0.0, 0.1, 2.0), 0.0);
 }
+
+// MITER_EXP_SMALLH: the secant information H~ = H x / log(1 + x), x = R |G| / H.
+TEST(ExpNoise, SecantInformation) {
+    // R = 0 (squared loss), G = 0 or H <= 0: H back, bit for bit.
+    EXPECT_EQ(en::sec_h(3.7, 1.25, 0.0), 1.25);
+    EXPECT_EQ(en::sec_h(0.0, 1.25, 1.0), 1.25);
+    EXPECT_EQ(en::sec_h(2.0, 0.0, 1.0), 0.0);
+    // Small steps: Newton (H~ = H (1 + x / 2 + O(x^2))).
+    EXPECT_NEAR(en::sec_h(1e-4, 1.0, 1.0), 1.0 + 0.5e-4, 1e-9);
+    // H <= H~ <= H + R |G| / 2, and degree-1 homogeneous (weights scale G and H alike).
+    for (const double g : {-50.0, -3.0, -0.2, 0.7, 4.0, 900.0}) {
+        for (const double h : {1e-12, 1e-3, 0.4, 2.0, 30.0}) {
+            for (const double r : {0.5, 1.0}) {
+                const double s = en::sec_h(g, h, r);
+                EXPECT_GE(s, h);
+                EXPECT_LE(s, h + 0.5 * r * std::fabs(g) * (1.0 + 1e-12));
+                EXPECT_NEAR(en::sec_h(1000.0 * g, 1000.0 * h, r) / (1000.0 * s), 1.0, 1e-12);
+            }
+        }
+    }
+    // The step -G / H~ is the self-concordant trust-region step sign(-G) log(1 + R |G| / H) / R.
+    EXPECT_NEAR(3.0 / en::sec_h(-3.0, 0.012, 1.0), std::log1p(3.0 / 0.012), 1e-12);
+    EXPECT_NEAR(3.0 / en::sec_h(-3.0, 0.012, 0.5), 2.0 * std::log1p(0.5 * 3.0 / 0.012), 1e-12);
+    // The pc2 leaf (3 rows at p = 0.004, all positive): Newton +250 logits, secant step +5.5,
+    // information about 0.54 (the 3 rows near p = 1/2 carry 0.75) instead of 0.012.
+    const double p = 0.004;
+    const double G = 3.0 * (p - 1.0);
+    const double H = 3.0 * p * (1.0 - p);
+    EXPECT_NEAR(-G / H, 250.0, 1e-9);
+    EXPECT_LT(-G / en::sec_h(G, H, 1.0), 5.6);
+    EXPECT_GT(en::sec_h(G, H, 1.0), 0.5);
+    // H so small that R |G| / H overflows: finite, |step| = log(DBL_MAX) / R.
+    const double s_tiny = en::sec_h(1.0, 1e-310, 1.0);
+    EXPECT_TRUE(std::isfinite(s_tiny));
+    EXPECT_NEAR(1.0 / s_tiny, std::log(std::numeric_limits<double>::max()), 1e-9);
+}
+
+// SMALLH in the Smyth input: a leaf of confidently wrong rows no longer has a near-infinite
+// variance per unit hessian.
+TEST(ExpNoise, SecantNodeVariance) {
+    // 3 rows at p = 0.004 with y = 1 plus 97 rows at p = 0.004 with y = 0.
+    const double p = 0.004;
+    const double n = 100.0;
+    const double G = 3.0 * (p - 1.0) + 97.0 * p;
+    const double H = n * p * (1.0 - p);
+    const double Q = 3.0 * (1.0 - p) * (1.0 - p) + 97.0 * p * p;
+    double s2_plain = 0.0;
+    double d_plain = 0.0;
+    double s2_sec = 0.0;
+    double d_sec = 0.0;
+    en::node_var(n, G, H, Q, s2_plain, d_plain);
+    en::node_var(n, G, H, Q, s2_sec, d_sec, 1.0);
+    EXPECT_EQ(d_plain, d_sec);
+    EXPECT_GT(s2_plain, 6.0); // ~7: the stale p says the rows are 7x noisier than log loss allows
+    EXPECT_LT(s2_sec, 0.5 * s2_plain);
+    double s2_r0 = 0.0;
+    double d_r0 = 0.0;
+    en::node_var(n, G, H, Q, s2_r0, d_r0, 0.0);
+    EXPECT_EQ(s2_r0, s2_plain);
+}
+
+// SMALLH in EBCAT: one bin of confidently wrong rows made DerSimonian-Laird's tau^2 explode
+// (sum (g - h m)^2 / h ~ 1 / h); with each bin's secant information it is about 80x smaller.
+TEST(ExpNoise, SecantEbcatTau2) {
+    std::vector<miter::HistBin> bins(8);
+    for (std::size_t b = 0; b < 7; ++b) { // 7 ordinary bins of 30 rows near p = 0.3
+        bins[b].c = 30;
+        bins[b].h = 30.0 * 0.21;
+        bins[b].g = (b % 2 == 0) ? 0.6 : -0.6;
+    }
+    bins[7].c = 3; // 3 rows at p = 0.004, all positive
+    bins[7].h = 3.0 * 0.004 * 0.996;
+    bins[7].g = 3.0 * (0.004 - 1.0);
+    double m0 = 0.0;
+    double m1 = 0.0;
+    const double t_plain = miter::ebcat_tau2(bins.data(), 1U, 8U, 8U, nullptr, 1.0, &m0);
+    const double t_sec =
+        miter::ebcat_tau2(bins.data(), 1U, 8U, 8U, nullptr, 1.0, &m1, nullptr, 1.0);
+    // Plain: ~19.6, all from the one bin (its Newton estimate -250 logits); the ordinary bins'
+    // effects (+-0.1 logits) are within their noise. Secant: ~0.24 (that bin's step is 5.5).
+    EXPECT_GT(t_plain, 15.0);
+    EXPECT_LT(t_sec, 0.05 * t_plain);
+    EXPECT_GT(t_sec, 0.0);
+    double m2 = 0.0;
+    EXPECT_EQ(miter::ebcat_tau2(bins.data(), 1U, 8U, 8U, nullptr, 1.0, &m2, nullptr, 0.0), t_plain);
+}
+
+// SMALLH=eb: the pooled leaf prior's tau^2 (DerSimonian-Laird around 0).
+TEST(ExpNoise, LeafTau2) {
+    // Leaves whose G^2 equal their noise H phi: no evidence of any leaf effect.
+    const double cnt[4] = {10.0, 10.0, 10.0, 0.0};
+    const double Hs[4] = {2.0, 3.0, 4.0, 0.0};
+    const double phi[4] = {1.0, 1.0, 1.0, 1.0};
+    const double g_null[4] = {std::sqrt(2.0), -std::sqrt(3.0), 2.0, 0.0};
+    EXPECT_NEAR(en::leaf_tau2(4U, cnt, g_null, Hs, phi), 0.0, 1e-12);
+    // Effects theta = (1, -1, 2): sum w theta^2 = 2 + 3 + 16 = 21 over noise 3, sum w = 9.
+    const double g_sig[4] = {-2.0, 3.0, -8.0, 0.0};
+    const double q = 4.0 / 2.0 + 9.0 / 3.0 + 64.0 / 4.0;
+    EXPECT_NEAR(en::leaf_tau2(4U, cnt, g_sig, Hs, phi), (q - 3.0) / 9.0, 1e-12);
+    EXPECT_TRUE(std::isinf(en::eb_lambda(1.0, 0.0)));
+    EXPECT_NEAR(en::eb_lambda(2.0, 4.0), 0.5, 1e-15);
+}
