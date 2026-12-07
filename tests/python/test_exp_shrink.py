@@ -10,7 +10,7 @@ from contextlib import contextmanager
 import numpy as np
 import pandas as pd
 import pytest
-from miter import MiterRegressor
+from miter import MiterClassifier, MiterRegressor
 
 FULL = {
     "MITER_EXP_UGAIN": "pq",
@@ -61,7 +61,19 @@ def test_off_values_are_unchanged() -> None:
     assert np.array_equal(fit(**FULL), fit(**FULL, MITER_EXP_EBLEAF="0"))
 
 
-@pytest.mark.parametrize("mode", ["flat0", "flat", "hier", "hier0"])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "flat0",
+        "flat",
+        "hier",
+        "hier0",
+        "hier0,sand",
+        "hier0,ml",
+        "hier0,sand,ml",
+        "flat0,sand",
+    ],
+)
 def test_ebleaf_changes_model_and_is_thread_independent(mode: str) -> None:
     a = fit(**FULL, MITER_EXP_EBLEAF=mode)
     assert not np.array_equal(a, fit(**FULL))
@@ -126,6 +138,10 @@ def test_pool_changes_model_and_is_thread_independent() -> None:
     ("key", "val"),
     [
         ("MITER_EXP_EBLEAF", "yes"),
+        ("MITER_EXP_EBLEAF", "hier0,sandwich"),
+        ("MITER_EXP_EBLEAF", "flat0,ml"),
+        ("MITER_EXP_EBLEAF", "sand"),
+        ("MITER_EXP_EBLEAF", "hier0,"),
         ("MITER_EXP_EBCAT", "full,poll"),
         ("MITER_EXP_EBCAT", "full,unbiased"),
         ("MITER_EXP_EBCAT", "full,total"),
@@ -136,3 +152,51 @@ def test_bad_values_raise(key: str, val: str) -> None:
     X, y = data(300)
     with env(**{key: val}), pytest.raises(ValueError):
         MiterRegressor(n_estimators=3).fit(X, y)
+
+
+def mc_fit(n_classes: int, n_jobs: int = 1, **kv: str) -> np.ndarray:
+    rng = np.random.default_rng(3)
+    n = 1200
+    X = pd.DataFrame(rng.normal(size=(n, 4)), columns=[f"x{i}" for i in range(4)])
+    y = (
+        np.digitize(X["x0"] + 0.5 * X["x1"] + rng.normal(0, 0.5, n), [-1, 0, 1, 2])
+        % n_classes
+    )
+    with env(**kv):
+        m = MiterClassifier(n_estimators=30, random_state=0, n_jobs=n_jobs).fit(X, y)
+    return m.predict_proba(X)
+
+
+@pytest.mark.parametrize("mode", ["hier0", "hier0,sand", "hier0,sand,ml"])
+def test_ebleaf_acts_on_shared_multiclass(mode: str) -> None:
+    # 5 classes: one shared structure per round (booster's vector-leaf path). EBLEAF used to be a
+    # no-op there (R2_DIAG §2.5).
+    a = mc_fit(5, **FULL, MITER_EXP_EBLEAF=mode)
+    assert np.all(np.isfinite(a)) and np.allclose(a.sum(axis=1), 1.0)
+    assert not np.array_equal(a, mc_fit(5, **FULL))
+    assert np.array_equal(a, mc_fit(5, n_jobs=4, **FULL, MITER_EXP_EBLEAF=mode))
+
+
+def test_ebleaf_sand_tames_a_confident_wrong_leaf() -> None:
+    # Rare positives at lambda 0: the first tree's leaf values stay bounded under sand.
+    rng = np.random.default_rng(5)
+    n = 4000
+    X = pd.DataFrame(rng.normal(size=(n, 3)), columns=["a", "b", "c"])
+    y = (rng.random(n) < 0.004).astype(int)
+    # Three positives at the edge of one feature.
+    y[np.argsort(X["a"].to_numpy())[-3:]] = 1
+    out = {}
+    for mode in ["hier0", "hier0,sand"]:
+        with env(**FULL, MITER_EXP_EBLEAF=mode):
+            m = MiterClassifier(
+                n_estimators=1,
+                learning_rate=0.05,
+                max_depth=8,
+                lambda_l2=0.0,
+                random_state=0,
+                early_stopping_rounds=None,
+            ).fit(X, y)
+        p = np.clip(m.predict_proba(X)[:, 1], 1e-300, 1.0 - 1e-16)
+        z = np.log(p) - np.log1p(-p)
+        out[mode] = np.abs(z - np.median(z)).max()
+    assert out["hier0,sand"] < out["hier0"]

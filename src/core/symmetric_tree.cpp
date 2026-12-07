@@ -241,31 +241,65 @@ int a2_from_env() {
     throw std::invalid_argument("MITER_EXP_A2: expected 0, 1 or soft, got " + s);
 }
 
-// MITER_EXP_EBLEAF: unset / "0" = off, "flat0" = 1, "flat" = 2, "hier" = 3, "hier0" = 4
-// (exp_noise::ebleaf_post).
-int ebleaf_from_env() {
+// MITER_EXP_EBLEAF: unset / "0" = off; else "MODE[,sand][,ml]" with MODE "flat0" = 1, "flat" = 2,
+// "hier" = 3, "hier0" = 4 (exp_noise::ebleaf_post). sand: each leaf's noise is the sandwich
+// (misspecification-robust) variance sum g^2 / H^2 of its Newton step instead of the Smyth phi / H.
+// ml: per-level tau^2 by maximum likelihood on sibling contrasts (hier modes only).
+struct EbleafConfig {
+    int mode = 0;
+    bool sand = false;
+    bool ml = false;
+};
+
+EbleafConfig ebleaf_from_env() {
+    EbleafConfig cfg;
     const char* v = std::getenv("MITER_EXP_EBLEAF"); // NOLINT(concurrency-mt-unsafe)
     if (v == nullptr || *v == '\0') {
-        return 0;
+        return cfg;
     }
     const std::string s(v);
     if (s == "0") {
-        return 0;
+        return cfg;
     }
-    if (s == "flat0") {
-        return 1;
+    const auto bad = [&s]() {
+        return std::invalid_argument(
+            "MITER_EXP_EBLEAF: expected 0 or flat0|flat|hier|hier0 [,sand][,ml], got " + s);
+    };
+    std::size_t pos = 0U;
+    bool first = true;
+    while (pos <= s.size()) {
+        const std::size_t c = s.find(',', pos);
+        const std::string tok =
+            s.substr(pos, (c == std::string::npos) ? std::string::npos : c - pos);
+        if (first) {
+            if (tok == "flat0") {
+                cfg.mode = 1;
+            } else if (tok == "flat") {
+                cfg.mode = 2;
+            } else if (tok == "hier") {
+                cfg.mode = 3;
+            } else if (tok == "hier0") {
+                cfg.mode = 4;
+            } else {
+                throw bad();
+            }
+            first = false;
+        } else if (tok == "sand") {
+            cfg.sand = true;
+        } else if (tok == "ml") {
+            cfg.ml = true;
+        } else {
+            throw bad();
+        }
+        if (c == std::string::npos) {
+            break;
+        }
+        pos = c + 1U;
     }
-    if (s == "flat") {
-        return 2;
+    if (cfg.ml && cfg.mode < 3) {
+        throw std::invalid_argument("MITER_EXP_EBLEAF: ml needs hier or hier0, got " + s);
     }
-    if (s == "hier") {
-        return 3;
-    }
-    if (s == "hier0") {
-        return 4;
-    }
-    throw std::invalid_argument("MITER_EXP_EBLEAF: expected 0, flat0, flat, hier or hier0, got " +
-                                s);
+    return cfg;
 }
 
 // MITER_EXP_MAXT: "kappa=K[,floor=F][,reps=R][,h3=stack|replace]" or just "K". Unset / "0" = off.
@@ -679,7 +713,12 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     q_int = false;
     loo_f = loo_f_from_env();
     a2 = a2_from_env();
-    ebleaf = ebleaf_from_env();
+    {
+        const EbleafConfig ecfg = ebleaf_from_env();
+        ebleaf = ecfg.mode;
+        ebleaf_sand = ecfg.sand;
+        ebleaf_ml = ecfg.ml;
+    }
     {
         const char* dp = std::getenv("MITER_EXP_SHRINK_DUMP"); // NOLINT(concurrency-mt-unsafe)
         shrink_dump = (dp != nullptr) ? std::string(dp) : std::string();
@@ -2212,8 +2251,16 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
             (void)exp_noise::fit_level(n_final_leaves, cnt, leaf_g, leaf_h, leaf_q2, eb_phi);
             if (ebleaf > 0) {
-                exp_noise::ebleaf_post(ebleaf, actual_depth, leaf_g, leaf_h, eb_phi, lvl_bar.data(),
-                                       eb_post);
+                double sand_phi[kSymMaxLeaves];
+                if (sym.ebleaf_sand) {
+                    // MITER_EXP_EBLEAF sand: sum g^2 / H per unit hessian (noise sum g^2 / H^2).
+                    for (std::size_t l = 0; l < n_final_leaves; ++l) {
+                        sand_phi[l] = (leaf_h[l] > 0.0) ? leaf_q2[l] / leaf_h[l] : 0.0;
+                    }
+                }
+                exp_noise::ebleaf_post(ebleaf, actual_depth, leaf_g, leaf_h,
+                                       sym.ebleaf_sand ? sand_phi : eb_phi, lvl_bar.data(), eb_post,
+                                       nullptr, sym.ebleaf_ml);
             }
         }
         if (a2_pq) {

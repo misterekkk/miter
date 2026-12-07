@@ -558,6 +558,14 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 const bool loo_f = ws.sym.loo_f;
                 const int a2 = ws.sym.a2;
                 const bool a2_pq = a2 > 0 && ws.sym.ucfg.mode == 3; // MITER_EXP_UGAIN=pq
+                // MITER_EXP_EBLEAF: each class's leaves get the posterior means of the EB prior
+                // (as the single-output path; the null bar is the sketch tree's, so not used:
+                // flat / hier act as flat0 / hier0 here). Depth from the leaf count (2^D).
+                const int ebleaf = ws.sym.ebleaf;
+                std::size_t eb_depth = 0U;
+                while ((std::size_t{1} << eb_depth) < L) {
+                    ++eb_depth;
+                }
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1)                                                      \
     num_threads(n_threads) if (n_threads > 1 && n >= 8192U)
@@ -608,10 +616,39 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         cls_sig[k] = sig;
                         cls_tot[k] = tot;
                     }
+                    double eb_post[kMaxSymLeaves] = {};
+                    if (ebleaf > 0) {
+                        // Class k's Q2 = sum g^2 per leaf; phi: the Smyth fit over the leaves, or
+                        // with ",sand" Q2 / H (sandwich noise Q2 / H^2).
+                        double Q2[kMaxSymLeaves] = {};
+                        for (std::size_t i = 0U; i < n; ++i) {
+                            const auto gv = static_cast<double>(gk[i]);
+                            Q2[leaf_of[i]] += gv * gv;
+                        }
+                        double eb_phi[kMaxSymLeaves] = {};
+                        if (ws.sym.ebleaf_sand) {
+                            for (std::size_t l = 0U; l < L; ++l) {
+                                eb_phi[l] = (H[l] > 0.0) ? Q2[l] / H[l] : 0.0;
+                            }
+                        } else {
+                            double cnt[kMaxSymLeaves];
+                            for (std::size_t l = 0U; l < L; ++l) {
+                                cnt[l] = static_cast<double>(C[l]);
+                            }
+                            (void)exp_noise::fit_level(L, cnt, G, H, Q2, eb_phi);
+                        }
+                        const double no_bar[8] = {};
+                        const int mode = (ebleaf == 2) ? 1 : (ebleaf == 3) ? 4 : ebleaf;
+                        exp_noise::ebleaf_post(mode, eb_depth, G, H, eb_phi, no_bar, eb_post,
+                                               nullptr, ws.sym.ebleaf_ml);
+                    }
                     for (std::size_t l = 0U; l < L; ++l) {
                         const double denom = H[l] + lam;
                         val[l] = (C[l] > 0 && denom > 0.0) ? lr * (-G[l] / denom) : 0.0;
-                        if (a2 > 0 && val[l] != 0.0) {
+                        if (ebleaf > 0) {
+                            // MITER_EXP_EBLEAF: the posterior mean replaces -G / (H + lambda), A2.
+                            val[l] = (C[l] > 0 && H[l] > 0.0) ? lr * (-eb_post[l]) : 0.0;
+                        } else if (a2 > 0 && val[l] != 0.0) {
                             val[l] = lr * ((-G[l] / denom) * a2_leaf_factor(a2, G[l], Q[l]));
                         }
                         lv[l * K + k] = val[l];

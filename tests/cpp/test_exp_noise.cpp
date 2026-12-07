@@ -334,6 +334,47 @@ TEST(ExpNoise, EbleafPosterior) {
     EXPECT_EQ(post[1], 0.0);
 }
 
+// MITER_EXP_EBLEAF ml: tau^2 by ML on sibling contrasts. A one-level tree with a strong split keeps
+// its leaves; equal means give tau^2 = 0. On a two-level tree whose second level has one precise
+// contrast with no spread and one contrast of two tiny-H children with a huge raw difference, the
+// moments estimate of tau_2^2 is carried by the tiny-H pair; ML weights it by its precision.
+TEST(ExpNoise, EbleafMlContrasts) {
+    const double bar[8] = {};
+    double post[4];
+    double tau2[9];
+    const double H[2] = {100.0, 100.0};
+    const double phi[2] = {1.0, 1.0};
+    const double G1[2] = {100.0, -100.0};
+    en::ebleaf_post(4, 1U, G1, H, phi, bar, post, tau2, true);
+    EXPECT_NEAR(tau2[1], 0.5 * (4.0 - 0.02), 1e-9); // one contrast: (c^2 - s^2) / 2
+    EXPECT_GT(post[0], 0.97);
+    EXPECT_LT(post[1], -0.97);
+    const double G0[2] = {10.0, 10.0};
+    en::ebleaf_post(4, 1U, G0, H, phi, bar, post, tau2, true);
+    EXPECT_EQ(tau2[1], 0.0);
+    EXPECT_NEAR(post[0], 0.1, 1e-12);
+    // Leaves 0, 1: H 100, means 0.1 / -0.1 (noise var 0.01 each). Leaves 2, 3: H 0.01, means
+    // +250 / -250 with sandwich-sized noise phi 250 (var 25000 each): the moments estimate is
+    // carried by the tiny-H pair (G^2 / H large), ML weights it by its precision.
+    const double G2[4] = {10.0, -10.0, 2.5, -2.5};
+    const double H4[4] = {100.0, 100.0, 0.01, 0.01};
+    const double phi4[4] = {1.0, 1.0, 250.0, 250.0};
+    double t_mom[9];
+    double t_ml[9];
+    en::ebleaf_post(4, 2U, G2, H4, phi4, bar, post, t_mom, false);
+    en::ebleaf_post(4, 2U, G2, H4, phi4, bar, post, t_ml, true);
+    EXPECT_GT(t_mom[2], 5.0);
+    EXPECT_LT(t_ml[2], 0.1);
+    EXPECT_GE(t_ml[2], 0.0);
+    // The ML equation holds at the solution: sum_p (t_p - x) / (s_p^2 + 2 x)^2 = 0.
+    const double x = t_ml[2];
+    const double ta = 0.5 * (0.04 - 0.02);
+    const double tb = 0.5 * (250000.0 - 50000.0);
+    const double va = 0.02 + 2.0 * x;
+    const double vb = 50000.0 + 2.0 * x;
+    EXPECT_NEAR(((ta - x) / (va * va) + (tb - x) / (vb * vb)) * va * va, 0.0, 1e-9);
+}
+
 // MITER_EXP_EBCAT=unb: the sampling-noise variance of a shrunken sum with fixed weights. One leaf:
 // the pooled model's cell variance equals the per-cell B^2 h v; B -> 1 gives h v (UGAIN's Q).
 TEST(ExpNoise, EbcatNoiseVarianceOfShrunkenSum) {

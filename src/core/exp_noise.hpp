@@ -179,6 +179,58 @@ inline double child_q(double phi_p, double d0, double G, double H, double c, dou
     return H * (d0 * phi_p + S * c / H) / (d0 + c - 1.0);
 }
 
+// MITER_EXP_EBLEAF ml: level k's between-sibling variance tau^2 by maximum likelihood on the
+// sibling contrasts (see ebleaf_post). Node sums laid out depth by depth (depth j at 2^j - 1).
+// start: the moments estimate (fixed-point start). Returns >= 0.
+inline double ml_contrast_tau2(std::size_t k, const double* nh, const double* ng, const double* nhp,
+                               double start) noexcept {
+    double c2h[128];
+    double s2[128];
+    std::size_t m = 0U;
+    const std::size_t a0 = (std::size_t{1} << (k + 1U)) - 1U;
+    for (std::size_t u = 0; u < (std::size_t{1} << k); ++u) {
+        const std::size_t a = a0 + 2U * u;
+        const std::size_t b = a + 1U;
+        if (!(nh[a] > 0.0) || !(nh[b] > 0.0)) {
+            continue;
+        }
+        const double c = ng[a] / nh[a] - ng[b] / nh[b];
+        const double s =
+            std::max(nhp[a], 0.0) / (nh[a] * nh[a]) + std::max(nhp[b], 0.0) / (nh[b] * nh[b]);
+        c2h[m] = 0.5 * (c * c - s);
+        s2[m] = s;
+        ++m;
+    }
+    if (m == 0U) {
+        return 0.0;
+    }
+    double x = std::max(start, 0.0);
+    for (int it = 0; it < 200; ++it) {
+        // Weights relative to the smallest variance (<= 1, no overflow).
+        double vmin = 0.0;
+        for (std::size_t j = 0; j < m; ++j) {
+            const double v = s2[j] + 2.0 * x;
+            vmin = (j == 0U || v < vmin) ? v : vmin;
+        }
+        vmin = std::max(vmin, 1e-300);
+        double sw = 0.0;
+        double swt = 0.0;
+        for (std::size_t j = 0; j < m; ++j) {
+            const double q = vmin / std::max(s2[j] + 2.0 * x, 1e-300);
+            const double w = q * q;
+            sw += w;
+            swt += w * c2h[j];
+        }
+        const double nx = (sw > 0.0) ? std::max(swt / sw, 0.0) : 0.0;
+        const bool done = std::abs(nx - x) <= 1e-12 * std::max(nx, 1e-300);
+        x = nx;
+        if (done) {
+            break;
+        }
+    }
+    return x;
+}
+
 // MITER_EXP_EBLEAF: the posterior means of a symmetric tree's D-level leaves (2^D, leaf id =
 // parent << 1 | side) under an empirical-Bayes prior estimated from the same tree.
 // Observation per leaf: v_l = G_l / H_l with noise variance phi_l / H_l (phi_l: the Smyth fit
@@ -192,10 +244,18 @@ inline double child_q(double phi_p, double d0, double G, double H, double c, dou
 //   delta ~ N(0, tau_{d+1}^2) per level, the root mean flat; tau_{d+1}^2 from level d's
 //   debiased gain minus bar_d over its expectation 2 tau^2 sum_p H_a H_b / H_p; the posterior
 //   means by Gaussian message passing up and down the tree (exact for this model).
+// ml (hier modes; the bar is then unused): tau_{d+1}^2 by maximum likelihood on level d's sibling
+//   contrasts instead of the moments above. Each parent p with both children a, b non-empty gives
+//   c_p = v_a - v_b ~ N(0, s_p^2 + 2 tau^2), s_p^2 = r_a + r_b (r = sum H phi / H^2, the children's
+//   noise variances), independent of the parent's mean. The ML equation
+//   sum_p ((c_p^2 - s_p^2) / 2 - tau^2) / (s_p^2 + 2 tau^2)^2 = 0 weights each contrast by its
+//   precision, so a node with tiny H (huge r) cannot carry tau^2 (the moments weight it by H_a H_b
+//   / H_p and divide by the same H). Solved by the fixed point tau^2 <- max(0, weighted mean of
+//   (c_p^2 - s_p^2) / 2), started at the moments value; at most 200 steps, serial.
 // Leaves with H <= 0 get 0. Serial, O(2^D): thread-count independent.
 inline void ebleaf_post(int mode, std::size_t D, const double* G, const double* H,
                         const double* phi, const double* bar, double* post,
-                        double* tau2_out = nullptr) noexcept {
+                        double* tau2_out = nullptr, bool ml = false) noexcept {
     const std::size_t L = std::size_t{1} << D;
     constexpr double kTiny = 1e-300;
     const bool use_bar = (mode == 2 || mode == 3);
@@ -277,10 +337,13 @@ inline void ebleaf_post(int mode, std::size_t D, const double* G, const double* 
                 den += 2.0 * nh[a] * nh[a + 1U] / nh[p];
             }
         }
-        if (use_bar) {
+        if (use_bar && !ml) {
             s -= bar[k];
         }
         tau2[k + 1] = (den > 0.0 && s > 0.0) ? s / den : 0.0;
+        if (ml) {
+            tau2[k + 1] = ml_contrast_tau2(k, nh, ng, nhp, tau2[k + 1]);
+        }
         if (tau2_out != nullptr) {
             tau2_out[k + 1] = tau2[k + 1];
         }
