@@ -15,16 +15,57 @@ uses the bagging fold's validation set with the patience AutoGluon gives its own
 max(20, 300 * 10,000 / n); round(0.3 * best round + 20))). An int gives a fixed patience.
 
 Multiclass uses miter's native C++20 softmax objective (vector leaves).
+
+Experimental switch ``MITER_EXP_UNSEEN_NAN=1`` (read at fit; unset or ``0`` = off, identical to
+the wrapper without it): at prediction, a categorical value that no training row of this model
+had becomes NaN. AutoGluon's preprocessing turns training levels seen once into NaN but passes
+the same values, and levels never seen, to the test rows as their own category, which miter
+treats as OTHER (absent at every split). With the switch both kinds follow the side miter learned
+for NaN, i.e. from the levels seen once (Good-Turing: unseen levels behave like rare ones).
+Training, early stopping and the trees are unchanged.
 """
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import numpy as np
 from autogluon.common.features.types import R_CATEGORY, R_FLOAT, R_INT, R_OBJECT
 from autogluon.core.constants import BINARY, MULTICLASS, REGRESSION
 from autogluon.core.models import AbstractModel
+
+
+def _unseen_nan_from_env() -> bool:
+    """MITER_EXP_UNSEEN_NAN: unset or "0" = off, "1" = on; anything else is an error."""
+    value = os.environ.get("MITER_EXP_UNSEEN_NAN", "0")
+    if value not in ("0", "1"):
+        raise ValueError(f"MITER_EXP_UNSEEN_NAN={value!r}: expected 0 or 1")
+    return value == "1"
+
+
+def _seen_levels(X: Any) -> dict[str, Any]:
+    """The values each categorical column takes in the training rows."""
+    import pandas as pd
+
+    return {c: pd.Index(X[c].dropna().unique().tolist()) for c in X.columns if isinstance(X[c].dtype, pd.CategoricalDtype)}
+
+
+def _unseen_to_nan(X: Any, seen: dict[str, Any]) -> Any:
+    """X with every categorical value absent from ``seen`` set to NaN (a copy only when needed)."""
+    copied = False
+    for c, levels in seen.items():
+        if c not in X.columns:
+            continue
+        col = X[c]
+        mask = col.notna().to_numpy() & ~col.isin(levels).to_numpy()
+        if mask.any():
+            if not copied:
+                X = X.copy()
+                copied = True
+            X[c] = col.where(~mask)
+    return X
+
 
 _DEFAULTS: dict[str, Any] = {
     "n_estimators": 10000,
@@ -167,6 +208,7 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
         del kwargs
         params = self._get_model_params()
         X = self._prep(self.preprocess(X, is_train=True))
+        self._seen_levels: dict[str, Any] | None = _seen_levels(X) if _unseen_nan_from_env() else None
         has_val = X_val is not None
         if self.problem_type == MULTICLASS:
             y_arr = np.asarray(y, dtype=np.int64)
@@ -204,6 +246,9 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
 
     def _predict_proba(self, X: Any, **kwargs: Any) -> Any:
         X = self._prep(self.preprocess(X, **kwargs))
+        seen = getattr(self, "_seen_levels", None)
+        if seen is not None:
+            X = _unseen_to_nan(X, seen)
         if self.problem_type == MULTICLASS:
             proba = self.model.predict_proba(X)
             present = getattr(self, "_present_classes", None)
