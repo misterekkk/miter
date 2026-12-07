@@ -205,6 +205,10 @@ inline bool eval_multi_leaf_gain_ug(const double* gl_arr, const double* hl_arr,
             }
             return false;
         }
+        // As eval_multi_leaf_gain (outside audit 2026-12-07, Bug 5: 0/0 = NaN dropped the level).
+        if (sym_unregularized_empty_side(hl, hr, 1e-12 * leaf_h[l], lam, min_h)) {
+            continue;
+        }
         const double gl = gl_arr[l];
         const double gr = leaf_g[l] - gl;
         const double ql = ug_child_q(pq, l, gl, hl, cl, ql_arr[l]);
@@ -609,6 +613,9 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
         const double hr = lh - hv;
         if (hv < min_h || hr < min_h) {
             return (hv <= 0.0 || hr <= hz) ? 0U : 2U;
+        }
+        if (sym_unregularized_empty_side(hv, hr, hz, lam, min_h)) {
+            return 0U; // as the plain scorers (outside audit 2026-12-07, Bug 5)
         }
         const double gr = lg - gv;
         const double qv2 = ug_child_q(pq, leaf, gv, hv, cv, qv);

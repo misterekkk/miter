@@ -108,3 +108,21 @@ def test_b2_pruned_levels_leave_no_ctr_tables(monkeypatch):
                        random_state=0).fit(df, y)
     n_tables, n_used = _ctr_tables_used(_json(m))
     assert n_tables == n_used, (n_tables, n_used)  # was 2 stored, 1 used
+
+
+# Outside audit Bug 5 (and audit 2026-12-05 SPLIT#1): the UGAIN scorers lacked the empty-side guard of the plain
+# scorers, so at lambda_l2 = 0 and min_sum_hessian_in_leaf = 0 a side of honest half-B rows (h = 0) gave 0/0 = NaN
+# and dropped a valid level.
+@pytest.mark.parametrize("ug", ["1", "pq"])
+def test_ugain_skips_zero_hessian_sides_like_the_plain_scorer(monkeypatch, ug):
+    X = np.column_stack([np.repeat([0.0, 1.0], 20), np.tile(np.arange(20, dtype=np.float64), 2)])
+    y = np.zeros(40)
+    y[20] = 100.0
+    kw = dict(n_estimators=1, max_depth=2, lambda_l2=0.0, min_sum_hessian_in_leaf=0.0, min_data_in_leaf=1,
+              honest_min_depth=2, m_mult=0, early_stopping_rounds=None, n_jobs=1, random_state=4)
+    _env(monkeypatch, {})
+    base = _json(MiterRegressor(**kw).fit(X, y))["trees"][0]["levels"]
+    _env(monkeypatch, {"MITER_EXP_UGAIN": ug})
+    lv = _json(MiterRegressor(**kw).fit(X, y))["trees"][0]["levels"]
+    assert len(base) == 2
+    assert len(lv) == 2, lv  # was 1: the depth-2 candidate's gain was NaN
