@@ -43,7 +43,8 @@ class LinearBase:
 
     def _raw(self, X: Any) -> NDArray[np.float64]:
         Z = np.asarray(X[self.cols], dtype=np.float64)
-        if getattr(self, "ref", None) is not None:
+        ranks: dict[int, NDArray[np.float64]] | None = getattr(self, "ref", None)
+        if ranks is not None:
             # Every column but time enters by its training mid-rank in [0, 1] (the empirical CDF), so
             # a heavy tail neither sets the slope nor, beyond the training range, multiplies it: on
             # garments a ridge on raw `incentive` (train max 138, test rows 960 and 3600) gave a base
@@ -51,7 +52,7 @@ class LinearBase:
             # (notes/grouped_temporal/verify). The time column stays raw: its slope is the trend the
             # base exists to carry past the range.
             Z = Z.copy()
-            for j, ref in self.ref.items():
+            for j, ref in ranks.items():
                 v = Z[:, j]
                 ok = np.isfinite(v)
                 if len(ref):
