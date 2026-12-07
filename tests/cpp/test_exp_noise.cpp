@@ -1,7 +1,9 @@
 // MITER_EXP_UGAIN=pq: the pooled-noise model (core/exp_noise.hpp) and the EBCAT pieces it feeds
 // (per-leaf noise in the DerSimonian-Laird estimate, posterior variance of a shrunken sum).
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <limits>
 #include <vector>
@@ -107,4 +109,251 @@ TEST(ExpNoise, EbcatPerLeafNoiseAndPosteriorVariance) {
     EXPECT_EQ(miter::ebcat_post_var(20.0, 0.0, 2.0), 0.0);
     EXPECT_NEAR(miter::ebcat_post_var(20.0, 0.1, 2.0), 2.0 * 20.0 * (2.0 / 4.0), 1e-12);
     EXPECT_EQ(miter::ebcat_post_var(0.0, 0.1, 2.0), 0.0);
+}
+
+// MITER_EXP_EBCAT=pool: with one leaf the two-level model is ebcat_tau2's model (tau_g^2 = 0).
+TEST(ExpNoise, EbcatPoolOneLeafEqualsDerSimonianLaird) {
+    std::vector<miter::HistBin> hist(8);
+    const double means[6] = {0.3, -0.3, 0.1, -0.1, 0.2, -0.2};
+    for (int b = 0; b < 6; ++b) {
+        hist[static_cast<std::size_t>(b)] = {20.0 * means[b], 20.0, 20};
+    }
+    const double v = 1.0;
+    double m = 0.0;
+    const double tau2 = miter::ebcat_tau2(hist.data(), 1U, 8U, 8U, nullptr, v, &m, &v);
+    double m2 = 0.0;
+    std::vector<double> gt(8);
+    std::vector<double> pv(8);
+    ASSERT_TRUE(miter::ebcat_pool(hist.data(), 1U, 8U, 8U, nullptr, &v, &m2, gt.data(), pv.data()));
+    EXPECT_NEAR(m2, m, 1e-15);
+    for (int b = 0; b < 6; ++b) {
+        const auto& hb = hist[static_cast<std::size_t>(b)];
+        EXPECT_NEAR(gt[static_cast<std::size_t>(b)], miter::ebcat_shrunk_g(hb.g, hb.h, m, tau2, v),
+                    1e-12);
+        EXPECT_NEAR(pv[static_cast<std::size_t>(b)], miter::ebcat_post_var(hb.h, tau2, v), 1e-12);
+    }
+    EXPECT_EQ(gt[7], 0.0);
+    // Noise variance 2: no evidence (as ebcat_tau2 = 0).
+    const double v2 = 2.0;
+    EXPECT_FALSE(
+        miter::ebcat_pool(hist.data(), 1U, 8U, 8U, nullptr, &v2, &m2, gt.data(), pv.data()));
+}
+
+// MITER_EXP_EBCAT=pool: an effect shared by many small leaves is pooled over them (shrunk with
+// the bin's summed hessian), where the per-cell model shrinks each tiny cell on its own.
+TEST(ExpNoise, EbcatPoolSharedEffectAcrossLeaves) {
+    const std::size_t L = 16U;
+    const std::size_t nb = 4U;
+    std::vector<miter::HistBin> hist(L * nb);
+    const double eff[4] = {0.4, -0.4, 0.2, -0.2};
+    for (std::size_t l = 0; l < L; ++l) {
+        for (std::size_t b = 0; b < nb; ++b) {
+            hist[l * nb + b] = {3.0 * eff[b], 3.0, 3}; // 3 rows per cell, same effect in every leaf
+        }
+    }
+    std::vector<double> v(L, 1.0);
+    std::vector<double> m(L);
+    std::vector<double> gt(L * nb);
+    std::vector<double> pv(L * nb);
+    ASSERT_TRUE(miter::ebcat_pool(hist.data(), L, nb, nb, nullptr, v.data(), m.data(), gt.data(),
+                                  pv.data()));
+    std::vector<double> m1(L);
+    const double tau2 =
+        miter::ebcat_tau2(hist.data(), L, nb, nb, nullptr, 1.0, m1.data(), v.data());
+    const double cell = miter::ebcat_shrunk_g(3.0 * 0.4, 3.0, m1[0], tau2, 1.0);
+    // pooled: alpha's noise 1 / 48, much closer to the raw 1.2 than the per-cell shrink
+    EXPECT_GT(gt[0], cell);
+    EXPECT_LT(gt[0], 1.2 + 1e-12);
+    EXPECT_GT(gt[0], 0.8 * 1.2); // tau_a^2 / (tau_a^2 + 1 / 48) ~ 0.84; per cell ~ 0.23
+}
+
+// MITER_EXP_EBCAT=pool,tot / totg: one leaf is the per-cell model either way; with two leaves that
+// agree, the bins' moment alone (q 4.1 on 3 df) passes its own gate, but the full table (q 4.1 on 6
+// df) shows no between-cell variance, so the single total gate says no evidence.
+TEST(ExpNoise, EbcatPoolTotalGate) {
+    std::vector<miter::HistBin> one(8);
+    const double means[6] = {0.3, -0.3, 0.1, -0.1, 0.2, -0.2};
+    for (int b = 0; b < 6; ++b) {
+        one[static_cast<std::size_t>(b)] = {20.0 * means[b], 20.0, 20};
+    }
+    const double v = 1.0;
+    double m1 = 0.0;
+    double m2 = 0.0;
+    std::vector<double> gt1(8);
+    std::vector<double> pv1(8);
+    std::vector<double> gt2(8);
+    std::vector<double> pv2(8);
+    ASSERT_TRUE(
+        miter::ebcat_pool(one.data(), 1U, 8U, 8U, nullptr, &v, &m1, gt1.data(), pv1.data()));
+    ASSERT_TRUE(miter::ebcat_pool(one.data(), 1U, 8U, 8U, nullptr, &v, &m2, gt2.data(), pv2.data(),
+                                  nullptr, 1));
+    for (std::size_t b = 0; b < 8U; ++b) {
+        EXPECT_NEAR(gt2[b], gt1[b], 1e-12);
+        EXPECT_NEAR(pv2[b], pv1[b], 1e-12);
+    }
+    const double d[4] = {0.2, -0.2, 0.25, -0.25};
+    std::vector<miter::HistBin> two(8);
+    for (std::size_t l = 0; l < 2U; ++l) {
+        for (std::size_t b = 0; b < 4U; ++b) {
+            two[l * 4U + b] = {10.0 * d[b], 10.0, 10};
+        }
+    }
+    const double vv[2] = {1.0, 1.0};
+    double mm[2];
+    std::vector<double> gt(8);
+    std::vector<double> pv(8);
+    EXPECT_TRUE(miter::ebcat_pool(two.data(), 2U, 4U, 4U, nullptr, vv, mm, gt.data(), pv.data()));
+    EXPECT_FALSE(miter::ebcat_pool(two.data(), 2U, 4U, 4U, nullptr, vv, mm, gt.data(), pv.data(),
+                                   nullptr, 1));
+    // "totg": alpha keeps its own gate; tau_g^2 = 0 (no total evidence), as pool's here, so the
+    // two agree.
+    std::vector<double> gtg(8);
+    std::vector<double> pvg(8);
+    ASSERT_TRUE(miter::ebcat_pool(two.data(), 2U, 4U, 4U, nullptr, vv, mm, gt.data(), pv.data()));
+    ASSERT_TRUE(miter::ebcat_pool(two.data(), 2U, 4U, 4U, nullptr, vv, mm, gtg.data(), pvg.data(),
+                                  nullptr, 2));
+    for (std::size_t i = 0; i < 8U; ++i) {
+        EXPECT_NEAR(gtg[i], gt[i], 1e-12);
+        EXPECT_NEAR(pvg[i], pv[i], 1e-12);
+    }
+}
+
+// MITER_EXP_EBCAT=pool,share: the running pool is the DerSimonian-Laird meta-analysis of the
+// tables' raw tau_g^2 moments; a prior with omega^2 = 0 sets every table's tau_g^2 to mu vbar.
+TEST(ExpNoise, EbcatPoolSharedVariancePrior) {
+    miter::EbVarPool pool;
+    miter::EbVarShare pr;
+    EXPECT_FALSE(pool.prior(pr));
+    pool.add(0.5, 1.0);
+    pool.add(std::numeric_limits<double>::quiet_NaN(), 1.0); // no within-bin df: ignored
+    EXPECT_FALSE(pool.prior(pr));
+    pool.add(0.5, 4.0);
+    ASSERT_TRUE(pool.prior(pr));
+    EXPECT_NEAR(pr.mu, 0.5, 1e-15); // omega^2 = 0: the random-effects mean is the fixed one
+    EXPECT_EQ(pr.omega2, 0.0);
+    pool.add(10.0, 0.01); // far from the others: between-table spread
+    ASSERT_TRUE(pool.prior(pr));
+    EXPECT_GT(pr.omega2, 0.0);
+    // Two leaves with opposite category effects: pool sees a leaf-specific (gamma) variance.
+    const double d[4] = {0.5, -0.5, 0.4, -0.4};
+    std::vector<miter::HistBin> two(8);
+    for (std::size_t l = 0; l < 2U; ++l) {
+        for (std::size_t b = 0; b < 4U; ++b) {
+            const double e = (l == 0U) ? d[b] : -d[b];
+            two[l * 4U + b] = {20.0 * e, 20.0, 20};
+        }
+    }
+    const double vv[2] = {1.0, 1.0};
+    double mm[2];
+    double raw[2];
+    std::vector<double> gp(8);
+    std::vector<double> pp(8);
+    std::vector<double> gs(8);
+    std::vector<double> ps(8);
+    ASSERT_TRUE(miter::ebcat_pool(two.data(), 2U, 4U, 4U, nullptr, vv, mm, gp.data(), pp.data(),
+                                  nullptr, 0, nullptr, raw));
+    EXPECT_GT(raw[0], 0.0);
+    EXPECT_GT(raw[1], 0.0);
+    const miter::EbVarShare zero{};
+    // A zero prior (all earlier tables null, no spread) removes the interaction: no evidence left.
+    EXPECT_FALSE(miter::ebcat_pool(two.data(), 2U, 4U, 4U, nullptr, vv, mm, gs.data(), ps.data(),
+                                   nullptr, 3, &zero));
+    // Without a prior, share is pool.
+    ASSERT_TRUE(miter::ebcat_pool(two.data(), 2U, 4U, 4U, nullptr, vv, mm, gs.data(), ps.data(),
+                                  nullptr, 3, nullptr));
+    for (std::size_t i = 0; i < 8U; ++i) {
+        EXPECT_EQ(gs[i], gp[i]);
+    }
+    // A prior centred on this table's own estimate with no spread keeps it.
+    const miter::EbVarShare own{raw[0], 0.0};
+    ASSERT_TRUE(miter::ebcat_pool(two.data(), 2U, 4U, 4U, nullptr, vv, mm, gs.data(), ps.data(),
+                                  nullptr, 3, &own));
+    for (std::size_t i = 0; i < 8U; ++i) {
+        EXPECT_NEAR(gs[i], gp[i], 1e-9);
+    }
+}
+
+// MITER_EXP_EBCAT=share: the incremental random-effects mean (power sums at an anchor) equals
+// the direct sum over all tables to rounding, with O(1) amortised rebuilds.
+TEST(ExpNoise, EbVarPoolIncrementalMatchesDirect) {
+    miter::EbVarPool pool;
+    std::uint64_t z = 12345U;
+    const auto unif = [&z]() {
+        z = z * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<double>(z >> 11U) * 0x1.0p-53;
+    };
+    double worst = 0.0;
+    for (int j = 0; j < 3000; ++j) {
+        const double v = 1e-5 * (0.2 + 5.0 * unif() * unif());
+        const double r = 0.004 + 0.01 * (unif() - 0.5) + 0.003 * (unif() - 0.5);
+        pool.add(r, v);
+        miter::EbVarShare pr;
+        if (!pool.prior(pr)) {
+            continue;
+        }
+        double sw = 0.0;
+        double swx = 0.0;
+        for (std::size_t i = 0; i < pool.rho.size(); ++i) {
+            const double w = 1.0 / (pool.var[i] + pr.omega2);
+            sw += w;
+            swx += w * pool.rho[i];
+        }
+        worst = std::max(worst, std::abs(pr.mu - swx / sw) / std::abs(swx / sw));
+    }
+    EXPECT_LT(worst, 1e-12);
+    EXPECT_LT(pool.rebuilds, 300U); // vs 3000 direct passes
+}
+
+// MITER_EXP_EBLEAF: flat prior with tau2 = 0 gives every leaf the root mean; hier on a one-level
+// tree with a strong split keeps the leaves near their own means; hier0 / flat0 ignore bar.
+TEST(ExpNoise, EbleafPosterior) {
+    const double G0[2] = {10.0, 10.0};
+    const double H[2] = {100.0, 100.0};
+    const double phi[2] = {1.0, 1.0};
+    const double bar[8] = {};
+    double post[2];
+    en::ebleaf_post(1, 1U, G0, H, phi, bar, post); // equal means: no spread, tau2 = 0
+    EXPECT_NEAR(post[0], 0.1, 1e-12);
+    EXPECT_NEAR(post[1], 0.1, 1e-12);
+    const double G1[2] = {100.0, -100.0}; // means +1 / -1, noise var 0.01 each
+    for (int mode : {1, 3, 4}) {
+        en::ebleaf_post(mode, 1U, G1, H, phi, bar, post);
+        EXPECT_GT(post[0], 0.97) << mode;
+        EXPECT_LT(post[1], -0.97) << mode;
+        EXPECT_LE(post[0], 1.0 + 1e-12) << mode;
+    }
+    // A level whose gain is below its null bar collapses to the parent under hier / flat.
+    const double big_bar[8] = {1e9};
+    en::ebleaf_post(3, 1U, G1, H, phi, big_bar, post);
+    EXPECT_NEAR(post[0], 0.0, 1e-9);
+    en::ebleaf_post(4, 1U, G1, H, phi, big_bar, post); // hier0 ignores the bar
+    EXPECT_GT(post[0], 0.97);
+    // Empty leaf: 0.
+    const double H2[2] = {100.0, 0.0};
+    en::ebleaf_post(3, 1U, G1, H2, phi, bar, post);
+    EXPECT_EQ(post[1], 0.0);
+}
+
+// MITER_EXP_EBCAT=unb: the sampling-noise variance of a shrunken sum with fixed weights. One leaf:
+// the pooled model's cell variance equals the per-cell B^2 h v; B -> 1 gives h v (UGAIN's Q).
+TEST(ExpNoise, EbcatNoiseVarianceOfShrunkenSum) {
+    EXPECT_NEAR(miter::ebcat_noise_var(20.0, 1e12, 2.0), 40.0, 1e-6);
+    EXPECT_EQ(miter::ebcat_noise_var(20.0, 0.0, 2.0), 0.0);
+    EXPECT_NEAR(miter::ebcat_noise_var(20.0, 0.1, 2.0), 0.25 * 20.0 * 2.0, 1e-12);
+    std::vector<miter::HistBin> hist(8);
+    const double means[6] = {0.3, -0.3, 0.1, -0.1, 0.2, -0.2};
+    for (int b = 0; b < 6; ++b) {
+        hist[static_cast<std::size_t>(b)] = {20.0 * means[b], 20.0, 20};
+    }
+    const double v = 1.0;
+    double m = 0.0;
+    const double tau2 = miter::ebcat_tau2(hist.data(), 1U, 8U, 8U, nullptr, v, &m, &v);
+    std::vector<double> gt(8);
+    std::vector<double> pv(8);
+    std::vector<double> nv(8);
+    ASSERT_TRUE(miter::ebcat_pool(hist.data(), 1U, 8U, 8U, nullptr, &v, &m, gt.data(), pv.data(),
+                                  nv.data()));
+    for (int b = 0; b < 6; ++b) {
+        EXPECT_NEAR(nv[static_cast<std::size_t>(b)], miter::ebcat_noise_var(20.0, tau2, v), 1e-12);
+    }
 }

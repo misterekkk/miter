@@ -762,14 +762,13 @@ AxisSplitCandidate scan_sym_axis_feature(
     double gain_floor = -std::numeric_limits<double>::infinity(), const HistBin* qh = nullptr,
     const double* leaf_q = nullptr, const UgNoise* pq = nullptr) noexcept;
 
-CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::size_t n_leaves,
-                                       const HistBin* fh, const double* leaf_g,
-                                       const double* leaf_h, const std::int32_t* leaf_c,
-                                       double total_h, double lam, double min_h, std::int32_t min_c,
-                                       double min_gain, const Params& params,
-                                       const HistBin* qh = nullptr, const double* leaf_q = nullptr,
-                                       double ebcat_v = -1.0, const UgNoise* pq = nullptr,
-                                       bool eb_own_prior = false) noexcept;
+CatSplitCandidate scan_sym_cat_feature(
+    std::uint32_t f, std::uint16_t nb, std::size_t n_leaves, const HistBin* fh,
+    const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c, double total_h,
+    double lam, double min_h, std::int32_t min_c, double min_gain, const Params& params,
+    const HistBin* qh = nullptr, const double* leaf_q = nullptr, double ebcat_v = -1.0,
+    const UgNoise* pq = nullptr, bool eb_own_prior = false, bool eb_pool = false,
+    bool eb_unb = false, int eb_tot = 0, const EbVarShare* eb_share = nullptr) noexcept;
 
 std::size_t collect_small_pair_rows(const std::uint8_t* leaf_ids, const std::uint32_t* rows,
                                     std::size_t n_root, bool is_contiguous, const float* g_seq,

@@ -541,7 +541,8 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                                        double total_h, double lam, double min_h, std::int32_t min_c,
                                        double min_gain, const Params& params, const HistBin* qh,
                                        const double* leaf_q, double ebcat_v, const UgNoise* pq,
-                                       bool eb_own_prior) noexcept {
+                                       bool eb_own_prior, bool eb_pool, bool eb_unb, int eb_tot,
+                                       const EbVarShare* eb_share) noexcept {
     CatSplitCandidate cand;
     double tot_g[256] = {};
     double tot_h[256] = {};
@@ -643,7 +644,43 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     double eb_leaf_g[kSymMaxLeaves];
     double eb_v[kSymMaxLeaves];
     double eb_negv[kSymMaxLeaves]; // minus the leaf's posterior variance (its "Q")
-    if (eb) {
+    // MITER_EXP_EBCAT=pool: per-cell posterior sums and variances from the two-level model.
+    thread_local std::vector<double> pool_gt;
+    thread_local std::vector<double> pool_pv;
+    thread_local std::vector<double> pool_nv;
+    // MITER_EXP_EBCAT=unb: Q of a cell = the sampling-noise variance of its shrunken sum (score
+    // G~^2 - Q, null mean 0 for any tau2), in place of minus its posterior variance.
+    const bool unb = eb && eb_unb && qh != nullptr;
+    if (eb && eb_pool) {
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            eb_v[l] = (pq != nullptr) ? pq->phi[l] : ebcat_v;
+        }
+        pool_gt.resize(n_leaves * nb);
+        pool_pv.resize(n_leaves * nb);
+        pool_nv.resize(unb ? n_leaves * nb : 0U);
+        double raw[2];
+        const bool ok =
+            ebcat_pool(fh, n_leaves, nb, nb, leaf_c, eb_v, eb_m, pool_gt.data(), pool_pv.data(),
+                       unb ? pool_nv.data() : nullptr, eb_tot, eb_share, raw);
+        cand.eb_rho = raw[0];
+        cand.eb_rho_var = raw[1];
+        if (!ok) {
+            return cand;
+        }
+        std::fill(tot_g, tot_g + nb, 0.0);
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            eb_leaf_g[l] = 0.0;
+            eb_negv[l] = 0.0;
+            if (leaf_c[l] <= 0) {
+                continue;
+            }
+            for (std::uint16_t b = 0; b < nb; ++b) {
+                tot_g[b] += pool_gt[l * nb + b];
+                eb_leaf_g[l] += pool_gt[l * nb + b];
+                eb_negv[l] += unb ? pool_nv[l * nb + b] : -pool_pv[l * nb + b];
+            }
+        }
+    } else if (eb) {
         for (std::size_t l = 0; l < n_leaves; ++l) {
             eb_v[l] = (pq != nullptr) ? pq->phi[l] : ebcat_v;
         }
@@ -665,7 +702,8 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                     const double gt = ebcat_shrunk_g(hb.g, hb.h, eb_m[l], eb_tau2, eb_v[l]);
                     tot_g[b] += gt;
                     eb_leaf_g[l] += gt;
-                    eb_negv[l] -= ebcat_post_var(hb.h, eb_tau2, eb_v[l]);
+                    eb_negv[l] += unb ? ebcat_noise_var(hb.h, eb_tau2, eb_v[l])
+                                      : -ebcat_post_var(hb.h, eb_tau2, eb_v[l]);
                 }
             }
         }
@@ -675,12 +713,21 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     const UgNoise* pq_use = eb_post ? nullptr : pq;
     const auto bin_g = [&](std::size_t l, std::size_t b) {
         const HistBin& hb = fh[l * nb + b];
+        if (eb && eb_pool) {
+            return pool_gt[l * nb + b];
+        }
         return eb ? ((hb.c > 0) ? ebcat_shrunk_g(hb.g, hb.h, eb_m[l], eb_tau2, eb_v[l]) : 0.0)
                   : hb.g;
     };
     const auto bin_q = [&](std::size_t l, std::size_t b) {
         if (eb_post) {
             const HistBin& hb = fh[l * nb + b];
+            if (eb_pool) {
+                return unb ? pool_nv[l * nb + b] : -pool_pv[l * nb + b];
+            }
+            if (unb) {
+                return (hb.c > 0) ? ebcat_noise_var(hb.h, eb_tau2, eb_v[l]) : 0.0;
+            }
             return (hb.c > 0) ? -ebcat_post_var(hb.h, eb_tau2, eb_v[l]) : 0.0;
         }
         return qh[l * nb + b].g;

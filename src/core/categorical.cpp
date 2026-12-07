@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace miter {
 
@@ -111,6 +112,249 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
     // D / v - df over W / v: (D - df v) / W.
     const double tau2 = (d_sum - df * v) / w_sum;
     return (tau2 > 0.0 && std::isfinite(tau2)) ? tau2 : 0.0;
+}
+
+bool ebcat_pool(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
+                const std::int32_t* leaf_c, const double* v_leaf, double* m_out, double* gt_out,
+                double* pv_out, double* nv_out, int total_gate, const EbVarShare* share,
+                double* raw_out) noexcept {
+    const auto used = [&](std::size_t l, std::size_t b) {
+        const HistBin& hb = fh[l * stride + b];
+        const double vl = v_leaf[l];
+        return (leaf_c == nullptr || leaf_c[l] > 0) && hb.c > 0 && hb.h > 0.0 && vl > 0.0 &&
+               std::isfinite(vl);
+    };
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        m_out[l] = 0.0;
+        double gl = 0.0;
+        double hl = 0.0;
+        for (std::size_t b = 0; b < nb; ++b) {
+            gt_out[l * stride + b] = 0.0;
+            pv_out[l * stride + b] = 0.0;
+            if (nv_out != nullptr) {
+                nv_out[l * stride + b] = 0.0;
+            }
+            if (used(l, b)) {
+                gl += fh[l * stride + b].g;
+                hl += fh[l * stride + b].h;
+            }
+        }
+        if (hl > 0.0) {
+            m_out[l] = gl / hl;
+        }
+    }
+    const auto dev = [&](std::size_t l, std::size_t b) {
+        const HistBin& hb = fh[l * stride + b];
+        return hb.g / hb.h - m_out[l];
+    };
+    // tau_g^2: cells of one bin around the bin's precision-weighted mean (weights h / v_l).
+    double q_g = 0.0;
+    double df_g = 0.0;
+    double w_g = 0.0;
+    for (std::size_t b = 0; b < nb; ++b) {
+        double s1 = 0.0;
+        double s2 = 0.0;
+        double sd = 0.0;
+        int k = 0;
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            if (used(l, b)) {
+                const double w = fh[l * stride + b].h / v_leaf[l];
+                s1 += w;
+                s2 += w * w;
+                sd += w * dev(l, b);
+                ++k;
+            }
+        }
+        if (k < 2) {
+            continue;
+        }
+        const double db = sd / s1;
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            if (used(l, b)) {
+                const double w = fh[l * stride + b].h / v_leaf[l];
+                const double e = dev(l, b) - db;
+                q_g += w * e * e;
+            }
+        }
+        df_g += static_cast<double>(k - 1);
+        w_g += s1 - s2 / s1;
+    }
+    double tau_g = (w_g > 0.0) ? (q_g - df_g) / w_g : 0.0;
+    // MITER_EXP_EBCAT=share: this table's raw moment in noise units (vbar = H-weighted mean v_l).
+    double hv = 0.0;
+    double hsum = 0.0;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        for (std::size_t b = 0; b < nb; ++b) {
+            if (used(l, b)) {
+                hv += fh[l * stride + b].h * v_leaf[l];
+                hsum += fh[l * stride + b].h;
+            }
+        }
+    }
+    const double vbar = (hsum > 0.0) ? hv / hsum : 0.0;
+    const double rho = (vbar > 0.0 && df_g > 0.0 && w_g > 0.0)
+                           ? tau_g / vbar
+                           : std::numeric_limits<double>::quiet_NaN();
+    const double rho_var = 2.0 * df_g / (w_g * vbar * w_g * vbar);
+    if (raw_out != nullptr) {
+        raw_out[0] = (std::isfinite(rho) && std::isfinite(rho_var))
+                         ? rho
+                         : std::numeric_limits<double>::quiet_NaN();
+        raw_out[1] = std::isfinite(raw_out[0]) ? rho_var : std::numeric_limits<double>::quiet_NaN();
+    }
+    if (total_gate == 3 && share != nullptr && std::isfinite(rho) && std::isfinite(rho_var)) {
+        const double k = (share->omega2 > 0.0) ? share->omega2 / (share->omega2 + rho_var) : 0.0;
+        tau_g = (share->mu + k * (rho - share->mu)) * vbar;
+    }
+    if (!(tau_g > 0.0) || !std::isfinite(tau_g)) {
+        tau_g = 0.0;
+    }
+    // tau_a^2: the bins' pooled means D_b (noise s_b = 1 / P_b) around their weighted mean.
+    double u = 0.0;
+    double u2 = 0.0;
+    double ud = 0.0;
+    int n_b = 0;
+    double pb[256];
+    double db_arr[256];
+    double dvar[256]; // sampling variance of D_b: sum w*^2 s2 / P_b^2
+    const auto bin_pass = [&]() {
+        u = 0.0;
+        u2 = 0.0;
+        ud = 0.0;
+        n_b = 0;
+        for (std::size_t b = 0; b < nb && b < 256U; ++b) {
+            double p = 0.0;
+            double sd = 0.0;
+            double w2s = 0.0;
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                if (used(l, b)) {
+                    const double s2c = v_leaf[l] / fh[l * stride + b].h;
+                    const double w = 1.0 / (s2c + tau_g);
+                    p += w;
+                    sd += w * dev(l, b);
+                    w2s += w * w * s2c;
+                }
+            }
+            pb[b] = p;
+            dvar[b] = (p > 0.0) ? w2s / (p * p) : 0.0;
+            db_arr[b] = (p > 0.0) ? sd / p : 0.0;
+            if (p > 0.0) {
+                u += p;
+                u2 += p * p;
+                ud += p * db_arr[b];
+                ++n_b;
+            }
+        }
+    };
+    bin_pass();
+    if (n_b < 1 || !(u > 0.0)) {
+        return false;
+    }
+    double abar = ud / u;
+    double q_a = 0.0;
+    for (std::size_t b = 0; b < nb && b < 256U; ++b) {
+        if (pb[b] > 0.0) {
+            const double e = db_arr[b] - abar;
+            q_a += pb[b] * e * e;
+        }
+    }
+    const double w_a = u - u2 / u;
+    double tau_a = (w_a > 0.0) ? (q_a - static_cast<double>(n_b - 1)) / w_a : 0.0;
+    if (!(tau_a > 0.0) || !std::isfinite(tau_a)) {
+        tau_a = 0.0;
+    }
+    if (total_gate == 1 || total_gate == 2) {
+        // MITER_EXP_EBCAT=tot: one evidence gate. The total between-cell variance tau^2 = tau_a^2 +
+        // tau_g^2 is the full table's moment estimate (all sum_l (bins_l - 1) df, truncated once,
+        // as the per-cell model); the two marginal moments only decide its split. Two separately
+        // truncated estimates would make "some evidence" about 3/4 likely under the null.
+        double q_t = 0.0;
+        double df_t = 0.0;
+        double w_t = 0.0;
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            double hl = 0.0;
+            double h2 = 0.0;
+            int k = 0;
+            for (std::size_t b = 0; b < nb; ++b) {
+                if (used(l, b)) {
+                    const double h = fh[l * stride + b].h;
+                    const double e = dev(l, b);
+                    q_t += h * e * e / v_leaf[l];
+                    hl += h;
+                    h2 += h * h;
+                    ++k;
+                }
+            }
+            if (k > 0 && hl > 0.0) {
+                df_t += static_cast<double>(k - 1);
+                w_t += (hl - h2 / hl) / v_leaf[l];
+            }
+        }
+        double tau_t = (w_t > 0.0) ? (q_t - df_t) / w_t : 0.0;
+        tau_t = (tau_t > 0.0 && std::isfinite(tau_t)) ? tau_t : 0.0;
+        if (total_gate == 1 && !(tau_t > 0.0)) {
+            return false;
+        }
+        double ra = (w_a > 0.0) ? (q_a - static_cast<double>(n_b - 1)) / w_a : 0.0;
+        double rg = (w_g > 0.0) ? (q_g - df_g) / w_g : 0.0;
+        ra = (ra > 0.0 && std::isfinite(ra)) ? ra : 0.0;
+        rg = (rg > 0.0 && std::isfinite(rg)) ? rg : 0.0;
+        const double share = (ra + rg > 0.0) ? ra / (ra + rg) : 0.5;
+        tau_g = (1.0 - share) * tau_t;
+        bin_pass(); // P_b, D_b and their variances under the new tau_g^2
+        if (n_b < 1 || !(u > 0.0)) {
+            return false;
+        }
+        abar = ud / u;
+        if (total_gate == 1) {
+            tau_a = share * tau_t;
+        } else {
+            // "totg": alpha keeps its own (sharper) moment, re-estimated under the new weights.
+            double q_a2 = 0.0;
+            for (std::size_t b = 0; b < nb && b < 256U; ++b) {
+                if (pb[b] > 0.0) {
+                    const double e = db_arr[b] - abar;
+                    q_a2 += pb[b] * e * e;
+                }
+            }
+            const double w_a2 = u - u2 / u;
+            tau_a = (w_a2 > 0.0) ? (q_a2 - static_cast<double>(n_b - 1)) / w_a2 : 0.0;
+            tau_a = (tau_a > 0.0 && std::isfinite(tau_a)) ? tau_a : 0.0;
+        }
+    }
+    if (!(tau_a > 0.0) && !(tau_g > 0.0)) {
+        return false;
+    }
+    for (std::size_t b = 0; b < nb && b < 256U; ++b) {
+        if (!(pb[b] > 0.0)) {
+            continue;
+        }
+        const double sb = 1.0 / pb[b];
+        const double ka = (tau_a > 0.0) ? tau_a / (tau_a + sb) : 0.0;
+        const double ab = abar + ka * (db_arr[b] - abar);
+        const double va = ka * sb; // Var(alpha_b | data) = tau_a^2 s_b / (tau_a^2 + s_b)
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            if (!used(l, b)) {
+                continue;
+            }
+            const double h = fh[l * stride + b].h;
+            const double s2 = v_leaf[l] / h;
+            const double c = (tau_g > 0.0) ? tau_g / (tau_g + s2) : 0.0;
+            const double post = m_out[l] + ab + c * (dev(l, b) - ab);
+            const double pvar = (1.0 - c) * (1.0 - c) * va + c * s2;
+            gt_out[l * stride + b] = h * post;
+            pv_out[l * stride + b] = h * h * pvar;
+            if (nv_out != nullptr) {
+                // post - m = (1 - c) a_b + c d_lb: its noise from D_b and d_lb (weights fixed).
+                const double wc = 1.0 / (s2 + tau_g);
+                const double cov = wc * s2 / pb[b];
+                const double a1 = (1.0 - c) * ka;
+                nv_out[l * stride + b] =
+                    h * h * (a1 * a1 * dvar[b] + c * c * s2 + 2.0 * a1 * c * cov);
+            }
+        }
+    }
+    return true;
 }
 
 CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const HistBin* hist,
@@ -322,6 +566,68 @@ CatSplitCandidate find_best_cat_split(const FeatureHistLayout& layout, const His
     }
 
     return best;
+}
+
+void EbVarPool::accumulate(double r, double v) noexcept {
+    const double p = 1.0 / (v + anchor);
+    double pk = p;
+    for (int k = 0; k < kTerms; ++k) {
+        pa[k] += pk;
+        pb[k] += pk * r;
+        pk *= p;
+    }
+    min_va = std::min(min_va, v + anchor);
+}
+
+void EbVarPool::add(double r, double v) {
+    if (!std::isfinite(r) || !(v > 0.0) || !std::isfinite(v)) {
+        return;
+    }
+    const double w = 1.0 / v;
+    s1 += w;
+    s2 += w * w;
+    sx += w * r;
+    sxx += w * r * r;
+    rho.push_back(r);
+    var.push_back(v);
+    accumulate(r, v);
+}
+
+bool EbVarPool::prior(EbVarShare& out) noexcept {
+    const double n = static_cast<double>(rho.size());
+    const double wd = (s1 > 0.0) ? s1 - s2 / s1 : 0.0;
+    if (!(n >= 2.0) || !(wd > 0.0)) {
+        return false;
+    }
+    const double q = sxx - sx * sx / s1;
+    const double om = (q - (n - 1.0)) / wd;
+    out.omega2 = (om > 0.0 && std::isfinite(om)) ? om : 0.0;
+    double delta = out.omega2 - anchor;
+    if (!(std::abs(delta) <= kRatio * min_va)) {
+        anchor = out.omega2;
+        min_va = std::numeric_limits<double>::infinity();
+        std::fill(pa, pa + kTerms, 0.0);
+        std::fill(pb, pb + kTerms, 0.0);
+        for (std::size_t j = 0; j < rho.size(); ++j) {
+            accumulate(rho[j], var[j]);
+        }
+        ++rebuilds;
+        delta = 0.0;
+    }
+    double sw = pa[0];
+    double swx = pb[0];
+    if (delta != 0.0) {
+        double t = 1.0;
+        sw = 0.0;
+        swx = 0.0;
+        for (int k = 0; k < kTerms; ++k) {
+            sw += t * pa[k];
+            swx += t * pb[k];
+            t *= -delta;
+        }
+    }
+    out.mu = swx / sw;
+    return std::isfinite(out.mu);
 }
 
 } // namespace miter

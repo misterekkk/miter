@@ -12,6 +12,7 @@
 // Q" of a node is then H * phi (instead of its own Q = sum g^2, which on a node of a few extreme
 // rows equals G^2 and cancels a real signal).
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -176,6 +177,179 @@ inline double child_q(double phi_p, double d0, double G, double H, double c, dou
     }
     const double S = std::max(Q - G * G / c, 0.0);
     return H * (d0 * phi_p + S * c / H) / (d0 + c - 1.0);
+}
+
+// MITER_EXP_EBLEAF: the posterior means of a symmetric tree's D-level leaves (2^D, leaf id =
+// parent << 1 | side) under an empirical-Bayes prior estimated from the same tree.
+// Observation per leaf: v_l = G_l / H_l with noise variance phi_l / H_l (phi_l: the Smyth fit
+// over the final leaves). bar[d] (d < D): the expected null winner's gain of level d (MAXT's
+// kappa tau_d nu_d; 0 when MAXT is off), i.e. the selection optimism a pure-noise level shows.
+// flat (mode 1 without, 2 with bar): mu_l ~ N(m, tau^2), m = sum G / sum H; tau^2 by moments,
+//   (sum_l (G_l^2 - H_l phi_l) / H_l - (G^2 - H phibar) / H - sum_d bar_d) / (H - sum H_l^2 / H),
+//   truncated at 0; posterior m + B_l (v_l - m), B_l = H_l tau^2 / (H_l tau^2 + phi_l).
+//   With tau^2 the prior's lambda is phi_l / tau^2: an estimated L2.
+// hier (mode 3 with, 4 without bar): mu at a depth-(d+1) node = its parent's mu + delta,
+//   delta ~ N(0, tau_{d+1}^2) per level, the root mean flat; tau_{d+1}^2 from level d's
+//   debiased gain minus bar_d over its expectation 2 tau^2 sum_p H_a H_b / H_p; the posterior
+//   means by Gaussian message passing up and down the tree (exact for this model).
+// Leaves with H <= 0 get 0. Serial, O(2^D): thread-count independent.
+inline void ebleaf_post(int mode, std::size_t D, const double* G, const double* H,
+                        const double* phi, const double* bar, double* post,
+                        double* tau2_out = nullptr) noexcept {
+    const std::size_t L = std::size_t{1} << D;
+    constexpr double kTiny = 1e-300;
+    const bool use_bar = (mode == 2 || mode == 3);
+    if (mode == 1 || mode == 2) {
+        double gt = 0.0;
+        double ht = 0.0;
+        double hphi = 0.0;
+        double h2 = 0.0;
+        double s0 = 0.0;
+        for (std::size_t l = 0; l < L; ++l) {
+            if (H[l] > 0.0) {
+                gt += G[l];
+                ht += H[l];
+                hphi += H[l] * phi[l];
+                h2 += H[l] * H[l];
+                s0 += (G[l] * G[l] - H[l] * phi[l]) / H[l];
+            }
+        }
+        if (!(ht > 0.0)) {
+            for (std::size_t l = 0; l < L; ++l) {
+                post[l] = 0.0;
+            }
+            return;
+        }
+        s0 -= (gt * gt - hphi) / ht;
+        if (use_bar) {
+            for (std::size_t d = 0; d < D; ++d) {
+                s0 -= bar[d];
+            }
+        }
+        const double w = ht - h2 / ht;
+        const double tau2 = (w > 0.0 && s0 > 0.0) ? s0 / w : 0.0;
+        if (tau2_out != nullptr) {
+            tau2_out[0] = tau2;
+        }
+        const double m = gt / ht;
+        for (std::size_t l = 0; l < L; ++l) {
+            if (!(H[l] > 0.0)) {
+                post[l] = 0.0;
+                continue;
+            }
+            const double th = tau2 * H[l];
+            const double b = (th + phi[l] > 0.0) ? th / (th + phi[l]) : 1.0;
+            post[l] = m + b * (G[l] / H[l] - m);
+        }
+        return;
+    }
+    // hier: node sums per depth (depth k has 2^k nodes; arrays laid out depth by depth).
+    double ng[511];
+    double nh[511];
+    double nhp[511]; // sum H phi
+    const auto off = [](std::size_t k) { return (std::size_t{1} << k) - 1U; };
+    for (std::size_t l = 0; l < L; ++l) {
+        const double hl = (H[l] > 0.0) ? H[l] : 0.0;
+        ng[off(D) + l] = (hl > 0.0) ? G[l] : 0.0;
+        nh[off(D) + l] = hl;
+        nhp[off(D) + l] = hl * phi[l];
+    }
+    for (std::size_t k = D; k-- > 0;) {
+        for (std::size_t u = 0; u < (std::size_t{1} << k); ++u) {
+            const std::size_t a = off(k + 1) + 2U * u;
+            ng[off(k) + u] = ng[a] + ng[a + 1U];
+            nh[off(k) + u] = nh[a] + nh[a + 1U];
+            nhp[off(k) + u] = nhp[a] + nhp[a + 1U];
+        }
+    }
+    const auto energy = [&](std::size_t i) {
+        return (nh[i] > 0.0) ? (ng[i] * ng[i] - nhp[i]) / nh[i] : 0.0;
+    };
+    double tau2[9] = {};
+    for (std::size_t k = 0; k < D; ++k) {
+        double s = 0.0;
+        double den = 0.0;
+        for (std::size_t u = 0; u < (std::size_t{1} << k); ++u) {
+            const std::size_t p = off(k) + u;
+            const std::size_t a = off(k + 1) + 2U * u;
+            s += energy(a) + energy(a + 1U) - energy(p);
+            if (nh[a] > 0.0 && nh[a + 1U] > 0.0) {
+                den += 2.0 * nh[a] * nh[a + 1U] / nh[p];
+            }
+        }
+        if (use_bar) {
+            s -= bar[k];
+        }
+        tau2[k + 1] = (den > 0.0 && s > 0.0) ? s / den : 0.0;
+        if (tau2_out != nullptr) {
+            tau2_out[k + 1] = tau2[k + 1];
+        }
+    }
+    // Upward messages about each node's mu: mean y, variance r (has = some rows below).
+    double y[511];
+    double r[511];
+    bool has[511];
+    for (std::size_t l = 0; l < L; ++l) {
+        const std::size_t i = off(D) + l;
+        has[i] = nh[i] > 0.0;
+        y[i] = has[i] ? ng[i] / nh[i] : 0.0;
+        r[i] = has[i] ? std::max(nhp[i] / nh[i], 0.0) / nh[i] : 0.0;
+        if (has[i] && !(r[i] > kTiny)) {
+            r[i] = kTiny;
+        }
+    }
+    for (std::size_t k = D; k-- > 0;) {
+        for (std::size_t u = 0; u < (std::size_t{1} << k); ++u) {
+            const std::size_t p = off(k) + u;
+            double prec = 0.0;
+            double num = 0.0;
+            for (std::size_t j = 0; j < 2U; ++j) {
+                const std::size_t c = off(k + 1) + 2U * u + j;
+                if (has[c]) {
+                    const double w = 1.0 / std::max(r[c] + tau2[k + 1], kTiny);
+                    prec += w;
+                    num += w * y[c];
+                }
+            }
+            has[p] = prec > 0.0;
+            y[p] = has[p] ? num / prec : 0.0;
+            r[p] = has[p] ? 1.0 / prec : 0.0;
+        }
+    }
+    // Downward: the posterior of each node (mean a, variance b).
+    double a[511];
+    double b[511];
+    a[0] = y[0];
+    b[0] = r[0];
+    for (std::size_t k = 0; k < D; ++k) {
+        for (std::size_t u = 0; u < (std::size_t{1} << k); ++u) {
+            const std::size_t p = off(k) + u;
+            for (std::size_t j = 0; j < 2U; ++j) {
+                const std::size_t c = off(k + 1) + 2U * u + j;
+                if (!has[c] || !has[p]) {
+                    a[c] = 0.0;
+                    b[c] = 0.0;
+                    continue;
+                }
+                const double rc = std::max(r[c] + tau2[k + 1], kTiny);
+                const double pex = 1.0 / std::max(b[p], kTiny) - 1.0 / rc;
+                if (!(pex > 1e-12 / std::max(b[p], kTiny))) {
+                    a[c] = y[c]; // nothing above but this child's own rows
+                    b[c] = r[c];
+                    continue;
+                }
+                const double aex = (a[p] / std::max(b[p], kTiny) - y[c] / rc) / pex;
+                const double pv = 1.0 / pex + tau2[k + 1];
+                const double bc = 1.0 / (1.0 / pv + 1.0 / r[c]);
+                a[c] = bc * (aex / pv + y[c] / r[c]);
+                b[c] = bc;
+            }
+        }
+    }
+    for (std::size_t l = 0; l < L; ++l) {
+        const std::size_t i = off(D) + l;
+        post[l] = has[i] ? a[i] : 0.0;
+    }
 }
 
 } // namespace miter::exp_noise
