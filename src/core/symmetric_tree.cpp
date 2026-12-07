@@ -541,8 +541,29 @@ bool obl_qbins_from_env() {
     throw std::invalid_argument("MITER_EXP_OBL_QBINS: expected 0 or 1, got " + std::string(v));
 }
 
+// MITER_EXP_OBLW: unset / "0" = off, "w" = weighted feature choice, "g" = gradient weights,
+// "wg" = both (SymmetricWorkspace::oblw).
+int oblw_from_env() {
+    const char* v = std::getenv("MITER_EXP_OBLW"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
+        return 0;
+    }
+    const std::string s(v);
+    if (s == "w") {
+        return 1;
+    }
+    if (s == "g") {
+        return 2;
+    }
+    if (s == "wg") {
+        return 3;
+    }
+    throw std::invalid_argument("MITER_EXP_OBLW: expected 0, w, g or wg, got " + s);
+}
+
 void validate_exp_switches_from_env() {
     (void)obl_qbins_from_env();
+    (void)oblw_from_env();
     (void)ebcat_from_env();
     (void)loo_f_from_env();
     (void)a2_from_env();
@@ -637,6 +658,12 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
         chunk_small_offs.clear();
     }
 
+    oblw = oblw_from_env();
+    if ((oblw & 1) != 0) {
+        oblw_score.assign(ds.n_features(), 0.0);
+    } else {
+        oblw_score.clear();
+    }
     obl_qbins = obl_qbins_from_env();
     if (obl_qbins) {
         qb_buf.resize(3U * max_threads * n);
@@ -2114,6 +2141,23 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 }
                 (void)std::fprintf(fh, "\n");
                 (void)std::fclose(fh); // NOLINT(cppcoreguidelines-owning-memory)
+            }
+        }
+    }
+
+    // MITER_EXP_OBLW=w: the kept levels' winners add to their features' history (not in shadows).
+    if (!in_cal && (sym.oblw & 1) != 0) {
+        for (std::size_t d = 0U; d < actual_depth; ++d) {
+            const SymSplitChoice& sp = level_splits[d];
+            if (sp.kind == NodeKind::Axis && sp.axis.feature < sym.oblw_score.size()) {
+                sym.oblw_score[sp.axis.feature] += 1.0;
+            } else if (sp.kind == NodeKind::Oblique && sp.oblique.k > 0U) {
+                for (std::uint8_t q = 0; q < sp.oblique.k; ++q) {
+                    if (sp.oblique.features[q] < sym.oblw_score.size()) {
+                        sym.oblw_score[sp.oblique.features[q]] +=
+                            1.0 / static_cast<double>(sp.oblique.k);
+                    }
+                }
             }
         }
     }

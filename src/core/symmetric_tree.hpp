@@ -78,6 +78,14 @@ struct SymmetricWorkspace {
     // copy of the valid ones and scratch for the rank selection. Not combined with MITER_EXP_UGAIN.
     bool obl_qbins = false;
     std::vector<std::int64_t> qb_buf;
+    // MITER_EXP_OBLW (research switch, off by default; exp/widediag): how oblique candidates are
+    // drawn. Bit 1 ("w"): the k features by history weight s_f + 1, s_f = the fit's earlier level
+    // wins of feature f (axis win 1, oblique member 1/k), i.e. the posterior mean of a Beta(1, 1)
+    // prior over "f wins a level" with the same number of chances for every feature. Bit 2 ("g"):
+    // the weights from one Newton step on the chosen features, w = A^-1 b with A the hessian-
+    // weighted within-leaf covariance of their codes and b the within-leaf covariance with -g.
+    int oblw = 0;
+    std::vector<double> oblw_score;
     AlignedBuffer<HistBin> wave_hists;
     std::vector<std::size_t> prev_axis_offsets;
     AlignedBuffer<HistBin> prev_axis_hists;
@@ -282,6 +290,7 @@ bool ebcat_from_env();
 
 // MITER_EXP_OBL_QBINS: unset / "0" = off, "1" = on; throws std::invalid_argument on another value.
 bool obl_qbins_from_env();
+int oblw_from_env();
 
 // Reads and validates MITER_EXP_OBL_QBINS, MITER_EXP_EBCAT, MITER_EXP_UGAIN (with _Z, _NOSUB),
 // MITER_EXP_LOO_F, MITER_EXP_A2, MITER_EXP_MAXT / _PSEL and MITER_EXP_A1 / _B2; throws
