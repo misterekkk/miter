@@ -163,7 +163,7 @@ struct SymmetricWorkspace {
         // bit of the sums; the tests compare the two paths.
         bool nosub = false;
     } ucfg;
-    std::vector<float> ug_g2;          // g^2 per row, in the order of g_seq
+    std::vector<float> ug_g2; // g^2 per row, in the order of g_seq
     // Q histograms: one double (the sum of g^2) per cell, at the same cell offsets as the HistBin
     // buffers they mirror.
     std::vector<double> ug_qhist;      // mirrors axis_multi_hists

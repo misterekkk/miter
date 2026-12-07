@@ -498,8 +498,8 @@ scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std::uint16_t nb, bool
             }
         }
         if (best_b >= 0 && cand.gain > gain_floor) {
-            const double cum_hl = sym_cum_left_h(fh, stride, n_leaves, leaf_c,
-                                                 static_cast<std::size_t>(best_b));
+            const double cum_hl =
+                sym_cum_left_h(fh, stride, n_leaves, leaf_c, static_cast<std::size_t>(best_b));
             cand.nan_go_left = (cum_hl >= (total_h - cum_hl));
         }
     } else {

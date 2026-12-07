@@ -1358,8 +1358,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                                     sym.small_pairs.data(), sym.small_g.data(),
                                                     n_small, n_pairs, stride, qh);
                 double* dst = keep ? qprev : qh;
-                sym_detail::ugain_reconstruct_q(dst, qh, qprev, small_bit, n_pairs, stride,
-                                                leaf_c);
+                sym_detail::ugain_reconstruct_q(dst, qh, qprev, small_bit, n_pairs, stride, leaf_c);
                 return dst;
             }
             double* dst = keep ? qprev : qh;

@@ -656,8 +656,8 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
             for (std::size_t l = 0; l < n_leaves; ++l) {
                 total_h_all += leaf_h[l];
             }
-            const double cum_hl = sym_cum_left_h(hist, kStride, n_leaves, leaf_c,
-                                                 static_cast<std::size_t>(best_b));
+            const double cum_hl =
+                sym_cum_left_h(hist, kStride, n_leaves, leaf_c, static_cast<std::size_t>(best_b));
             best_nan_left = (cum_hl >= (total_h_all - cum_hl));
         }
     } else {
@@ -955,9 +955,8 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             // the order of vals does not matter).
             std::int64_t qe[kObliqueBins] = {};
             if (sym.obl_qbins) {
-                oblique_equal_count_edges_unsorted(vals, vals + n_root,
-                                                   static_cast<std::size_t>(vcnt), pmin, pmax,
-                                                   pmax + 1, qe);
+                oblique_equal_count_edges_unsorted(
+                    vals, vals + n_root, static_cast<std::size_t>(vcnt), pmin, pmax, pmax + 1, qe);
                 qe[kObliqueBins - 1] = pmax + 1;
             }
             HistBin* hist = sym.oblique_thread_hists.data() + tid * sym.max_level_leaves * kStride;
@@ -966,13 +965,13 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             // or the equal-count bin) and the four sums; proj[t] becomes the row's cell.
             for (std::size_t t = 0; t < n_root; ++t) {
                 const std::int64_t pv = proj[t];
-                const std::uint8_t b =
-                    (pv == kMissing) ? kMissingBinSentinel
-                    : sym.obl_qbins  ? oblique_qbin_index64(qe, pv)
-                    : fits32         ? bdiv.bin_diff(static_cast<std::uint32_t>(pv - pmin))
-                                     : static_cast<std::uint8_t>(
-                                    div.div(static_cast<std::uint64_t>(pv - pmin) *
-                                            static_cast<std::uint64_t>(kObliqueBins)));
+                const std::uint8_t b = (pv == kMissing) ? kMissingBinSentinel
+                                       : sym.obl_qbins  ? oblique_qbin_index64(qe, pv)
+                                       : fits32
+                                           ? bdiv.bin_diff(static_cast<std::uint32_t>(pv - pmin))
+                                           : static_cast<std::uint8_t>(
+                                                 div.div(static_cast<std::uint64_t>(pv - pmin) *
+                                                         static_cast<std::uint64_t>(kObliqueBins)));
                 const std::size_t cell = static_cast<std::size_t>(leaf_ids[t]) * kStride + b;
                 proj[t] = static_cast<std::int64_t>(cell);
                 hist[cell].g += static_cast<double>(g_seq[t]);
