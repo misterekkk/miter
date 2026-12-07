@@ -80,8 +80,10 @@ def test_maxt_shadows_reach_every_depth_under_b2_sf(monkeypatch, tmp_path):
             lv[int(d[1:])] = (float(kv["tau"]), int(kv["cnt"]))
     assert len(lv) == 8
     assert lv[1][1] == 16, lv  # every shadow grows past a level of non-positive debiased gain (was 15)
-    taus = [lv[d][0] for d in range(8)]
-    assert all(t > 0.0 for t in taus), taus  # no depth without a bar (was 0 at d6, d7)
+    # No depth without a bar: a depth no shadow reaches takes the bar above it (was tau 0 at d6, d7).
+    for d in range(1, 8):
+        assert lv[d][1] > 0 or lv[d][0] == lv[d - 1][0], lv
+    assert all(lv[d][0] != 0.0 for d in range(8)), lv
 
 
 def _ctr_tables_used(j):
@@ -112,20 +114,22 @@ def test_b2_pruned_levels_leave_no_ctr_tables(monkeypatch):
 
 # Outside audit Bug 5 (and audit 2026-12-05 SPLIT#1): the UGAIN scorers lacked the empty-side guard of the plain
 # scorers, so at lambda_l2 = 0 and min_sum_hessian_in_leaf = 0 a side of honest half-B rows (h = 0) gave 0/0 = NaN
-# and dropped a valid level.
+# and dropped a valid candidate. lambda 0 must then pick the splits lambda 1e-12 picks.
 @pytest.mark.parametrize("ug", ["1", "pq"])
-def test_ugain_skips_zero_hessian_sides_like_the_plain_scorer(monkeypatch, ug):
-    X = np.column_stack([np.repeat([0.0, 1.0], 20), np.tile(np.arange(20, dtype=np.float64), 2)])
-    y = np.zeros(40)
-    y[20] = 100.0
-    kw = dict(n_estimators=1, max_depth=2, lambda_l2=0.0, min_sum_hessian_in_leaf=0.0, min_data_in_leaf=1,
-              honest_min_depth=2, m_mult=0, early_stopping_rounds=None, n_jobs=1, random_state=4)
-    _env(monkeypatch, {})
-    base = _json(MiterRegressor(**kw).fit(X, y))["trees"][0]["levels"]
+def test_ugain_lambda0_matches_tiny_lambda_with_honest_rows(monkeypatch, ug):
     _env(monkeypatch, {"MITER_EXP_UGAIN": ug})
-    lv = _json(MiterRegressor(**kw).fit(X, y))["trees"][0]["levels"]
-    assert len(base) == 2
-    assert len(lv) == 2, lv  # was 1: the depth-2 candidate's gain was NaN
+    for seed in (21, 23, 36, 56):  # UGAIN=1 differed on each (one level more or less)
+        rng = np.random.default_rng(seed)
+        X = rng.integers(0, 6, (30, 2)).astype(float)
+        y = rng.standard_normal(30) + 3 * (X[:, 0] > 2)
+        res = []
+        for lam in (0.0, 1e-12):
+            m = MiterRegressor(n_estimators=1, max_depth=3, lambda_l2=lam, min_sum_hessian_in_leaf=0.0,
+                               min_data_in_leaf=1, honest_min_depth=0, m_mult=0, early_stopping_rounds=None,
+                               n_jobs=1, random_state=seed).fit(X, y)
+            res.append([(lv["kind"], lv.get("feature"), lv.get("threshold_u16"))
+                        for lv in _json(m)["trees"][0]["levels"]])
+        assert res[0] == res[1], (seed, res)
 
 
 # Outside audit Bug 6: ES=pz0 stopped a 1-row validation set at its first checkpoint (z = 0) even while the
