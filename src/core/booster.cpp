@@ -770,8 +770,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                             }
                             rr.push(g_loo * f, H[l] - hi, gi, hi);
                         }
-                        const exp_lamloo::Choice ch = exp_lamloo::choose(
-                            rr, n_nonempty > 0.0 ? h_sum / n_nonempty : 0.0);
+                        const exp_lamloo::Choice ch =
+                            exp_lamloo::choose(rr, n_nonempty > 0.0 ? h_sum / n_nonempty : 0.0);
                         ll_lam[k] = ch.lambda;
                         ll_crit[k] = ch.crit;
                         ll_n[k] = rr.size();

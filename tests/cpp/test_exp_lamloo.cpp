@@ -270,8 +270,8 @@ miter::TrainResult rare_fit(double lam, std::size_t n_rounds, int k_classes = 2,
         if (k_classes == 2) {
             y[i] = (z > 2.4) ? 1.0 : 0.0;
         } else {
-            y[i] = static_cast<double>(std::min<int>(k_classes - 1, static_cast<int>(std::floor(
-                                                                     std::max(0.0, z + 1.5)))));
+            y[i] = static_cast<double>(
+                std::min<int>(k_classes - 1, static_cast<int>(std::floor(std::max(0.0, z + 1.5)))));
         }
     }
     const auto ds = miter::Dataset::fit_numeric(x.data(), n, p, false);
