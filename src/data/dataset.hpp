@@ -80,6 +80,14 @@ public:
 
     std::size_t n_features() const noexcept { return n_features_; }
 
+    /// MITER_EXP_QB=dual: the features the caller passes in (n_features() minus the dual copies).
+    std::size_t n_input_features() const noexcept { return n_features_ - dual_source_.size(); }
+
+    /// MITER_EXP_QB=dual: for each copy (features n_input_features() .. n_features() - 1, in
+    /// order), the input feature it copies; a copy holds the same raw values with quantile codes.
+    /// Empty without the switch.
+    const std::vector<std::size_t>& dual_source() const noexcept { return dual_source_; }
+
     std::size_t n_num_features() const noexcept { return n_num_features_; }
 
     std::size_t n_cat_features() const noexcept { return n_cat_features_; }
@@ -125,6 +133,12 @@ public:
     }
 
 private:
+    static Dataset fit_mixed_core(std::size_t n_rows, std::vector<FeatureKind> kinds,
+                                  std::vector<std::string> feature_names,
+                                  const std::vector<NumericColumnView>& num_cols,
+                                  const std::vector<CategoricalColumnView>& cat_cols,
+                                  const DataConfig& cfg, std::size_t n_dual);
+
     std::size_t n_rows_ = 0;
     std::size_t n_features_ = 0;
     std::size_t n_num_features_ = 0;
@@ -135,6 +149,7 @@ private:
     std::vector<std::size_t> num_feature_indices_;
     std::vector<std::size_t> cat_feature_indices_;
     std::vector<std::size_t> feature_to_sub_idx_;
+    std::vector<std::size_t> dual_source_;
     std::vector<Q16Quantizer> quantizers_;
     std::vector<AxisBinner> binners_;
     std::vector<CatEncoder> cat_encoders_;

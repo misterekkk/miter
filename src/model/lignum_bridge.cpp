@@ -20,6 +20,9 @@
 namespace miter {
 
 LignumModelMeta LignumModelMeta::from_model(const Model& model) {
+    if (!model.dual_source.empty()) {
+        throw std::invalid_argument("lignum export does not support MITER_EXP_QB=dual models");
+    }
     LignumModelMeta meta;
     meta.objective = model.objective;
     meta.n_classes = model.n_classes;
@@ -71,6 +74,9 @@ void to_lignum_node(const RawNode& r, lignum::ir::Node& n) {
 
 lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binned,
                         std::size_t first_round, bool keep_oblivious) {
+    if (!model.dual_source.empty()) {
+        throw std::invalid_argument("lignum export does not support MITER_EXP_QB=dual models");
+    }
     const RawForest raw = export_raw_forest(model, num_iteration, first_round, false);
     const std::size_t p = model.n_features;
     const bool has_ctr = !model.ctr_tables.empty();

@@ -887,6 +887,18 @@ std::string write_model_json(const Model& model, int format_version) {
     }
     os << "],\n";
 
+    // MITER_EXP_QB=dual: written only when the model has dual copies.
+    if (!model.dual_source.empty()) {
+        os << "  \"dual_source\": [";
+        for (std::size_t i = 0; i < model.dual_source.size(); ++i) {
+            if (i > 0U) {
+                os << ", ";
+            }
+            os << model.dual_source[i];
+        }
+        os << "],\n";
+    }
+
     os << "  \"cat_features\": [";
     for (std::size_t i = 0; i < model.cat_features.size(); ++i) {
         if (i > 0U) {
@@ -1534,6 +1546,22 @@ Model model_from_json(std::string_view json_text) {
         model.quantizers.size() != model.n_features ||
         model.cat_features.size() != model.n_features) {
         throw std::runtime_error("Feature metadata size mismatch in model JSON");
+    }
+    if (const auto ds_it = root.find("dual_source"); ds_it != root.end()) {
+        const auto& arr = ds_it->second.as_array();
+        if (arr.empty() || arr.size() >= model.n_features) {
+            throw std::runtime_error("Invalid dual_source size in model JSON");
+        }
+        const std::size_t n_in = model.n_features - arr.size();
+        for (std::size_t c = 0; c < arr.size(); ++c) {
+            const std::int64_t src = arr[c].as_i64();
+            if (src < 0 || static_cast<std::size_t>(src) >= n_in ||
+                model.feature_kinds[static_cast<std::size_t>(src)] != 0U ||
+                model.feature_kinds[n_in + c] != 0U) {
+                throw std::runtime_error("Invalid dual_source entry in model JSON");
+            }
+            model.dual_source.push_back(static_cast<std::uint32_t>(src));
+        }
     }
 
     if (const auto cl_it = root.find("class_labels"); cl_it != root.end()) {

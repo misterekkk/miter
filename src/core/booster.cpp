@@ -356,6 +356,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         model.params = params;
         model.params.honest_min_depth = honest_min_depth;
         model.feature_names = ds.feature_names();
+        model.dual_source.assign(ds.dual_source().begin(), ds.dual_source().end());
         model.feature_kinds.resize(p);
         model.quantizers.resize(p);
         model.cat_features.resize(p);
@@ -799,6 +800,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     model.params = params;
     model.params.honest_min_depth = honest_min_depth;
     model.feature_names = ds.feature_names();
+    model.dual_source.assign(ds.dual_source().begin(), ds.dual_source().end());
     model.feature_kinds.resize(p);
     model.quantizers.resize(p);
     model.cat_features.resize(p);

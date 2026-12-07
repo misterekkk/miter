@@ -357,7 +357,7 @@ predict_raw_py(const miter::Model& model,
                std::size_t num_iteration, std::optional<int> n_jobs) {
     const std::size_t n_rows = arr.shape(0);
     const std::size_t n_cols = arr.shape(1);
-    if (n_cols != model.n_features) {
+    if (n_cols != model.n_input_features()) {
         throw std::invalid_argument("Feature count mismatch in predict");
     }
     const std::uint32_t k_out = model_output_width(model);
@@ -378,7 +378,7 @@ predict_proba_py(const miter::Model& model,
                  std::size_t num_iteration, std::optional<int> n_jobs) {
     const std::size_t n_rows = arr.shape(0);
     const std::size_t n_cols = arr.shape(1);
-    if (n_cols != model.n_features) {
+    if (n_cols != model.n_input_features()) {
         throw std::invalid_argument("Feature count mismatch in predict_proba");
     }
     const std::uint32_t k_out = model_output_width(model);
@@ -647,13 +647,21 @@ NB_MODULE(_core, m) {
             [](const miter::Model& model) { return vec_to_ndarray_1d(model.init_scores); },
             nb::rv_policy::move)
         .def_ro("learning_rate", &miter::Model::learning_rate)
-        .def_ro("n_features", &miter::Model::n_features)
+        // MITER_EXP_QB=dual: Python sees the input features only (the dual copies are internal).
+        .def_prop_ro("n_features", [](const miter::Model& m) { return m.n_input_features(); })
         .def_ro("best_iteration", &miter::Model::best_iteration)
         .def_prop_ro("n_trees", [](const miter::Model& m) { return m.trees.size(); })
         .def_prop_ro("shared_rounds", [](const miter::Model& m) { return m.shared_rounds(); })
         .def_prop_ro("n_rounds", [](const miter::Model& m) { return m.n_rounds(); })
         .def_ro("params", &miter::Model::params)
-        .def_ro("feature_names", &miter::Model::feature_names)
+        .def_prop_ro("feature_names",
+                     [](const miter::Model& m) {
+                         return std::vector<std::string>(
+                             m.feature_names.begin(),
+                             m.feature_names.begin() +
+                                 static_cast<std::ptrdiff_t>(
+                                     std::min(m.n_input_features(), m.feature_names.size())));
+                     })
         .def_rw("class_labels", &miter::Model::class_labels)
         .def_rw("class_label_type", &miter::Model::class_label_type)
         .def_rw("estimator_params", &miter::Model::estimator_params)
@@ -662,6 +670,9 @@ NB_MODULE(_core, m) {
                          std::vector<bool> flags;
                          flags.reserve(model.feature_kinds.size());
                          for (const std::uint8_t k : model.feature_kinds) {
+                             if (flags.size() == model.n_input_features()) {
+                                 break;
+                             }
                              flags.push_back(k == 1U);
                          }
                          return flags;
@@ -709,15 +720,24 @@ NB_MODULE(_core, m) {
 
     nb::class_<miter::Dataset>(m, "Dataset")
         .def_prop_ro("n_rows", &miter::Dataset::n_rows)
-        .def_prop_ro("n_features", &miter::Dataset::n_features)
+        .def_prop_ro("n_features", &miter::Dataset::n_input_features)
         .def_prop_ro("n_num_features", &miter::Dataset::n_num_features)
         .def_prop_ro("n_cat_features", &miter::Dataset::n_cat_features)
-        .def_prop_ro("feature_names", &miter::Dataset::feature_names)
+        .def_prop_ro("feature_names",
+                     [](const miter::Dataset& ds) {
+                         return std::vector<std::string>(
+                             ds.feature_names().begin(),
+                             ds.feature_names().begin() +
+                                 static_cast<std::ptrdiff_t>(ds.n_input_features()));
+                     })
         .def_prop_ro("is_categorical",
                      [](const miter::Dataset& ds) {
                          std::vector<bool> flags;
                          flags.reserve(ds.n_features());
                          for (const auto k : ds.feature_kinds()) {
+                             if (flags.size() == ds.n_input_features()) {
+                                 break;
+                             }
                              flags.push_back(k == miter::FeatureKind::Categorical);
                          }
                          return flags;
@@ -762,7 +782,8 @@ NB_MODULE(_core, m) {
             "transform_numeric_f64",
             [](const miter::Dataset& ds,
                const nb::ndarray<const double, nb::ndim<2>, nb::device::cpu>& arr, int n_jobs) {
-                if (ds.n_cat_features() != 0 || arr.shape(1) != ds.n_num_features()) {
+                if (ds.n_cat_features() != 0 ||
+                    arr.shape(1) != ds.n_num_features() - ds.dual_source().size()) {
                     throw std::invalid_argument("Feature count or kind mismatch in transform");
                 }
                 const std::size_t n_rows = arr.shape(0);
@@ -775,7 +796,8 @@ NB_MODULE(_core, m) {
             "transform_numeric_f32",
             [](const miter::Dataset& ds,
                const nb::ndarray<const float, nb::ndim<2>, nb::device::cpu>& arr, int n_jobs) {
-                if (ds.n_cat_features() != 0 || arr.shape(1) != ds.n_num_features()) {
+                if (ds.n_cat_features() != 0 ||
+                    arr.shape(1) != ds.n_num_features() - ds.dual_source().size()) {
                     throw std::invalid_argument("Feature count or kind mismatch in transform");
                 }
                 const std::size_t n_rows = arr.shape(0);

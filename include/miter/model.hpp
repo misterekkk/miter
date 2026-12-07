@@ -160,11 +160,19 @@ struct Model {
     std::vector<CatFeatureInfo> cat_features;
     std::vector<CtrProjection> ctr_projections;
     std::vector<CtrTable> ctr_tables;
+    /// MITER_EXP_QB=dual: for each dual copy (features n_input_features() .. n_features - 1, in
+    /// order), the input feature whose raw values it reads with its own (quantile) quantizer.
+    /// Empty, and not written to JSON, without the switch.
+    std::vector<std::uint32_t> dual_source;
     /// Boosting rounds in order. A multiclass round is either K single-output trees (class k at
     /// position round * K + k) or, for shared rounds (`multiclass_trees` shared / auto), one vector
     /// tree. A model uses one layout for all its rounds.
     std::vector<Tree> trees;
 
+    /// Features a caller passes to predict: n_features minus the MITER_EXP_QB=dual copies.
+    [[nodiscard]] std::size_t n_input_features() const noexcept {
+        return n_features - dual_source.size();
+    }
     /// Number of classes (outputs) for multiclass, otherwise 1.
     [[nodiscard]] std::size_t n_outputs() const noexcept {
         return (objective == Objective::Multiclass && n_classes > 1U)

@@ -47,6 +47,50 @@ std::vector<NumericColumnView> make_eval_views(const FloatT* data, std::size_t n
     return views;
 }
 
+/// MITER_EXP_QB=dual: the caller's numeric columns (the input features') followed by one view per
+/// dual copy, which reads its source column. The input unchanged when the model has no copies or
+/// the count does not match (the caller's count check then reports it).
+std::vector<NumericColumnView> with_dual_views(const Model& model,
+                                               const std::vector<NumericColumnView>& num_cols) {
+    if (model.dual_source.empty()) {
+        return num_cols;
+    }
+    std::size_t n_num_in = 0U;
+    for (std::size_t f = 0; f < model.n_input_features() && f < model.feature_kinds.size(); ++f) {
+        n_num_in += model.feature_kinds[f] == 0U ? 1U : 0U;
+    }
+    if (num_cols.size() != n_num_in) {
+        return num_cols;
+    }
+    std::vector<NumericColumnView> out = num_cols;
+    for (const std::uint32_t src : model.dual_source) {
+        std::size_t j = 0U;
+        for (std::size_t f = 0; f < src && f < model.feature_kinds.size(); ++f) {
+            j += model.feature_kinds[f] == 0U ? 1U : 0U;
+        }
+        if (j >= num_cols.size()) {
+            throw std::invalid_argument("Model dual_source points at a non-numeric feature");
+        }
+        out.push_back(num_cols[j]);
+    }
+    return out;
+}
+
+/// MITER_EXP_QB=dual: fold the copies' entries (the last dual_source.size()) into their sources.
+template <typename T>
+void fold_dual(const std::vector<std::uint32_t>& dual_source, std::vector<T>& v) {
+    if (dual_source.empty() || v.size() < dual_source.size()) {
+        return;
+    }
+    const std::size_t n_in = v.size() - dual_source.size();
+    for (std::size_t c = 0; c < dual_source.size(); ++c) {
+        if (dual_source[c] < n_in) {
+            v[dual_source[c]] += v[n_in + c];
+        }
+    }
+    v.resize(n_in);
+}
+
 float eval_ctr_value(const Model& model, std::uint32_t ctr_id, const std::uint32_t* cat_hashes_base,
                      std::size_t cat_col_stride, std::size_t row_offset,
                      const std::size_t* feature_to_cat_idx) noexcept {
@@ -297,6 +341,7 @@ std::vector<std::uint64_t> Model::feature_importances_split() const {
             }
         }
     }
+    fold_dual(dual_source, counts);
     return counts;
 }
 
@@ -345,6 +390,7 @@ std::vector<double> Model::feature_importances_gain() const {
             }
         }
     }
+    fold_dual(dual_source, gains);
     return gains;
 }
 
@@ -354,7 +400,7 @@ void Evaluator::predict_raw(const Model& model, const double* data, std::size_t 
     if (n_rows == 0U) {
         return;
     }
-    if (n_cols != model.n_features) {
+    if (n_cols != model.n_input_features()) {
         throw std::invalid_argument("Evaluator::predict_raw feature count mismatch");
     }
     auto views = make_eval_views(data, n_rows, n_cols, col_major);
@@ -367,7 +413,7 @@ void Evaluator::predict_raw(const Model& model, const float* data, std::size_t n
     if (n_rows == 0U) {
         return;
     }
-    if (n_cols != model.n_features) {
+    if (n_cols != model.n_input_features()) {
         throw std::invalid_argument("Evaluator::predict_raw feature count mismatch");
     }
     auto views = make_eval_views(data, n_rows, n_cols, col_major);
@@ -375,11 +421,12 @@ void Evaluator::predict_raw(const Model& model, const float* data, std::size_t n
 }
 
 void Evaluator::predict_raw_views(const Model& model, std::size_t n_rows,
-                                  const std::vector<NumericColumnView>& num_cols, double* out,
+                                  const std::vector<NumericColumnView>& num_cols_in, double* out,
                                   std::size_t num_iteration, int n_jobs) {
     if (n_rows == 0U) {
         return;
     }
+    const std::vector<NumericColumnView> num_cols = with_dual_views(model, num_cols_in);
     if (out == nullptr) {
         throw std::invalid_argument("Evaluator received null output pointer");
     }
@@ -478,12 +525,13 @@ void Evaluator::predict_raw_views(const Model& model, std::size_t n_rows,
 }
 
 void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
-                                  const std::vector<NumericColumnView>& num_cols,
+                                  const std::vector<NumericColumnView>& num_cols_in,
                                   const std::vector<CategoricalColumnView>& cat_cols, double* out,
                                   std::size_t num_iteration, int n_jobs) {
     if (n_rows == 0U) {
         return;
     }
+    const std::vector<NumericColumnView> num_cols = with_dual_views(model, num_cols_in);
     if (out == nullptr) {
         throw std::invalid_argument("Evaluator received null output pointer");
     }

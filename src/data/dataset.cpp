@@ -199,9 +199,13 @@ QuantizerMode resolve_auto_dataset(const std::vector<NumericColumnView>& num_col
 /// (the oblique projections' 64 bins) very unevenly -- normalized occupancy entropy below `tau` --
 /// and that has at least `min_distinct` distinct finite values gets quantile codes; every other
 /// feature keeps linear codes. Applies only when quantizer_mode is Linear (the default).
-/// Values: unset / "0" = off; "1" = defaults; "tau=T[,bins=B][,min_distinct=M]".
+/// Values: unset / "0" = off; "1" = defaults; "tau=T[,bins=B][,min_distinct=M]". The item "dual"
+/// (alone or in the list, e.g. "dual,tau=0.5") keeps the linear codes of every feature and adds,
+/// for each feature the rule flags, a second feature holding the same raw values with quantile
+/// codes, so the split search sees both codings (notes/ugain2/R2_DIAG.md section 4).
 struct QbConfig {
     bool on = false;
+    bool dual = false;
     double tau = 0.5;
     int bins = 64;
     std::size_t min_distinct = 64U;
@@ -221,10 +225,19 @@ QbConfig parse_qb_env() {
     if (s == "1") {
         return cfg;
     }
+    if (s == "dual") {
+        cfg.dual = true;
+        return cfg;
+    }
     std::size_t pos = 0U;
     while (pos <= s.size()) {
         const std::size_t comma = std::min(s.find(',', pos), s.size());
         const std::string item = s.substr(pos, comma - pos);
+        if (item == "dual") {
+            cfg.dual = true;
+            pos = comma + 1U;
+            continue;
+        }
         const std::size_t eq = item.find('=');
         if (eq == std::string::npos) {
             throw std::invalid_argument("MITER_EXP_QB: expected key=value, got '" + item + "'");
@@ -287,16 +300,22 @@ std::size_t count_distinct_finite(const std::vector<double>& col) {
     return static_cast<std::size_t>(std::unique(vals.begin(), vals.end()) - vals.begin());
 }
 
-/// The quantizer of one numeric column: `qmode`, or the MITER_EXP_QB choice when it is on and
-/// `qmode` is Linear.
+/// Whether MITER_EXP_QB's rule flags a column whose `qmode` quantizer is `q`.
+bool qb_flags(const std::vector<double>& col, const Q16Quantizer& q, QuantizerMode qmode,
+              const QbConfig& qb) {
+    if (!qb.on || qmode != QuantizerMode::Linear || q.is_constant || !q.knots.empty()) {
+        return false;
+    }
+    return linear_occupancy_entropy(col, q, qb.bins) < qb.tau &&
+           count_distinct_finite(col) >= qb.min_distinct;
+}
+
+/// The quantizer of one numeric column: `qmode`, or the MITER_EXP_QB choice when it is on (not
+/// dual) and `qmode` is Linear.
 Q16Quantizer fit_column_quantizer(const std::vector<double>& col, QuantizerMode qmode,
                                   const QbConfig& qb) {
     Q16Quantizer q = Q16Quantizer::fit(col, qmode);
-    if (!qb.on || qmode != QuantizerMode::Linear || q.is_constant || !q.knots.empty()) {
-        return q;
-    }
-    if (linear_occupancy_entropy(col, q, qb.bins) >= qb.tau ||
-        count_distinct_finite(col) < qb.min_distinct) {
+    if (qb.dual || !qb_flags(col, q, qmode, qb)) {
         return q;
     }
     return Q16Quantizer::fit(col, QuantizerMode::Quantile);
@@ -325,6 +344,55 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
                            const std::vector<NumericColumnView>& num_cols,
                            const std::vector<CategoricalColumnView>& cat_cols,
                            const DataConfig& cfg) {
+    const QbConfig qb = parse_qb_env();
+    const std::size_t n_in = kinds.size();
+    const auto n_num_in =
+        static_cast<std::size_t>(std::count(kinds.begin(), kinds.end(), FeatureKind::Numeric));
+    if (!qb.dual || n_rows == 0 || n_num_in == 0U || num_cols.size() != n_num_in ||
+        (!feature_names.empty() && feature_names.size() != n_in)) {
+        return fit_mixed_core(n_rows, std::move(kinds), std::move(feature_names), num_cols,
+                              cat_cols, cfg, 0U);
+    }
+    // MITER_EXP_QB=dual: append a quantile-coded copy of each flagged numeric feature.
+    validate_numeric_views(num_cols);
+    const QuantizerMode qmode = cfg.quantizer_mode == QuantizerMode::AutoDataset
+                                    ? resolve_auto_dataset(num_cols, n_rows)
+                                    : cfg.quantizer_mode;
+    if (feature_names.empty()) {
+        for (std::size_t f = 0; f < n_in; ++f) {
+            feature_names.push_back("f" + std::to_string(f));
+        }
+    }
+    std::vector<NumericColumnView> views = num_cols;
+    std::vector<std::size_t> source;
+    std::vector<double> col(n_rows);
+    std::size_t j = 0;
+    for (std::size_t f = 0; f < n_in; ++f) {
+        if (kinds[f] != FeatureKind::Numeric) {
+            continue;
+        }
+        extract_numeric_column(num_cols[j], n_rows, col);
+        if (qb_flags(col, Q16Quantizer::fit(col, qmode), qmode, qb)) {
+            source.push_back(f);
+            views.push_back(num_cols[j]);
+        }
+        ++j;
+    }
+    for (const std::size_t f : source) {
+        kinds.push_back(FeatureKind::Numeric);
+        feature_names.push_back(feature_names[f] + "__q");
+    }
+    Dataset ds = fit_mixed_core(n_rows, std::move(kinds), std::move(feature_names), views, cat_cols,
+                                cfg, source.size());
+    ds.dual_source_ = std::move(source);
+    return ds;
+}
+
+Dataset Dataset::fit_mixed_core(std::size_t n_rows, std::vector<FeatureKind> kinds,
+                                std::vector<std::string> feature_names,
+                                const std::vector<NumericColumnView>& num_cols,
+                                const std::vector<CategoricalColumnView>& cat_cols,
+                                const DataConfig& cfg, std::size_t n_dual) {
     if (n_rows == 0) {
         throw std::invalid_argument("Dataset::fit requires at least 1 row");
     }
@@ -391,6 +459,8 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
                                     ? resolve_auto_dataset(num_cols, n_rows)
                                     : cfg.quantizer_mode;
     const QbConfig qb = parse_qb_env();
+    // MITER_EXP_QB=dual: the last n_dual numeric columns are the copies (quantile codes).
+    const std::size_t n_dual_from = ds.n_num_features_ - n_dual;
 
     const bool par_num =
         (n_threads > 1) && (ds.n_num_features_ >= 2U) && (n_rows * ds.n_num_features_ >= 50000U);
@@ -426,7 +496,9 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
                 try {
                     const auto j = static_cast<std::size_t>(j_signed);
                     extract_numeric_column(num_cols[j], n_rows, col_f64);
-                    ds.quantizers_[j] = fit_column_quantizer(col_f64, qmode, qb);
+                    ds.quantizers_[j] = j >= n_dual_from
+                                            ? Q16Quantizer::fit(col_f64, QuantizerMode::Quantile)
+                                            : fit_column_quantizer(col_f64, qmode, qb);
                     const Q16Quantizer& q = ds.quantizers_[j];
                     std::int16_t* dst_code_col = codes_ptr + j * n_rows;
                     for (std::size_t i = 0; i < n_rows; ++i) {
@@ -456,7 +528,9 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
         std::vector<std::uint16_t> u_col(n_rows);
         for (std::size_t j = 0; j < ds.n_num_features_; ++j) {
             extract_numeric_column(num_cols[j], n_rows, col_f64);
-            ds.quantizers_[j] = fit_column_quantizer(col_f64, qmode, qb);
+            ds.quantizers_[j] = j >= n_dual_from
+                                    ? Q16Quantizer::fit(col_f64, QuantizerMode::Quantile)
+                                    : fit_column_quantizer(col_f64, qmode, qb);
             const Q16Quantizer& q = ds.quantizers_[j];
             std::int16_t* dst_code_col = codes_ptr + j * n_rows;
             for (std::size_t i = 0; i < n_rows; ++i) {
@@ -486,7 +560,7 @@ Dataset Dataset::fit_mixed(std::size_t n_rows, std::vector<FeatureKind> kinds,
 
 TransformedData Dataset::transform_numeric(const double* data, std::size_t n_rows,
                                            std::size_t n_cols, bool col_major, int n_jobs) const {
-    if (n_cat_features_ != 0 || n_cols != n_num_features_) {
+    if (n_cat_features_ != 0 || n_cols != n_num_features_ - dual_source_.size()) {
         throw std::invalid_argument("Dataset::transform_numeric feature count/kind mismatch");
     }
     auto views = make_numeric_views(data, n_rows, n_cols, col_major);
@@ -495,7 +569,7 @@ TransformedData Dataset::transform_numeric(const double* data, std::size_t n_row
 
 TransformedData Dataset::transform_numeric(const float* data, std::size_t n_rows,
                                            std::size_t n_cols, bool col_major, int n_jobs) const {
-    if (n_cat_features_ != 0 || n_cols != n_num_features_) {
+    if (n_cat_features_ != 0 || n_cols != n_num_features_ - dual_source_.size()) {
         throw std::invalid_argument("Dataset::transform_numeric feature count/kind mismatch");
     }
     auto views = make_numeric_views(data, n_rows, n_cols, col_major);
@@ -503,12 +577,22 @@ TransformedData Dataset::transform_numeric(const float* data, std::size_t n_rows
 }
 
 TransformedData Dataset::transform_mixed(std::size_t n_rows,
-                                         const std::vector<NumericColumnView>& num_cols,
+                                         const std::vector<NumericColumnView>& num_cols_in,
                                          const std::vector<CategoricalColumnView>& cat_cols,
                                          int n_jobs) const {
     if (n_rows == 0) {
         throw std::invalid_argument("Dataset::transform requires at least 1 row");
     }
+    // MITER_EXP_QB=dual: the caller passes the input features; the copies read their sources.
+    std::vector<NumericColumnView> dual_views;
+    if (!dual_source_.empty() && num_cols_in.size() == n_num_features_ - dual_source_.size()) {
+        dual_views = num_cols_in;
+        for (const std::size_t f : dual_source_) {
+            dual_views.push_back(num_cols_in[feature_to_sub_idx_[f]]);
+        }
+    }
+    const std::vector<NumericColumnView>& num_cols =
+        dual_source_.empty() ? num_cols_in : dual_views;
     if (num_cols.size() != n_num_features_) {
         throw std::invalid_argument("Dataset::transform numeric feature count mismatch");
     }

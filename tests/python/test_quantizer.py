@@ -170,6 +170,42 @@ def test_exp_qb_options(monkeypatch: pytest.MonkeyPatch) -> None:
         _qb_fit(X, y)
 
 
+def test_exp_qb_dual(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """MITER_EXP_QB=dual: flagged features keep linear codes and get an internal quantile-coded copy."""
+    import pandas as pd
+
+    X, y = _qb_data()
+    monkeypatch.delenv("MITER_EXP_QB", raising=False)
+    base = _qb_fit(X, y)
+    monkeypatch.setenv("MITER_EXP_QB", "dual")
+    m = _qb_fit(X, y)
+    js = _core.model_to_json(m._model)
+    assert '"dual_source": [0, 1, 2, 3]' in js  # the four columns QB=1 switches
+    assert m._model.n_quantile_features == 4  # the copies; the inputs keep linear codes
+    assert m.n_features_in_ == 7 and m._model.n_features == 7
+    assert len(m.feature_importances_) == 7 and len(m.feature_importances_gain_) == 7
+    assert m.feature_importances_.sum() > 0
+    p = m.predict_proba(X)
+    assert not np.array_equal(p, base.predict_proba(X))
+    np.testing.assert_array_equal(m._predict_raw(X), _raw_evaluator(m, X))  # fallback evaluator
+    np.testing.assert_array_equal(_qb_fit(X, y, n_jobs=4).predict_proba(X), p)
+    with pytest.raises(ValueError, match="features"):
+        m.predict_proba(X[:, :6])
+    path = tmp_path / "dual.json"
+    m.save_model(str(path))
+    monkeypatch.delenv("MITER_EXP_QB")
+    np.testing.assert_array_equal(MiterClassifier.load_model(str(path)).predict_proba(X), p)
+    np.testing.assert_array_equal(pickle.loads(pickle.dumps(m)).predict_proba(X), p)
+    # Mixed input (a categorical column) and a validation set go through the same expansion.
+    df = pd.DataFrame(X, columns=[f"c{j}" for j in range(7)])
+    df["cat"] = pd.Categorical(np.where(y > 0, "a", "b"))
+    monkeypatch.setenv("MITER_EXP_QB", "dual,tau=0.5")
+    md = MiterClassifier(n_estimators=15, n_jobs=1, random_state=0).fit(df, y, eval_set=[(df, y)])
+    assert md.n_features_in_ == 8 and list(md.feature_names_in_) == list(df.columns)
+    assert '"dual_source": [0, 1, 2, 3]' in _core.model_to_json(md._model)
+    assert np.isfinite(md.predict_proba(df)).all()
+
+
 def _raw_evaluator(m, X) -> np.ndarray:
     return np.asarray(_core.predict_raw_f64(m._model, np.ascontiguousarray(X, dtype=np.float64), 0))
 
