@@ -144,6 +144,10 @@ struct Model {
     std::size_t best_iteration = 0;
     Params params;
     std::vector<std::string> feature_names;
+    /// The Python estimator's settings that `params` cannot give back (such as "auto" values that
+    /// resolved at fit time), as a JSON object text; empty, and not written to JSON, when there
+    /// are none. Opaque here: training and prediction ignore it.
+    std::string estimator_params;
     std::vector<std::uint8_t> feature_kinds; // 0 = Numeric, 1 = Categorical
     std::vector<QuantizerInfo> quantizers;
     std::vector<CatFeatureInfo> cat_features;

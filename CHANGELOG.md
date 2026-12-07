@@ -46,6 +46,23 @@ All notable changes to miter. The format follows
 
 ### Fixed
 
+- **`load_model` gives back the parameters the estimator was fitted with,** so
+  `sklearn.base.clone(loaded)` refits with the original configuration. A loaded model's
+  `get_params()` showed the values the fit resolved: `None` defaults as numbers,
+  `honest_min_depth="auto"` as 3 or `"off"` (so a clone fitted on other data did not re-resolve),
+  `early_stopping_rounds="adaptive"` as 300 / 0.3 / 20. Defaults are now read back where the stored
+  values allow it, and the settings that cannot be read back (for example `honest_min_depth="off"`,
+  an explicit `3`, `"adaptive"`, or an explicit value equal to a default) are stored in a new
+  optional `"estimator_params"` entry, written only when needed: model files of other fits are
+  byte-identical, and older miter versions ignore the entry. `record_train_loss` is not stored. In
+  C++, a file without `honest_min_depth` now loads as off (`kHonestOff`), as the fit used, instead
+  of `kHonestAuto`. Predictions do not change. Audit 2026-12-07 M2 (ported from MODEL#4).
+- **Estimators pickled by an older miter can be re-parameterised again.** They predicted, but
+  `repr`, `get_params`, `clone` and `fit` raised `AttributeError` for the parameters added since
+  0.1.0. Unpickling now fills each missing one with the value that gives the old behaviour
+  (`honest_min_depth="off"`, `efb=False`, `ctr_min_cardinality=0`, `ctr_max_combo_partners=0`,
+  `ctr_combo_min_rows=0`, `multiclass_trees="per_class"`, `early_stopping_rate=0`,
+  `early_stopping_offset=0`, `record_train_loss=True`). Audit 2026-12-07 M1.
 - **Bagging with CTR splits: out-of-bag rows no longer see their own label; models with
   `bagging_fraction < 1` and categorical CTR features change.** After each tree, the rows left out
   of the bag got their training score from the full-data CTR table, which counts each row's own
@@ -54,6 +71,15 @@ All notable changes to miter. The format follows
   with 2-row category levels, one tree on a 10% bag moved the training loss up to 0.05 from log 2;
   it now stays within 0.004. Models without bagging, or without CTR splits, are unchanged;
   how saved models predict is unchanged.
+
+- **Two saves of one model path no longer share a temporary file.** `save_model` writes to a
+  temporary file and renames it; the name came from the address of a local variable, which two
+  processes (or two saves) could share, so one could overwrite the other's half-written file
+  before the rename. The name now combines OS random bits, the clock and a counter. Audit MODEL#8.
+
+- **`n_jobs=-2` means all cores but one,** as in scikit-learn and joblib (`-k`: all but `k - 1`,
+  at least 1). Every value at or below 0 used all cores. `-1` and `0` still do. Models do not
+  depend on `n_jobs`. Audit BOOST B7.
 
 - **`predict(X, num_iteration=k)` with `k` above the rounds the model holds now raises
   `ValueError`.** Early stopping keeps only the rounds up to `best_iteration_`, and such a `k` was

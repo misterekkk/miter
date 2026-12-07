@@ -1,7 +1,9 @@
 #include "model/json_io.hpp"
 
+#include <atomic>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +13,7 @@
 #include <limits>
 #include <locale>
 #include <map>
+#include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -808,6 +811,13 @@ std::string write_model_json(const Model& model, int format_version) {
         write_escaped_string(os, model.feature_names[i]);
     }
     os << "],\n";
+    // Written only when set: estimator settings the params cannot give back, so other models keep
+    // byte-identical JSON.
+    if (!model.estimator_params.empty()) {
+        os << "  \"estimator_params\": ";
+        write_escaped_string(os, model.estimator_params);
+        os << ",\n";
+    }
 
     os << "  \"feature_kinds\": [";
     for (std::size_t i = 0; i < model.feature_kinds.size(); ++i) {
@@ -1263,6 +1273,9 @@ Model model_from_json(std::string_view json_text) {
     model.n_features = static_cast<std::size_t>(n_feat_i64);
     model.best_iteration = static_cast<std::size_t>(best_iter_i64);
 
+    // A file holds the honest_min_depth the fit used, and only when honest selection was on: a
+    // missing value means it was off (whether set "off" or resolved from "auto"), not "auto".
+    model.params.honest_min_depth = kHonestOff;
     if (const auto it = root.find("params"); it != root.end()) {
         const auto& p = it->second.as_object();
         model.params.n_estimators = static_cast<int>(require_field(p, "n_estimators").as_i64());
@@ -1486,6 +1499,10 @@ Model model_from_json(std::string_view json_text) {
         throw std::runtime_error("Feature metadata size mismatch in model JSON");
     }
 
+    if (const auto ep_it = root.find("estimator_params"); ep_it != root.end()) {
+        model.estimator_params = ep_it->second.as_string();
+    }
+
     if (const auto cp_it = root.find("ctr_projections"); cp_it != root.end()) {
         for (const auto& pv : cp_it->second.as_array()) {
             CtrProjection proj;
@@ -1610,12 +1627,30 @@ Model model_from_json(std::string_view json_text) {
     return model;
 }
 
+namespace {
+
+// A temporary file name next to `target` that no other save picks: the address of a local was
+// the same in two processes (or two saves of one thread), which could then write the same temp
+// file before the rename. Random bits from the OS, the clock and a process-wide counter differ
+// between processes and between calls.
+std::filesystem::path unique_temp_path(const std::filesystem::path& target) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device rd;
+    const std::uint64_t random_bits = (static_cast<std::uint64_t>(rd()) << 32U) ^ rd();
+    const auto ticks = static_cast<std::uint64_t>(
+        std::chrono::high_resolution_clock::now().time_since_epoch().count());
+    std::ostringstream name;
+    name << target.filename().string() << ".tmp." << std::hex << random_bits << '.' << ticks << '.'
+         << counter.fetch_add(1U, std::memory_order_relaxed);
+    return target.parent_path() / name.str();
+}
+
+} // namespace
+
 void save_model_json(const Model& model, const std::string& path, int format_version) {
     const std::string content = model_to_json(model, format_version);
     const std::filesystem::path target(path);
-    const std::filesystem::path tmp =
-        target.parent_path() / (target.filename().string() + ".tmp." +
-                                std::to_string(reinterpret_cast<std::uintptr_t>(&content)));
+    const std::filesystem::path tmp = unique_temp_path(target);
     try {
         {
             std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
