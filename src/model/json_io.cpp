@@ -811,6 +811,13 @@ std::string write_model_json(const Model& model, int format_version) {
         write_escaped_string(os, model.feature_names[i]);
     }
     os << "],\n";
+    // Written only when set: estimator settings the params cannot give back, so other models keep
+    // byte-identical JSON.
+    if (!model.estimator_params.empty()) {
+        os << "  \"estimator_params\": ";
+        write_escaped_string(os, model.estimator_params);
+        os << ",\n";
+    }
 
     os << "  \"feature_kinds\": [";
     for (std::size_t i = 0; i < model.feature_kinds.size(); ++i) {
@@ -1266,6 +1273,9 @@ Model model_from_json(std::string_view json_text) {
     model.n_features = static_cast<std::size_t>(n_feat_i64);
     model.best_iteration = static_cast<std::size_t>(best_iter_i64);
 
+    // A file holds the honest_min_depth the fit used, and only when honest selection was on: a
+    // missing value means it was off (whether set "off" or resolved from "auto"), not "auto".
+    model.params.honest_min_depth = kHonestOff;
     if (const auto it = root.find("params"); it != root.end()) {
         const auto& p = it->second.as_object();
         model.params.n_estimators = static_cast<int>(require_field(p, "n_estimators").as_i64());
@@ -1487,6 +1497,10 @@ Model model_from_json(std::string_view json_text) {
         model.quantizers.size() != model.n_features ||
         model.cat_features.size() != model.n_features) {
         throw std::runtime_error("Feature metadata size mismatch in model JSON");
+    }
+
+    if (const auto ep_it = root.find("estimator_params"); ep_it != root.end()) {
+        model.estimator_params = ep_it->second.as_string();
     }
 
     if (const auto cp_it = root.find("ctr_projections"); cp_it != root.end()) {

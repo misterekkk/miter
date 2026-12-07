@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+import json
 import os
 import threading
 import warnings
@@ -321,6 +323,130 @@ def _resolve_honest_min_depth(value: Any) -> int:
     return int(value)
 
 
+def _estimator_params_from_core(model: _core.Model) -> dict[str, Any]:
+    """Estimator parameters read back from the fitted core parameters of `model`.
+
+    The core holds the values the fit used. Where a default resolves to them, the default is
+    given back: None for the tree-shape defaults (min_data_in_leaf, lambda_l2, m_mult) when they
+    equal the shape's value, and "auto" for honest_min_depth when it is off or 3 on a binary
+    symmetric fit. What this cannot recover is stored with the model (`_stored_estimator_params`).
+    """
+    p = model.params
+    symmetric = p.grow_policy == _core.GrowPolicy.Symmetric
+
+    def shape_default(value: Any, sym_value: Any, lw_value: Any) -> Any:
+        return None if value == (sym_value if symmetric else lw_value) else value
+
+    honest: int | str = p.honest_min_depth
+    if p.honest_min_depth < 0 or (
+        p.honest_min_depth == 3 and symmetric and model.objective == _core.Objective.Binary
+    ):
+        honest = "auto"
+    return dict(
+        n_estimators=p.n_estimators,
+        learning_rate=p.learning_rate,
+        num_leaves=p.num_leaves,
+        max_depth=p.max_depth,
+        grow_policy="symmetric" if p.grow_policy == _core.GrowPolicy.Symmetric else "leafwise",
+        min_data_in_leaf=shape_default(p.min_data_in_leaf, 1, 20),
+        min_sum_hessian_in_leaf=p.min_sum_hessian_in_leaf,
+        lambda_l2=shape_default(p.lambda_l2, 3.0, 1.0),
+        min_gain_to_split=p.min_gain_to_split,
+        max_bin=p.max_bin,
+        max_cat_to_onehot=p.max_cat_to_onehot,
+        min_data_per_group=p.min_data_per_group,
+        max_categories=p.max_categories,
+        cat_smooth=p.cat_smooth,
+        cat_l2=p.cat_l2,
+        max_cat_threshold=p.max_cat_threshold,
+        m_mult=shape_default(p.m_mult, 4, 2),
+        k_proj=p.k_proj,
+        early_stopping_rounds=None if p.early_stopping_rounds == 0 else p.early_stopping_rounds,
+        early_stopping_rate=p.early_stopping_rate,
+        early_stopping_offset=p.early_stopping_offset,
+        time_limit=None if p.time_limit <= 0.0 else p.time_limit,
+        n_jobs=p.n_jobs,
+        random_state=p.random_state,
+        feature_fraction=p.feature_fraction,
+        bagging_fraction=p.bagging_fraction,
+        extra_trees=p.extra_trees,
+        oblique_sample_rows=p.oblique_sample_rows,
+        efb=p.efb,
+        max_ctr_complexity=("auto" if p.max_ctr_complexity == -1 else p.max_ctr_complexity),
+        ctr_prior_weight=p.ctr_prior_weight,
+        ctr_n_permutations=p.ctr_n_permutations,
+        ctr_max_borders=p.ctr_max_borders,
+        ctr_min_cardinality=p.ctr_min_cardinality,
+        ctr_model_size_reg=p.ctr_model_size_reg,
+        ctr_max_combo_partners=p.ctr_max_combo_partners,
+        ctr_combo_min_rows=p.ctr_combo_min_rows,
+        quantizer={
+            _core.QuantizerMode.Quantile: "quantile",
+            _core.QuantizerMode.Auto: "auto",
+            _core.QuantizerMode.AutoDataset: "auto_dataset",
+        }.get(p.quantizer_mode, "linear"),
+        multiclass_trees={
+            _core.MulticlassTrees.PerClass: "per_class",
+            _core.MulticlassTrees.Shared: "shared",
+        }.get(p.multiclass_trees, "auto"),
+        honest_min_depth=honest,
+        record_train_loss=False,
+    )
+
+
+def _jsonable_param(value: Any) -> Any:
+    """A parameter value as a JSON scalar, or a ValueError if it has none."""
+    if value is None or isinstance(value, (bool, str)):
+        return value
+    if isinstance(value, np.bool_):
+        return bool(value)
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating)) and np.isfinite(value):
+        return float(value)
+    raise ValueError(f"not a JSON scalar: {value!r}")
+
+
+def _estimator_params_to_store(est: Any, model: _core.Model) -> str:
+    """JSON of the estimator's parameters that the core parameters do not give back (empty when
+    all do, so the model file of such a fit is unchanged): "auto" and "adaptive" settings that
+    resolved to other values, an explicit value equal to a default. record_train_loss is not
+    stored: it changes no model, and its model files stay identical."""
+    from_core = _estimator_params_from_core(model)
+    stored: dict[str, Any] = {}
+    for name, value in est.get_params().items():
+        if name == "record_train_loss" or (name in from_core and _same_param(value, from_core[name])):
+            continue
+        try:
+            stored[name] = _jsonable_param(value)
+        except ValueError:
+            continue
+    return json.dumps(stored, sort_keys=True) if stored else ""
+
+
+def _same_param(a: Any, b: Any) -> bool:
+    if isinstance(a, str) or isinstance(b, str) or a is None or b is None:
+        return type(a) is type(b) and a == b
+    return bool(a == b) and isinstance(a, (bool, np.bool_)) == isinstance(b, (bool, np.bool_))
+
+
+def _stored_estimator_params(model: _core.Model) -> dict[str, Any]:
+    """The parameters stored with `model` (see `_estimator_params_to_store`); unknown names, from
+    a newer miter, are skipped."""
+    text = model.estimator_params
+    if not text:
+        return {}
+    try:
+        stored = json.loads(text)
+    except ValueError:
+        warnings.warn("The model file's estimator_params are not valid JSON; ignored", UserWarning, stacklevel=3)
+        return {}
+    if not isinstance(stored, dict):
+        return {}
+    return {k: v for k, v in stored.items() if k in _ESTIMATOR_PARAM_NAMES}
+
+
+
 class _BaseMiterEstimator(_SklearnBase):
     """Shared training, prediction, parameter, and JSON I/O logic."""
 
@@ -628,6 +754,9 @@ class _BaseMiterEstimator(_SklearnBase):
             params,
         )
         self._model = result.model
+        # The parameters the model file cannot give back otherwise ("auto" settings and the like),
+        # so that load_model restores this estimator's configuration; usually none.
+        self._model.estimator_params = _estimator_params_to_store(self, result.model)
         self._lignum_cache: dict[int, _core.LignumPredictor | None] = {}
         self._lignum_lock = threading.Lock()
         self.best_iteration_ = result.model.best_iteration
@@ -795,56 +924,9 @@ class _BaseMiterEstimator(_SklearnBase):
 
     @classmethod
     def _from_core_model(cls, model: _core.Model) -> Any:
-        p = model.params
-        est = cls(
-            n_estimators=p.n_estimators,
-            learning_rate=p.learning_rate,
-            num_leaves=p.num_leaves,
-            max_depth=p.max_depth,
-            grow_policy="symmetric" if p.grow_policy == _core.GrowPolicy.Symmetric else "leafwise",
-            min_data_in_leaf=p.min_data_in_leaf,
-            min_sum_hessian_in_leaf=p.min_sum_hessian_in_leaf,
-            lambda_l2=p.lambda_l2,
-            min_gain_to_split=p.min_gain_to_split,
-            max_bin=p.max_bin,
-            max_cat_to_onehot=p.max_cat_to_onehot,
-            min_data_per_group=p.min_data_per_group,
-            max_categories=p.max_categories,
-            cat_smooth=p.cat_smooth,
-            cat_l2=p.cat_l2,
-            max_cat_threshold=p.max_cat_threshold,
-            m_mult=p.m_mult,
-            k_proj=p.k_proj,
-            early_stopping_rounds=None if p.early_stopping_rounds == 0 else p.early_stopping_rounds,
-            early_stopping_rate=p.early_stopping_rate,
-            early_stopping_offset=p.early_stopping_offset,
-            time_limit=None if p.time_limit <= 0.0 else p.time_limit,
-            n_jobs=p.n_jobs,
-            random_state=p.random_state,
-            feature_fraction=p.feature_fraction,
-            bagging_fraction=p.bagging_fraction,
-            extra_trees=p.extra_trees,
-            oblique_sample_rows=p.oblique_sample_rows,
-            efb=p.efb,
-            max_ctr_complexity=("auto" if p.max_ctr_complexity == -1 else p.max_ctr_complexity),
-            ctr_prior_weight=p.ctr_prior_weight,
-            ctr_n_permutations=p.ctr_n_permutations,
-            ctr_max_borders=p.ctr_max_borders,
-            ctr_min_cardinality=p.ctr_min_cardinality,
-            ctr_model_size_reg=p.ctr_model_size_reg,
-            ctr_max_combo_partners=p.ctr_max_combo_partners,
-            ctr_combo_min_rows=p.ctr_combo_min_rows,
-            quantizer={
-                _core.QuantizerMode.Quantile: "quantile",
-                _core.QuantizerMode.Auto: "auto",
-                _core.QuantizerMode.AutoDataset: "auto_dataset",
-            }.get(p.quantizer_mode, "linear"),
-            multiclass_trees={
-                _core.MulticlassTrees.PerClass: "per_class",
-                _core.MulticlassTrees.Shared: "shared",
-            }.get(p.multiclass_trees, "auto"),
-            honest_min_depth="off" if p.honest_min_depth < 0 else p.honest_min_depth,
-        )
+        kwargs = _estimator_params_from_core(model)
+        kwargs.update(_stored_estimator_params(model))
+        est = cls(**kwargs)
         est._model = model
         est._lignum_cache = {}
         est._lignum_lock = threading.Lock()
@@ -855,8 +937,9 @@ class _BaseMiterEstimator(_SklearnBase):
         est.feature_importances_gain_ = model.feature_importances_gain()
         return est
 
+_ESTIMATOR_PARAM_NAMES = frozenset(inspect.signature(_BaseMiterEstimator.__init__).parameters) - {"self"}
+
 if not _HAS_SKLEARN:  # pragma: no cover - minimal parameter API without scikit-learn
-    import inspect
 
     _PARAM_NAMES = [n for n in inspect.signature(_BaseMiterEstimator.__init__).parameters if n != "self"]
 

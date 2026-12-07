@@ -46,6 +46,17 @@ All notable changes to miter. The format follows
 
 ### Fixed
 
+- **`load_model` gives back the parameters the estimator was fitted with,** so
+  `sklearn.base.clone(loaded)` refits with the original configuration. A loaded model's
+  `get_params()` showed the values the fit resolved: `None` defaults as numbers,
+  `honest_min_depth="auto"` as 3 or `"off"` (so a clone fitted on other data did not re-resolve),
+  `early_stopping_rounds="adaptive"` as 300 / 0.3 / 20. Defaults are now read back where the stored
+  values allow it, and the settings that cannot be read back (for example `honest_min_depth="off"`,
+  an explicit `3`, `"adaptive"`, or an explicit value equal to a default) are stored in a new
+  optional `"estimator_params"` entry, written only when needed: model files of other fits are
+  byte-identical, and older miter versions ignore the entry. `record_train_loss` is not stored. In
+  C++, a file without `honest_min_depth` now loads as off (`kHonestOff`), as the fit used, instead
+  of `kHonestAuto`. Predictions do not change. Audit 2026-12-07 M2 (ported from MODEL#4).
 - **Bagging with CTR splits: out-of-bag rows no longer see their own label; models with
   `bagging_fraction < 1` and categorical CTR features change.** After each tree, the rows left out
   of the bag got their training score from the full-data CTR table, which counts each row's own
