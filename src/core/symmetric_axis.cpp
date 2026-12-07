@@ -1159,18 +1159,34 @@ void build_sym_feature_hist_group(
     for (std::size_t gi = 0; gi < n_feat; ++gi) {
         out[gi] = (plan.on && plan.keep) ? prev_fs[gi] : hist_fs[gi];
     }
-    if (!use_sub || !empty_leaves) {
+    // A kept level by subtraction sums its small children straight into their prev slots
+    // (sym.small_slot_ids: each small row's slot), the same sums with no copy afterwards.
+    const bool direct = use_sub && plan.on && plan.keep;
+    if (!direct && (!use_sub || !empty_leaves)) {
         const std::size_t l_cnt = use_sub ? n_pairs : n_leaves;
         for (std::size_t gi = 0; gi < n_feat; ++gi) {
             zero_active_leaves(use_sub ? hist_fs[gi] : out[gi], l_cnt, strides[gi],
                                use_sub ? nullptr : leaf_c);
         }
-    } else {
+    } else if (!direct) {
         for (std::size_t gi = 0; gi < n_feat; ++gi) {
             const std::size_t st = strides[gi];
             for (std::size_t p = 0; p < n_pairs; ++p) {
                 if (leaf_c[2U * p + small_bit[p]] > 0) {
                     std::memset(static_cast<void*>(hist_fs[gi] + p * st), 0, st * sizeof(HistBin));
+                }
+            }
+        }
+    }
+    if (direct) {
+        for (std::size_t gi = 0; gi < n_feat; ++gi) {
+            const std::size_t st = strides[gi];
+            for (std::size_t p = 0; p < n_pairs; ++p) {
+                const std::size_t s_l = 2U * p + small_bit[p];
+                if (leaf_c[s_l] > 0) {
+                    std::memset(static_cast<void*>(prev_fs[gi] +
+                                                   static_cast<std::size_t>(plan.slot[s_l]) * st),
+                                0, st * sizeof(HistBin));
                 }
             }
         }
@@ -1217,46 +1233,63 @@ void build_sym_feature_hist_group(
         }
     } else {
         const std::uint32_t* s_rows = sym.small_rows.data();
-        const std::uint8_t* s_pairs = sym.small_pairs.data();
+        const std::uint8_t* s_pairs = direct ? sym.small_slot_ids.data() : sym.small_pairs.data();
+        HistBin* const* s_base = direct ? prev_fs : hist_fs;
+        const std::size_t fix_pairs = direct ? 0U : n_pairs;
         const float* sg = sym.small_g.data();
         const float* sh = sym.small_h.data();
         if (sym.unit_h) {
             switch (n_feat) {
             case 4U:
                 build_axis_hist_small_pairs_multi<4U, true>(cols, s_rows, s_pairs, sg, sh, n_small,
-                                                            n_pairs, strides, hist_fs);
+                                                            fix_pairs, strides, s_base);
                 break;
             case 3U:
                 build_axis_hist_small_pairs_multi<3U, true>(cols, s_rows, s_pairs, sg, sh, n_small,
-                                                            n_pairs, strides, hist_fs);
+                                                            fix_pairs, strides, s_base);
                 break;
             case 2U:
                 build_axis_hist_small_pairs_multi<2U, true>(cols, s_rows, s_pairs, sg, sh, n_small,
-                                                            n_pairs, strides, hist_fs);
+                                                            fix_pairs, strides, s_base);
                 break;
             default:
                 build_axis_hist_small_pairs_multi<1U, true>(cols, s_rows, s_pairs, sg, sh, n_small,
-                                                            n_pairs, strides, hist_fs);
+                                                            fix_pairs, strides, s_base);
                 break;
             }
         } else {
             switch (n_feat) {
             case 4U:
                 build_axis_hist_small_pairs_multi<4U, false>(cols, s_rows, s_pairs, sg, sh, n_small,
-                                                             n_pairs, strides, hist_fs);
+                                                             fix_pairs, strides, s_base);
                 break;
             case 3U:
                 build_axis_hist_small_pairs_multi<3U, false>(cols, s_rows, s_pairs, sg, sh, n_small,
-                                                             n_pairs, strides, hist_fs);
+                                                             fix_pairs, strides, s_base);
                 break;
             case 2U:
                 build_axis_hist_small_pairs_multi<2U, false>(cols, s_rows, s_pairs, sg, sh, n_small,
-                                                             n_pairs, strides, hist_fs);
+                                                             fix_pairs, strides, s_base);
                 break;
             default:
                 build_axis_hist_small_pairs_multi<1U, false>(cols, s_rows, s_pairs, sg, sh, n_small,
-                                                             n_pairs, strides, hist_fs);
+                                                             fix_pairs, strides, s_base);
                 break;
+            }
+        }
+        if (direct && sym.unit_h) {
+            // build_axis_hist_small_pairs_multi's h = c for the small children's slots.
+            for (std::size_t gi = 0; gi < n_feat; ++gi) {
+                const std::size_t st = strides[gi];
+                for (std::size_t p = 0; p < n_pairs; ++p) {
+                    const std::size_t s_l = 2U * p + small_bit[p];
+                    if (leaf_c[s_l] > 0) {
+                        HistBin* dst = prev_fs[gi] + static_cast<std::size_t>(plan.slot[s_l]) * st;
+                        for (std::size_t b = 0; b < st; ++b) {
+                            dst[b].h = static_cast<double>(dst[b].c);
+                        }
+                    }
+                }
             }
         }
         // Large child = parent - small, in place in the parent's slot (the parent itself when the
@@ -1269,7 +1302,9 @@ void build_sym_feature_hist_group(
                 if (leaf_c[s_l] <= 0) {
                     continue;
                 }
-                const HistBin* src_small = hist_fs[gi] + p * st;
+                const HistBin* src_small =
+                    direct ? prev_fs[gi] + static_cast<std::size_t>(plan.slot[s_l]) * st
+                           : hist_fs[gi] + p * st;
                 HistBin* dst_large = prev_fs[gi] + static_cast<std::size_t>(plan.slot[l_l]) * st;
                 for (std::size_t b = 0U; b < st; ++b) {
                     const HistBin sh = src_small[b];
@@ -1282,11 +1317,6 @@ void build_sym_feature_hist_group(
 #else
                     dst_large[b] = HistBin{ph.g - sh.g, ph.h - sh.h, ph.c - sh.c};
 #endif
-                }
-                if (plan.keep) {
-                    std::memcpy(static_cast<void*>(prev_fs[gi] +
-                                                   static_cast<std::size_t>(plan.slot[s_l]) * st),
-                                static_cast<const void*>(src_small), st * sizeof(HistBin));
                 }
             }
         }

@@ -86,6 +86,8 @@ struct SymmetricWorkspace {
     AlignedBuffer<HistBin> prev_axis_hists;
     AlignedBuffer<std::uint32_t> small_rows;
     AlignedBuffer<std::uint8_t> small_pairs;
+    // Kept levels of the slot layout: each small-child row's slot (AxisSlotPlan), per level.
+    AlignedBuffer<std::uint8_t> small_slot_ids;
     AlignedBuffer<float> small_g;
     AlignedBuffer<float> small_h;
     std::vector<std::size_t> chunk_small_counts;

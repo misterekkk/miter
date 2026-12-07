@@ -301,6 +301,51 @@ inline void ugain_reconstruct_q(double* dst, const double* small, const double* 
     }
 }
 
+// ugain_build_qhist_small summing each small child straight into its slot of qprev (kept levels of
+// the slot layout): slot_ids[s] is row s's slot; the small children's slots are zeroed first.
+inline void ugain_build_qhist_slots(const std::uint8_t* col, const std::uint32_t* small_rows,
+                                    const std::uint8_t* slot_ids, const float* small_g,
+                                    std::size_t n_small, std::size_t stride, double* qprev,
+                                    const std::uint16_t* slot, const std::uint8_t* small_bit,
+                                    std::size_t n_pairs, const std::int32_t* leaf_c) noexcept {
+    for (std::size_t p = 0; p < n_pairs; ++p) {
+        const std::size_t s_l = 2U * p + small_bit[p];
+        if (leaf_c[s_l] > 0) {
+            std::memset(static_cast<void*>(qprev + static_cast<std::size_t>(slot[s_l]) * stride), 0,
+                        stride * sizeof(double));
+        }
+    }
+    for (std::size_t s = 0; s < n_small; ++s) {
+        const float gv = small_g[s];
+        const float g2 = gv * gv;
+        qprev[static_cast<std::size_t>(slot_ids[s]) * stride + col[small_rows[s]]] +=
+            static_cast<double>(g2);
+    }
+}
+
+// MITER_EXP_UGAIN Q histograms in the slot layout of build_sym_feature_hist_group's G/H
+// (AxisSlotPlan, d >= 1): the small children are in qh by pair, or (kept level) already in their
+// own slots of qprev; each large child = parent - small in place in the parent's slot of qprev
+// (the parent itself when the small child is empty). The same values as ugain_reconstruct_q.
+inline void ugain_q_slots(const double* qh, double* qprev, const std::uint16_t* slot, bool keep,
+                          const std::uint8_t* small_bit, std::size_t n_pairs, std::size_t stride,
+                          const std::int32_t* leaf_c) noexcept {
+    for (std::size_t p = 0; p < n_pairs; ++p) {
+        const std::size_t s_l = 2U * p + small_bit[p];
+        const std::size_t l_l = 2U * p + (1U - small_bit[p]);
+        if (leaf_c[s_l] <= 0) {
+            continue;
+        }
+        // Kept level: the small child was summed in its own slot (ugain_build_qhist_slots).
+        const double* src =
+            keep ? qprev + static_cast<std::size_t>(slot[s_l]) * stride : qh + p * stride;
+        double* dl = qprev + static_cast<std::size_t>(slot[l_l]) * stride;
+        for (std::size_t b = 0U; b < stride; ++b) {
+            dl[b] = dl[b] - src[b];
+        }
+    }
+}
+
 // Packed QBin -> HistBin for the leaves with rows (all when leaf_c is null): c = count field,
 // g = gradient field * q_gs, h = hessian field * q_hs (the count with unit hessians). Exact:
 // integer sums below 2^53 times powers of two, equal to the double kernels' sums of the dequantized

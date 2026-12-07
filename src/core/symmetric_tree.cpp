@@ -623,6 +623,7 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
         const std::size_t max_small = n / 2U + 1U;
         small_rows.resize(max_small);
         small_pairs.resize(max_small);
+        small_slot_ids.resize(max_small);
         small_g.resize(max_small);
         small_h.resize(max_small);
         chunk_small_counts.resize(max_chunks);
@@ -631,6 +632,7 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
         prev_axis_hists.resize(0);
         small_rows.resize(0);
         small_pairs.resize(0);
+        small_slot_ids.resize(0);
         small_g.resize(0);
         small_h.resize(0);
         chunk_small_counts.clear();
@@ -1346,6 +1348,19 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         if (n_num_act > 1U) {
             sym_detail::plan_axis_slots(axis_plan, sym.use_axis_sub && !sym.q_int, d, depth_limit,
                                         n_leaves, leaf_c, small_bit, sym.axis_slot_prev);
+            if (axis_plan.on && axis_plan.keep && d >= 1U) {
+                // Each small-child row's slot, so the small children are summed straight into
+                // their prev slots (no copy there).
+                std::uint8_t pair_slot[kSymMaxLeaves / 2U] = {};
+                for (std::size_t p = 0; p < n_leaves / 2U; ++p) {
+                    pair_slot[p] = static_cast<std::uint8_t>(axis_plan.slot[2U * p + small_bit[p]]);
+                }
+                const std::uint8_t* sp = sym.small_pairs.data();
+                std::uint8_t* ss = sym.small_slot_ids.data();
+                for (std::size_t s = 0; s < n_small; ++s) {
+                    ss[s] = pair_slot[sp[s]];
+                }
+            }
         }
         // MITER_EXP_UGAIN: feature f's Q histogram; returns where it is (qh or the feature's
         // ug_qprev slot). With histogram subtraction (d >= 1) only the small children are summed
@@ -1510,14 +1525,49 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 for (std::size_t gi = 0; gi < len; ++gi) {
                     const std::uint32_t f = active_num[i0 + gi];
                     const double* qh_f = nullptr;
-                    if (ug_mode > 0) {
-                        qh_f = ug_build_q(f, cols[gi], strides[gi],
-                                          sym.ug_qhist.data() +
-                                              (bufs - sym.axis_multi_hists.data()) + gi * hist_cap);
-                    }
                     const double* lqh[kSymMaxLeaves];
-                    for (std::size_t l = 0; l < n_leaves; ++l) {
-                        lqh[l] = (qh_f != nullptr) ? qh_f + l * strides[gi] : nullptr;
+                    double* qbuf =
+                        sym.ug_qhist.data() + (bufs - sym.axis_multi_hists.data()) + gi * hist_cap;
+                    const std::size_t st = strides[gi];
+                    if (ug_mode > 0 && axis_plan.on && !is_efb(f)) {
+                        // The Q histograms in the G/H slot layout (no parent copies).
+                        double* qprev =
+                            sym.ug_qprev.data() + sym.prev_axis_offsets[f] * sym.max_prev_leaves;
+                        if (d == 0U) {
+                            double* dst = axis_plan.keep ? qprev : qbuf;
+                            sym_detail::ugain_build_qhist(cols[gi], rows, n_root, is_contiguous,
+                                                          leaf_ids, ug_g2, n_leaves, st, dst);
+                            for (std::size_t l = 0; l < n_leaves; ++l) {
+                                lqh[l] = dst + l * st;
+                            }
+                        } else {
+                            const std::size_t n_pairs = n_leaves / 2U;
+                            if (axis_plan.keep) {
+                                sym_detail::ugain_build_qhist_slots(
+                                    cols[gi], sym.small_rows.data(), sym.small_slot_ids.data(),
+                                    sym.small_g.data(), n_small, st, qprev, axis_plan.slot.data(),
+                                    small_bit, n_pairs, leaf_c);
+                            } else {
+                                sym_detail::ugain_build_qhist_small(
+                                    cols[gi], sym.small_rows.data(), sym.small_pairs.data(),
+                                    sym.small_g.data(), n_small, n_pairs, st, qbuf);
+                            }
+                            sym_detail::ugain_q_slots(qbuf, qprev, axis_plan.slot.data(),
+                                                      axis_plan.keep, small_bit, n_pairs, st,
+                                                      leaf_c);
+                            for (std::size_t l = 0; l < n_leaves; ++l) {
+                                const std::uint8_t w = axis_plan.where[l];
+                                lqh[l] = (w == 1U)   ? qprev + axis_plan.slot[l] * st
+                                         : (w == 2U) ? qbuf + (l / 2U) * st
+                                                     : qbuf;
+                            }
+                        }
+                        qh_f = qbuf;
+                    } else if (ug_mode > 0) {
+                        qh_f = ug_build_q(f, cols[gi], st, qbuf);
+                        for (std::size_t l = 0; l < n_leaves; ++l) {
+                            lqh[l] = qh_f + l * st;
+                        }
                     }
                     const AxisSplitCandidate c = scan_sym_axis_feature(
                         ds, f, ws.layout.num_regular_bins[f], ws.layout.has_nan[f] != 0U, n_leaves,
