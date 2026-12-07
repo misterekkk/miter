@@ -609,11 +609,11 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     // Previous-level histograms for subtraction, up to 256 MiB (was 2M bins = 48 MiB, which turned
     // subtraction off from about 245 features x 255 bins at depth 6).
     constexpr std::size_t kAxisPrevBytes = std::size_t{256} << 20U;
-    // MITER_EXP_UGAIN keeps a second set (the Q histograms) within the same budget.
-    const std::size_t prev_sets = (ucfg.mode > 0) ? 2U : 1U;
-    use_axis_sub =
-        !(ucfg.mode > 0 && ucfg.nosub) && (max_prev_leaves > 0U) && (prev_axis_total_bins > 0U) &&
-        (prev_sets * prev_axis_total_bins * max_prev_leaves * sizeof(HistBin) <= kAxisPrevBytes);
+    // MITER_EXP_UGAIN keeps the Q histograms (one double per cell) within the same budget.
+    const std::size_t prev_cell_bytes = sizeof(HistBin) + ((ucfg.mode > 0) ? sizeof(double) : 0U);
+    use_axis_sub = !(ucfg.mode > 0 && ucfg.nosub) && (max_prev_leaves > 0U) &&
+                   (prev_axis_total_bins > 0U) &&
+                   (prev_axis_total_bins * max_prev_leaves * prev_cell_bytes <= kAxisPrevBytes);
     ug_qprev.clear();
     if (use_axis_sub) {
         prev_axis_hists.resize(prev_axis_total_bins * max_prev_leaves);
