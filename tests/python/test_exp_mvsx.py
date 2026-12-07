@@ -203,7 +203,9 @@ def test_mvs_leaf_all_applies_a2() -> None:
     assert on != off
 
 
-@pytest.mark.parametrize("spec", ["q=x", "minc=1", "gate=yes", "snr=0", "rmax=2"])
+@pytest.mark.parametrize(
+    "spec", ["q=x", "minc=1", "gate=yes", "snr=0", "rmax=2", "mc=max", "mcsn=norm"]
+)
 def test_mvs_bad_new_tokens_raise(spec: str) -> None:
     code = (
         "import numpy as np, miter\n"
@@ -215,3 +217,38 @@ def test_mvs_bad_new_tokens_raise(spec: str) -> None:
     p = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
     assert p.returncode != 0
     assert "MITER_EXP_MVS" in p.stderr
+
+
+# Multiclass (shared, K = 4) and binary fits printing a hash of the predictions.
+MC = textwrap.dedent(
+    r"""
+    import hashlib, json, numpy as np, miter
+    r = np.random.default_rng(2)
+    X = r.normal(size=(6000, 5)); z = X[:, 0] + X[:, 1] * X[:, 2]
+    out = {}
+    for name, y in (("multi", np.digitize(z, [-1, 0, 1])), ("bin", (z > 0).astype(int))):
+        m = miter.MiterClassifier(n_estimators=15, random_state=0, early_stopping_rounds=None,
+                                  n_jobs=1).fit(X, y)
+        out[name] = hashlib.sha256(m.predict_proba(X).tobytes()).hexdigest()
+    print(json.dumps(out))
+    """
+)
+
+
+def test_mvs_mc_tokens() -> None:
+    # mc=off: multiclass fits are the base's, binary fits sample as without the token; mc=sketch
+    # and mcsn=sketch change only shared multiclass rounds.
+    def run(spec: str | None) -> dict[str, str]:
+        env = {} if spec is None else {"MITER_EXP_MVS": spec}
+        return dict(json.loads(_run(MC, env).strip().splitlines()[-1]))
+
+    off = run(None)
+    plain = run("rate=0.3")
+    mc_off = run("rate=0.3,mc=off")
+    assert mc_off["multi"] == off["multi"] and plain["multi"] != off["multi"]
+    assert mc_off["bin"] == plain["bin"] != off["bin"]
+    sk = run("rate=0.3,mc=sketch")
+    assert sk["multi"] != plain["multi"] and sk["bin"] == plain["bin"]
+    g1 = run("rate=0.2,gate=snr")
+    g1s = run("rate=0.2,gate=snr,mcsn=sketch")
+    assert g1s["bin"] == g1["bin"]

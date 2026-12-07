@@ -45,6 +45,15 @@
 //              N = sum_l Q_l / (H_l + lam), all rows), times snr=C (default 1); rate= is the floor.
 //              When that rate exceeds rmax=R (default 0.5) the tree is grown on all rows (no speed
 //              left to gain). The first tree uses all rows.
+//   mc=norm    (default) shared multiclass rounds score rows on the L2 norm of the K class
+//              gradients; mc=sketch: on the round's sketch gradient (the random projection the
+//              shared structure is grown on), the MVS-optimal score for the statistic actually
+//              estimated (leaf values use all rows either way); mc=off: multiclass fits do not
+//              sample (the base's trees), binary and regression fits sample as specified;
+//   mcsn=class (default) gate=snr in shared multiclass rounds sums the K classes' S and N (leaf
+//              values per class, all rows); mcsn=sketch: S and N of the sketch gradient the shared
+//              structure is grown on (its leaf sums G, H and Q = sum g^2 over all rows), the
+//              statistic whose noise the sampling inflates;
 //   MITER_EXP_MVS_STATS=1 prints the trees / growths / full-data trees / sampled rows at exit.
 // mu solves sum_i min(1, s_i / mu) = rate * m on a strided subsample of m <= 16384 scores (an O(m)
 // selection, not a sort); row i is kept with p_i = min(1, s_i / mu) (one draw per row, keyed by
@@ -89,9 +98,12 @@ struct MvsFlags {
     double eff_thr = 0.80;
     double eff_ema = 0.10;
     std::size_t eff_warm = 10U;
-    bool q_naive = false;  // q=naive: Q = sum over the sample of w g^2 (control)
-    bool minc_raw = false; // minc=raw: min_data_in_leaf on sample counts, unscaled
-    bool gate_snr = false; // gate=snr: per-tree rate from the previous tree's S / N
+    bool q_naive = false;     // q=naive: Q = sum over the sample of w g^2 (control)
+    bool mc_sketch = false;   // mc=sketch: shared rounds score rows on the sketch gradient
+    bool mc_off = false;      // mc=off: multiclass fits do not sample
+    bool mcsn_sketch = false; // mcsn=sketch: shared rounds' gate S/N from the sketch
+    bool minc_raw = false;    // minc=raw: min_data_in_leaf on sample counts, unscaled
+    bool gate_snr = false;    // gate=snr: per-tree rate from the previous tree's S / N
     double snr_c = 1.0;
     double rmax = 0.5;
 };
@@ -236,6 +248,19 @@ inline MvsFlags parse_mvs_flags(const char* raw) {
                 throw std::invalid_argument("MITER_EXP_MVS: q must be ht or naive, got " + v);
             }
             f.q_naive = (v == "naive");
+        } else if (k == "mc") {
+            if (v != "norm" && v != "sketch" && v != "off") {
+                throw std::invalid_argument("MITER_EXP_MVS: mc must be norm, sketch or off, got " +
+                                            v);
+            }
+            f.mc_sketch = (v == "sketch");
+            f.mc_off = (v == "off");
+        } else if (k == "mcsn") {
+            if (v != "class" && v != "sketch") {
+                throw std::invalid_argument("MITER_EXP_MVS: mcsn must be class or sketch, got " +
+                                            v);
+            }
+            f.mcsn_sketch = (v == "sketch");
         } else if (k == "minc") {
             if (v != "rate" && v != "raw") {
                 throw std::invalid_argument("MITER_EXP_MVS: minc must be rate or raw, got " + v);

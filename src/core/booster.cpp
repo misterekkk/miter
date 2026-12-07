@@ -395,6 +395,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
 
         TreeWorkspace ws;
         ws.prepare(ds, params);
+        if (mvs_flags().mc_off) {
+            // MITER_EXP_MVS mc=off: multiclass fits do not sample (notes/mvsx, multiclass).
+            ws.mvs_ready = false;
+        }
         ws.honest_min_depth = honest_min_depth;
 
         bool ctr_active =
@@ -530,9 +534,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     // K rounds, so each class's CTRs use every permutation in turn.
                     shared_ctx.perm_seq = static_cast<std::size_t>(t) / K;
                 }
-                // MITER_EXP_MVS: rows are scored on the L2 norm of the K class gradients.
-                ws.mvs_score_g = g.data();
-                ws.mvs_score_k = K;
+                // MITER_EXP_MVS: rows are scored on the L2 norm of the K class gradients
+                // (mc=sketch: on the sketch gradient itself, grow_tree's g).
+                const bool mvs_norm = !mvs_flags().mc_sketch;
+                ws.mvs_score_g = mvs_norm ? g.data() : nullptr;
+                ws.mvs_score_k = mvs_norm ? K : 0U;
                 Tree shape = grow_tree(ds, sketch_g.data(), sketch_h.data(), rp,
                                        static_cast<std::size_t>(t) * K, ws, nullptr,
                                        ctr_active ? &shared_ctx : nullptr);
@@ -721,9 +727,30 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 if (mvs_gate) {
                     ws.mvs_snr_s = 0.0;
                     ws.mvs_snr_n = 0.0;
-                    for (std::size_t k = 0U; k < K; ++k) {
-                        ws.mvs_snr_s += cls_sn_s[k];
-                        ws.mvs_snr_n += cls_sn_n[k];
+                    if (mvs_flags().mcsn_sketch) {
+                        // mcsn=sketch: the sketch's S and N over all rows (leaf_of).
+                        double Gs[kMaxSymLeaves] = {};
+                        double Hs[kMaxSymLeaves] = {};
+                        double Qs[kMaxSymLeaves] = {};
+                        for (std::size_t i = 0U; i < n; ++i) {
+                            const std::size_t l = leaf_of[i];
+                            const auto gv = static_cast<double>(sketch_g[i]);
+                            Gs[l] += gv;
+                            Hs[l] += static_cast<double>(sketch_h[i]);
+                            Qs[l] += gv * gv;
+                        }
+                        for (std::size_t l = 0U; l < L; ++l) {
+                            const double denom = Hs[l] + lam;
+                            if (C[l] > 0 && denom > 0.0) {
+                                ws.mvs_snr_s += (Gs[l] * Gs[l] - Qs[l]) / denom;
+                                ws.mvs_snr_n += Qs[l] / denom;
+                            }
+                        }
+                    } else {
+                        for (std::size_t k = 0U; k < K; ++k) {
+                            ws.mvs_snr_s += cls_sn_s[k];
+                            ws.mvs_snr_n += cls_sn_n[k];
+                        }
                     }
                 }
                 if (!tree.oblivious) {
