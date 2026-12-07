@@ -152,3 +152,27 @@ def test_off_is_the_plain_wrapper_and_on_predicts_unseen_as_nan(
     np.testing.assert_array_equal(
         p_on, off._predict_proba(Xn)
     )  # unseen rows = the NaN prediction
+
+
+@pytest.mark.parametrize("problem_type", ["binary", "regression"])
+def test_early_stopping_rows_get_the_same_mapping(tabarena: Any, problem_type: str) -> None:
+    # Audit 2026-12-07 M6: the validation rows of early stopping were scored with unseen values
+    # as OTHER while the predictions of the same fold map them to NaN.
+    X, y = _data(600, 0)
+    Xv = _test_rows()
+    _, yv = _data(400, 7)
+    if problem_type == "regression":
+        y = y.astype(float) + X["x"].to_numpy()
+        yv = yv.astype(float) + Xv["x"].to_numpy()
+    unseen = (Xv["c"].astype(object) == "l25").to_numpy()
+    Xn = Xv.copy()
+    Xn["c"] = Xn["c"].where(~unseen)
+    on = _model(tabarena, problem_type, unseen=True)
+    on._fit(X, y, X_val=Xv, y_val=yv)
+    off_nan = _model(tabarena, problem_type, unseen=False)
+    off_nan._fit(X, y, X_val=Xn, y_val=yv)  # the mapping applied by hand
+    from miter import _core
+
+    assert _core.model_to_json(on.model._model, 3) == _core.model_to_json(
+        off_nan.model._model, 3
+    )
