@@ -640,6 +640,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     const bool eb_post = eb && qh != nullptr;
     // MITER_EXP_SMALLH: every bin's precision is its secant information (exp_noise::sec_h).
     const double sh_r = (pq != nullptr) ? pq->sh_r : 0.0;
+    const double sh_hc = (pq != nullptr) ? pq->sh_hcap : 0.0;
     double eb_tau2 = 0.0;
     double eb_m[kSymMaxLeaves];
     double eb_leaf_g[kSymMaxLeaves];
@@ -650,14 +651,14 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
             eb_v[l] = (pq != nullptr) ? pq->phi[l] : ebcat_v;
             // With the Q channel: the noise within this feature's categories (LEAF #3).
             if (qh != nullptr && leaf_c[l] > 0) {
-                const double vw = ebcat_within_v(fh + l * nb, qh + l * nb, nb, sh_r);
+                const double vw = ebcat_within_v(fh + l * nb, qh + l * nb, nb, sh_r, sh_hc);
                 if (vw > 0.0) {
                     eb_v[l] = vw;
                 }
             }
         }
         eb_tau2 = ebcat_tau2(fh, n_leaves, nb, nb, leaf_c, ebcat_v, eb_m,
-                             (pq != nullptr || qh != nullptr) ? eb_v : nullptr, sh_r);
+                             (pq != nullptr || qh != nullptr) ? eb_v : nullptr, sh_r, sh_hc);
         if (!(eb_tau2 > 0.0)) {
             return cand;
         }
@@ -671,7 +672,8 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
             for (std::uint16_t b = 0; b < nb; ++b) {
                 const HistBin& hb = fh[l * nb + b];
                 if (hb.c > 0) {
-                    const double hs = exp_noise::sec_h(hb.g, hb.h, sh_r);
+                    const double hs =
+                        exp_noise::sec_h(hb.g, hb.h, sh_r, static_cast<double>(hb.c) * sh_hc);
                     const double gt = ebcat_shrunk_g(hb.g, hs, eb_m[l], eb_tau2, eb_v[l]);
                     tot_g[b] += gt;
                     eb_leaf_g[l] += gt;
@@ -685,17 +687,21 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     const UgNoise* pq_use = eb_post ? nullptr : pq;
     const auto bin_g = [&](std::size_t l, std::size_t b) {
         const HistBin& hb = fh[l * nb + b];
-        return eb ? ((hb.c > 0) ? ebcat_shrunk_g(hb.g, exp_noise::sec_h(hb.g, hb.h, sh_r), eb_m[l],
-                                                 eb_tau2, eb_v[l])
-                                : 0.0)
+        return eb ? ((hb.c > 0)
+                         ? ebcat_shrunk_g(hb.g,
+                                          exp_noise::sec_h(hb.g, hb.h, sh_r,
+                                                           static_cast<double>(hb.c) * sh_hc),
+                                          eb_m[l], eb_tau2, eb_v[l])
+                         : 0.0)
                   : hb.g;
     };
     const auto bin_q = [&](std::size_t l, std::size_t b) {
         if (eb_post) {
             const HistBin& hb = fh[l * nb + b];
-            return (hb.c > 0)
-                       ? -ebcat_post_var(exp_noise::sec_h(hb.g, hb.h, sh_r), eb_tau2, eb_v[l])
-                       : 0.0;
+            return (hb.c > 0) ? -ebcat_post_var(exp_noise::sec_h(hb.g, hb.h, sh_r,
+                                                                 static_cast<double>(hb.c) * sh_hc),
+                                                eb_tau2, eb_v[l])
+                              : 0.0;
         }
         return qh[l * nb + b].g;
     };
@@ -733,7 +739,9 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     const bool own_prior = eb && eb_own_prior;
     const double smooth = own_prior ? 0.0 : params.cat_smooth;
     for (int q = 0; q < n_groups; ++q) {
-        const double denom = exp_noise::sec_h(groups[q].g, groups[q].h, sh_r) + smooth;
+        const double denom = exp_noise::sec_h(groups[q].g, groups[q].h, sh_r,
+                                              static_cast<double>(groups[q].c) * sh_hc) +
+                             smooth;
         groups[q].score = (denom > 0.0) ? (groups[q].g / denom) : 0.0;
     }
     std::sort(groups, groups + n_groups, [](const CatGroup& a, const CatGroup& b) {
@@ -746,7 +754,8 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     const double lam2 = lam + (own_prior ? 0.0 : params.cat_l2);
     double pscore2[kSymMaxLeaves] = {};
     if (qh != nullptr) {
-        ugain_parent_scores(lg_use, leaf_h, leaf_c, lq_use, n_leaves, lam2, pscore2, pq_use, sh_r);
+        ugain_parent_scores(lg_use, leaf_h, leaf_c, lq_use, n_leaves, lam2, pscore2, pq_use, sh_r,
+                            sh_hc);
     } else {
         for (std::size_t l = 0; l < n_leaves; ++l) {
             pscore2[l] = (leaf_c[l] > 0 && (leaf_h[l] + lam2) > 0.0)
@@ -805,7 +814,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                 (qh != nullptr)
                     ? eval_multi_leaf_gain_ug(gl, hl, cl, ql, lg_use, leaf_h, leaf_c, lq_use,
                                               pscore2, n_leaves, lam2, min_h, min_c, min_gain, gain,
-                                              pq_use, sh_r)
+                                              pq_use, sh_r, sh_hc)
                     : eval_multi_leaf_gain(gl, hl, cl, lg_use, leaf_h, leaf_c, pscore2, n_leaves,
                                            lam2, min_h, min_c, min_gain, gain);
             if (ok && gain > cand.gain) {

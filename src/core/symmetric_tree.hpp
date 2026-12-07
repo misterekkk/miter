@@ -192,6 +192,11 @@ struct SymmetricWorkspace {
     bool smallh = false;
     bool smallh_eb = false;
     double sh_r = 0.0;
+    // sh_hcap: sup h per row, 1 / (4 R), for the smoothness cap of exp_noise::sec_h (rows *
+    // sh_hcap); set by the booster with sh_r; 0 with sample weights (rows * sup h unknown) or the
+    // nocap token.
+    double sh_hcap = 0.0;
+    bool smallh_nocap = false;
     // SMALLH: the stream of the next tree (the class of a per-class multiclass tree, else 0); the
     // calibration of each stream is kept in maxt_streams while another stream's is in use.
     std::size_t maxt_stream = 0U;
@@ -310,8 +315,9 @@ bool ebcat_from_env();
 // MITER_EXP_OBL_QBINS: unset / "0" = off, "1" = on; throws std::invalid_argument on another value.
 bool obl_qbins_from_env();
 
-// MITER_EXP_SMALLH: unset / "0" = off (0), "1" = on (1), "eb" = on with the pooled leaf prior
-// (2; exp_noise::leaf_tau2). Throws std::invalid_argument on another value, and when it is on
+// MITER_EXP_SMALLH: unset / "0" = off (0); else a comma list of "1" (on: bit 1), "eb" (on with the
+// pooled leaf prior, exp_noise::leaf_tau2: bit 2), "nocap" (on without the smoothness cap of
+// exp_noise::sec_h: bit 4). Throws std::invalid_argument on another value, and when it is on
 // without MITER_EXP_UGAIN=pq (its gains are the pooled-noise debiased gains).
 int smallh_from_env();
 

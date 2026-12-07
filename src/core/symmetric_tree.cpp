@@ -547,13 +547,27 @@ int smallh_from_env() {
         return 0;
     }
     const std::string s(v);
-    if (s != "1" && s != "eb") {
-        throw std::invalid_argument("MITER_EXP_SMALLH: expected 0, 1 or eb, got " + s);
+    int mode = 0;
+    std::size_t pos = 0U;
+    while (pos <= s.size()) {
+        const std::size_t end = std::min(s.find(',', pos), s.size());
+        const std::string tok = s.substr(pos, end - pos);
+        if (tok == "1") {
+            mode |= 1;
+        } else if (tok == "eb") {
+            mode |= 1 | 2;
+        } else if (tok == "nocap") {
+            mode |= 1 | 4;
+        } else {
+            throw std::invalid_argument(
+                "MITER_EXP_SMALLH: expected 0, 1, eb, nocap or a comma list of them, got " + s);
+        }
+        pos = end + 1U;
     }
     if (ugain_config_from_env().mode != 3) {
         throw std::invalid_argument("MITER_EXP_SMALLH needs MITER_EXP_UGAIN=pq");
     }
-    return (s == "eb") ? 2 : 1;
+    return mode;
 }
 
 double smallh_loss_r(Objective objective) noexcept {
@@ -735,7 +749,9 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     }
     const int sh_mode = smallh_from_env();
     smallh = sh_mode > 0;
-    smallh_eb = sh_mode == 2;
+    smallh_eb = (sh_mode & 2) != 0;
+    smallh_nocap = (sh_mode & 4) != 0;
+    sh_hcap = 0.0;
     sh_r = 0.0; // the booster sets the loss's R
     maxt_stream = 0U;
     maxt_loaded = 0U;
@@ -1187,6 +1203,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // own shrink, so the plain mean is the right per-leaf scale once H~ no longer calls a leaf of
     // confidently wrong rows empty.
     const double sh_r = sym.sh_r;
+    const double sh_hc = sym.sh_hcap; // SMALLH smoothness cap per row (sec_h)
     auto level_nu_pq = [&](std::size_t n_lv) {
         double num = 0.0;
         double den = 0.0;
@@ -1194,7 +1211,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         double n_used = 0.0;
         for (std::size_t l = 0; l < n_lv; ++l) {
             if (leaf_c[l] > 0 && leaf_h[l] > 0.0) {
-                const double hs = exp_noise::sec_h(leaf_g[l], leaf_h[l], sh_r);
+                const double hs = exp_noise::sec_h(leaf_g[l], leaf_h[l], sh_r,
+                                                   static_cast<double>(leaf_c[l]) * sh_hc);
                 num += hs * sym.ug_phi[l];
                 den += hs;
                 const double hh = 0.5 * hs;
@@ -1306,9 +1324,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     cnt[l] = static_cast<double>(leaf_c[l]);
                 }
             }
-            sym.ug_d0 =
-                exp_noise::fit_level(n_leaves, cnt, leaf_g, leaf_h, leaf_q, sym.ug_phi.data(), sh_r)
-                    .d0;
+            sym.ug_d0 = exp_noise::fit_level(n_leaves, cnt, leaf_g, leaf_h, leaf_q,
+                                             sym.ug_phi.data(), sh_r, sh_hc)
+                            .d0;
             sym.ug_pq_active = true;
             pq_lv = sym_detail::ug_noise_of(sym);
             pqp = &pq_lv;
@@ -2105,13 +2123,15 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                          : sym_detail::ug_child_q(pqp, c >> 1U, leaf_g[c],
                                                                   leaf_h[c], leaf_c[c], qc[c]);
                     dg += (leaf_g[c] * leaf_g[c] - q) /
-                          sym_detail::ug_den(leaf_g[c], leaf_h[c], lam, pqp ? sh_r : 0.0);
+                          sym_detail::ug_den(leaf_g[c], leaf_h[c], lam, pqp ? sh_r : 0.0,
+                                             static_cast<double>(leaf_c[c]) * sh_hc);
                 }
             }
             for (std::size_t pl = 0; pl < n_leaves; ++pl) {
                 if (honest_pc[pl] > 0 && honest_ph[pl] + lam > 0.0) {
                     const double hs =
-                        exp_noise::sec_h(honest_pg[pl], honest_ph[pl], pqp ? sh_r : 0.0);
+                        exp_noise::sec_h(honest_pg[pl], honest_ph[pl], pqp ? sh_r : 0.0,
+                                         static_cast<double>(honest_pc[pl]) * sh_hc);
                     const double qp =
                         (pqp == nullptr) ? qc[2U * pl] + qc[2U * pl + 1U] : hs * pqp->phi[pl];
                     dg -= (honest_pg[pl] * honest_pg[pl] - qp) / (hs + lam);
@@ -2355,10 +2375,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             for (std::size_t l = 0; l < n_final_leaves; ++l) {
                 cnt[l] = static_cast<double>(leaf_c[l]);
             }
-            (void)exp_noise::fit_level(n_final_leaves, cnt, leaf_g, leaf_h, leaf_q2, a2_phi, sh_r);
+            (void)exp_noise::fit_level(n_final_leaves, cnt, leaf_g, leaf_h, leaf_q2, a2_phi, sh_r,
+                                       sh_hc);
             double hs[kSymMaxLeaves];
             for (std::size_t l = 0; l < n_final_leaves; ++l) {
-                hs[l] = exp_noise::sec_h(leaf_g[l], leaf_h[l], sh_r);
+                hs[l] = exp_noise::sec_h(leaf_g[l], leaf_h[l], sh_r, cnt[l] * sh_hc);
                 leaf_q2[l] = hs[l] * a2_phi[l];
             }
             if (sh_eb) {
@@ -2375,7 +2396,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         double sig = 0.0;
         double tot = 0.0;
         for (std::size_t l = 0; l < n_final_leaves; ++l) {
-            const double denom = exp_noise::sec_h(leaf_g[l], leaf_h[l], sh_r) + lam;
+            const double denom = exp_noise::sec_h(leaf_g[l], leaf_h[l], sh_r,
+                                                  static_cast<double>(leaf_c[l]) * sh_hc) +
+                                 lam;
             if (leaf_c[l] > 0 && denom > 0.0) {
                 const double g2 = leaf_g[l] * leaf_g[l];
                 sig += (g2 - leaf_q2[l]) / denom;
@@ -2391,7 +2414,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     for (std::size_t l = 0; l < n_final_leaves; ++l) {
         // MITER_EXP_SMALLH: -G / (H~ + lambda), the trust-region step (exp_noise::sec_h).
         // SMALLH=eb: + phi_l / tau^2 (inf: the leaf is 0), in place of A2's factor.
-        const double denom = exp_noise::sec_h(leaf_g[l], leaf_h[l], sh_r) + lam + eb_lam[l];
+        const double denom =
+            exp_noise::sec_h(leaf_g[l], leaf_h[l], sh_r, static_cast<double>(leaf_c[l]) * sh_hc) +
+            lam + eb_lam[l];
         double val = (leaf_c[l] > 0 && denom > 0.0 && std::isfinite(denom))
                          ? (lr * (-leaf_g[l] / denom))
                          : 0.0;
@@ -2419,8 +2444,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             const std::uint8_t l = leaf_ids[t];
             const auto gi = static_cast<double>(g_exact[t]);
             const double denom =
-                exp_noise::sec_h(leaf_g[l] - gi, leaf_h[l] - static_cast<double>(h_exact[t]),
-                                 sh_r) +
+                exp_noise::sec_h(leaf_g[l] - gi, leaf_h[l] - static_cast<double>(h_exact[t]), sh_r,
+                                 static_cast<double>(leaf_c[l] - 1) * sh_hc) +
                 lam + eb_lam[l];
             double v = (leaf_c[l] > 0 && denom > 0.0 && std::isfinite(denom))
                            ? lr * (-(leaf_g[l] - gi) / denom)
@@ -2431,7 +2456,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 if (a2_pq) {
                     // SMALLH (sh_r > 0): the leave-one-out unit's own secant information.
                     q_loo = (sh_r > 0.0)
-                                ? exp_noise::sec_h(leaf_g[l] - gi, leaf_h[l] - hi, sh_r) * a2_phi[l]
+                                ? exp_noise::sec_h(leaf_g[l] - gi, leaf_h[l] - hi, sh_r,
+                                                   static_cast<double>(leaf_c[l] - 1) * sh_hc) *
+                                      a2_phi[l]
                                 : leaf_q2[l] - hi * a2_phi[l];
                 }
                 v = lr * ((-(leaf_g[l] - gi) / denom) * a2_leaf_factor(a2, leaf_g[l] - gi, q_loo));

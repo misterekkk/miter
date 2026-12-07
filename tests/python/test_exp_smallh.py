@@ -118,6 +118,25 @@ def test_changes_every_classification_path(kind: str) -> None:
     assert _json(_fit(kind, "eb")) != _json(_fit(kind, "1"))
 
 
+@pytest.mark.parametrize("kind", ["bin", "mc3", "mc5"])
+def test_nocap_token_drops_the_smoothness_cap(kind: str) -> None:
+    # "nocap": the secant information without the rows * sup h cap (a different model); "1,eb" == "eb".
+    assert _json(_fit(kind, "nocap")) != _json(_fit(kind, "1"))
+    assert _json(_fit(kind, "1,eb")) == _json(_fit(kind, "eb"))
+
+
+def test_weights_turn_the_cap_off() -> None:
+    # With sample weights rows * sup h is unknown: SMALLH=1 then equals nocap (unit weights would not).
+    X, y = _data("bin")
+    w = np.random.default_rng(1).uniform(0.5, 2.0, size=len(y))
+    preds = {}
+    for v in ("1", "nocap"):
+        with _env({**_FULL, "MITER_EXP_SMALLH": v}):
+            m = MiterClassifier(n_estimators=10, max_depth=4, random_state=2, n_jobs=1).fit(X, y, sample_weight=w)
+        preds[v] = m.predict_proba(X)
+    np.testing.assert_array_equal(preds["1"], preds["nocap"])
+
+
 def test_bad_values_raise() -> None:
     with pytest.raises(ValueError, match="MITER_EXP_SMALLH"):
         _fit("bin", "2")

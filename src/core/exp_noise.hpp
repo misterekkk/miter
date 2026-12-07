@@ -92,7 +92,12 @@ inline double trigamma_inverse(double y) noexcept {
 // as a unit's information (leaf step, gain, pooled noise Q = H phi, the Smyth variance
 // S n / (d H), A2, the EBCAT weights, nu) uses H~. H <= H~ <= H + R |G| / 2. R = 0, G = 0 or
 // H <= 0 give H back unchanged (bit-identical for squared loss).
-inline double sec_h(double G, double H, double R) noexcept {
+// L > 0: the unit's smoothness bound, L = rows * sup h (log loss: n / 4; miter's softmax: n / 2;
+// i.e. n / (4 R)), caps H~ at max(H, L). No row's information exceeds sup h, so neither can the
+// unit's; and -G / L is the descent-lemma step, always safe. min(H~, L) is the larger of the two
+// safe steps (trust-region and gradient): near p = 1/2, where H ~ L, it is Newton again. L <= 0: no
+// cap (sample weights: rows * sup h is not known from the histograms).
+inline double sec_h(double G, double H, double R, double L = 0.0) noexcept {
     if (!(R > 0.0) || !(H > 0.0)) {
         return H;
     }
@@ -100,10 +105,12 @@ inline double sec_h(double G, double H, double R) noexcept {
     if (!(x > 0.0)) {
         return H;
     }
-    if (!std::isfinite(x)) {
-        return R * std::fabs(G) / std::log1p(std::numeric_limits<double>::max());
+    double s = std::isfinite(x) ? H * (x / std::log1p(x))
+                                : R * std::fabs(G) / std::log1p(std::numeric_limits<double>::max());
+    if (L > 0.0 && s > L) {
+        s = std::max(L, H);
     }
-    return H * (x / std::log1p(x));
+    return s;
 }
 
 struct NoiseFit {
@@ -157,9 +164,10 @@ inline NoiseFit smyth_fit(std::size_t n, const double* s2, const double* d) noex
 // One node's (unmoderated) variance per unit hessian and its degrees of freedom from (n, G, H, Q):
 // s2 = (Q - G^2 / n) n / ((n - 1) H), d = n - 1; d = 0 when n < 2 or H <= 0.
 // MITER_EXP_SMALLH: R > 0 divides by the secant information sec_h(G, H, R) instead of H.
-inline void node_var(double n, double G, double H, double Q, double& s2, double& d,
-                     double R = 0.0) noexcept {
-    H = sec_h(G, H, R);
+// hcap > 0: the cap L = n hcap (sec_h).
+inline void node_var(double n, double G, double H, double Q, double& s2, double& d, double R = 0.0,
+                     double hcap = 0.0) noexcept {
+    H = sec_h(G, H, R, n * hcap);
     if (!(n >= 2.0) || !(H > 0.0)) {
         s2 = 0.0;
         d = 0.0;
@@ -181,12 +189,13 @@ inline double moderate(const NoiseFit& fit, double s2, double d) noexcept {
 // Fits (d0, s0^2) over n_lv nodes and writes each node's posterior phi_l. cnt: rows (as double),
 // G, H, Q: sums over those rows. Nodes with cnt <= 0 get s0^2. R > 0: MITER_EXP_SMALLH (node_var).
 inline NoiseFit fit_level(std::size_t n_lv, const double* cnt, const double* G, const double* H,
-                          const double* Q, double* phi_out, double R = 0.0) noexcept {
+                          const double* Q, double* phi_out, double R = 0.0,
+                          double hcap = 0.0) noexcept {
     double s2[256];
     double d[256];
     const std::size_t m = (n_lv < 256U) ? n_lv : 256U;
     for (std::size_t l = 0; l < m; ++l) {
-        node_var(cnt[l], G[l], H[l], Q[l], s2[l], d[l], R);
+        node_var(cnt[l], G[l], H[l], Q[l], s2[l], d[l], R, hcap);
     }
     const NoiseFit fit = smyth_fit(m, s2, d);
     for (std::size_t l = 0; l < m; ++l) {

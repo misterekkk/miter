@@ -210,3 +210,21 @@ TEST(ExpNoise, LeafTau2) {
     EXPECT_TRUE(std::isinf(en::eb_lambda(1.0, 0.0)));
     EXPECT_NEAR(en::eb_lambda(2.0, 4.0), 0.5, 1e-15);
 }
+
+// SMALLH smoothness cap: H~ never exceeds max(H, L), L = rows * sup h; near p = 1/2 (H ~ L) the
+// step is Newton's again, while the confidently wrong unit keeps its trust-region step.
+TEST(ExpNoise, SecantSmoothnessCap) {
+    // 10 rows at p = 1/2 with 8 positives: H = L = 2.5, Newton step 1.2; uncapped secant 0.79.
+    const double G = 10.0 * 0.5 - 8.0;
+    const double H = 10.0 * 0.25;
+    EXPECT_LT(-G / en::sec_h(G, H, 1.0), 0.8);
+    EXPECT_EQ(en::sec_h(G, H, 1.0, 10.0 * 0.25), H);
+    // The pc2 leaf: L = 0.75 > H~ = 0.54: unchanged.
+    const double p = 0.004;
+    const double G2 = 3.0 * (p - 1.0);
+    const double H2 = 3.0 * p * (1.0 - p);
+    EXPECT_EQ(en::sec_h(G2, H2, 1.0, 0.75), en::sec_h(G2, H2, 1.0));
+    // Never below H, and L <= 0 means no cap.
+    EXPECT_EQ(en::sec_h(-3.0, 2.0, 1.0, 1.0), 2.0);
+    EXPECT_EQ(en::sec_h(-3.0, 2.0, 1.0, 0.0), en::sec_h(-3.0, 2.0, 1.0));
+}

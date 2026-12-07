@@ -556,7 +556,8 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
         const bool ug = sym.ucfg.mode > 0;
         const UgNoise pq_lv = ug_noise_of(sym);
         const UgNoise* pq = (pq_lv.phi != nullptr) ? &pq_lv : nullptr;
-        const double sh_r = (pq != nullptr) ? pq->sh_r : 0.0; // MITER_EXP_SMALLH
+        const double sh_r = (pq != nullptr) ? pq->sh_r : 0.0;
+        const double sh_hc = (pq != nullptr) ? pq->sh_hcap : 0.0; // MITER_EXP_SMALLH
         const bool eb_ctr = sym.ebcat.ctr && sym.ebcat_v_cur >= 0.0;
         double eb_v[kSymMaxLeaves];
         if (eb_ctr) {
@@ -613,7 +614,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             double eb_ps[kSymMaxLeaves];
             if (eb) {
                 eb_tau2 = ebcat_tau2(hist_f, n_leaves, stride, stride, leaf_c, sym.ebcat_v_cur,
-                                     eb_m, (pq != nullptr) ? eb_v : nullptr, sh_r);
+                                     eb_m, (pq != nullptr) ? eb_v : nullptr, sh_r, sh_hc);
                 if (!(eb_tau2 > 0.0)) {
                     job_results[ji] = CtrSplitCandidate{};
                     continue;
@@ -627,7 +628,8 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                     for (std::size_t b = 0; b < stride; ++b) {
                         const HistBin& hb = hist_f[l * stride + b];
                         if (hb.c > 0) {
-                            const double hs = exp_noise::sec_h(hb.g, hb.h, sh_r);
+                            const double hs = exp_noise::sec_h(hb.g, hb.h, sh_r,
+                                                               static_cast<double>(hb.c) * sh_hc);
                             eb_lg[l] += ebcat_shrunk_g(hb.g, hs, eb_m[l], eb_tau2, eb_v[l]);
                             eb_negv[l] -= ebcat_post_var(hs, eb_tau2, eb_v[l]);
                         }
@@ -635,7 +637,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                 }
                 if (ug) {
                     ugain_parent_scores(eb_lg, leaf_h, leaf_c, eb_negv, n_leaves, lam, eb_ps,
-                                        nullptr, sh_r);
+                                        nullptr, sh_r, sh_hc);
                 } else {
                     for (std::size_t l = 0; l < n_leaves; ++l) {
                         eb_ps[l] = (leaf_c[l] > 0 && (leaf_h[l] + lam) > 0.0)
@@ -649,7 +651,8 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                     const HistBin& hb = hist_f[l * stride + b];
                     if (eb) {
                         if (hb.c > 0) {
-                            const double hs = exp_noise::sec_h(hb.g, hb.h, sh_r);
+                            const double hs = exp_noise::sec_h(hb.g, hb.h, sh_r,
+                                                               static_cast<double>(hb.c) * sh_hc);
                             gl_arr[l] += ebcat_shrunk_g(hb.g, hs, eb_m[l], eb_tau2, eb_v[l]);
                             ql_arr[l] -= ebcat_post_var(hs, eb_tau2, eb_v[l]);
                         }
@@ -664,7 +667,8 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                 if (eb) {
                     ok = ug ? eval_multi_leaf_gain_ug(gl_arr, hl_arr, cl_arr, ql_arr, eb_lg, leaf_h,
                                                       leaf_c, eb_negv, eb_ps, n_leaves, lam, min_h,
-                                                      min_c, min_gain, raw_gain, nullptr, sh_r)
+                                                      min_c, min_gain, raw_gain, nullptr, sh_r,
+                                                      sh_hc)
                             : eval_multi_leaf_gain(gl_arr, hl_arr, cl_arr, eb_lg, leaf_h, leaf_c,
                                                    eb_ps, n_leaves, lam, min_h, min_c, min_gain,
                                                    raw_gain);

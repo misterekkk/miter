@@ -492,7 +492,13 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         // MITER_EXP_SMALLH: the softmax R for the class trees and the class leaf values; the
         // shared structure grows on a unit-hessian sketch (R = 0).
         const double sh_r_cls = ws.sym.smallh ? smallh_loss_r(Objective::Multiclass) : 0.0;
+        // The smoothness cap: rows * sup h, sup h = 1 / (4 R) (2p(1-p) <= 1/2); unknown with
+        // weights.
+        const double sh_hc_cls = (sh_r_cls > 0.0 && !ws.sym.smallh_nocap && sample_weight.empty())
+                                     ? 0.25 / sh_r_cls
+                                     : 0.0;
         ws.sym.sh_r = shared ? 0.0 : sh_r_cls;
+        ws.sym.sh_hcap = shared ? 0.0 : sh_hc_cls;
         const int n_threads = std::max(resolve_num_threads(params.n_jobs), 1);
         static_cast<void>(n_threads); // read only by the OpenMP pragmas below
         std::vector<float> sketch_g;
@@ -655,10 +661,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                             for (std::size_t l = 0U; l < L; ++l) {
                                 cnt[l] = static_cast<double>(C[l]);
                             }
-                            (void)exp_noise::fit_level(L, cnt, G, H, Q, phi, sh_r_cls);
+                            (void)exp_noise::fit_level(L, cnt, G, H, Q, phi, sh_r_cls, sh_hc_cls);
                             double hs[kMaxSymLeaves];
                             for (std::size_t l = 0U; l < L; ++l) {
-                                hs[l] = exp_noise::sec_h(G[l], H[l], sh_r_cls);
+                                hs[l] = exp_noise::sec_h(G[l], H[l], sh_r_cls, cnt[l] * sh_hc_cls);
                                 Q[l] = hs[l] * phi[l];
                             }
                             if (sh_eb) {
@@ -675,7 +681,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         double sig = 0.0;
                         double tot = 0.0;
                         for (std::size_t l = 0U; l < L; ++l) {
-                            const double denom = exp_noise::sec_h(G[l], H[l], sh_r_cls) + lam;
+                            const double denom =
+                                exp_noise::sec_h(G[l], H[l], sh_r_cls,
+                                                 static_cast<double>(C[l]) * sh_hc_cls) +
+                                lam;
                             if (C[l] > 0 && denom > 0.0) {
                                 sig += (G[l] * G[l] - Q[l]) / denom;
                                 tot += G[l] * G[l] / denom;
@@ -687,7 +696,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     for (std::size_t l = 0U; l < L; ++l) {
                         // MITER_EXP_SMALLH: the secant information (exp_noise::sec_h).
                         const double denom =
-                            exp_noise::sec_h(G[l], H[l], sh_r_cls) + lam + eb_lam[l];
+                            exp_noise::sec_h(G[l], H[l], sh_r_cls,
+                                             static_cast<double>(C[l]) * sh_hc_cls) +
+                            lam + eb_lam[l];
                         val[l] = (C[l] > 0 && denom > 0.0 && std::isfinite(denom))
                                      ? lr * (-G[l] / denom)
                                      : 0.0;
@@ -706,7 +717,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                             const auto gi = static_cast<double>(gk[i]);
                             const double denom =
                                 exp_noise::sec_h(G[l] - gi, H[l] - static_cast<double>(hk[i]),
-                                                 sh_r_cls) +
+                                                 sh_r_cls,
+                                                 static_cast<double>(C[l] - 1) * sh_hc_cls) +
                                 lam + eb_lam[l];
                             double v = (C[l] > 0 && denom > 0.0 && std::isfinite(denom))
                                            ? lr * (-(G[l] - gi) / denom)
@@ -716,7 +728,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                                 double q_loo = Q[l] - gi * gi;
                                 if (a2_pq) {
                                     q_loo = (sh_r_cls > 0.0)
-                                                ? exp_noise::sec_h(G[l] - gi, H[l] - hi, sh_r_cls) *
+                                                ? exp_noise::sec_h(G[l] - gi, H[l] - hi, sh_r_cls,
+                                                                   static_cast<double>(C[l] - 1) *
+                                                                       sh_hc_cls) *
                                                       phi[l]
                                                 : Q[l] - hi * phi[l];
                                 }
@@ -920,6 +934,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     ws.prepare(ds, params);
     ws.honest_min_depth = honest_min_depth;
     ws.sym.sh_r = ws.sym.smallh ? smallh_loss_r(objective) : 0.0; // MITER_EXP_SMALLH
+    ws.sym.sh_hcap = (ws.sym.sh_r > 0.0 && !ws.sym.smallh_nocap && sample_weight.empty())
+                         ? 0.25 / ws.sym.sh_r
+                         : 0.0;
 
     bool ctr_active =
         ((params.max_ctr_complexity > 0 || params.max_ctr_complexity == kCtrComplexityAuto) &&

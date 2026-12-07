@@ -39,7 +39,7 @@ struct CatSplitCandidate {
 // (a bin of rows the model calls certain and gets wrong no longer adds ~ g^2 / h ~ 1 / h to D).
 double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
                   const std::int32_t* leaf_c, double v, double* m_out,
-                  const double* v_leaf = nullptr, double sh_r = 0.0) noexcept;
+                  const double* v_leaf = nullptr, double sh_r = 0.0, double sh_hcap = 0.0) noexcept;
 
 // MITER_EXP_EBCAT with the Q channel (MITER_EXP_UGAIN): one leaf's noise variance per unit hessian
 // from the spread within its categories, sum_b (Q_b - G_b^2 / n_b) n_b / H_b / (n - C_used), with
@@ -49,7 +49,7 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
 // -1 when there is no within-category degree of freedom or the estimate is not positive.
 // sh_r > 0 (MITER_EXP_SMALLH): H_b is the bin's secant information.
 inline double ebcat_within_v(const HistBin* fb, const HistBin* qb, std::size_t nb,
-                             double sh_r = 0.0) noexcept {
+                             double sh_r = 0.0, double sh_hcap = 0.0) noexcept {
     double ss = 0.0;
     std::int64_t n = 0;
     std::int64_t used = 0;
@@ -57,7 +57,8 @@ inline double ebcat_within_v(const HistBin* fb, const HistBin* qb, std::size_t n
         if (fb[b].c > 0 && fb[b].h > 0.0) {
             const auto c = static_cast<double>(fb[b].c);
             const double within = qb[b].g - fb[b].g * fb[b].g / c;
-            ss += (within > 0.0 ? within : 0.0) * c / exp_noise::sec_h(fb[b].g, fb[b].h, sh_r);
+            ss += (within > 0.0 ? within : 0.0) * c /
+                  exp_noise::sec_h(fb[b].g, fb[b].h, sh_r, c * sh_hcap);
             n += fb[b].c;
             ++used;
         }

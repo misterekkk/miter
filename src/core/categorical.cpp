@@ -21,9 +21,11 @@ struct CatGroup {
 
 double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
                   const std::int32_t* leaf_c, double v, double* m_out, const double* v_leaf,
-                  double sh_r) noexcept {
+                  double sh_r, double sh_hcap) noexcept {
     // MITER_EXP_SMALLH: a bin's precision is its secant information (sh_r = 0: its h).
-    const auto bh = [sh_r](const HistBin& hb) { return exp_noise::sec_h(hb.g, hb.h, sh_r); };
+    const auto bh = [sh_r, sh_hcap](const HistBin& hb) {
+        return exp_noise::sec_h(hb.g, hb.h, sh_r, static_cast<double>(hb.c) * sh_hcap);
+    };
     if (v_leaf != nullptr) {
         double q_dl = 0.0;
         double df_v = 0.0;
