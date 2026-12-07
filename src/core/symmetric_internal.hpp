@@ -647,6 +647,43 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const double* __r
             return (hv <= 0.0 || hr <= hz) ? 0U : 2U;
         }
         const double gr = lg - gv;
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+        if (pq != nullptr) {
+            // Both children at once (lane 0 left, lane 1 right): exp_noise::child_q's operations,
+            // each correctly rounded per lane, its branches as lane selects.
+            const double phi = pq->phi[leaf];
+            const double d0 = pq->d0;
+            const float64x2_t vg = {gv, gr};
+            const float64x2_t vh = {hv, hr};
+            const float64x2_t vq = {qv, lq - qv};
+            const float64x2_t vphi = vdupq_n_f64(phi);
+            const float64x2_t vgg = vmulq_f64(vg, vg);
+            const float64x2_t v_hphi = vmulq_f64(vh, vphi);
+            float64x2_t vcq = v_hphi;
+            const bool c2l = static_cast<double>(cv) >= 2.0;
+            const bool c2r = static_cast<double>(cr) >= 2.0;
+            if (!std::isinf(d0) && (c2l || c2r)) {
+                const float64x2_t vc = {static_cast<double>(cv), static_cast<double>(cr)};
+                const float64x2_t vd0 = vdupq_n_f64(d0);
+                const float64x2_t va = vsubq_f64(vq, vdivq_f64(vgg, vc));
+                // std::max(a, 0.0) = (a < 0.0) ? 0.0 : a.
+                const float64x2_t vs =
+                    vbslq_f64(vcltq_f64(va, vdupq_n_f64(0.0)), vdupq_n_f64(0.0), va);
+                const float64x2_t vnum =
+                    vaddq_f64(vmulq_f64(vd0, vphi), vdivq_f64(vmulq_f64(vs, vc), vh));
+                const float64x2_t vfull =
+                    vdivq_f64(vmulq_f64(vh, vnum), vsubq_f64(vaddq_f64(vd0, vc), vdupq_n_f64(1.0)));
+                const uint64x2_t use_full = {c2l ? ~std::uint64_t{0} : 0U,
+                                             c2r ? ~std::uint64_t{0} : 0U};
+                vcq = vbslq_f64(use_full, vfull, v_hphi);
+            }
+            // !(H > 0): 0.
+            vcq = vbslq_f64(vcgtq_f64(vh, vdupq_n_f64(0.0)), vcq, vdupq_n_f64(0.0));
+            const float64x2_t vt = vdivq_f64(vsubq_f64(vgg, vcq), vaddq_f64(vh, vdupq_n_f64(lam)));
+            term_out = (vgetq_lane_f64(vt, 0) + vgetq_lane_f64(vt, 1)) - ps;
+            return 1U;
+        }
+#endif
         const double qv2 = ug_child_q(pq, leaf, gv, hv, cv, qv);
         const double qr = ug_child_q(pq, leaf, gr, hr, cr, lq - qv);
         term_out = (gv * gv - qv2) / (hv + lam) + (gr * gr - qr) / (hr + lam) - ps;
