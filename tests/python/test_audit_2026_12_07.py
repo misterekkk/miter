@@ -126,3 +126,17 @@ def test_ugain_skips_zero_hessian_sides_like_the_plain_scorer(monkeypatch, ug):
     lv = _json(MiterRegressor(**kw).fit(X, y))["trees"][0]["levels"]
     assert len(base) == 2
     assert len(lv) == 2, lv  # was 1: the depth-2 candidate's gain was NaN
+
+
+# Outside audit Bug 6: ES=pz0 stopped a 1-row validation set at its first checkpoint (z = 0) even while the
+# validation loss fell every round.
+def test_pz0_does_not_stop_on_a_one_row_validation_set(monkeypatch):
+    _env(monkeypatch, {"MITER_EXP_ES": "pz0"})
+    rng = np.random.default_rng(0)
+    X = rng.standard_normal((40, 3))
+    y = X[:, 0] + 0.1 * rng.standard_normal(40)
+    m = MiterRegressor(n_estimators=30, max_depth=3, lambda_l2=1.0, early_stopping_rounds=5, early_stopping_rate=0.0,
+                       early_stopping_offset=0, n_jobs=1, random_state=0).fit(X[:39], y[:39], eval_set=[(X[39:], y[39:])])
+    rounds, best = len(m.val_loss_), m.best_iteration_
+    # Only the plain patience rule may stop it now (was: rounds 20 with best_iteration 20).
+    assert rounds == 30 or rounds - best >= 5, (rounds, best)

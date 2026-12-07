@@ -235,11 +235,13 @@ public:
     }
 
     /// Paired z of before - now (> 0: improvement). +inf when every row improved by the same
-    /// amount (> 0), 0 when no row changed.
+    /// amount (> 0), 0 when no row changed. NaN (no evidence either way: never a stop) with fewer
+    /// than 2 rows or no positive weight; it was 0, which stopped a 1-row validation set at the
+    /// first checkpoint while its loss still fell (outside audit 2026-12-07, Bug 6).
     [[nodiscard]] double z(const std::vector<float>& before, const std::vector<float>& now) const {
         const std::size_t n = now.size();
         if (n < 2U) {
-            return 0.0;
+            return std::numeric_limits<double>::quiet_NaN();
         }
         const bool has_w = !w_.empty();
         double sw = 0.0;
@@ -253,7 +255,7 @@ public:
             sd += w * d;
         }
         if (!(sw > 0.0)) {
-            return 0.0;
+            return std::numeric_limits<double>::quiet_NaN();
         }
         const double mean = sd / sw;
         double ss = 0.0;

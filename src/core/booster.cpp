@@ -101,6 +101,7 @@ bool pz0_checkpoint(const Params& params, bool may_stop, std::size_t r, std::siz
     const auto p = static_cast<std::size_t>(early_stopping_patience(params, best_iter));
     if (may_stop && r > p) {
         const exp_step::PairedWindow::Checkpoint* c = pw.at_or_before(r - p);
+        // A NaN z (fewer than 2 rows) never stops.
         if (c != nullptr && c->round < r && pw.z(c->loss, buf) <= 0.0) {
             stop = true;
         }

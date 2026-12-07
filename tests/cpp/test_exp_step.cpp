@@ -34,6 +34,14 @@ TEST(ExpStepTest, PairedZ) {
     PairedWindow pww;
     pww.init(std::span<const double>(w));
     EXPECT_NEAR(pww.z(before, now), pw.z(before, now), 1e-12);
+    // One row (or no positive weight): no evidence, NaN, which never stops (was 0: a stop).
+    const std::vector<float> one_before{2.0F};
+    const std::vector<float> one_now{1.0F};
+    EXPECT_TRUE(std::isnan(pw.z(one_before, one_now)));
+    const std::vector<double> w0(4, 0.0);
+    PairedWindow pw0;
+    pw0.init(std::span<const double>(w0));
+    EXPECT_TRUE(std::isnan(pw0.z(before, now)));
 }
 
 TEST(ExpStepTest, BufferIsBoundedAndFindsTheWindowStart) {
