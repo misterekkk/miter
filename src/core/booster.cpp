@@ -138,7 +138,8 @@ void pz0_limit(const Params& params, std::size_t rounds, std::size_t best_iter,
 /// or the pq noise fit dropped every leaf (UGAIN=pq: no debiasing, no PSEL/MAXT/B2 bar), silently
 /// (outside audit 2026-12-07, Bug 2). |g| <= max weight x (|score| + |y|) for squared error and
 /// <= max weight for log loss, so the fit refuses max weight x max(|y|) above 2^60 (16x headroom
-/// for scores outside the target range) with a message instead. Fits within the bound are unchanged.
+/// for scores outside the target range) with a message instead. Fits within the bound are
+/// unchanged.
 void check_ugain_gradient_range(Objective objective, std::span<const double> y,
                                 std::span<const double> sample_weight) {
     const char* v = std::getenv("MITER_EXP_UGAIN"); // NOLINT(concurrency-mt-unsafe)
@@ -1035,8 +1036,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     }
 
     if (pz_track && model.trees.size() == static_cast<std::size_t>(params.n_estimators)) {
-        exp_step::row_losses(objective, valid_scores.data(), valid_ds->n_rows, 0U, y_valid,
-                             pw_loss, pz_scale);
+        exp_step::row_losses(objective, valid_scores.data(), valid_ds->n_rows, 0U, y_valid, pw_loss,
+                             pz_scale);
         pz0_limit(params, model.trees.size(), best_iter, pw, pw_loss, result);
     }
     if (step.active()) {

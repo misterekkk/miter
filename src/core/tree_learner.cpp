@@ -796,8 +796,7 @@ SplitChoice evaluate_leaf_splits(const Dataset& ds, LeafState& leaf, const std::
 
     if (!ws.layout.active_cat_features.empty()) {
         choice.cat = find_best_cat_split(ws.layout, ws.pool.slot(leaf.hist_slot), leaf.g_sum,
-                                         leaf.h_sum, parent_c, params, ws.ebcat_v,
-                                         ws.ebcat_smooth);
+                                         leaf.h_sum, parent_c, params, ws.ebcat_v, ws.ebcat_smooth);
         // Fixed tie-breaking order: axis < categorical < oblique.
         if (choice.cat.valid && (!choice.valid || choice.cat.gain > choice.gain)) {
             choice.kind = NodeKind::Categorical;

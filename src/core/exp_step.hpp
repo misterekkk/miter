@@ -148,8 +148,7 @@ inline StepMode step_mode_from_env() {
 /// compute_multiclass_loss), as float. scores: n values (regression, binary) or class-major K x n.
 /// reg_scale: a power of two multiplying the squared errors so they fit float32 (1 = as is).
 inline void row_losses(Objective obj, const double* scores, std::size_t n, std::uint32_t n_classes,
-                       std::span<const double> y, std::vector<float>& out,
-                       double reg_scale = 1.0) {
+                       std::span<const double> y, std::vector<float>& out, double reg_scale = 1.0) {
     out.resize(n);
     if (obj == Objective::Regression) {
         for (std::size_t i = 0; i < n; ++i) {

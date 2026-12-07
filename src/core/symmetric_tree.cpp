@@ -1424,8 +1424,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             if (ebcat_pen &&
                 n_cats > static_cast<std::size_t>(std::max(params.max_cat_to_onehot, 0))) {
                 // MITER_EXP_EBCAT=pen: an EB-shrunken partition only chose a cut position.
-                return pen_nu *
-                       psel_pen_ordered(ebcat_cuts(static_cast<double>(n_cats)), n_leaves);
+                return pen_nu * psel_pen_ordered(ebcat_cuts(static_cast<double>(n_cats)), n_leaves);
             }
             return pen_nu * psel_pen_cat(n_cats, params.max_cat_to_onehot, n_leaves);
         };
