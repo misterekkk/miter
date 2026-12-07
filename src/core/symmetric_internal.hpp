@@ -895,7 +895,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
 inline double sym_cum_left_h(const HistBin* const* lfh, std::size_t n_leaves,
                              const std::int32_t* leaf_c, std::size_t b_last) noexcept {
     double cum = 0.0;
-    if (n_leaves <= 4U || b_last >= 256U) {
+    if (n_leaves <= 4U) {
         for (std::size_t b = 0; b <= b_last; ++b) {
             for (std::size_t l = 0; l < n_leaves; ++l) {
                 if (leaf_c[l] > 0) {
@@ -908,38 +908,31 @@ inline double sym_cum_left_h(const HistBin* const* lfh, std::size_t n_leaves,
         }
         return cum;
     }
-    thread_local std::vector<double> vals;
-    std::uint32_t start[257] = {};
-    std::size_t n_nz = 0U;
-    for (std::size_t l = 0; l < n_leaves; ++l) {
-        if (leaf_c[l] > 0) {
-            const HistBin* row = lfh[l];
-            for (std::size_t b = 0; b <= b_last; ++b) {
-                const bool nz = row[b].h != 0.0;
-                start[b + 1U] += nz ? 1U : 0U;
-                n_nz += nz ? 1U : 0U;
+    // Blocks of kB bins: each leaf's kB cells copied (contiguous reads) into a leaf-major tile,
+    // then summed bin by bin, leaf by leaf: the same additions in the same order.
+    constexpr std::size_t kB = 8U;
+    double tile[kSymMaxLeaves * kB];
+    for (std::size_t b0 = 0; b0 <= b_last; b0 += kB) {
+        const std::size_t nb = (b_last + 1U - b0 < kB) ? (b_last + 1U - b0) : kB;
+        std::size_t n_act = 0U;
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            if (leaf_c[l] > 0) {
+                const HistBin* row = lfh[l] + b0;
+                double* dst = tile + n_act * kB;
+                for (std::size_t j = 0; j < nb; ++j) {
+                    dst[j] = row[j].h;
+                }
+                ++n_act;
             }
         }
-    }
-    if (vals.size() < n_nz) {
-        vals.resize(n_nz);
-    }
-    for (std::size_t b = 0; b <= b_last; ++b) {
-        start[b + 1U] += start[b];
-    }
-    for (std::size_t l = 0; l < n_leaves; ++l) {
-        if (leaf_c[l] > 0) {
-            const HistBin* row = lfh[l];
-            for (std::size_t b = 0; b <= b_last; ++b) {
-                const double hv = row[b].h;
+        for (std::size_t j = 0; j < nb; ++j) {
+            for (std::size_t i = 0; i < n_act; ++i) {
+                const double hv = tile[i * kB + j];
                 if (hv != 0.0) {
-                    vals[start[b]++] = hv;
+                    cum += hv;
                 }
             }
         }
-    }
-    for (std::size_t i = 0; i < n_nz; ++i) {
-        cum += vals[i];
     }
     return cum;
 }

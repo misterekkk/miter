@@ -845,7 +845,11 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
         const double* leaf_q = sym.ug_leaf_q;
         const UgNoise pq_lv = ug_noise_of(sym);
         const UgNoise* pq = (pq_lv.phi != nullptr) ? &pq_lv : nullptr;
-        std::vector<ObliqueSplitCandidate> cands(m);
+        // The level's candidates in the scratch's preallocated slots (m <= max_m), no allocation.
+        ObliqueSplitCandidate* cands = scratch.i64_candidates.data();
+        for (std::size_t j = 0; j < m; ++j) {
+            cands[j] = ObliqueSplitCandidate{};
+        }
         // Each thread's two histograms are zeroed once here; a candidate leaves them zeroed again
         // (it clears the cells it filled, or all of them when that is cheaper), so every candidate
         // starts from zeros, as with a memset per candidate.
