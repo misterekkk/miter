@@ -760,6 +760,24 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
     bool any_has_nan = false;
     std::size_t n_used = 0U;
 
+    // MITER_EXP_OBLW=w: cumulative history weights (s_f + 1) over the eligible features.
+    const bool oblw_w = (sym.oblw & 1) != 0 && sym.oblw_score.size() >= ds.n_features();
+    const bool oblw_g = (sym.oblw & 2) != 0;
+    std::vector<double> oblw_cum;
+    if (oblw_w) {
+        oblw_cum.resize(p_elig);
+        double acc = 0.0;
+        for (std::size_t e = 0; e < p_elig; ++e) {
+            acc += sym.oblw_score[scratch.eligible_features[e]] + 1.0;
+            oblw_cum[e] = acc;
+        }
+    }
+    std::vector<double> oblw_leaf;
+    if (oblw_g) {
+        // per leaf: H, G, Hx[3], Gx[3], Hxx[3x3]
+        oblw_leaf.assign(n_leaves * 17U, 0.0);
+    }
+
     for (std::size_t j = 0; j < m; ++j) {
         CounterRng rng(params.random_state, static_cast<std::uint64_t>(tree_index),
                        static_cast<std::uint64_t>(level), static_cast<std::uint64_t>(j), 0ULL);
@@ -775,7 +793,37 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
         if (k > 3) {
             all_k_le3 = false;
         }
-        rng.sample_k_distinct(p_elig, static_cast<std::size_t>(k), picked);
+        if (oblw_w) {
+            const double tot = oblw_cum[p_elig - 1U];
+            for (int q = 0; q < k; ++q) {
+                std::uint32_t e = 0U;
+                for (int tries = 0; tries < 64; ++tries) {
+                    const double u = rng.next_uniform01() * tot;
+                    e = static_cast<std::uint32_t>(
+                        std::upper_bound(oblw_cum.begin(), oblw_cum.end(), u) - oblw_cum.begin());
+                    e = std::min<std::uint32_t>(e, static_cast<std::uint32_t>(p_elig - 1U));
+                    bool dup = false;
+                    for (int r = 0; r < q; ++r) {
+                        dup = dup || picked[r] == e;
+                    }
+                    if (!dup) {
+                        break;
+                    }
+                }
+                picked[q] = e;
+            }
+            bool distinct = true;
+            for (int q = 1; q < k; ++q) {
+                for (int r = 0; r < q; ++r) {
+                    distinct = distinct && picked[q] != picked[r];
+                }
+            }
+            if (!distinct) {
+                rng.sample_k_distinct(p_elig, static_cast<std::size_t>(k), picked);
+            }
+        } else {
+            rng.sample_k_distinct(p_elig, static_cast<std::size_t>(k), picked);
+        }
         if (!scratch.separate_dual_pairs(picked, static_cast<std::size_t>(k), p_elig, rng)) {
             scratch.cand_k[j] = 0U;
             scratch.cand_meta[j].k = 0U;
@@ -783,6 +831,94 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
         }
         for (int q = 0; q < k; ++q) {
             raw_w[q] = rng.next_normal();
+        }
+        if (oblw_g && k <= 3) {
+            // One Newton step on the chosen columns, within the level's leaves (hessian-weighted
+            // least squares of -g / h on the codes): w = A^-1 b. Falls back to the random weights
+            // when A is singular (a column constant within every leaf).
+            const std::int16_t* colq[3] = {};
+            for (int q = 0; q < k; ++q) {
+                colq[q] =
+                    codes +
+                    static_cast<std::size_t>(scratch.eligible_num_indices[picked[q]]) * n_rows;
+            }
+            std::fill(oblw_leaf.begin(), oblw_leaf.end(), 0.0);
+            for (std::size_t t = 0; t < n_root; ++t) {
+                const std::size_t idx = is_contiguous ? t : leaf_rows[t];
+                double x[3] = {0.0, 0.0, 0.0};
+                bool miss = false;
+                for (int q = 0; q < k; ++q) {
+                    const std::int16_t c = colq[q][idx];
+                    miss = miss || (c == kQ16SignedNanCode);
+                    x[q] = static_cast<double>(c);
+                }
+                if (miss) {
+                    continue;
+                }
+                const double hh = static_cast<double>(h_seq[t]);
+                const double gg = static_cast<double>(g_seq[t]);
+                double* L = oblw_leaf.data() + static_cast<std::size_t>(leaf_ids[t]) * 17U;
+                L[0] += hh;
+                L[1] += gg;
+                for (int q = 0; q < k; ++q) {
+                    L[2 + q] += hh * x[q];
+                    L[5 + q] += gg * x[q];
+                    for (int r = 0; r < k; ++r) {
+                        L[8 + 3 * q + r] += hh * x[q] * x[r];
+                    }
+                }
+            }
+            double A[3][3] = {};
+            double b[3] = {};
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                const double* L = oblw_leaf.data() + l * 17U;
+                if (!(L[0] > 0.0)) {
+                    continue;
+                }
+                for (int q = 0; q < k; ++q) {
+                    b[q] -= L[5 + q] - L[2 + q] * L[1] / L[0];
+                    for (int r = 0; r < k; ++r) {
+                        A[q][r] += L[8 + 3 * q + r] - L[2 + q] * L[2 + r] / L[0];
+                    }
+                }
+            }
+            double sol[3] = {0.0, 0.0, 0.0};
+            bool ok = false;
+            if (k == 2) {
+                const double det = A[0][0] * A[1][1] - A[0][1] * A[1][0];
+                const double sc = A[0][0] * A[1][1];
+                if (sc > 0.0 && std::abs(det) > 1e-12 * sc) {
+                    sol[0] = (A[1][1] * b[0] - A[0][1] * b[1]) / det;
+                    sol[1] = (A[0][0] * b[1] - A[1][0] * b[0]) / det;
+                    ok = true;
+                }
+            } else {
+                const double det = A[0][0] * (A[1][1] * A[2][2] - A[1][2] * A[2][1]) -
+                                   A[0][1] * (A[1][0] * A[2][2] - A[1][2] * A[2][0]) +
+                                   A[0][2] * (A[1][0] * A[2][1] - A[1][1] * A[2][0]);
+                const double sc = A[0][0] * A[1][1] * A[2][2];
+                if (sc > 0.0 && std::abs(det) > 1e-12 * sc) {
+                    double C[3][3];
+                    for (int q = 0; q < 3; ++q) {
+                        for (int r = 0; r < 3; ++r) {
+                            const int q1 = (q + 1) % 3;
+                            const int q2 = (q + 2) % 3;
+                            const int r1 = (r + 1) % 3;
+                            const int r2 = (r + 2) % 3;
+                            C[r][q] = A[q1][r1] * A[q2][r2] - A[q1][r2] * A[q2][r1];
+                        }
+                    }
+                    for (int q = 0; q < 3; ++q) {
+                        sol[q] = (C[q][0] * b[0] + C[q][1] * b[1] + C[q][2] * b[2]) / det;
+                    }
+                    ok = true;
+                }
+            }
+            if (ok && std::isfinite(sol[0]) && std::isfinite(sol[1]) && std::isfinite(sol[2])) {
+                for (int q = 0; q < k; ++q) {
+                    raw_w[q] = sol[q];
+                }
+            }
         }
         if (!quantize_oblique_weights(raw_w, k, wq)) {
             scratch.cand_k[j] = 0U;
