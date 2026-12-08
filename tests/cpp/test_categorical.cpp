@@ -513,6 +513,8 @@ TEST(CategoricalTest, EbcatWithinCategoryNoiseVariance) {
     const std::vector<miter::HistBin> f1{{1.0, 1.0, 1}, {5.0, 1.0, 1}};
     const std::vector<miter::HistBin> q1{{1.0, 0.0, 0}, {25.0, 0.0, 0}};
     EXPECT_EQ(miter::ebcat_within_v(f1.data(), q1.data(), 2U), -1.0);
+}
+
 // MITER_EXP_EBCAT=ctr=trend: the meta-regression DerSimonian-Laird estimate around a per-leaf line.
 TEST(CategoricalTest, EbcatTau2Trend) {
     // Six ordered bins of 20 rows (h = 1 each) whose means lie on the line 0.3 (b - 2.5): no
