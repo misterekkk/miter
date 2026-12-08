@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <limits>
 
+#include "core/exp_noise.hpp"
 #include "core/histogram.hpp"
 
 namespace miter {
@@ -34,9 +35,11 @@ struct CatSplitCandidate {
 // posterior phi_l) in place of v, with the DerSimonian-Laird weights h / v_l:
 //   tau2 = max(0, (sum h (g / h - m_l)^2 / v_l - df) / sum_l (H_l - sum h^2 / H_l) / v_l);
 // leaves with v_l <= 0 are skipped.
+// sh_r > 0 (MITER_EXP_SMALLH): each bin's h is its secant information exp_noise::sec_h(g, h, sh_r)
+// (a bin of rows the model calls certain and gets wrong no longer adds ~ g^2 / h ~ 1 / h to D).
 double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
                   const std::int32_t* leaf_c, double v, double* m_out,
-                  const double* v_leaf = nullptr) noexcept;
+                  const double* v_leaf = nullptr, double sh_r = 0.0, double sh_hcap = 0.0) noexcept;
 
 // MITER_EXP_EBCAT with the Q channel (MITER_EXP_UGAIN): one leaf's noise variance per unit hessian
 // from the spread within its categories, sum_b (Q_b - G_b^2 / n_b) n_b / H_b / (n - C_used), with
@@ -44,7 +47,9 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
 // holds the between-category signal that tau2 measures, which biased tau2 low (-6 % at 16 rows per
 // level, -33 % at 3) and fired the tau2 = 0 gate too often (audit 2026-12-07 LEAF #3). Returns
 // -1 when there is no within-category degree of freedom or the estimate is not positive.
-inline double ebcat_within_v(const HistBin* fb, const HistBin* qb, std::size_t nb) noexcept {
+// sh_r > 0 (MITER_EXP_SMALLH): H_b is the bin's secant information.
+inline double ebcat_within_v(const HistBin* fb, const HistBin* qb, std::size_t nb,
+                             double sh_r = 0.0, double sh_hcap = 0.0) noexcept {
     double ss = 0.0;
     std::int64_t n = 0;
     std::int64_t used = 0;
@@ -52,7 +57,8 @@ inline double ebcat_within_v(const HistBin* fb, const HistBin* qb, std::size_t n
         if (fb[b].c > 0 && fb[b].h > 0.0) {
             const auto c = static_cast<double>(fb[b].c);
             const double within = qb[b].g - fb[b].g * fb[b].g / c;
-            ss += (within > 0.0 ? within : 0.0) * c / fb[b].h;
+            ss += (within > 0.0 ? within : 0.0) * c /
+                  exp_noise::sec_h(fb[b].g, fb[b].h, sh_r, c * sh_hcap);
             n += fb[b].c;
             ++used;
         }

@@ -33,9 +33,13 @@ constexpr std::uint64_t kPurposeExtraTrees = 3U;
 // MITER_EXP_UGAIN=pq: the level's noise model (core/exp_noise.hpp). phi[l] = parent leaf l's
 // posterior noise per unit hessian, d0 = the level's prior degrees of freedom. A child's Q becomes
 // exp_noise::child_q (pooled noise) and a parent's Q its H * phi. nullptr = UGAIN's own Q.
+// sh_r > 0 (MITER_EXP_SMALLH): every H below is the secant information exp_noise::sec_h(G, H,
+// sh_r), in the gain's denominator and in the pooled Q = H phi alike.
 struct UgNoise {
     const double* phi = nullptr;
     double d0 = std::numeric_limits<double>::infinity();
+    double sh_r = 0.0;
+    double sh_hcap = 0.0; // SMALLH: sup h per row (the cap of sec_h is rows * sh_hcap); 0 = none
 };
 
 inline UgNoise ug_noise_of(const SymmetricWorkspace& sym) noexcept {
@@ -43,6 +47,8 @@ inline UgNoise ug_noise_of(const SymmetricWorkspace& sym) noexcept {
     if (sym.ug_pq_active) {
         pq.phi = sym.ug_phi.data();
         pq.d0 = sym.ug_d0;
+        pq.sh_r = sym.sh_r;
+        pq.sh_hcap = sym.sh_hcap;
     }
     return pq;
 }
@@ -51,7 +57,17 @@ inline double ug_child_q(const UgNoise* pq, std::size_t l, double g, double h, s
                          double q) noexcept {
     return (pq == nullptr)
                ? q
-               : exp_noise::child_q(pq->phi[l], pq->d0, g, h, static_cast<double>(c), q);
+               : exp_noise::child_q(
+                     pq->phi[l], pq->d0, g,
+                     exp_noise::sec_h(g, h, pq->sh_r, static_cast<double>(c) * pq->sh_hcap),
+                     static_cast<double>(c), q);
+}
+
+// The denominator of a debiased score (G^2 - Q) / (H + lam): H, or under MITER_EXP_SMALLH
+// (sh_r > 0) the secant information sec_h(G, H, sh_r).
+// L = the unit's smoothness cap (rows * sup h, 0 = none).
+inline double ug_den(double g, double h, double lam, double sh_r, double L = 0.0) noexcept {
+    return exp_noise::sec_h(g, h, sh_r, L) + lam;
 }
 
 // Exact 32-bit unsigned division floor((64 * d) / R) without 64-bit FastDiv64 when
@@ -185,7 +201,13 @@ inline bool eval_multi_leaf_gain_ug(const double* gl_arr, const double* hl_arr,
                                     const std::int32_t* leaf_c, const double* leaf_q,
                                     const double* parent_score, std::size_t n_leaves, double lam,
                                     double min_h, std::int32_t min_c, double min_gain,
-                                    double& total_gain_out, const UgNoise* pq = nullptr) noexcept {
+                                    double& total_gain_out, const UgNoise* pq = nullptr,
+                                    double sh_r = 0.0, double sh_hcap = 0.0) noexcept {
+    // MITER_EXP_SMALLH: pq's sh_r, or (no pq: EBCAT's posterior Q) the caller's.
+    if (pq != nullptr) {
+        sh_r = pq->sh_r;
+        sh_hcap = pq->sh_hcap;
+    }
     double total_gain = 0.0;
     bool any_split = false;
     for (std::size_t l = 0; l < n_leaves; ++l) {
@@ -213,7 +235,10 @@ inline bool eval_multi_leaf_gain_ug(const double* gl_arr, const double* hl_arr,
         const double gr = leaf_g[l] - gl;
         const double ql = ug_child_q(pq, l, gl, hl, cl, ql_arr[l]);
         const double qr = ug_child_q(pq, l, gr, hr, cr, leaf_q[l] - ql_arr[l]);
-        total_gain += (gl * gl - ql) / (hl + lam) + (gr * gr - qr) / (hr + lam) - parent_score[l];
+        total_gain +=
+            (gl * gl - ql) / ug_den(gl, hl, lam, sh_r, static_cast<double>(cl) * sh_hcap) +
+            (gr * gr - qr) / ug_den(gr, hr, lam, sh_r, static_cast<double>(cr) * sh_hcap) -
+            parent_score[l];
         any_split = true;
     }
     if (!any_split || !(total_gain > min_gain)) {
@@ -227,12 +252,19 @@ inline bool eval_multi_leaf_gain_ug(const double* gl_arr, const double* hl_arr,
 inline void ugain_parent_scores(const double* leaf_g, const double* leaf_h,
                                 const std::int32_t* leaf_c, const double* leaf_q,
                                 std::size_t n_leaves, double lam, double* out,
-                                const UgNoise* pq = nullptr) noexcept {
+                                const UgNoise* pq = nullptr, double sh_r = 0.0,
+                                double sh_hcap = 0.0) noexcept {
+    if (pq != nullptr) {
+        sh_r = pq->sh_r;
+        sh_hcap = pq->sh_hcap;
+    }
     for (std::size_t l = 0; l < n_leaves; ++l) {
-        // MITER_EXP_UGAIN=pq: the parent's Q is H * its posterior phi.
-        const double q = (pq == nullptr) ? leaf_q[l] : leaf_h[l] * pq->phi[l];
+        // MITER_EXP_UGAIN=pq: the parent's Q is H * its posterior phi (SMALLH: H~ * phi).
+        const double hs =
+            exp_noise::sec_h(leaf_g[l], leaf_h[l], sh_r, static_cast<double>(leaf_c[l]) * sh_hcap);
+        const double q = (pq == nullptr) ? leaf_q[l] : hs * pq->phi[l];
         out[l] = (leaf_c[l] > 0 && (leaf_h[l] + lam) > 0.0)
-                     ? (leaf_g[l] * leaf_g[l] - q) / (leaf_h[l] + lam)
+                     ? (leaf_g[l] * leaf_g[l] - q) / (hs + lam)
                      : 0.0;
     }
 }
@@ -595,6 +627,8 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
                                  double* __restrict totA, std::uint8_t* __restrict badA,
                                  std::uint8_t* __restrict anyA, const UgNoise* pq = nullptr,
                                  std::size_t leaf = 0U) noexcept {
+    const double sh_r = (pq != nullptr) ? pq->sh_r : 0.0;
+    const double sh_hc = (pq != nullptr) ? pq->sh_hcap : 0.0;
     if (lc <= 1) {
         return;
     }
@@ -620,7 +654,8 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
         const double gr = lg - gv;
         const double qv2 = ug_child_q(pq, leaf, gv, hv, cv, qv);
         const double qr = ug_child_q(pq, leaf, gr, hr, cr, lq - qv);
-        term_out = (gv * gv - qv2) / (hv + lam) + (gr * gr - qr) / (hr + lam) - ps;
+        term_out = (gv * gv - qv2) / ug_den(gv, hv, lam, sh_r, static_cast<double>(cv) * sh_hc) +
+                   (gr * gr - qr) / ug_den(gr, hr, lam, sh_r, static_cast<double>(cr) * sh_hc) - ps;
         return 1U;
     };
     auto put = [](std::uint8_t st, double term, double* tot, std::uint8_t* bad, std::uint8_t* any,
