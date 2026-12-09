@@ -654,7 +654,18 @@ void write_node(std::ostringstream& os, const Tree& tree, const Node& nd, bool w
             }
             os << weights[q];
         }
-        os << "], \"threshold\": " << thr
+        os << "]";
+        if (k <= 3U && nd.oblique_nan_fill) { // MITER_EXP_BRD=oblnan0 (absent: no fill)
+            os << ", \"nan_fill\": [";
+            for (std::uint8_t q = 0; q < k; ++q) {
+                if (q > 0U) {
+                    os << ", ";
+                }
+                os << nd.oblique_fill[q];
+            }
+            os << "]";
+        }
+        os << ", \"threshold\": " << thr
            << ", \"nan_go_left\": " << (nd.nan_go_left ? "true" : "false") << ", \"split_gain\": ";
         write_finite_double(os, nd.split_gain, "split_gain");
     } else if (nd.kind == NodeKind::Ctr) {
@@ -887,6 +898,17 @@ std::string write_model_json(const Model& model, int format_version) {
     }
     os << "],\n";
 
+    // MITER_EXP_BRD=oblraw: written only when the fit stored them.
+    if (!model.oblique_raw_moments.empty()) {
+        os << "  \"oblique_raw_moments\": [";
+        for (std::size_t i = 0; i < model.oblique_raw_moments.size(); ++i) {
+            if (i > 0U) {
+                os << ", ";
+            }
+            write_finite_double(os, model.oblique_raw_moments[i], "oblique_raw_moments");
+        }
+        os << "],\n";
+    }
     // MITER_EXP_QB=dual: written only when the model has dual copies.
     if (!model.dual_source.empty()) {
         os << "  \"dual_source\": [";
@@ -1194,6 +1216,21 @@ Node parse_node(const JsonObject& no, Tree& tree, const Model& model, std::size_
                 }
                 nd.oblique_features[q] = static_cast<std::uint32_t>(fi);
                 nd.oblique_weights[q] = static_cast<std::int16_t>(wi);
+            }
+            // MITER_EXP_BRD=oblnan0: the NaN inputs' fill codes (models without them: no fill).
+            if (const auto fit = no.find("nan_fill"); fit != no.end()) {
+                const auto& fill_arr = fit->second.as_array();
+                if (fill_arr.size() != k) {
+                    throw std::runtime_error("Oblique nan_fill array length mismatch");
+                }
+                for (std::uint8_t q = 0; q < k; ++q) {
+                    const std::int64_t ci = fill_arr[q].as_i64();
+                    if (ci < -32768 || ci > 32766) {
+                        throw std::runtime_error("Invalid oblique nan_fill code in model JSON");
+                    }
+                    nd.oblique_fill[q] = static_cast<std::int16_t>(ci);
+                }
+                nd.oblique_nan_fill = true;
             }
         } else {
             ObliqueOverflow ov;
@@ -1546,6 +1583,15 @@ Model model_from_json(std::string_view json_text) {
         model.quantizers.size() != model.n_features ||
         model.cat_features.size() != model.n_features) {
         throw std::runtime_error("Feature metadata size mismatch in model JSON");
+    }
+    if (const auto om_it = root.find("oblique_raw_moments"); om_it != root.end()) {
+        const auto& om = om_it->second.as_array();
+        if (om.size() % 3U != 0U) {
+            throw std::runtime_error("Invalid oblique_raw_moments size in model JSON");
+        }
+        for (const auto& v : om) {
+            model.oblique_raw_moments.push_back(v.as_double());
+        }
     }
     if (const auto ds_it = root.find("dual_source"); ds_it != root.end()) {
         const auto& arr = ds_it->second.as_array();

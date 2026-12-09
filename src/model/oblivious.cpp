@@ -17,13 +17,14 @@ namespace {
 bool same_split(const Node& a, const Node& b) noexcept {
     for (int q = 0; q < 3; ++q) {
         if (a.oblique_features[q] != b.oblique_features[q] ||
-            a.oblique_weights[q] != b.oblique_weights[q]) {
+            a.oblique_weights[q] != b.oblique_weights[q] ||
+            a.oblique_fill[q] != b.oblique_fill[q]) {
             return false;
         }
     }
     return a.kind == b.kind && a.nan_go_left == b.nan_go_left && a.oblique_k == b.oblique_k &&
-           a.feature == b.feature && a.threshold_u16 == b.threshold_u16 &&
-           a.threshold_i32 == b.threshold_i32 &&
+           a.oblique_nan_fill == b.oblique_nan_fill && a.feature == b.feature &&
+           a.threshold_u16 == b.threshold_u16 && a.threshold_i32 == b.threshold_i32 &&
            std::bit_cast<std::uint32_t>(a.ctr_threshold) ==
                std::bit_cast<std::uint32_t>(b.ctr_threshold) &&
            std::bit_cast<std::uint64_t>(a.leaf_value) == std::bit_cast<std::uint64_t>(b.leaf_value);

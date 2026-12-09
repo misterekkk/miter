@@ -132,6 +132,15 @@ public:
         return cat_hashes_col_major_;
     }
 
+    /// MITER_EXP_BRD=oblraw (or oblfaith; research switch, off by default): the raw values of the
+    /// input numeric column `num_idx` (NaN kept), for the oblique whitener's moments; nullptr
+    /// without the switch, for a dual copy, or when the input numeric columns hold more than
+    /// kMaxRawCells values.
+    [[nodiscard]] const double* raw_num_col(std::size_t num_idx) const noexcept {
+        return (num_idx < n_raw_cols_) ? raw_num_.data() + num_idx * n_rows_ : nullptr;
+    }
+    static constexpr std::size_t kMaxRawCells = 50000000U; // 400 MB of doubles
+
 private:
     static Dataset fit_mixed_core(std::size_t n_rows, std::vector<FeatureKind> kinds,
                                   std::vector<std::string> feature_names,
@@ -156,6 +165,8 @@ private:
     AlignedBuffer<std::int16_t> codes_col_major_;
     AlignedBuffer<std::uint8_t> bins_col_major_;
     AlignedBuffer<std::uint32_t> cat_hashes_col_major_;
+    std::vector<double> raw_num_; // MITER_EXP_BRD=oblraw: n_raw_cols_ columns of n_rows_ values
+    std::size_t n_raw_cols_ = 0;
 };
 
 } // namespace miter

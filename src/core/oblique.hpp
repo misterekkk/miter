@@ -175,6 +175,10 @@ struct ObliqueSplitCandidate {
     // MITER_EXP_BRD=obl: the distinct hybrid edges the scan tried (the family's cut count for A1 /
     // B2, as an axis feature's a1_codes - 1); 0 = kObliqueBins - 1 (every other path).
     std::uint32_t n_cuts = 0U;
+    // MITER_EXP_BRD=oblnan0: a NaN input takes fill[q] (its code at z = 0) inside the projection;
+    // only a row with all k inputs NaN goes to the missing side (nan_go_left).
+    bool nan_fill = false;
+    std::int16_t fill[kObliqueMaxK] = {};
 };
 
 struct ObliqueCandMeta {
@@ -236,6 +240,9 @@ struct ObliqueScratch {
     // MITER_EXP_QB=dual: per dataset feature, the input feature it codes (a dual copy's source,
     // else the feature itself); empty without dual copies.
     std::vector<std::uint32_t> feature_group;
+    // MITER_EXP_BRD=obldual0 (set before prepare): the dual copies (quantile codes) are left out
+    // of the projection pool, so p_e and m = m_mult ceil(sqrt(p_e)) count the input features only.
+    bool exclude_dual = false;
 
     /// MITER_EXP_QB=dual: a projection never combines a feature with its own dual copy (both code
     /// the same column; outside audit 2026-12-07, Bug 7: 2 of 16 chosen oblique splits on 10

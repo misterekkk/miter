@@ -219,9 +219,14 @@ struct SymmetricWorkspace {
         bool step = false;   // F8 incurr_step: posterior-coupled step in [lr, 2 lr] (needs wy)
         bool ebdqw = false;  // EBDQ_WCNT_S: K_hat from the strict weighted count (replaces ebdq's)
         bool oblkne = false; // AUDIT_W23 P-1: the oblique family's cut count = its distinct edges
+        // Piece 6, oblique fidelity (needs obl; `oblfaith` = all three;
+        // notes/miter_v2/PORT_CORE.md):
+        bool oblraw = false;   // whitener moments / correlation from the raw floats (no Q16 clip)
+        bool obldual0 = false; // no MITER_EXP_QB=dual quantile copies in the oblique pool
+        bool oblnan0 = false;  // a NaN input at z = 0 in the projection (missing bin: all k NaN)
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
-                   step || ebdqw || oblkne;
+                   step || ebdqw || oblkne || oblraw || obldual0 || oblnan0;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth

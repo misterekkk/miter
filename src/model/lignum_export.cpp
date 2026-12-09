@@ -94,6 +94,9 @@ bool model_rounds_share_structure(const Model& model) {
                             std::begin(y.oblique_features)) ||
                 !std::equal(std::begin(x.oblique_weights), std::end(x.oblique_weights),
                             std::begin(y.oblique_weights)) ||
+                x.oblique_nan_fill != y.oblique_nan_fill ||
+                !std::equal(std::begin(x.oblique_fill), std::end(x.oblique_fill),
+                            std::begin(y.oblique_fill)) ||
                 x.overflow_offset != y.overflow_offset ||
                 x.cat_bitset_offset != y.cat_bitset_offset ||
                 std::bit_cast<std::uint64_t>(x.leaf_value) !=
@@ -262,6 +265,11 @@ bool export_split(const Model& model, const Tree& tree, const Node& n, std::uint
         if (n.oblique_k > 3U) {
             throw std::invalid_argument("export_raw_forest: oblique split with k = " +
                                         std::to_string(n.oblique_k) + " (only k <= 3 is exported)");
+        }
+        if (n.oblique_nan_fill) {
+            // MITER_EXP_BRD=oblnan0: lignum has no NaN fill; miter's evaluator predicts instead.
+            throw std::invalid_argument(
+                "export_raw_forest: oblique split with NaN fill codes (MITER_EXP_BRD=oblnan0)");
         }
         r.kind = RawNode::Kind::Oblique;
         r.k = n.oblique_k;

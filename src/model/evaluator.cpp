@@ -13,6 +13,7 @@
 #include "core/ctr.hpp"
 #include "core/objective.hpp"
 #include "data/quantizer.hpp"
+#include "model/oblique_route.hpp"
 #include "util/threading.hpp"
 
 namespace miter {
@@ -132,7 +133,12 @@ bool goes_left_u16(const Tree& tree, const Node& node, const std::uint16_t* row_
             const std::uint16_t u1 = row_codes[node.oblique_features[1]];
             const std::uint16_t u2 =
                 (k == 3U) ? row_codes[node.oblique_features[2]] : std::uint16_t{0};
-            if (u0 == kQ16NanCode || u1 == kQ16NanCode || (k == 3U && u2 == kQ16NanCode)) {
+            if (node.oblique_nan_fill) { // MITER_EXP_BRD=oblnan0
+                const std::int16_t cs[3] = {Q16Quantizer::to_signed_code(u0),
+                                            Q16Quantizer::to_signed_code(u1),
+                                            Q16Quantizer::to_signed_code(u2)};
+                go_left = oblique_fill_goes_left(node, cs);
+            } else if (u0 == kQ16NanCode || u1 == kQ16NanCode || (k == 3U && u2 == kQ16NanCode)) {
                 go_left = node.nan_go_left;
             } else {
                 const std::int32_t c0 = Q16Quantizer::to_signed_code(u0);
@@ -819,8 +825,11 @@ void Evaluator::add_tree_predictions_from_codes(
                     (k == 3U)
                         ? codes_col_major[feature_to_num_idx[node.oblique_features[2]] * n_rows + i]
                         : static_cast<std::int16_t>(0);
-                if (c0 == kQ16SignedNanCode || c1 == kQ16SignedNanCode ||
-                    (k == 3U && c2 == kQ16SignedNanCode)) {
+                if (node.oblique_nan_fill) { // MITER_EXP_BRD=oblnan0
+                    const std::int16_t cs[3] = {c0, c1, c2};
+                    go_left = oblique_fill_goes_left(node, cs);
+                } else if (c0 == kQ16SignedNanCode || c1 == kQ16SignedNanCode ||
+                           (k == 3U && c2 == kQ16SignedNanCode)) {
                     go_left = node.nan_go_left;
                 } else {
                     const std::int32_t p32 =

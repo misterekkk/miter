@@ -474,6 +474,21 @@ double compute_weighted_target_mean(std::span<const double> y,
     return (sw > 0.0) ? (wy / sw) : 0.0;
 }
 
+/// MITER_EXP_BRD=oblraw: the whitener's raw moments (feature, mean, SD) into the model.
+void store_oblique_raw_moments(const Dataset& ds, const TreeWorkspace& ws, Model& model) {
+    const exp_obl::Whitener& wh = ws.sym.obl_wh;
+    if (!ws.sym.brd.oblraw || !wh.built || wh.rcol.empty()) {
+        return;
+    }
+    for (std::size_t j = 0; j < wh.rcol.size(); ++j) {
+        if (wh.rcol[j] != nullptr) {
+            model.oblique_raw_moments.push_back(static_cast<double>(ds.num_feature_indices()[j]));
+            model.oblique_raw_moments.push_back(wh.rmean[j]);
+            model.oblique_raw_moments.push_back(wh.rsd[j]);
+        }
+    }
+}
+
 } // namespace
 
 TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const double> y,
@@ -1039,6 +1054,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 row_major_scores[i * K + k] = scores[k * n + i];
             }
         }
+        store_oblique_raw_moments(ds, ws, model);
         result.model = std::move(model);
         result.final_train_scores = std::move(row_major_scores);
         return result;
@@ -1306,6 +1322,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     // (outside audit 2026-12-07, Bug 4: they stayed in fits without early stopping).
     prune_unused_ctr_tables(model);
 
+    store_oblique_raw_moments(ds, ws, model);
     result.model = std::move(model);
     result.final_train_scores = std::move(scores);
     return result;

@@ -1037,17 +1037,34 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             std::int64_t pmax = std::numeric_limits<std::int64_t>::min();
             std::int32_t vcnt = 0;
             const std::int16_t* col[kObliqueMaxK] = {};
+            // MITER_EXP_BRD=oblnan0: a NaN input at its z = 0 code; missing only when all k are.
+            const bool nanfill = sym.brd.oblnan0;
+            std::int16_t fq[kObliqueMaxK] = {};
             for (std::uint8_t q = 0; q < k; ++q) {
                 col[q] = codes + static_cast<std::size_t>(fn[q]) * n_rows;
+                fq[q] = nanfill ? sym.obl_wh.nan_fill(fn[q]) : std::int16_t{0};
             }
             for (std::size_t t = 0; t < n_root; ++t) {
                 const std::size_t idx = is_contiguous ? t : leaf_rows[t];
                 std::int64_t acc = 0;
                 bool miss = false;
-                for (std::uint8_t q = 0; q < k; ++q) {
-                    const std::int16_t c = col[q][idx];
-                    miss = miss || (c == kQ16SignedNanCode);
-                    acc += static_cast<std::int64_t>(w[q]) * static_cast<std::int64_t>(c);
+                if (nanfill) {
+                    std::uint8_t nn = 0U;
+                    for (std::uint8_t q = 0; q < k; ++q) {
+                        std::int16_t c = col[q][idx];
+                        if (c == kQ16SignedNanCode) {
+                            ++nn;
+                            c = fq[q];
+                        }
+                        acc += static_cast<std::int64_t>(w[q]) * static_cast<std::int64_t>(c);
+                    }
+                    miss = nn == k;
+                } else {
+                    for (std::uint8_t q = 0; q < k; ++q) {
+                        const std::int16_t c = col[q][idx];
+                        miss = miss || (c == kQ16SignedNanCode);
+                        acc += static_cast<std::int64_t>(w[q]) * static_cast<std::int64_t>(c);
+                    }
                 }
                 if (miss) {
                     proj[t] = kMissing;
@@ -1125,6 +1142,10 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 cand.nan_go_left = nl;
                 cand.valid = true;
                 cand.n_cuts = n_cuts;
+                cand.nan_fill = nanfill;
+                for (std::uint8_t q = 0; q < k; ++q) {
+                    cand.fill[q] = fq[q];
+                }
             }
         }
         for (std::size_t j = 0; j < m; ++j) {
@@ -1165,8 +1186,12 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 std::int64_t* proj = sym.qb_buf.data() + 3U * tid * n_root;
                 std::int64_t* vals = proj + n_root;
                 const std::int16_t* col[kObliqueMaxK] = {};
+                // MITER_EXP_BRD=oblnan0: a NaN input at its z = 0 code; missing when all k are.
+                const bool nanfill = sym.brd.oblnan0;
+                std::int16_t fq[kObliqueMaxK] = {};
                 for (std::uint8_t q = 0; q < k; ++q) {
                     col[q] = codes + static_cast<std::size_t>(fn[q]) * n_rows;
+                    fq[q] = nanfill ? sym.obl_wh.nan_fill(fn[q]) : std::int16_t{0};
                 }
                 std::int64_t pmin = std::numeric_limits<std::int64_t>::max();
                 std::int64_t pmax = std::numeric_limits<std::int64_t>::min();
@@ -1175,10 +1200,23 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                     const std::size_t idx = is_contiguous ? t : leaf_rows[t];
                     std::int64_t acc = 0;
                     bool miss = false;
-                    for (std::uint8_t q = 0; q < k; ++q) {
-                        const std::int16_t c = col[q][idx];
-                        miss = miss || (c == kQ16SignedNanCode);
-                        acc += static_cast<std::int64_t>(w[q]) * static_cast<std::int64_t>(c);
+                    if (nanfill) {
+                        std::uint8_t nn = 0U;
+                        for (std::uint8_t q = 0; q < k; ++q) {
+                            std::int16_t c = col[q][idx];
+                            if (c == kQ16SignedNanCode) {
+                                ++nn;
+                                c = fq[q];
+                            }
+                            acc += static_cast<std::int64_t>(w[q]) * static_cast<std::int64_t>(c);
+                        }
+                        miss = nn == k;
+                    } else {
+                        for (std::uint8_t q = 0; q < k; ++q) {
+                            const std::int16_t c = col[q][idx];
+                            miss = miss || (c == kQ16SignedNanCode);
+                            acc += static_cast<std::int64_t>(w[q]) * static_cast<std::int64_t>(c);
+                        }
                     }
                     if (miss) {
                         proj[t] = kMissing;
@@ -1232,6 +1270,10 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                         cand.nan_go_left = nl;
                         cand.valid = true;
                         cand.n_cuts = n_cuts;
+                        cand.nan_fill = nanfill;
+                        for (std::uint8_t q = 0; q < k; ++q) {
+                            cand.fill[q] = fq[q];
+                        }
                     }
                 }
             }

@@ -265,28 +265,65 @@ inline std::size_t obl_hybrid_edges_unsorted(std::int64_t* vals, std::int64_t* t
     return ne;
 }
 
+/// MITER_EXP_BRD=oblraw: per numeric index, the raw column (nullptr: the codes) and its linear
+/// code map u = (x - lo) * scale (+ the 0.5 rounding and the clip at 0 / 65534), so a raw value x
+/// sits at code c = (x - lo) * scale - 32768 on the signed code scale.
+struct WhitenRaw {
+    std::vector<const double*> col;
+    std::vector<double> lo;
+    std::vector<double> scale;
+};
+
 /// The unit-SD statistics of the eligible numeric features' codes, over the fit's rows (NaN codes
 /// left out): mean and population SD per numeric index, and the Pearson correlation of the unit-SD
 /// codes with NaN rows at 0 (the prototype's corr_elig), as a full matrix for up to
 /// kMaxCorrFeatures features, else per pair on demand.
+/// With a WhitenRaw (MITER_EXP_BRD=oblraw), a feature with a raw column gets its moments and its z
+/// from the raw floats (no Q16 clip at the 0.01 % / 99.99 % quantiles, no outlier fence); `mean`
+/// and `sd` are then those moments mapped onto the code scale ((mu - lo) scale - 32768 and
+/// sd_raw scale), so code_weights' w_j / sd_j stays the code-space weight of w . z on the
+/// unclipped codes.
 struct Whitener {
     bool built = false;
     const std::int16_t* codes = nullptr;
     std::size_t n_rows = 0U;
     std::int16_t nan_code = 0;
-    std::vector<double> mean;      // per numeric index
-    std::vector<double> sd;        // per numeric index (0: not eligible / constant)
+    std::vector<double> mean;      // per numeric index (code scale)
+    std::vector<double> sd;        // per numeric index, code scale (0: not eligible / constant)
     std::vector<double> norm;      // per numeric index: sqrt(sum (z - zbar)^2)
     std::vector<double> zbar;      // per numeric index: mean of z over all rows (NaN rows 0)
     std::vector<std::int32_t> pos; // numeric index -> row of corr (-1: none)
     std::vector<double> corr;
     std::size_t p = 0U;
     std::vector<double> zc; // centred z columns of the eligible features (empty: too large)
+    // MITER_EXP_BRD=oblraw: per numeric index the raw column (nullptr: z from the codes), the raw
+    // mean and SD.
+    std::vector<const double*> rcol;
+    std::vector<double> rmean;
+    std::vector<double> rsd;
 
     void reset() noexcept { built = false; }
 
     double z_of(std::size_t j, std::int16_t c) const noexcept {
         return (c == nan_code || !(sd[j] > 0.0)) ? 0.0 : (static_cast<double>(c) - mean[j]) / sd[j];
+    }
+
+    /// z of row i of numeric index j (raw or code).
+    double z_at(std::size_t j, std::size_t i) const noexcept {
+        if (!rcol.empty() && rcol[j] != nullptr) {
+            const double x = rcol[j][i];
+            return (std::isnan(x) || !(rsd[j] > 0.0)) ? 0.0 : (x - rmean[j]) / rsd[j];
+        }
+        return z_of(j, codes[j * n_rows + i]);
+    }
+
+    /// MITER_EXP_BRD=oblnan0: the code at z = 0 (the mean on the code scale, rounded half up and
+    /// kept inside the code range, never the NaN code). A NaN input of a projection takes it.
+    std::int16_t nan_fill(std::size_t j) const noexcept {
+        const double v = std::floor(mean[j] + 0.5);
+        const double lo = -32768.0;
+        const double hi = static_cast<double>(nan_code) - 1.0;
+        return static_cast<std::int16_t>(std::isfinite(v) ? std::clamp(v, lo, hi) : 0.0);
     }
 
     double pair(std::size_t a, std::size_t b) const noexcept {
@@ -301,10 +338,8 @@ struct Whitener {
                 s += za[i] * zb[i];
             }
         } else {
-            const std::int16_t* ca = codes + a * n_rows;
-            const std::int16_t* cb = codes + b * n_rows;
             for (std::size_t i = 0; i < n_rows; ++i) {
-                s += (z_of(a, ca[i]) - zbar[a]) * (z_of(b, cb[i]) - zbar[b]);
+                s += (z_at(a, i) - zbar[a]) * (z_at(b, i) - zbar[b]);
             }
         }
         const double d = norm[a] * norm[b];
@@ -322,8 +357,8 @@ struct Whitener {
     // cell is one serial dot product written by one thread, so every number is the same at any
     // thread count.
     void build(const std::int16_t* codes_col_major, std::size_t n, std::size_t n_num,
-               const std::vector<std::uint32_t>& eligible_num, std::int16_t nan,
-               int n_threads = 1) {
+               const std::vector<std::uint32_t>& eligible_num, std::int16_t nan, int n_threads = 1,
+               const WhitenRaw* raw = nullptr) {
         codes = codes_col_major;
         n_rows = n;
         nan_code = nan;
@@ -332,41 +367,81 @@ struct Whitener {
         norm.assign(n_num, 0.0);
         zbar.assign(n_num, 0.0);
         pos.assign(n_num, -1);
+        rcol.clear();
+        rmean.clear();
+        rsd.clear();
+        if (raw != nullptr) {
+            rcol.assign(n_num, nullptr);
+            rmean.assign(n_num, 0.0);
+            rsd.assign(n_num, 0.0);
+        }
         for (const std::uint32_t j : eligible_num) {
             const std::int16_t* c = codes + static_cast<std::size_t>(j) * n;
-            double s = 0.0;
-            std::size_t cnt = 0U;
-            for (std::size_t i = 0; i < n; ++i) {
-                if (c[i] != nan) {
-                    s += static_cast<double>(c[i]);
-                    ++cnt;
+            const double* x = (raw != nullptr && j < raw->col.size()) ? raw->col[j] : nullptr;
+            if (x != nullptr && raw->scale[j] > 0.0) {
+                double s = 0.0;
+                std::size_t cnt = 0U;
+                for (std::size_t i = 0; i < n; ++i) {
+                    if (!std::isnan(x[i])) {
+                        s += x[i];
+                        ++cnt;
+                    }
                 }
-            }
-            if (cnt == 0U) {
-                continue;
-            }
-            const double mu = s / static_cast<double>(cnt);
-            double ss = 0.0;
-            for (std::size_t i = 0; i < n; ++i) {
-                if (c[i] != nan) {
-                    const double d = static_cast<double>(c[i]) - mu;
-                    ss += d * d;
+                if (cnt == 0U) {
+                    continue;
                 }
+                const double mu = s / static_cast<double>(cnt);
+                double ss = 0.0;
+                for (std::size_t i = 0; i < n; ++i) {
+                    if (!std::isnan(x[i])) {
+                        const double d = x[i] - mu;
+                        ss += d * d;
+                    }
+                }
+                const double sdv = std::sqrt(ss / static_cast<double>(cnt));
+                if (!(sdv * raw->scale[j] > 1e-12) || !std::isfinite(sdv * raw->scale[j])) {
+                    continue;
+                }
+                rcol[j] = x;
+                rmean[j] = mu;
+                rsd[j] = sdv;
+                mean[j] = (mu - raw->lo[j]) * raw->scale[j] - 32768.0;
+                sd[j] = sdv * raw->scale[j];
+            } else {
+                double s = 0.0;
+                std::size_t cnt = 0U;
+                for (std::size_t i = 0; i < n; ++i) {
+                    if (c[i] != nan) {
+                        s += static_cast<double>(c[i]);
+                        ++cnt;
+                    }
+                }
+                if (cnt == 0U) {
+                    continue;
+                }
+                const double mu = s / static_cast<double>(cnt);
+                double ss = 0.0;
+                for (std::size_t i = 0; i < n; ++i) {
+                    if (c[i] != nan) {
+                        const double d = static_cast<double>(c[i]) - mu;
+                        ss += d * d;
+                    }
+                }
+                const double sdv = std::sqrt(ss / static_cast<double>(cnt));
+                if (!(sdv > 1e-12)) {
+                    continue;
+                }
+                mean[j] = mu;
+                sd[j] = sdv;
             }
-            const double sdv = std::sqrt(ss / static_cast<double>(cnt));
-            if (!(sdv > 1e-12)) {
-                continue;
-            }
-            mean[j] = mu;
-            sd[j] = sdv;
             double zs = 0.0;
             for (std::size_t i = 0; i < n; ++i) {
-                zs += z_of(j, c[i]);
+                zs += z_at(j, i);
             }
             zbar[j] = zs / static_cast<double>(n);
             double nn = 0.0;
             for (std::size_t i = 0; i < n; ++i) {
-                const double d = z_of(j, c[i]) - zbar[j];
+                const double d = z_at(j, i) - zbar[j];
                 nn += d * d;
             }
             norm[j] = std::sqrt(std::max(nn, 1e-18));
@@ -380,9 +455,8 @@ struct Whitener {
             zc.resize(p * n);
             for (std::size_t e = 0; e < p; ++e) {
                 const std::size_t j = eligible_num[e];
-                const std::int16_t* c = codes + j * n;
                 for (std::size_t i = 0; i < n; ++i) {
-                    zc[e * n + i] = z_of(j, c[i]) - zbar[j];
+                    zc[e * n + i] = z_at(j, i) - zbar[j];
                 }
             }
         }

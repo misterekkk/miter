@@ -28,6 +28,7 @@
 #include "core/tree_learner.hpp"
 #include "data/quantizer.hpp"
 #include "model/evaluator.hpp"
+#include "model/oblique_route.hpp"
 #include "model/oblivious.hpp"
 #include "util/fast_div.hpp"
 #include "util/threading.hpp"
@@ -633,6 +634,14 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.oblkne = true;
         } else if (tok == "ebdqw") {
             cfg.ebdqw = true;
+        } else if (tok == "oblraw") {
+            cfg.oblraw = true;
+        } else if (tok == "obldual0") {
+            cfg.obldual0 = true;
+        } else if (tok == "oblnan0") {
+            cfg.oblnan0 = true;
+        } else if (tok == "oblfaith") {
+            cfg.oblraw = cfg.obldual0 = cfg.oblnan0 = true;
         } else if (tok == "step") {
             cfg.step = true;
         } else if (tok == "core") {
@@ -642,7 +651,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
         } else {
             throw std::invalid_argument("MITER_EXP_BRD: expected 0, all or a comma list of units, "
                                         "phi, sparsebin, stop, mccal, catsc, obl, wy, ebdq, bp, "
-                                        "core, step, ebdqw, oblkne, got " +
+                                        "core, step, ebdqw, oblkne, oblraw, obldual0, oblnan0, "
+                                        "oblfaith, got " +
                                         s);
         }
         pos = end + 1U;
@@ -672,6 +682,10 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     }
     if (cfg.step && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: step needs wy (or core)");
+    }
+    if ((cfg.oblraw || cfg.obldual0 || cfg.oblnan0) && !cfg.obl) {
+        throw std::invalid_argument(
+            "MITER_EXP_BRD: oblraw, obldual0, oblnan0 and oblfaith need obl");
     }
     if (cfg.wy) {
         // The level's p-values are MITER_EXP_A1's look-elsewhere p-values on the pooled-noise
@@ -943,6 +957,12 @@ void add_oob_scores_ordered_ctr(const Dataset& ds, const Tree& tree, const TreeW
             } else if (nd.kind == NodeKind::Categorical) {
                 const std::uint8_t code = bins[static_cast<std::size_t>(nd.feature) * n + r];
                 right = cat_bitset_test(tree.cat_bitsets[nd.cat_bitset_offset], code) ? 0U : 1U;
+            } else if (nd.oblique_k <= 3U && nd.oblique_nan_fill) { // MITER_EXP_BRD=oblnan0
+                std::int16_t cs[3] = {0, 0, 0};
+                for (std::uint8_t q = 0U; q < nd.oblique_k; ++q) {
+                    cs[q] = codes[f2n[nd.oblique_features[q]] * n + r];
+                }
+                right = oblique_fill_goes_left(nd, cs) ? 0U : 1U;
             } else if (nd.oblique_k <= 3U) {
                 std::int32_t acc = 0;
                 bool miss = false;
@@ -2131,8 +2151,26 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         if (allow_oblique) {
             // MITER_EXP_BRD=obl: the fit's unit-SD statistics of the eligible codes, once.
             if (sym.brd.obl && !sym.obl_wh.built) {
+                // MITER_EXP_BRD=oblraw: linear-coded input columns with their raw values kept by
+                // the Dataset get raw moments and raw z (exp_obl::WhitenRaw).
+                exp_obl::WhitenRaw raw;
+                if (sym.brd.oblraw) {
+                    const std::size_t nn = ds.n_num_features();
+                    raw.col.assign(nn, nullptr);
+                    raw.lo.assign(nn, 0.0);
+                    raw.scale.assign(nn, 0.0);
+                    for (std::size_t j = 0; j < nn; ++j) {
+                        const Q16Quantizer& qz = ds.quantizer(j);
+                        if (qz.knots.empty() && !qz.is_constant && qz.scale > 0.0) {
+                            raw.col[j] = ds.raw_num_col(j);
+                            raw.lo[j] = qz.lo;
+                            raw.scale[j] = qz.scale;
+                        }
+                    }
+                }
                 sym.obl_wh.build(ds.codes_col_major().data(), ds.n_rows(), ds.n_num_features(),
-                                 ws.oblique.all_eligible_num_indices, kQ16SignedNanCode, n_threads);
+                                 ws.oblique.all_eligible_num_indices, kQ16SignedNanCode, n_threads,
+                                 sym.brd.oblraw ? &raw : nullptr);
             }
             // MITER_EXP_UGAIN and MITER_EXP_BRD=obl search every row (no oblique_sample_rows
             // sample).
@@ -2453,20 +2491,40 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 const std::int32_t w2 = (ob.k == 3U) ? ob.weights[2] : 0;
                 const auto thr = static_cast<std::int32_t>(ob.threshold);
                 const bool nan_left = ob.nan_go_left;
-                advance_sym_leaves(choice, leaf_ids, n_root, next_leaves, params.n_jobs, sym, g_seq,
-                                   h_seq, leaf_g, leaf_h, leaf_c,
-                                   [c0, c1, c2, rows, is_contiguous, w0, w1, w2, thr,
-                                    nan_left](std::size_t t) noexcept {
-                                       const std::size_t idx = is_contiguous ? t : rows[t];
-                                       const std::int16_t x0 = c0[idx];
-                                       const std::int16_t x1 = c1[idx];
-                                       const std::int16_t x2 = c2[idx];
-                                       if (x0 == kQ16SignedNanCode || x1 == kQ16SignedNanCode ||
-                                           x2 == kQ16SignedNanCode) {
-                                           return nan_left;
-                                       }
-                                       return (w0 * x0 + w1 * x1 + w2 * x2) < thr;
-                                   });
+                if (ob.nan_fill) {
+                    // MITER_EXP_BRD=oblnan0: the evaluator's rule (model/oblique_route.hpp).
+                    Node nd;
+                    nd.oblique_k = ob.k;
+                    nd.nan_go_left = nan_left;
+                    nd.threshold_i32 = thr;
+                    for (std::uint8_t q = 0; q < ob.k; ++q) {
+                        nd.oblique_weights[q] = ob.weights[q];
+                        nd.oblique_fill[q] = ob.fill[q];
+                    }
+                    advance_sym_leaves(
+                        choice, leaf_ids, n_root, next_leaves, params.n_jobs, sym, g_seq, h_seq,
+                        leaf_g, leaf_h, leaf_c,
+                        [c0, c1, c2, rows, is_contiguous, nd](std::size_t t) noexcept {
+                            const std::size_t idx = is_contiguous ? t : rows[t];
+                            const std::int16_t cs[3] = {c0[idx], c1[idx], c2[idx]};
+                            return oblique_fill_goes_left(nd, cs);
+                        });
+                } else {
+                    advance_sym_leaves(choice, leaf_ids, n_root, next_leaves, params.n_jobs, sym,
+                                       g_seq, h_seq, leaf_g, leaf_h, leaf_c,
+                                       [c0, c1, c2, rows, is_contiguous, w0, w1, w2, thr,
+                                        nan_left](std::size_t t) noexcept {
+                                           const std::size_t idx = is_contiguous ? t : rows[t];
+                                           const std::int16_t x0 = c0[idx];
+                                           const std::int16_t x1 = c1[idx];
+                                           const std::int16_t x2 = c2[idx];
+                                           if (x0 == kQ16SignedNanCode || x1 == kQ16SignedNanCode ||
+                                               x2 == kQ16SignedNanCode) {
+                                               return nan_left;
+                                           }
+                                           return (w0 * x0 + w1 * x1 + w2 * x2) < thr;
+                                       });
+                }
             } else {
                 const std::int64_t thr = ob.threshold;
                 const bool nan_left = ob.nan_go_left;
@@ -2900,6 +2958,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     for (std::uint8_t q = 0; q < ob.k; ++q) {
                         nd.oblique_features[q] = ob.features[q];
                         nd.oblique_weights[q] = ob.weights[q];
+                    }
+                    if (ob.nan_fill) { // MITER_EXP_BRD=oblnan0
+                        nd.oblique_nan_fill = true;
+                        for (std::uint8_t q = 0; q < ob.k; ++q) {
+                            nd.oblique_fill[q] = ob.fill[q];
+                        }
                     }
                     nd.threshold_i32 = static_cast<std::int32_t>(ob.threshold);
                 } else {

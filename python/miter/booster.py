@@ -637,6 +637,8 @@ def _warn_brd_noops(
         why.append("bp (shared multiclass trees keep the booster's K Newton leaf vectors)")
     if "obl" in toks and params.m_mult == 0:
         why.append("obl (m_mult=0: no oblique candidates)")
+    if ("obldual0" in toks or "oblfaith" in toks) and os.environ.get("MITER_EXP_QB", "") in ("", "0"):
+        why.append("obldual0 (no MITER_EXP_QB dual copies to leave out of the oblique pool)")
     if why:
         warnings.warn(
             "MITER_EXP_BRD tokens with no effect on this fit: " + "; ".join(why),

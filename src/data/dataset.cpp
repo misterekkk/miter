@@ -194,6 +194,27 @@ QuantizerMode resolve_auto_dataset(const std::vector<NumericColumnView>& num_col
     return median >= kAutoDatasetLogKurtosis ? QuantizerMode::Quantile : QuantizerMode::Linear;
 }
 
+/// MITER_EXP_BRD=oblraw (or the oblfaith bundle): whether the fit keeps its raw numeric values for
+/// the oblique whitener (symmetric_tree.cpp validates the whole value; this only looks for the
+/// two tokens).
+bool brd_keeps_raw() {
+    const char* v = std::getenv("MITER_EXP_BRD"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr) {
+        return false;
+    }
+    const std::string s(v);
+    std::size_t pos = 0U;
+    while (pos <= s.size()) {
+        const std::size_t end = std::min(s.find(',', pos), s.size());
+        const std::string tok = s.substr(pos, end - pos);
+        if (tok == "oblraw" || tok == "oblfaith") {
+            return true;
+        }
+        pos = end + 1U;
+    }
+    return false;
+}
+
 /// MITER_EXP_QB (research switch, off by default): per-feature automatic choice between linear and
 /// quantile codes, label-free. A numeric feature whose linear codes fill `bins` equal-width bins
 /// (the oblique projections' 64 bins) very unevenly -- normalized occupancy entropy below `tau` --
@@ -461,6 +482,13 @@ Dataset Dataset::fit_mixed_core(std::size_t n_rows, std::vector<FeatureKind> kin
     const QbConfig qb = parse_qb_env();
     // MITER_EXP_QB=dual: the last n_dual numeric columns are the copies (quantile codes).
     const std::size_t n_dual_from = ds.n_num_features_ - n_dual;
+    // MITER_EXP_BRD=oblraw: the input numeric columns' raw values (not the dual copies).
+    if (n_dual_from > 0U && brd_keeps_raw() && n_rows * n_dual_from <= kMaxRawCells) {
+        ds.raw_num_.resize(n_rows * n_dual_from);
+        ds.n_raw_cols_ = n_dual_from;
+    }
+    double* const raw_ptr = ds.raw_num_.data();
+    const std::size_t n_raw = ds.n_raw_cols_;
 
     const bool par_num =
         (n_threads > 1) && (ds.n_num_features_ >= 2U) && (n_rows * ds.n_num_features_ >= 50000U);
@@ -496,6 +524,9 @@ Dataset Dataset::fit_mixed_core(std::size_t n_rows, std::vector<FeatureKind> kin
                 try {
                     const auto j = static_cast<std::size_t>(j_signed);
                     extract_numeric_column(num_cols[j], n_rows, col_f64);
+                    if (j < n_raw) {
+                        std::copy(col_f64.begin(), col_f64.end(), raw_ptr + j * n_rows);
+                    }
                     ds.quantizers_[j] = j >= n_dual_from
                                             ? Q16Quantizer::fit(col_f64, QuantizerMode::Quantile)
                                             : fit_column_quantizer(col_f64, qmode, qb);
@@ -528,6 +559,9 @@ Dataset Dataset::fit_mixed_core(std::size_t n_rows, std::vector<FeatureKind> kin
         std::vector<std::uint16_t> u_col(n_rows);
         for (std::size_t j = 0; j < ds.n_num_features_; ++j) {
             extract_numeric_column(num_cols[j], n_rows, col_f64);
+            if (j < n_raw) {
+                std::copy(col_f64.begin(), col_f64.end(), raw_ptr + j * n_rows);
+            }
             ds.quantizers_[j] = j >= n_dual_from
                                     ? Q16Quantizer::fit(col_f64, QuantizerMode::Quantile)
                                     : fit_column_quantizer(col_f64, qmode, qb);

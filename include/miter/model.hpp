@@ -29,6 +29,10 @@ struct Node {
     NodeKind kind = NodeKind::Leaf;
     bool nan_go_left = true;
     std::uint8_t oblique_k = 0;
+    // MITER_EXP_BRD=oblnan0 (oblique k <= 3 only): a NaN input takes oblique_fill[q] (its code at
+    // z = 0) in the projection; the row goes the nan_go_left way only when all k inputs are NaN.
+    // false (every model without the switch): any NaN input sends the row the nan_go_left way.
+    bool oblique_nan_fill = false;
     std::uint32_t left_child = 0;
     std::uint32_t right_child = 0;
     std::uint32_t feature = 0;
@@ -37,6 +41,7 @@ struct Node {
     float ctr_threshold = 0.0f;      // Ctr: left iff ctr_val < ctr_threshold
     std::uint32_t oblique_features[3] = {0, 0, 0};
     std::int16_t oblique_weights[3] = {0, 0, 0};
+    std::int16_t oblique_fill[3] = {0, 0, 0}; // signed codes; used only when oblique_nan_fill
     std::uint32_t overflow_offset = 0;   // Index into Tree::oblique_overflow when oblique_k > 3
     std::uint32_t cat_bitset_offset = 0; // Index into Tree::cat_bitsets when kind == Categorical
     double leaf_value = 0.0;             // Scaled by learning_rate
@@ -164,6 +169,11 @@ struct Model {
     /// order), the input feature whose raw values it reads with its own (quantile) quantizer.
     /// Empty, and not written to JSON, without the switch.
     std::vector<std::uint32_t> dual_source;
+    /// MITER_EXP_BRD=oblraw (research switch): the oblique whitener's raw moments, one triple
+    /// (feature index, mean, population SD) per feature whose z came from its raw floats. Not read
+    /// by prediction (the int16 weights and the oblnan0 fill codes in the nodes carry them); kept
+    /// so a model documents its projection scale. Empty, and not written to JSON, otherwise.
+    std::vector<double> oblique_raw_moments;
     /// Boosting rounds in order. A multiclass round is either K single-output trees (class k at
     /// position round * K + k) or, for shared rounds (`multiclass_trees` shared / auto), one vector
     /// tree. A model uses one layout for all its rounds.

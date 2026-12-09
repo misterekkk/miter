@@ -855,6 +855,9 @@ void TreeWorkspace::prepare(const Dataset& ds, const Params& params) {
     if (params.bagging_fraction < 1.0) {
         oob_rows.reserve(ds.n_rows());
     }
+    // MITER_EXP_BRD=obldual0: symmetric trees only (the token is read again by sym.prepare).
+    oblique.exclude_dual =
+        params.grow_policy == GrowPolicy::Symmetric && brd_config_from_env().obldual0;
     oblique.prepare(ds, params);
     const std::size_t n = ds.n_rows();
     const std::size_t max_chunks = (n + kDetChunkRows - 1U) / kDetChunkRows;
