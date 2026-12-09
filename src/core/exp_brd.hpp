@@ -708,4 +708,160 @@ inline double bernoulli_map(std::size_t n, const double* F, const double* y, con
     return v;
 }
 
+// ---------------------------------------------------------------------------------------------
+// MITER_EXP_BRD=regfaith (= ksmyth, welch, pbox; piece 3, regression noise; the prototype's
+// _noise_model "ksmyth", batch_eval_ordered_v2 use_welch, eval_cat_v21 kappa4;
+// notes/gemini_brd_v21/sim_brd_v21.py). The engine's noise model Var(g_i) = h_i phi, so the
+// prototype's unit u_i is h_i here.
+
+/// Per-leaf sums for ksmyth over the rows of a level: cnt, H = sum h, H2 = sum h^2, S = sum r^2,
+/// A2 = sum r^2 / h, A4 = sum r^4 / h^2, with r = g - h G / H (the leaf's own mean).
+struct KsLeaf {
+    double cnt = 0.0;
+    double H = 0.0;
+    double H2 = 0.0;
+    double S = 0.0;
+    double A2 = 0.0;
+    double A4 = 0.0;
+};
+
+/// Pooled within-leaf standardized excess kurtosis max(0, m4 / m2^2 - 3) of z = r / sqrt(v_l h)
+/// over the leaves with cnt >= 4 and v_l > vmin (v_l the leaf's variance per unit hessian).
+inline double pooled_kurtosis(std::size_t L, const KsLeaf* lv, const double* v,
+                              double vmin) noexcept {
+    double n = 0.0;
+    double m2 = 0.0;
+    double m4 = 0.0;
+    for (std::size_t l = 0; l < L; ++l) {
+        if (lv[l].cnt >= 4.0 && v[l] > vmin && std::isfinite(v[l])) {
+            n += lv[l].cnt;
+            m2 += lv[l].A2 / v[l];
+            m4 += lv[l].A4 / (v[l] * v[l]);
+        }
+    }
+    if (!(n > 0.0)) {
+        return 0.0;
+    }
+    m2 /= n;
+    m4 /= n;
+    return (m2 > 1e-18) ? std::max(0.0, m4 / (m2 * m2) - 3.0) : 0.0;
+}
+
+/// ksmyth: kurtosis-adjusted log-scale Smyth empirical Bayes of the leaves' phi (regression).
+/// phi_bar = sum S / sum U_eff (U_eff = H - H2 / H), s2_l = S_l / U_eff_l on d_eff = U_eff^2 /
+/// H2; kappa4 = pooled_kurtosis at s2 (vmin 1e-18 phi_bar); d* = d_eff / (1 + kappa4 / 2); Smyth
+/// on max(s2, 1e-4 phi_bar) with d* (d* >= 1); d0 >= 2; phi_l = (d0 s0^2 + d* s2) / (d0 + d*),
+/// at least 1e-4 phi_bar. Returns d0 (+inf: every phi = phi_bar). y -> c y and w -> c w
+/// invariant (phi scales as c^2 / c).
+inline double ksmyth_fit(std::size_t L, const KsLeaf* lv, double* phi,
+                         double* kappa4_out = nullptr) noexcept {
+    double s2[256];
+    double dst[256];
+    double ueff[256];
+    bool act[256];
+    const std::size_t m = std::min<std::size_t>(L, 256U);
+    double s_tot = 0.0;
+    double u_tot = 0.0;
+    std::size_t n_good = 0U;
+    for (std::size_t l = 0; l < m; ++l) {
+        const KsLeaf& x = lv[l];
+        ueff[l] = (x.cnt >= 2.0 && x.H > 0.0) ? x.H - x.H2 / x.H : 0.0;
+        if (ueff[l] > 1e-18 * std::max(x.H, 1e-300)) {
+            s_tot += x.S;
+            u_tot += ueff[l];
+            ++n_good;
+        } else {
+            ueff[l] = 0.0;
+        }
+    }
+    const double phi_bar = (u_tot > 0.0) ? s_tot / u_tot : 0.0;
+    if (kappa4_out != nullptr) {
+        *kappa4_out = 0.0;
+    }
+    const auto flat = [&] {
+        for (std::size_t l = 0; l < m; ++l) {
+            phi[l] = phi_bar;
+        }
+        return std::numeric_limits<double>::infinity();
+    };
+    if (!(phi_bar > 0.0) || n_good < 2U) {
+        return flat();
+    }
+    std::size_t n_act = 0U;
+    for (std::size_t l = 0; l < m; ++l) {
+        const double de = (ueff[l] > 0.0 && lv[l].H2 > 0.0) ? ueff[l] * ueff[l] / lv[l].H2 : 0.0;
+        act[l] = de > 0.0;
+        dst[l] = de;
+        s2[l] = act[l] ? lv[l].S / ueff[l] : phi_bar;
+        n_act += act[l] ? 1U : 0U;
+    }
+    if (n_act < 2U) {
+        return flat();
+    }
+    double v[256];
+    for (std::size_t l = 0; l < m; ++l) {
+        v[l] = act[l] ? s2[l] : 0.0;
+    }
+    const double k4 = pooled_kurtosis(m, lv, v, 1e-18 * phi_bar);
+    if (kappa4_out != nullptr) {
+        *kappa4_out = k4;
+    }
+    double s2l[256];
+    double dfit[256];
+    for (std::size_t l = 0; l < m; ++l) {
+        dst[l] = act[l] ? dst[l] / (1.0 + 0.5 * k4) : 0.0;
+        s2l[l] = act[l] ? std::max(s2[l], 1e-4 * phi_bar) : 0.0;
+        dfit[l] = (act[l] && dst[l] >= 1.0) ? dst[l] : 0.0;
+    }
+    const exp_noise::NoiseFit fit = exp_noise::smyth_fit(m, s2l, dfit);
+    if (std::isinf(fit.d0) || !(fit.s02 > 0.0) || !std::isfinite(fit.s02)) {
+        return flat();
+    }
+    const double d0 = std::max(fit.d0, 2.0);
+    for (std::size_t l = 0; l < m; ++l) {
+        const double p = act[l] ? (d0 * fit.s02 + dst[l] * s2[l]) / (d0 + dst[l]) : fit.s02;
+        phi[l] = std::max(p, 1e-4 * phi_bar);
+    }
+    return d0;
+}
+
+/// welch: the Bessel-corrected within-child Welch floor of a regression child's noise Q (the G
+/// noise, per child): c >= 2 rows: c / (c - 1) max(Q - G^2 / H, 0) (Q = sum g^2; the within-child
+/// sum of squares for unit hessians); one row: (g - h mu_p)^2 = Q - 2 mu_p G H + mu_p^2 H^2 with
+/// mu_p the parent's mean. A child of one outlier row then scores G^2 - Q_floor ~ 0.
+inline double welch_floor_q(double G, double H, double c, double Q, double mu_p) noexcept {
+    if (!(H > 0.0)) {
+        return 0.0;
+    }
+    if (c >= 2.0) {
+        return c / (c - 1.0) * std::max(Q - G * G / H, 0.0);
+    }
+    return std::max(Q - 2.0 * mu_p * G * H + mu_p * mu_p * H * H, 0.0);
+}
+
+/// pbox: the Pitman-Box fourth-moment Satterthwaite factor of a categorical ANOVA over C >= 3
+/// used categories with counts n_c (N total): va = 1 + kappa4 max(sum 1 / n_c - (2 C - 1) / N, 0)
+/// / (2 (C - 1)); the statistic and its degrees of freedom are divided by va (va = 1 at kappa4 =
+/// 0: the Gaussian chi-square).
+inline double pitman_box_va(const double* n_c, std::size_t n_cat, double kappa4) noexcept {
+    if (!(kappa4 > 0.0)) {
+        return 1.0;
+    }
+    double inv = 0.0;
+    double tot = 0.0;
+    double C = 0.0;
+    for (std::size_t c = 0; c < n_cat; ++c) {
+        if (n_c[c] > 0.0) {
+            inv += 1.0 / std::max(n_c[c], 1.0);
+            tot += n_c[c];
+            C += 1.0;
+        }
+    }
+    if (C < 3.0) {
+        return 1.0;
+    }
+    const double ia = inv - (2.0 * C - 1.0) / std::max(tot, 1.0);
+    return 1.0 + kappa4 * std::max(ia, 0.0) / std::max(2.0 * (C - 1.0), 1e-12);
+}
+
 } // namespace miter::exp_brd

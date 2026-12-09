@@ -188,6 +188,13 @@ struct SymmetricWorkspace {
     bool ug_pq_active = false;
     double ug_d0 = 0.0;
     std::array<double, 256> ug_phi{};
+    // MITER_EXP_BRD=welch: the level's leaf means G / H (the one-row Welch floor's parent mean).
+    std::array<double, 256> ug_mu{};
+    // MITER_EXP_BRD=regfaith: set by the booster for squared-loss fits (ksmyth / welch / pbox act
+    // on regression only); the level's pooled within-leaf excess kurtosis at the posterior phi
+    // (pbox).
+    bool brd_reg = false;
+    double brd_k4cat = 0.0;
     // MITER_EXP_SMALLH (research switch, off by default; needs MITER_EXP_UGAIN=pq): every
     // estimate that uses a unit's hessian sum H as its information uses the secant information
     // exp_noise::sec_h(G, H, sh_r) instead (leaf values, the debiased gains and their pooled Q,
@@ -224,9 +231,14 @@ struct SymmetricWorkspace {
         bool oblraw = false;   // whitener moments / correlation from the raw floats (no Q16 clip)
         bool obldual0 = false; // no MITER_EXP_QB=dual quantile copies in the oblique pool
         bool oblnan0 = false;  // a NaN input at z = 0 in the projection (missing bin: all k NaN)
+        // Piece 3, regression noise (needs MITER_EXP_UGAIN=pq; `regfaith` = all three):
+        bool ksmyth = false; // kurtosis-adjusted log-scale Smyth EB of the leaves' phi
+        bool welch = false;  // Bessel-corrected within-child Welch floor of a child's noise
+        bool pbox = false;   // Pitman-Box kurtosis factor on categorical p-values
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
-                   step || ebdqw || oblkne || oblraw || obldual0 || oblnan0;
+                   step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || ksmyth || welch ||
+                   pbox;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth

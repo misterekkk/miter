@@ -195,3 +195,56 @@ def test_obl_nan_side_decides_the_split() -> None:
     routed = g[right].sum() ** 2 / right.sum() + g[~right].sum() ** 2 / (~right).sum() - g.sum() ** 2 / n
     stored = _oblique_levels(j)[0]["split_gain"]
     assert min(abs(stored - c * routed) for c in (0.5, 1.0, 2.0)) < 1e-6 * stored
+
+
+# MITER_EXP_BRD=regfaith (= ksmyth, welch, pbox): piece 3, the prototype's regression noise.
+
+
+def _reg_heavy(n: int = 1200, seed: int = 4, scale: float = 1.0) -> tuple[pd.DataFrame, np.ndarray]:
+    """Regression with Student-t3 noise and a 6-level categorical (pbox acts on it)."""
+    rng = np.random.default_rng(seed)
+    X = rng.normal(size=(n, 5))
+    c = rng.integers(0, 6, size=n)
+    df = pd.DataFrame(X, columns=[f"x{i}" for i in range(5)])
+    df["c"] = pd.Categorical(c.astype(str))
+    y = X[:, 0] + 0.6 * X[:, 1] * X[:, 2] + 0.5 * (c % 3) + rng.standard_t(3, size=n)
+    return df, scale * y
+
+
+@pytest.mark.parametrize("tok", ["ksmyth", "welch", "pbox", "regfaith"])
+def test_regfaith_needs_pq(tok: str) -> None:
+    m = MiterRegressor(n_estimators=2, grow_policy="symmetric")
+    with _env({k: None for k in _BASE} | {"MITER_EXP_BRD": tok}), pytest.raises(ValueError, match="need MITER_EXP_UGAIN=pq"):
+        m.fit(*_reg_heavy(n=200))
+
+
+@pytest.mark.parametrize("tok", ["ksmyth", "welch", "pbox", "regfaith"])
+def test_regfaith_tokens_act_on_regression(tok: str) -> None:
+    data = _reg_heavy()
+    base = "units,obl,core"
+    a = _fit("reg", base, data, n_estimators=30).predict(data[0])
+    b = _fit("reg", f"{base},{tok}", data, n_estimators=30).predict(data[0])
+    assert not np.array_equal(a, b)
+
+
+def test_regfaith_no_effect_on_classification() -> None:
+    data = _data("bin", n=800)
+    a = _pred(_fit("bin", "units,phi,obl,core", data), data[0])
+    b = _pred(_fit("bin", "units,phi,obl,core,regfaith", data), data[0])
+    np.testing.assert_array_equal(a, b)
+
+
+def test_regfaith_target_scale_invariant() -> None:
+    """y -> 1000 y: the same model up to the scale (ksmyth's phi scales as c^2, the Welch floor and Pitman-Box are
+    ratios)."""
+    a = _fit("reg", "units,obl,core,regfaith", _reg_heavy(), n_estimators=12)
+    b = _fit("reg", "units,obl,core,regfaith", _reg_heavy(scale=1000.0), n_estimators=12)
+    X = _reg_heavy()[0]
+    np.testing.assert_allclose(b.predict(X), 1000.0 * a.predict(X), rtol=1e-4, atol=1e-3)
+
+
+def test_regfaith_thread_count_independent() -> None:
+    data = _reg_heavy(n=3000)
+    a = _fit("reg", "units,obl,core,oblraw,oblnan0,regfaith", data, n_jobs=1, n_estimators=12).predict(data[0])
+    b = _fit("reg", "units,obl,core,oblraw,oblnan0,regfaith", data, n_jobs=4, n_estimators=12).predict(data[0])
+    np.testing.assert_array_equal(a, b)

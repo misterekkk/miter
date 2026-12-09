@@ -17,6 +17,7 @@
 
 #include "core/categorical.hpp"
 #include "core/ctr.hpp"
+#include "core/exp_brd.hpp"
 #include "core/exp_noise.hpp"
 #include "core/histogram.hpp"
 #include "core/oblique.hpp"
@@ -47,6 +48,10 @@ struct UgNoise {
     // MITER_EXP_BRD=phi: phi is per raw hessian unit (exp_noise::eb_var_phi), so a unit's pooled
     // noise is H phi with its raw H; SMALLH's secant H~ stays in the gain's denominator only.
     bool q_raw_h = false;
+    // MITER_EXP_BRD=welch (regression): a child's noise Q is at least its Bessel-corrected
+    // within-child Welch floor (exp_brd::welch_floor_q; mu = the parents' G / H).
+    bool welch = false;
+    const double* mu = nullptr;
 };
 
 inline UgNoise ug_noise_of(const SymmetricWorkspace& sym) noexcept {
@@ -59,12 +64,22 @@ inline UgNoise ug_noise_of(const SymmetricWorkspace& sym) noexcept {
         pq.sc_q = sym.brd.catsc;
         pq.snd_bin = sym.brd.sparsebin;
         pq.q_raw_h = sym.brd.phi && sym.brd_u_ratio > 0.0;
+        pq.welch = sym.brd.welch && sym.brd_reg;
+        pq.mu = sym.ug_mu.data();
     }
     return pq;
 }
 
 inline double ug_child_q(const UgNoise* pq, std::size_t l, double g, double h, std::int32_t c,
                          double q) noexcept {
+    if (pq != nullptr && pq->welch) {
+        const double qm = exp_noise::child_q(
+            pq->phi[l], pq->d0, g,
+            pq->q_raw_h ? h
+                        : exp_noise::sec_h(g, h, pq->sh_r, static_cast<double>(c) * pq->sh_hcap),
+            static_cast<double>(c), q);
+        return std::max(qm, exp_brd::welch_floor_q(g, h, static_cast<double>(c), q, pq->mu[l]));
+    }
     return (pq == nullptr)
                ? q
                : exp_noise::child_q(
