@@ -172,6 +172,9 @@ struct ObliqueSplitCandidate {
     std::int64_t threshold = 0;
     bool nan_go_left = true;
     bool valid = false;
+    // MITER_EXP_BRD=obl: the distinct hybrid edges the scan tried (the family's cut count for A1 /
+    // B2, as an axis feature's a1_codes - 1); 0 = kObliqueBins - 1 (every other path).
+    std::uint32_t n_cuts = 0U;
 };
 
 struct ObliqueCandMeta {

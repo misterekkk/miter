@@ -633,11 +633,20 @@ def _warn_brd_noops(
         why.append("mccal (per-class multiclass trees without SMALLH, whose streams are per class already)")
     if "catsc" in toks and (reg or shared or not has_cats):
         why.append("catsc (classification with categorical columns, not shared multiclass trees)")
+    if "obl" in toks and params.m_mult == 0:
+        why.append("obl (m_mult=0: no oblique candidates)")
     if why:
         warnings.warn(
             "MITER_EXP_BRD tokens with no effect on this fit: " + "; ".join(why),
             RuntimeWarning,
             stacklevel=4,  # _warn -> _fit_impl -> fit -> caller
+        )
+    if "obl" in toks and os.environ.get("MITER_EXP_OBLW", "") in ("g", "wg"):
+        warnings.warn(
+            "MITER_EXP_BRD=obl with MITER_EXP_OBLW=g: obl whitens the Newton direction of the gradient "
+            "weights as if it were a random draw (the BRD v2.1 prototype whitens a random u only)",
+            RuntimeWarning,
+            stacklevel=4,
         )
 
 

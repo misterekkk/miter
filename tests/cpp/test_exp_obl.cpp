@@ -165,3 +165,120 @@ TEST(ExpObl, HybridEdges) {
     EXPECT_EQ(eo::obl_hybrid_edges(one.data(), one.size(), qe, miter::kObliqueBins), 0U);
     EXPECT_EQ(miter::oblique_qbin_index64(qe, 5), 0U);
 }
+
+// AUDIT_W23 P-3.3: an exact duplicate pair (R = all ones), u = (1, 0). With eps = 1e-3 the
+// expected w is proportional to (a + b, a - b), a = 1 / sqrt(2.001), b = 1 / sqrt(0.001) (numpy:
+// 0.72273, -0.69113); with eps = 0 the floor 1e-4 takes over (0.71209, -0.70209). Kills "eps
+// ignored" and "eps = 0" mutations and makes the floor observable.
+TEST(ExpObl, WhitenDuplicatePair) {
+    const double R[4] = {1.0, 1.0, 1.0, 1.0};
+    const double u[2] = {1.0, 0.0};
+    double w[2];
+    eo::whiten_direction(R, u, 2, eo::kWhitenEps, eo::kEigenFloor, w);
+    EXPECT_NEAR(w[0], 0.7227336475639026, 1e-12);
+    EXPECT_NEAR(w[1], -0.6911266705018528, 1e-12);
+    eo::whiten_direction(R, u, 2, 0.0, eo::kEigenFloor, w);
+    EXPECT_NEAR(w[0], 0.7120889791845902, 1e-10);
+    EXPECT_NEAR(w[1], -0.7020892291752155, 1e-10);
+}
+
+// AUDIT_W23 P-3.2: the Whitener on a 6 x 3 code matrix with NaN codes in three rows: mean and
+// population SD over the non-NaN rows, correlation of the unit-SD codes with NaN rows at z = 0
+// (numpy reference). Kills "NaN rows not at z = 0" and "NaN codes in mean / SD".
+TEST(ExpObl, WhitenerNanRows) {
+    constexpr std::int16_t kNan = miter::kQ16SignedNanCode;
+    const std::int16_t cols[18] = {100, 200, 150, kNan, 400, 50,   // column 0
+                                   -5,  kNan, 40, 10,   20,  -30,  // column 1
+                                   7,   9,    kNan, 3,  1,   8};   // column 2
+    eo::Whitener wh;
+    wh.build(cols, 6U, 3U, {0U, 1U, 2U}, kNan);
+    EXPECT_NEAR(wh.mean[0], 180.0, 1e-12);
+    EXPECT_NEAR(wh.sd[0], 120.83045973594572, 1e-10);
+    EXPECT_NEAR(wh.mean[1], 7.0, 1e-12);
+    EXPECT_NEAR(wh.sd[1], 23.57965224510319, 1e-10);
+    EXPECT_NEAR(wh.mean[2], 5.6, 1e-12);
+    EXPECT_NEAR(wh.sd[2], 3.0724582991474434, 1e-10);
+    EXPECT_NEAR(wh.corr_of(0, 1), 0.5363021407777695, 1e-12);
+    EXPECT_NEAR(wh.corr_of(0, 2), -0.7369765480118617, 1e-12);
+    EXPECT_NEAR(wh.corr_of(1, 2), -0.47813935395424273, 1e-12);
+}
+
+// AUDIT_W23 P-5: the correlation matrix filled in parallel equals the serial one bit for bit.
+TEST(ExpObl, WhitenerParallelBuildIdentical) {
+    const std::size_t n = 8000U;
+    const std::size_t p = 12U;
+    std::vector<std::int16_t> codes(n * p);
+    std::uint64_t s = 12345U;
+    for (auto& c : codes) {
+        s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+        c = static_cast<std::int16_t>(static_cast<std::int64_t>(s >> 49U) - 16000);
+    }
+    for (std::size_t i = 0; i < n; ++i) { // correlated pair 0, 1
+        codes[n + i] = static_cast<std::int16_t>(codes[i] / 2 + codes[n + i] / 4);
+    }
+    std::vector<std::uint32_t> elig(p);
+    for (std::size_t j = 0; j < p; ++j) {
+        elig[j] = static_cast<std::uint32_t>(j);
+    }
+    eo::Whitener a;
+    eo::Whitener b;
+    a.build(codes.data(), n, p, elig, miter::kQ16SignedNanCode, 1);
+    b.build(codes.data(), n, p, elig, miter::kQ16SignedNanCode, 4);
+    ASSERT_EQ(a.corr.size(), p * p);
+    for (std::size_t i = 0; i < p * p; ++i) {
+        EXPECT_EQ(a.corr[i], b.corr[i]) << i;
+    }
+    EXPECT_GT(a.corr[1], 0.5);
+}
+
+// AUDIT_W23 P-3.5: a tie exactly at an equal-width step (values 0 x 5, 1000 x 5, 8000: the first
+// step is 1000): edge 1000 must be present, in the sorted and in the O(n) routine.
+TEST(ExpObl, HybridEdgesTieAtStep) {
+    std::vector<std::int64_t> v = {0, 0, 0, 0, 0, 1000, 1000, 1000, 1000, 1000, 8000};
+    for (int path = 0; path < 2; ++path) {
+        std::vector<std::int64_t> vals = v;
+        std::vector<std::int64_t> tmp(v.size());
+        std::int64_t qe[64];
+        const std::size_t ne =
+            (path == 0) ? eo::obl_hybrid_edges(vals.data(), vals.size(), qe, 64U)
+                        : eo::obl_hybrid_edges_unsorted(vals.data(), tmp.data(), vals.size(), 0,
+                                                        8000, qe, 64U);
+        ASSERT_GE(ne, 1U) << path;
+        EXPECT_NE(std::find(qe, qe + ne, 1000), qe + ne) << path;
+    }
+}
+
+// AUDIT_W23 P-2: obl_hybrid_edges_unsorted gives the same edges, count and padding as the sorting
+// routine on 6,000 random arrays (sizes 1..5,000, few or many distinct values, heavy tails).
+TEST(ExpObl, HybridEdgesUnsortedEqualsSorted) {
+    std::uint64_t s = 99U;
+    const auto next = [&s]() {
+        s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+        return s >> 11U;
+    };
+    for (int it = 0; it < 6000; ++it) {
+        const std::size_t nv = 1U + static_cast<std::size_t>(next() % 5000U);
+        const int kind = static_cast<int>(next() % 4U);
+        std::vector<std::int64_t> v(nv);
+        for (auto& x : v) {
+            const auto r = static_cast<std::int64_t>(next() % 2000000U) - 1000000;
+            x = (kind == 0)   ? r % 7                             // few distinct values
+                : (kind == 1) ? r                                 // many
+                : (kind == 2) ? ((next() % 50U == 0U) ? r * 900 : r % 1000) // far tail
+                              : r / 1000 * 1000;                  // ties on a lattice
+        }
+        std::vector<std::int64_t> a = v;
+        std::vector<std::int64_t> b = v;
+        std::vector<std::int64_t> tmp(nv);
+        const auto [mn, mx] = std::minmax_element(v.begin(), v.end());
+        std::int64_t qa[64];
+        std::int64_t qb[64];
+        const std::size_t na = eo::obl_hybrid_edges(a.data(), nv, qa, 64U);
+        const std::size_t nb =
+            eo::obl_hybrid_edges_unsorted(b.data(), tmp.data(), nv, *mn, *mx, qb, 64U);
+        ASSERT_EQ(na, nb) << it;
+        for (std::size_t i = 0; i < 64U; ++i) {
+            ASSERT_EQ(qa[i], qb[i]) << it << " " << i;
+        }
+    }
+}

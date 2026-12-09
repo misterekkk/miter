@@ -14,10 +14,13 @@
 #pragma once
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+
+#include "core/oblique.hpp"
 
 namespace miter::exp_obl {
 
@@ -185,6 +188,70 @@ inline std::size_t obl_hybrid_edges(std::int64_t* vals, std::size_t nv, std::int
     return ne;
 }
 
+/// obl_hybrid_edges without the sort (AUDIT_W23 P-2): the same edges in O(nv). The 31
+/// equal-count values are order statistics found by oblique_radix_select (as the OBL_QBINS path);
+/// the 7 equal-width values are "the smallest value >= the step" (what searchsorted(side="left") on
+/// the sorted array returns), found in one pass. The old routine keeps vals[idx] for idx > 0 in
+/// increasing idx order and drops values <= the previous one; on sorted values that is the distinct
+/// values of {vals[idx]} above vmin, ascending, which sorting the <= 38 candidates and dropping
+/// repeats gives too. `vals` (nv >= 1 values in [vmin, vmax]) is reordered; `tmp` is scratch of nv.
+inline std::size_t obl_hybrid_edges_unsorted(std::int64_t* vals, std::int64_t* tmp, std::size_t nv,
+                                             std::int64_t vmin, std::int64_t vmax,
+                                             std::int64_t* qe, std::size_t qe_size) noexcept {
+    std::size_t ne = 0U;
+    if (nv >= 2U && vmin < vmax) {
+        constexpr std::size_t kNe = kHybridNq - 1;
+        constexpr std::size_t kNw = kHybridNw - 1;
+        std::int64_t cand[kNe + kNw];
+        std::size_t nc = 0U;
+        double ew[kNw];
+        std::int64_t ewmin[kNw];
+        const double lo = static_cast<double>(vmin);
+        const double span = static_cast<double>(vmax) - lo;
+        for (std::size_t i = 0; i < kNw; ++i) {
+            ew[i] = lo + (static_cast<double>(i + 1U) / static_cast<double>(kHybridNw)) * span;
+            ewmin[i] = vmax; // vmax >= every step
+        }
+        for (std::size_t r = 0; r < nv; ++r) {
+            const std::int64_t v = vals[r];
+            const auto dv = static_cast<double>(v);
+            for (std::size_t i = 0; i < kNw; ++i) {
+                if (dv >= ew[i] && v < ewmin[i]) {
+                    ewmin[i] = v;
+                }
+            }
+        }
+        for (std::size_t i = 0; i < kNw; ++i) {
+            cand[nc++] = ewmin[i];
+        }
+        std::size_t ranks[kNe];
+        for (std::size_t i = 0; i < kNe; ++i) {
+            ranks[i] = ((i + 1U) * nv) / static_cast<std::size_t>(kHybridNq);
+        }
+        const auto width =
+            static_cast<unsigned>(std::bit_width(static_cast<std::uint64_t>(vmax - vmin)));
+        oblique_radix_select(vals, tmp, nv, 0U, ranks, 0U, kNe, vmin, (width > 8U) ? width - 8U : 0U);
+        for (std::size_t i = 0; i < kNe; ++i) {
+            if (ranks[i] > 0U) {
+                cand[nc++] = vals[ranks[i]];
+            }
+        }
+        std::sort(cand, cand + nc);
+        std::int64_t last = vmin;
+        for (std::size_t i = 0; i < nc; ++i) {
+            if (cand[i] > last && ne + 1U < qe_size) {
+                qe[ne++] = cand[i];
+                last = cand[i];
+            }
+        }
+    }
+    const std::int64_t pad = (nv >= 1U) ? vmax + 1 : 0;
+    for (std::size_t i = ne; i < qe_size; ++i) {
+        qe[i] = pad;
+    }
+    return ne;
+}
+
 /// The unit-SD statistics of the eligible numeric features' codes, over the fit's rows (NaN codes
 /// left out): mean and population SD per numeric index, and the Pearson correlation of the unit-SD
 /// codes with NaN rows at 0 (the prototype's corr_elig), as a full matrix for up to
@@ -238,8 +305,12 @@ struct Whitener {
         return pair(a, b);
     }
 
+    // n_threads (AUDIT_W23 P-5): the correlation matrix is filled in parallel over its rows; each
+    // cell is one serial dot product written by one thread, so every number is the same at any
+    // thread count.
     void build(const std::int16_t* codes_col_major, std::size_t n, std::size_t n_num,
-               const std::vector<std::uint32_t>& eligible_num, std::int16_t nan) {
+               const std::vector<std::uint32_t>& eligible_num, std::int16_t nan,
+               int n_threads = 1) {
         codes = codes_col_major;
         n_rows = n;
         nan_code = nan;
@@ -305,7 +376,13 @@ struct Whitener {
         corr.clear();
         if (p <= kMaxCorrFeatures) {
             corr.assign(p * p, 0.0);
-            for (std::size_t a = 0; a < p; ++a) {
+            const int nt = (n_threads > 1 && p >= 8U && p * n >= 65536U) ? n_threads : 1;
+            static_cast<void>(nt); // read only by the OpenMP pragma
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 1) num_threads(nt) if (nt > 1)
+#endif
+            for (std::ptrdiff_t as = 0; as < static_cast<std::ptrdiff_t>(p); ++as) {
+                const auto a = static_cast<std::size_t>(as);
                 corr[a * p + a] = 1.0;
                 for (std::size_t b = a + 1U; b < p; ++b) {
                     const double r = pair(eligible_num[a], eligible_num[b]);

@@ -1067,6 +1067,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             // MITER_EXP_BRD=obl: the hybrid 32 + 8 edges (exp_obl::obl_hybrid_edges).
             const bool use_qe = sym.obl_qbins || sym.brd.obl;
             std::int64_t qe[kObliqueBins] = {};
+            std::uint32_t n_cuts = 0U; // MITER_EXP_BRD=obl (P-1)
             if (use_qe) {
                 std::int64_t* vals = sym.qb_buf.data() + 3U * tid * n_root;
                 std::size_t nv = 0U;
@@ -1076,7 +1077,8 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                     }
                 }
                 if (sym.brd.obl) {
-                    (void)exp_obl::obl_hybrid_edges(vals, nv, qe, kObliqueBins);
+                    n_cuts = static_cast<std::uint32_t>(exp_obl::obl_hybrid_edges_unsorted(
+                        vals, vals + n_root, nv, pmin, pmax, qe, kObliqueBins));
                 } else {
                     oblique_equal_count_edges_unsorted(vals, vals + n_root, nv, pmin, pmax,
                                                        pmax + 1, qe);
@@ -1120,6 +1122,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 cand.threshold = thr;
                 cand.nan_go_left = nl;
                 cand.valid = true;
+                cand.n_cuts = n_cuts;
             }
         }
         for (std::size_t j = 0; j < m; ++j) {
@@ -1187,8 +1190,10 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 const auto c_nan_tot = static_cast<std::int32_t>(n_root - vcnt);
                 if (vcnt >= 1U && (pmin < pmax || c_nan_tot > 0)) {
                     std::int64_t qe[kObliqueBins] = {};
+                    std::uint32_t n_cuts = 0U; // MITER_EXP_BRD=obl (P-1)
                     if (sym.brd.obl) {
-                        (void)exp_obl::obl_hybrid_edges(vals, vcnt, qe, kObliqueBins);
+                        n_cuts = static_cast<std::uint32_t>(exp_obl::obl_hybrid_edges_unsorted(
+                            vals, vals + n_root, vcnt, pmin, pmax, qe, kObliqueBins));
                     } else {
                         oblique_equal_count_edges_unsorted(vals, vals + n_root, vcnt, pmin, pmax,
                                                            pmax + 1, qe);
@@ -1224,6 +1229,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                         cand.threshold = thr;
                         cand.nan_go_left = nl;
                         cand.valid = true;
+                        cand.n_cuts = n_cuts;
                     }
                 }
             }

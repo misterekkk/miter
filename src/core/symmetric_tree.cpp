@@ -1593,6 +1593,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
             return psel ? pen_nu * psel_pen_ordered(k, n_leaves) : 0.0;
         };
+        // MITER_EXP_BRD=obl: the oblique family's cut count is the distinct hybrid edges the scan
+        // tried (AUDIT_W23 P-1), as an axis feature's a1_codes - 1; else kObliqueBins - 1.
+        const auto obl_k = [](const ObliqueSplitCandidate& c) {
+            return (c.n_cuts > 0U) ? static_cast<double>(c.n_cuts) : kObliqueBins - 1.0;
+        };
         // A1-SF classes of an axis feature with k cutpoints and of a categorical with C categories.
         const auto axis_cls = [](double k) { return (k > 1.0) ? std::size_t{1} : std::size_t{0}; };
         const auto cat_onehot = [&](double n_cats) {
@@ -1956,7 +1961,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             // MITER_EXP_BRD=obl: the fit's unit-SD statistics of the eligible codes, once.
             if (sym.brd.obl && !sym.obl_wh.built) {
                 sym.obl_wh.build(ds.codes_col_major().data(), ds.n_rows(), ds.n_num_features(),
-                                 ws.oblique.all_eligible_num_indices, kQ16SignedNanCode);
+                                 ws.oblique.all_eligible_num_indices, kQ16SignedNanCode, n_threads);
             }
             // MITER_EXP_UGAIN and MITER_EXP_BRD=obl search every row (no oblique_sample_rows
             // sample).
@@ -1975,7 +1980,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             const double ob_score =
                 choice.oblique.valid
                     ? choice.oblique.gain -
-                          fam_pen_ordered(kObliqueBins - 1.0, choice.oblique.gain, 4U)
+                          fam_pen_ordered(obl_k(choice.oblique), choice.oblique.gain, 4U)
                     : 0.0;
             if (choice.oblique.valid && (!choice.valid || ob_score > best_score)) {
                 choice.kind = NodeKind::Oblique;
@@ -2077,7 +2082,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                 : a1_le(oh ? exp_a1::Family::OneHot : exp_a1::Family::Grouped,
                                         n_cats, choice.gain, oh ? std::size_t{2} : std::size_t{3});
             } else if (choice.kind == NodeKind::Oblique) {
-                b2_pen[d] = a1_le(exp_a1::Family::Scan, kObliqueBins - 1.0, choice.gain, 4U);
+                b2_pen[d] = a1_le(exp_a1::Family::Scan, obl_k(choice.oblique), choice.gain, 4U);
             } else {
                 b2_pen[d] = a1_le(exp_a1::Family::Scan, static_cast<double>(params.ctr_max_borders),
                                   choice.gain, 5U);
