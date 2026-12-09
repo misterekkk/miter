@@ -590,6 +590,56 @@ def _warn_exp_switches_leafwise() -> None:
         )
 
 
+def _warn_brd_noops(
+    objective: Any,
+    n_classes: int,
+    params: Any,
+    weighted: bool,
+    has_eval: bool,
+    has_cats: bool,
+) -> None:
+    """MITER_EXP_BRD (research switch): one warning per fit naming the tokens that do nothing for this
+    fit (their scope, notes/miter_v2/PORT_W1.md). The value itself is validated by the core."""
+    raw = os.environ.get("MITER_EXP_BRD", "")
+    if raw in ("", "0"):
+        return
+    toks = set(raw.split(","))
+    if "all" in toks:
+        toks = {"units", "phi", "sparsebin", "stop", "mccal", "catsc"}
+    reg = objective == _core.Objective.Regression
+    mc = objective == _core.Objective.Multiclass
+    mode = params.multiclass_trees
+    shared = (
+        mc
+        and params.grow_policy == _core.GrowPolicy.Symmetric
+        and params.bagging_fraction >= 1.0
+        and n_classes <= 64
+        and (
+            mode == _core.MulticlassTrees.Shared
+            or (mode == _core.MulticlassTrees.Auto and n_classes >= 4)
+        )
+    )
+    why: list[str] = []
+    if "units" in toks and reg and not weighted:
+        why.append("units (squared loss, unit weights: lambda is already in one row's units)")
+    if "phi" in toks and (reg or weighted or shared):
+        why.append("phi (classification without sample weights, per-class trees only)")
+    if "sparsebin" in toks and not has_cats:
+        why.append("sparsebin (no categorical columns)")
+    if "stop" in toks and (has_eval or shared):
+        why.append("stop (no eval_set, no shared multiclass trees)")
+    if "mccal" in toks and (not mc or shared):
+        why.append("mccal (per-class multiclass trees only)")
+    if "catsc" in toks and (reg or shared or not has_cats):
+        why.append("catsc (classification with categorical columns, not shared multiclass trees)")
+    if why:
+        warnings.warn(
+            "MITER_EXP_BRD tokens with no effect on this fit: " + "; ".join(why),
+            RuntimeWarning,
+            stacklevel=4,  # _warn -> _fit_impl -> fit -> caller
+        )
+
+
 # MITER_EXP_ES=pz0: one-sided 2.5 % normal quantile, as kLimitZ in src/core/exp_step.hpp.
 _LIMIT_Z = 1.959963984540054
 
@@ -957,6 +1007,15 @@ class _BaseMiterEstimator(_SklearnBase):
 
         if self.grow_policy == "leafwise" and _lr_scale == 1.0:  # once per fit, not again for a refit
             _warn_exp_switches_leafwise()
+        elif _lr_scale == 1.0 and os.environ.get("MITER_EXP_BRD", "") not in ("", "0"):
+            _warn_brd_noops(
+                self._objective,
+                len(getattr(self, "classes_", ())),
+                params,
+                sw_arr is not None,
+                bool(eval_set),
+                any(ds.is_categorical),
+            )
         result = _core.fit_booster(
             ds._inner,
             self._objective,
