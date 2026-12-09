@@ -21,10 +21,20 @@ struct CatGroup {
 
 double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
                   const std::int32_t* leaf_c, double v, double* m_out, const double* v_leaf,
-                  double sh_r, double sh_hcap) noexcept {
+                  double sh_r, double sh_hcap, bool sc_q) noexcept {
     // MITER_EXP_SMALLH: a bin's precision is its secant information (sh_r = 0: its h).
     const auto bh = [sh_r, sh_hcap](const HistBin& hb) {
         return exp_noise::sec_h(hb.g, hb.h, sh_r, static_cast<double>(hb.c) * sh_hcap);
+    };
+    // MITER_EXP_BRD=catsc: the bin's term of D, 2LL_sc of its deviation from the leaf mean.
+    const bool scq = sc_q && sh_r > 0.0;
+    const auto d_term = [scq, sh_r, sh_hcap](const HistBin& hb, double hb_s, double m) {
+        if (scq) {
+            return exp_noise::sc_2ll(hb.g - hb_s * m, hb.h, sh_r,
+                                     static_cast<double>(hb.c) * sh_hcap);
+        }
+        const double dm = hb.g / hb_s - m;
+        return hb_s * dm * dm;
     };
     if (v_leaf != nullptr) {
         double q_dl = 0.0;
@@ -61,9 +71,7 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
             double dl = 0.0;
             for (std::size_t b = 0; b < nb; ++b) {
                 if (lb[b].c > 0 && lb[b].h > 0.0) {
-                    const double hb = bh(lb[b]);
-                    const double dm = lb[b].g / hb - m;
-                    dl += hb * dm * dm;
+                    dl += d_term(lb[b], bh(lb[b]), m);
                 }
             }
             q_dl += dl / vl;
@@ -105,9 +113,7 @@ double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, s
         m_out[l] = m;
         for (std::size_t b = 0; b < nb; ++b) {
             if (lb[b].c > 0 && lb[b].h > 0.0) {
-                const double hb = bh(lb[b]);
-                const double dm = lb[b].g / hb - m;
-                d_sum += hb * dm * dm;
+                d_sum += d_term(lb[b], bh(lb[b]), m);
             }
         }
         df += static_cast<double>(used - 1);

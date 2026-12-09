@@ -37,9 +37,14 @@ struct CatSplitCandidate {
 // leaves with v_l <= 0 are skipped.
 // sh_r > 0 (MITER_EXP_SMALLH): each bin's h is its secant information exp_noise::sec_h(g, h, sh_r)
 // (a bin of rows the model calls certain and gets wrong no longer adds ~ g^2 / h ~ 1 / h to D).
+// sc_q (MITER_EXP_BRD=catsc; acts only with sh_r > 0): a bin's term of D is
+// exp_noise::sc_2ll(g - h~ m, h, sh_r, c sh_hcap), twice its self-concordant log-likelihood gain,
+// in place of the quadratic form h~ (g / h~ - m)^2 = (g - h~ m)^2 / h~, which is half of it for
+// a confidently wrong bin (BRD v2.1 §6.2: x = R |G| / H large). The weights (m, W) keep h~.
 double ebcat_tau2(const HistBin* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
                   const std::int32_t* leaf_c, double v, double* m_out,
-                  const double* v_leaf = nullptr, double sh_r = 0.0, double sh_hcap = 0.0) noexcept;
+                  const double* v_leaf = nullptr, double sh_r = 0.0, double sh_hcap = 0.0,
+                  bool sc_q = false) noexcept;
 
 // MITER_EXP_EBCAT with the Q channel (MITER_EXP_UGAIN): one leaf's noise variance per unit hessian
 // from the spread within its categories, sum_b (Q_b - G_b^2 / n_b) n_b / H_b / (n - C_used), with

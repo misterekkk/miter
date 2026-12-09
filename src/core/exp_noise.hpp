@@ -113,6 +113,109 @@ inline double sec_h(double G, double H, double R, double L = 0.0) noexcept {
     return s;
 }
 
+// MITER_EXP_BRD=catsc (research switch, off by default; notes/miter_v2/PORT_W1.md, BRD v2.1 §6.2):
+// twice the self-concordant log-likelihood gain of a unit (bin, leaf) with gradient sum G and
+// hessian sum H, for a loss with |l3| <= R l2:
+//   2LL_sc = (2 H / R^2) [(1 + x) log(1 + x) - x],  x = R |G| / H,
+// floored by G^2 / max(H, L) (the descent-lemma gain; L = the unit's smoothness cap; L <= 0: no
+// floor, since G^2 / H alone is the unbounded Newton gain the formula replaces).
+// x -> 0: G^2 / H (Newton). Large x: ~ 2 |G| log(1 + x) / R, twice G^2 / sec_h(G, H, R) =
+// |G| log(1 + x) / R: a quadratic form G^2 / H~ with the secant information halves the gain of
+// confidently wrong units. R = 0 or H <= 0: G^2 / H (H > 0) or 0. The formula follows the
+// prototype's _sc_2ll_arr (notes/gemini_brd_v21/fast_kernels.py), including its series below
+// x = 1e-4 and its cap of x at 1e12.
+inline double sc_2ll(double G, double H, double R, double L = 0.0) noexcept {
+    if (!(H > 0.0)) {
+        return 0.0;
+    }
+    const double g2h = G * G / H;
+    if (!(R > 0.0)) {
+        return g2h;
+    }
+    const double x = std::min(R * std::fabs(G) / H, 1e12);
+    const double psi = (x > 1e-4) ? (1.0 + x) * std::log1p(x) - x : 0.5 * x * x - (x * x * x) / 6.0;
+    const double t_sc = (2.0 * H / (R * R)) * psi;
+    if (!(L > 0.0)) {
+        return t_sc; // no smoothness cap known (sample weights): G^2 / H would undo the bound
+    }
+    return std::max(t_sc, G * G / std::max(H, L));
+}
+
+// MITER_EXP_BRD=phi (research switch, off by default; BRD v2.1 F2b "eb_var"): one classification
+// dispersion phi for all leaves of a level, the empirical-Bayes shrink of the pooled ratio
+// phi_raw = S / U toward the nominal 1 with kappa prior pseudo-observations, weighted by the
+// sampling variance of S itself (no floor at 1, no fixed pull):
+//   r_i = g_i - h_i mu_l (mu_l = G_l / H_l), u_i = u_ratio h_i (the nominal Var(g_i)),
+//   S = sum r_i^2, U = sum_l (U_l - sum_{i in l} h_i u_i / H_l) (the leaf-mean-centred U),
+//   over the leaves with >= 2 rows, H_l > 0 and that U term > 0;
+//   V_S = sum (r_i^2 - phi_raw u_i)^2, n_eff = U^2 / (V_S + 1),
+//   phi = max((n_eff phi_raw + kappa) / (n_eff + kappa), 1e-4) (1 when U <= 0).
+// Returned in the engine's units, phi * u_ratio, so that H phi is the pooled noise Q of a unit.
+// u_ratio = Var(g_i) / h_i at the nominal dispersion: 1 for binary log loss, 1/2 for miter's
+// softmax (hessian 2p(1-p), Var(g) = p(1-p)). Unweighted rows only (the "+ 1" is the prototype's
+// w_scale^4 at unit weights). skip[t] != 0: the row is left out (nullptr: none). Two passes over
+// the rows, in row order: thread-count independent.
+inline double eb_var_phi(std::size_t n_rows, const float* g, const float* h,
+                         const std::uint8_t* leaf_ids, const std::uint8_t* skip, std::size_t n_lv,
+                         double u_ratio, double kappa) noexcept {
+    double cnt[256] = {};
+    double G[256] = {};
+    double H[256] = {};
+    double H2[256] = {};
+    const std::size_t m = (n_lv < 256U) ? n_lv : 256U;
+    for (std::size_t t = 0; t < n_rows; ++t) {
+        if (skip != nullptr && skip[t] != 0U) {
+            continue;
+        }
+        const std::uint8_t l = leaf_ids[t];
+        const auto hv = static_cast<double>(h[t]);
+        cnt[l] += 1.0;
+        G[l] += static_cast<double>(g[t]);
+        H[l] += hv;
+        H2[l] += hv * hv;
+    }
+    double mu[256] = {};
+    bool good[256] = {};
+    double U = 0.0;
+    for (std::size_t l = 0; l < m; ++l) {
+        if (cnt[l] >= 2.0 && H[l] > 0.0) {
+            const double ue = u_ratio * (H[l] - H2[l] / H[l]);
+            if (ue > 1e-18) {
+                good[l] = true;
+                mu[l] = G[l] / H[l];
+                U += ue;
+            }
+        }
+    }
+    if (!(U > 0.0)) {
+        return u_ratio;
+    }
+    double S = 0.0;
+    for (std::size_t t = 0; t < n_rows; ++t) {
+        if ((skip != nullptr && skip[t] != 0U) || !good[leaf_ids[t]]) {
+            continue;
+        }
+        const double r = static_cast<double>(g[t]) - static_cast<double>(h[t]) * mu[leaf_ids[t]];
+        S += r * r;
+    }
+    const double phi_raw = S / U;
+    double vs = 0.0;
+    for (std::size_t t = 0; t < n_rows; ++t) {
+        if ((skip != nullptr && skip[t] != 0U) || !good[leaf_ids[t]]) {
+            continue;
+        }
+        const double r = static_cast<double>(g[t]) - static_cast<double>(h[t]) * mu[leaf_ids[t]];
+        const double e = r * r - phi_raw * u_ratio * static_cast<double>(h[t]);
+        vs += e * e;
+    }
+    const double n_eff = U * U / (vs + 1.0);
+    double phi = (n_eff * phi_raw + kappa) / (n_eff + kappa);
+    if (!std::isfinite(phi)) {
+        phi = 1.0;
+    }
+    return std::max(phi, 1e-4) * u_ratio;
+}
+
 struct NoiseFit {
     double d0 = std::numeric_limits<double>::infinity(); // prior degrees of freedom
     double s02 = 0.0;                                    // prior variance (per unit hessian)
