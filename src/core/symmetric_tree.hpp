@@ -14,6 +14,7 @@
 #include "core/exp_brd.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_obl.hpp"
+#include "core/exp_pair.hpp"
 #include "core/histogram.hpp"
 #include "core/oblique.hpp"
 #include "data/dataset.hpp"
@@ -234,14 +235,17 @@ struct SymmetricWorkspace {
         // MITER_EXP_BRD=oblfine (needs obl; sets obldual0): projections on the inputs' 24-bit fine
         // codes (Dataset::fine_codes), int64 sums and thresholds (notes/obl_gap_49/REPORT.md).
         bool oblfine = false;
+        // MITER_EXP_BRD=pair (needs wy; piece 4): the within-leaf 2-way interaction screen at
+        // depth <= 2 when the level has no net evidence (exp_pair.hpp).
+        bool pair = false;
         // Piece 3, regression noise (needs MITER_EXP_UGAIN=pq; `regfaith` = all three):
         bool ksmyth = false; // kurtosis-adjusted log-scale Smyth EB of the leaves' phi
         bool welch = false;  // Bessel-corrected within-child Welch floor of a child's noise
         bool pbox = false;   // Pitman-Box kurtosis factor on categorical p-values
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
-                   step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || ksmyth ||
-                   welch || pbox;
+                   step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
+                   ksmyth || welch || pbox;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth
@@ -269,6 +273,7 @@ struct SymmetricWorkspace {
     // The current level's candidate log p-values (wy), and whether each is the oblique winner.
     std::vector<double> brd_lps;
     std::vector<char> brd_lp_obl;
+    exp_pair::Columns pair_cols;  // MITER_EXP_BRD=pair: the screen's columns (per fit)
     std::vector<float> brd_gperm; // a shadow's permuted gradients
     std::vector<float> brd_hperm;
     // Set by the booster for MITER_EXP_BRD=bp: the objective of the tree's leaves (0 = Gaussian
