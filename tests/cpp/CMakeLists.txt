@@ -21,6 +21,7 @@ add_executable(miter_tests
     test_exp_u2b.cpp
     test_exp_noise.cpp
     test_exp_a1sf.cpp
+    test_exp_brd.cpp
 )
 
 target_include_directories(miter_tests PRIVATE

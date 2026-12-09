@@ -1,0 +1,266 @@
+"""MITER_EXP_BRD (research switch, off by default): pieces of the BRD v2.1 prototype (notes/gemini_brd_v21/) on the
+engine. Tokens: units (lambda in units of one row's sup hessian, F2c/F2d), phi (one empirical-Bayes classification
+phi per level, F2b), sparsebin (sandwich floor on binary categoricals, F4a), stop (in-currency stop without a
+validation set, F8), mccal (per-class MAXT calibration, F5), catsc (EBCAT's DerSimonian-Laird Q from the
+self-concordant 2LL under SMALLH, §6.2). Mirrors of the prototype's invariance tests (unit_tests_v21.py)."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+from miter import MiterClassifier, MiterRegressor
+
+# The engine the tokens act on (NEW2 without the Python-side STEP / ES switches).
+_FULL = {
+    "MITER_EXP_UGAIN": "pq",
+    "MITER_EXP_A2": "1",
+    "MITER_EXP_MAXT": "kappa=1,h3=stack,recal=1",
+    "MITER_EXP_B2": "sf",
+    "MITER_EXP_EBCAT": "full",
+    "MITER_EXP_A1": "sf",
+}
+
+
+@contextmanager
+def _env(keys: dict[str, str | None]) -> Iterator[None]:
+    old = {k: os.environ.get(k) for k in keys}
+    for k, v in keys.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+    try:
+        yield
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def _data(
+    kind: str, n: int = 400, cats: bool = True
+) -> tuple[pd.DataFrame, np.ndarray]:
+    rng = np.random.default_rng(5)
+    X = rng.normal(size=(n, 4))
+    df = pd.DataFrame(X, columns=[f"x{i}" for i in range(4)])
+    s = X[:, 0] + 0.6 * X[:, 1]
+    if cats:
+        c = rng.integers(0, 12, size=n)
+        b = (rng.random((n, 3)) < np.array([0.02, 0.1, 0.4])).astype(int)
+        df["c"] = pd.Categorical(c.astype(str))
+        for j in range(3):
+            df[f"b{j}"] = pd.Categorical(b[:, j].astype(str))
+        s = s + 0.5 * (c % 3) + 1.2 * b[:, 0] + 0.5 * b[:, 1]
+    if kind == "reg":
+        return df, s + rng.normal(size=n)
+    if kind == "bin":
+        return df, (s + rng.normal(size=n) > 0.8).astype(int)
+    if kind == "mc3":  # 3 classes: one tree per class
+        return df, np.digitize(s + rng.normal(size=n), [0.0, 2.2])
+    if kind == "noise":
+        return df, (rng.random(n) < 0.5).astype(int)
+    raise ValueError(kind)
+
+
+def _fit(
+    kind: str,
+    brd: str | None,
+    extra: dict[str, str | None] | None = None,
+    cats: bool = True,
+    sample_weight: Any = None,
+    **kw: Any,
+) -> Any:
+    X, y = _data(kind, cats=cats)
+    est = MiterRegressor if kind == "reg" else MiterClassifier
+    params = dict(
+        n_estimators=20,
+        learning_rate=0.1,
+        max_depth=5,
+        lambda_l2=1.0,
+        random_state=2,
+        n_jobs=1,
+        early_stopping_rounds=None,
+    )
+    params.update(kw)
+    m = est(**params)
+    with _env({**_FULL, **(extra or {}), "MITER_EXP_BRD": brd}):
+        m.fit(X, y, sample_weight=sample_weight)
+    return m
+
+
+def _pred(kind: str, m: Any) -> np.ndarray:
+    X, _ = _data(kind, cats=m.n_features_in_ > 4)
+    return m.predict(X) if kind == "reg" else m.predict_proba(X)
+
+
+@pytest.mark.parametrize("kind", ["bin", "mc3", "reg"])
+def test_unset_and_zero_are_the_engine(kind: str) -> None:
+    a = _pred(kind, _fit(kind, None))
+    b = _pred(kind, _fit(kind, "0"))
+    np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize(
+    ("value", "env"),
+    [
+        ("units,bogus", {}),
+        ("phi", {"MITER_EXP_UGAIN": None}),
+        ("sparsebin", {"MITER_EXP_UGAIN": None}),
+        ("catsc", {"MITER_EXP_SMALLH": None}),
+        ("stop", {"MITER_EXP_MAXT": None, "MITER_EXP_B2": None, "MITER_EXP_A1": None}),
+        ("mccal", {"MITER_EXP_MAXT": None, "MITER_EXP_B2": None, "MITER_EXP_A1": None}),
+    ],
+)
+def test_bad_values_raise(value: str, env: dict[str, str | None]) -> None:
+    with pytest.raises(ValueError, match="MITER_EXP"):
+        _fit("bin", value, extra=env)
+
+
+def _one_split(units: bool) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """One depth-1 tree at learning rate 1 on one binary feature, no other switch: the leaf values are
+    -G / (H + lambda) at the base score."""
+    rng = np.random.default_rng(0)
+    n = 400
+    x = (rng.random(n) < 0.3).astype(float)
+    y = (rng.random(n) < np.where(x > 0, 0.8, 0.3)).astype(int)
+    m = MiterClassifier(
+        n_estimators=1,
+        learning_rate=1.0,
+        max_depth=1,
+        lambda_l2=1.0,
+        random_state=0,
+        n_jobs=1,
+        early_stopping_rounds=None,
+    )
+    with _env({"MITER_EXP_BRD": "units" if units else None}):
+        m.fit(x[:, None], y)
+    f = m.predict_proba(x[:, None])[:, 1]
+    return x, y, np.log(f / (1.0 - f))
+
+
+@pytest.mark.parametrize(("units", "lam"), [(False, 1.0), (True, 0.25)])
+def test_units_prior_is_one_rows_information(units: bool, lam: float) -> None:
+    """BRD F2c/F2d (prototype Test 7): after the unit fix the leaf's prior precision in hessian units is one row's
+    sup information, 1/4 for log loss (lambda_l2 = 1 multiplies it), not lambda_l2 itself."""
+    x, y, F = _one_split(units)
+    p0 = y.mean()
+    want = np.empty_like(F)
+    for v in (0.0, 1.0):
+        s = x == v
+        G = np.sum(p0 - y[s])
+        H = s.sum() * p0 * (1.0 - p0)
+        want[s] = np.log(p0 / (1.0 - p0)) - G / (H + lam)
+    np.testing.assert_allclose(F, want, rtol=0, atol=1e-5)
+
+
+def test_units_regression_unchanged_and_weight_scale_invariant() -> None:
+    """Squared loss with unit weights: one row's information is 1 = lambda_l2, bit-identical. w -> 4 w (exact in
+    float): with units the prior scales with the weights and the fit does not move; without it, it does."""
+    np.testing.assert_array_equal(
+        _pred("reg", _fit("reg", "units")), _pred("reg", _fit("reg", None))
+    )
+    w = np.random.default_rng(1).uniform(0.5, 2.0, size=400)
+    for brd, same in (("units", True), (None, False)):
+        a = _pred("bin", _fit("bin", brd, sample_weight=w))
+        b = _pred("bin", _fit("bin", brd, sample_weight=4.0 * w))
+        if same:
+            np.testing.assert_allclose(a, b, rtol=1e-9, atol=1e-12)
+        else:
+            assert np.abs(a - b).max() > 1e-6
+
+
+def test_phi_classification_only_unweighted() -> None:
+    """BRD F2b: one empirical-Bayes phi per level for log loss; squared loss and weighted fits keep the Smyth fit."""
+    assert not np.array_equal(
+        _pred("bin", _fit("bin", "phi")), _pred("bin", _fit("bin", None))
+    )
+    np.testing.assert_array_equal(
+        _pred("reg", _fit("reg", "phi")), _pred("reg", _fit("reg", None))
+    )
+    w = np.random.default_rng(1).uniform(0.5, 2.0, size=400)
+    np.testing.assert_array_equal(
+        _pred("bin", _fit("bin", "phi", sample_weight=w)),
+        _pred("bin", _fit("bin", None, sample_weight=w)),
+    )
+
+
+def test_sparsebin_acts_on_binary_categoricals_only() -> None:
+    assert not np.array_equal(
+        _pred("bin", _fit("bin", "sparsebin")), _pred("bin", _fit("bin", None))
+    )
+    np.testing.assert_array_equal(
+        _pred("bin", _fit("bin", "sparsebin", cats=False)),
+        _pred("bin", _fit("bin", None, cats=False)),
+    )
+
+
+def test_catsc_acts_on_ebcat_under_smallh() -> None:
+    sh = {"MITER_EXP_SMALLH": "1"}
+    assert not np.array_equal(
+        _pred("bin", _fit("bin", "catsc", sh)), _pred("bin", _fit("bin", None, sh))
+    )
+    np.testing.assert_array_equal(
+        _pred("bin", _fit("bin", "catsc", sh, cats=False)),
+        _pred("bin", _fit("bin", None, sh, cats=False)),
+    )
+    # Squared loss: SMALLH's R = 0, nothing to correct.
+    np.testing.assert_array_equal(
+        _pred("reg", _fit("reg", "catsc", sh)), _pred("reg", _fit("reg", None, sh))
+    )
+
+
+def test_mccal_per_class_streams() -> None:
+    assert not np.array_equal(
+        _pred("mc3", _fit("mc3", "mccal")), _pred("mc3", _fit("mc3", None))
+    )
+    np.testing.assert_array_equal(
+        _pred("bin", _fit("bin", "mccal")), _pred("bin", _fit("bin", None))
+    )
+    # Under SMALLH the streams are per class already.
+    sh = {"MITER_EXP_SMALLH": "1"}
+    np.testing.assert_array_equal(
+        _pred("mc3", _fit("mc3", "mccal", sh)), _pred("mc3", _fit("mc3", None, sh))
+    )
+
+
+def test_stop_in_currency() -> None:
+    """BRD F8 (prototype: 7_pure_noise stops at ~55 rounds): without a validation set the fit stops once the rolling
+    W = max(10, 1 / lr) mean of the rounds' evidence above MAXT's bar stays <= 0 for W rounds; a signal runs longer.
+    With a validation set the switch does nothing (its early stopping rules)."""
+    kw = dict(n_estimators=600, learning_rate=0.05)
+    noise = _fit("noise", "stop", **kw)
+    sig = _fit("bin", "stop", **kw)
+    assert noise.best_iteration_ < 150
+    assert sig.best_iteration_ > noise.best_iteration_
+    assert _fit("noise", None, **kw).best_iteration_ == 600
+    X, y = _data("bin")
+    out = []
+    for brd in ("stop", None):
+        m = MiterClassifier(
+            random_state=2,
+            n_jobs=1,
+            max_depth=5,
+            lambda_l2=1.0,
+            early_stopping_rounds=30,
+            **kw,
+        )
+        with _env({**_FULL, "MITER_EXP_BRD": brd}):
+            m.fit(X[:300], y[:300], eval_set=[(X[300:], y[300:])])
+        out.append(m.predict_proba(X))
+    np.testing.assert_array_equal(out[0], out[1])
+
+
+@pytest.mark.parametrize("kind", ["bin", "mc3"])
+def test_all_thread_count_independent(kind: str) -> None:
+    sh = {"MITER_EXP_SMALLH": "1"}
+    a = _pred(kind, _fit(kind, "all", sh, n_jobs=1))
+    b = _pred(kind, _fit(kind, "all", sh, n_jobs=4))
+    np.testing.assert_array_equal(a, b)
