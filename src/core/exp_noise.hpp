@@ -294,8 +294,8 @@ inline double moderate(const NoiseFit& fit, double s2, double d) noexcept {
 inline NoiseFit fit_level(std::size_t n_lv, const double* cnt, const double* G, const double* H,
                           const double* Q, double* phi_out, double R = 0.0,
                           double hcap = 0.0) noexcept {
-    double s2[256];
-    double d[256];
+    double s2[256] = {}; // zeroed: GCC's -Wmaybe-uninitialized cannot see m <= n_lv
+    double d[256] = {};
     const std::size_t m = (n_lv < 256U) ? n_lv : 256U;
     for (std::size_t l = 0; l < m; ++l) {
         node_var(cnt[l], G[l], H[l], Q[l], s2[l], d[l], R, hcap);

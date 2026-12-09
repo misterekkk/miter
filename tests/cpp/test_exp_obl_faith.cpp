@@ -164,7 +164,9 @@ TEST(ExpOblFaith, RawScaleIdentitySkewedColumn) {
         EXPECT_NEAR(cdot, zdot, tol) << i;
         ++n_checked;
     }
-    EXPECT_GT(n_checked, n - 10U);
+    // std::normal_distribution differs between libc++ and libstdc++, so the number of clipped rows
+    // does too (a few to ~20 of 2000); the identity itself is the check, on almost all rows.
+    EXPECT_GT(n_checked, n - n / 20U);
 }
 
 // obldual0: with MITER_EXP_QB=dual the dual copies (quantile codes) leave the oblique pool, and m
