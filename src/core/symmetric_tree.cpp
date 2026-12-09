@@ -629,6 +629,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.ebdq = true;
         } else if (tok == "bp") {
             cfg.bp = true;
+        } else if (tok == "step") {
+            cfg.step = true;
         } else if (tok == "core") {
             cfg.wy = cfg.ebdq = cfg.bp = true;
         } else if (tok == "all") {
@@ -636,7 +638,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
         } else {
             throw std::invalid_argument("MITER_EXP_BRD: expected 0, all or a comma list of units, "
                                         "phi, sparsebin, stop, mccal, catsc, obl, wy, ebdq, bp, "
-                                        "core, got " +
+                                        "core, step, got " +
                                         s);
         }
         pos = end + 1U;
@@ -657,6 +659,9 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     }
     if ((cfg.ebdq || cfg.bp) && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: ebdq and bp need wy (or use core)");
+    }
+    if (cfg.step && !cfg.wy) {
+        throw std::invalid_argument("MITER_EXP_BRD: step needs wy (or core)");
     }
     if (cfg.wy) {
         // The level's p-values are MITER_EXP_A1's look-elsewhere p-values on the pooled-noise
@@ -866,6 +871,7 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     }
     brd_u_ratio = 0.0; // the booster sets it (BRD phi)
     brd_dev = 0.0;
+    brd_q = 0.0;
     sh_hcap = 0.0;
     sh_r = 0.0; // the booster sets the loss's R
     maxt_stream = 0U;
@@ -1220,6 +1226,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     const bool in_cal = sym.maxt_in_cal;
     if (!in_cal) {
         sym.brd_dev = -std::numeric_limits<double>::infinity(); // MITER_EXP_BRD=stop
+        sym.brd_q = 0.0;
     }
     // B2-SF (MITER_EXP_B2=sf): MAXT's bar scores the levels for the prune instead of stopping
     // growth.
@@ -2207,10 +2214,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             const double nu_tot = a1_nu * a1_s;
             double best_risk = -1.0;
             double best_u = -std::numeric_limits<double>::infinity();
+            double max_u = -std::numeric_limits<double>::infinity();
             NodeKind best_kind = choice.kind;
             const auto consider = [&](NodeKind kind, double lp, double gain, bool is_cat,
                                       double pen) {
                 const double u = -lp;
+                max_u = std::max(max_u, u);
                 const double q = exp_brd::sbb_q(u, m_bar);
                 const double t = gain + nu_tot;
                 double risk = 0.0;
@@ -2260,8 +2269,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             wy_u = best_u;
             wy_qd = exp_brd::sbb_q(best_u, m_bar);
             wy_devd = best_u - null_bar;
-            if (sym.brd.stop && d == 0U) {
-                sym.brd_dev = wy_devd; // BRD stop on the root's net evidence (nats)
+            // stop / step: the tree's largest candidate net evidence over its levels, as
+            // test_stop_f8.py's hook sees every sbb_post_prob_v2 call of the ranking pass.
+            if (std::isfinite(max_u) && max_u - null_bar > sym.brd_dev) {
+                sym.brd_dev = max_u - null_bar;
+                sym.brd_q = exp_brd::sbb_q(max_u, m_bar);
             }
         }
         static_cast<void>(wy_u);

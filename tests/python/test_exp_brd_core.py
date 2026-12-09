@@ -229,9 +229,47 @@ def test_calibration_schedule(tmp_path: Any) -> None:
 
 
 def test_stop_on_brd_evidence() -> None:
-    """stop under core: the root's net evidence U_0 - null_bar_0 (nats); pure noise stops early, a signal later."""
+    """stop under core: a round's evidence is its trees' largest candidate net evidence U - null_bar (nats) over the
+    levels grown (test_stop_f8.py); pure noise stops early, a signal later."""
     kw = dict(n_estimators=600, learning_rate=0.05)
     noise = _fit("noise", "core,stop", **kw)
     sig = _fit("bin", "core,stop", **kw)
     assert noise.best_iteration_ < 150
     assert sig.best_iteration_ > noise.best_iteration_
+
+
+def _step_lrs(kind: str, brd: str, path: Any, **kw: Any) -> list[float]:
+    _fit(kind, brd, extra={"MITER_EXP_BRD_LOG": str(path)}, **kw)
+    return [float(t.split("=", 1)[1]) for line in path.read_text().splitlines() for t in line.split() if t.startswith("lr=")]
+
+
+@pytest.mark.parametrize("kind", ["bin", "reg", "mc3"])
+def test_incurr_step_bounded(kind: str, tmp_path: Any) -> None:
+    """step (F8 incurr_step): the round's step stays in [lr, 2 lr]; it is lr for the first W rounds and rises on
+    a strong signal."""
+    lr = 0.1
+    lrs = _step_lrs(kind, "core,step", tmp_path / "s.log", n_estimators=80, learning_rate=lr)
+    assert len(lrs) == 80
+    assert all(lr * (1 - 1e-12) <= v <= 2 * lr * (1 + 1e-12) for v in lrs)
+    assert lrs[:10] == [lr] * 10
+    assert max(lrs) > lr
+
+
+def test_incurr_step_noise_stays_at_lr(tmp_path: Any) -> None:
+    """Pure noise: no net evidence, so the step stays at lr (it never amplifies noise)."""
+    lrs = _step_lrs("noise", "core,step", tmp_path / "s.log", n_estimators=60, learning_rate=0.1)
+    assert max(lrs) <= 0.1 * 1.05
+
+
+def test_incurr_step_changes_fit_and_is_thread_independent() -> None:
+    data = _data("bin", n=3000, p=12, seed=8)
+    a = _pred(_fit("bin", "core,step", data=data, n_jobs=1, n_estimators=30), data[0])
+    b = _pred(_fit("bin", "core,step", data=data, n_jobs=4, n_estimators=30), data[0])
+    c = _pred(_fit("bin", "core", data=data, n_jobs=1, n_estimators=30), data[0])
+    np.testing.assert_array_equal(a, b)
+    assert np.max(np.abs(a - c)) > 1e-6
+
+
+def test_incurr_step_needs_wy() -> None:
+    with pytest.raises(ValueError, match="step needs wy"):
+        _fit("bin", "step", n_estimators=2)

@@ -216,8 +216,10 @@ struct SymmetricWorkspace {
         bool wy = false;   // stage 5: joint WY bar, Storey m_bar, SBB evidence, lookahead keep
         bool ebdq = false; // EBDQ depth for evidence-free trees (needs wy)
         bool bp = false;   // stage 6: Gaussian tree posterior + exact 1-D MAP leaves (needs wy)
+        bool step = false; // F8 incurr_step: posterior-coupled step in [lr, 2 lr] (needs wy)
         [[nodiscard]] bool any() const {
-            return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp;
+            return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
+                   step;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth
@@ -262,8 +264,11 @@ struct SymmetricWorkspace {
     // 1 binary, 1/2 softmax; 0 = keep the Smyth fit (regression, sample weights, shared sketch).
     double brd_u_ratio = 0.0;
     // BRD stop: the last tree's root-level evidence above MAXT's bar, (gain - kappa tau_0 nu) /
-    // (2 nu) (about nats); -inf when the root had no valid candidate.
+    // (2 nu) (about nats); -inf when the root had no valid candidate. Under wy: the tree's largest
+    // net evidence U - null_bar over the candidate winners of every level grown (test_stop_f8.py's
+    // hook on sbb_post_prob_v2), and brd_q its SBB posterior (stop, step).
     double brd_dev = 0.0;
+    double brd_q = 0.0;
     double sh_r = 0.0;
     // sh_hcap: sup h per row, 1 / (4 R), for the smoothness cap of exp_noise::sec_h (rows *
     // sh_hcap); set by the booster with sh_r; 0 with sample weights (rows * sup h unknown) or the

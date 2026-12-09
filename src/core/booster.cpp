@@ -162,17 +162,19 @@ double brd_unit_info(Objective objective, std::span<const double> sample_weight)
     return (mw > 0.0 && std::isfinite(mw)) ? sup_h * mw : sup_h;
 }
 
-/// MITER_EXP_BRD=stop (BRD v2.1 F8, test_stop_f8.py's incurr_noholdout): without a validation set,
-/// stop when the rolling mean of the rounds' evidence above the null bar (each round: the largest
-/// root-level SymmetricWorkspace::brd_dev of its trees, -1 for a tree with no root candidate) over
-/// the last W = max(10, ceil(1 / learning_rate)) rounds stays <= 0 for W consecutive rounds. Every
-/// round trained is kept (no rewind), as in the prototype.
+/// MITER_EXP_BRD=stop / step (BRD v2.1 F8, test_stop_f8.py). Each round's evidence is the largest
+/// SymmetricWorkspace::brd_dev of its trees (-1 for a round with no candidate) and its q the
+/// largest brd_q. stop (incurr_noholdout; only without a validation set): stop when the rolling
+/// mean evidence over the last W = max(10, ceil(1 / learning_rate)) rounds stays <= 0 for W
+/// consecutive rounds; every round trained is kept (no rewind). step (incurr_step): once W rounds
+/// are in, the step follows lr_t+1 = 0.9 lr_t + 0.1 lr (1 + clip((mean q - 0.5) / 0.4, 0, 1)
+/// clip(mean ev / 3, 0, 1)), so it stays in [lr, 2 lr] and returns to lr as the evidence fades.
 class BrdStop {
 public:
-    BrdStop(bool on, double lr) : on_(on) {
+    BrdStop(bool stop_on, bool step_on, double lr) : stop_(stop_on), step_(step_on), lr_(lr), cur_(lr) {
         w_ = static_cast<std::size_t>(std::max(10.0, std::ceil(1.0 / lr)));
         const char* lp = std::getenv("MITER_EXP_BRD_LOG"); // NOLINT(concurrency-mt-unsafe)
-        if (on_ && lp != nullptr && *lp != '\0') {
+        if (on() && lp != nullptr && *lp != '\0') {
             log_ = std::fopen(lp, "a"); // NOLINT(cppcoreguidelines-owning-memory)
         }
     }
@@ -183,22 +185,38 @@ public:
             std::fclose(log_); // NOLINT(cppcoreguidelines-owning-memory)
         }
     }
-    [[nodiscard]] bool on() const { return on_; }
-    /// The round's evidence; true = stop after this round.
-    bool after_round(double ev) {
+    [[nodiscard]] bool on() const { return stop_ || step_; }
+    [[nodiscard]] bool step_on() const { return step_; }
+    /// The learning rate of the next round (step; lr without it).
+    [[nodiscard]] double lr() const { return cur_; }
+    /// The round's evidence and posterior; true = stop after this round.
+    bool after_round(double ev, double q) {
         hist_.push_back(std::isfinite(ev) ? ev : -1.0);
+        qhist_.push_back(std::isfinite(q) ? q : 0.0);
         if (log_ != nullptr) { // MITER_EXP_BRD_LOG: one line per round
-            (void)std::fprintf(log_, "brd_stop round=%zu ev=%.6g streak=%zu\n", hist_.size(),
-                               hist_.back(), streak_);
+            (void)std::fprintf(log_, "brd_stop round=%zu ev=%.6g q=%.6g streak=%zu lr=%.6g\n",
+                               hist_.size(), hist_.back(), qhist_.back(), streak_, cur_);
         }
         if (hist_.size() < w_) {
             return false;
         }
         double sum = 0.0;
+        double sq = 0.0;
         for (std::size_t i = hist_.size() - w_; i < hist_.size(); ++i) {
             sum += hist_[i];
+            sq += qhist_[i];
         }
-        if (sum / static_cast<double>(w_) <= 0.0) {
+        const double mean_ev = sum / static_cast<double>(w_);
+        const double mean_q = sq / static_cast<double>(w_);
+        if (step_) {
+            const double target = 1.0 + std::clamp((mean_q - 0.5) / 0.4, 0.0, 1.0) *
+                                             std::clamp(mean_ev / 3.0, 0.0, 1.0);
+            cur_ = 0.9 * cur_ + 0.1 * (lr_ * target);
+        }
+        if (!stop_) {
+            return false;
+        }
+        if (mean_ev <= 0.0) {
             return ++streak_ >= w_;
         }
         streak_ = 0U;
@@ -206,10 +224,14 @@ public:
     }
 
 private:
-    bool on_ = false;
+    bool stop_ = false;
+    bool step_ = false;
+    double lr_ = 0.1;
+    double cur_ = 0.1;
     std::size_t w_ = 10U;
     std::size_t streak_ = 0U;
     std::vector<double> hist_;
+    std::vector<double> qhist_;
     std::FILE* log_ = nullptr;
 };
 
@@ -628,9 +650,12 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         // of the K gradients (fresh each round); the prototype's K per-class evidences have no
         // settled counterpart there (open design item, notes/miter_v2/PORT_W1.md), so a shared
         // fit runs its n_estimators as without the switch.
-        BrdStop brd_stop(ws.sym.brd.stop && !has_valid && !shared &&
-                             params.grow_policy == GrowPolicy::Symmetric,
+        const bool brd_sym = !shared && params.grow_policy == GrowPolicy::Symmetric;
+        BrdStop brd_stop(ws.sym.brd.stop && !has_valid && brd_sym, ws.sym.brd.step && brd_sym,
                          params.learning_rate);
+        if (brd_stop.step_on() && step.active()) {
+            throw std::invalid_argument("MITER_EXP_BRD=step and MITER_EXP_STEP both set the step");
+        }
         // MITER_EXP_BRD=bp: the class trees' exact softmax MAP leaves read the labels, the weights
         // and the scores at the round's start (brd_F0); the shared sketch's leaves are the
         // booster's K Newton vectors below (the grower's Gaussian leaf is discarded).
@@ -650,11 +675,13 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         std::vector<double> cls_tot(step_stats ? K : 0U);
 
         for (int t = 0; t < params.n_estimators; ++t) {
-            round_params.learning_rate = step.eta();
-            const Params& rp = (step.active() || brd_units) ? round_params : params;
+            round_params.learning_rate = brd_stop.step_on() ? brd_stop.lr() : step.eta();
+            const Params& rp =
+                (step.active() || brd_units || brd_stop.step_on()) ? round_params : params;
             double round_sig = 0.0;
             double round_tot = 0.0;
             double round_ev = -std::numeric_limits<double>::infinity(); // MITER_EXP_BRD=stop
+            double round_q = 0.0;
             if (params.time_limit > 0.0 && t > 0) {
                 const double elapsed =
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - start_clock)
@@ -914,6 +941,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     if (brd_stop.on()) {
                         const double dv = ws.sym.brd_dev;
                         round_ev = std::max(round_ev, std::isfinite(dv) ? dv : -1.0);
+                        round_q = std::max(round_q, ws.sym.brd_q);
                     }
                     if (ctr_active) {
                         finalize_pending_ctr_tables(ds, ctr_state, ctr_ctx.target_y, ctr_ctx.prior,
@@ -933,7 +961,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 step.after_round(model.n_rounds(), round_sig, round_tot,
                                  std::numeric_limits<double>::quiet_NaN());
             }
-            if (brd_stop.on() && brd_stop.after_round(round_ev)) {
+            if (brd_stop.on() && brd_stop.after_round(round_ev, round_q)) {
                 break;
             }
             if (has_valid) {
@@ -1143,8 +1171,12 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     if (brd_units) {
         round_params.lambda_l2 = params.lambda_l2 * brd_unit_info(objective, sample_weight);
     }
-    BrdStop brd_stop(ws.sym.brd.stop && !has_valid && params.grow_policy == GrowPolicy::Symmetric,
+    const bool brd_sym = params.grow_policy == GrowPolicy::Symmetric;
+    BrdStop brd_stop(ws.sym.brd.stop && !has_valid && brd_sym, ws.sym.brd.step && brd_sym,
                      params.learning_rate);
+    if (brd_stop.step_on() && step.active()) {
+        throw std::invalid_argument("MITER_EXP_BRD=step and MITER_EXP_STEP both set the step");
+    }
     // MITER_EXP_BRD=bp: binary leaves are the exact Bernoulli MAP (labels, weights; the scores are
     // the grower's train_scores); regression leaves the Gaussian posterior mean.
     if (ws.sym.brd.bp) {
@@ -1162,8 +1194,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     const double pz_scale = pz_track ? pz0_loss_scale(objective, y, y_valid) : 1.0;
 
     for (int t = 0; t < params.n_estimators; ++t) {
-        round_params.learning_rate = step.eta();
-        const Params& rp = (step.active() || brd_units) ? round_params : params;
+        round_params.learning_rate = brd_stop.step_on() ? brd_stop.lr() : step.eta();
+        const Params& rp = (step.active() || brd_units || brd_stop.step_on()) ? round_params : params;
         if (params.time_limit > 0.0 && t > 0) {
             const double elapsed =
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - start_clock)
@@ -1194,7 +1226,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             step.after_round(model.trees.size(), round_sig, round_tot,
                              std::numeric_limits<double>::quiet_NaN());
         }
-        if (brd_stop.on() && brd_stop.after_round(ws.sym.brd_dev)) {
+        if (brd_stop.on() && brd_stop.after_round(ws.sym.brd_dev, ws.sym.brd_q)) {
             break;
         }
         if (has_valid) {
