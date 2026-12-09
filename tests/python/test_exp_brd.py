@@ -254,19 +254,23 @@ def test_mccal_per_class_streams() -> None:
     np.testing.assert_array_equal(
         _pred("bin", _fit("bin", "mccal")), _pred("bin", _fit("bin", None))
     )
-    # Under SMALLH the streams are per class already; mccal still moves each stream's recal
-    # schedule onto its own round (audit W1 Issue 1).
+    # Under SMALLH the streams are per class already, each on its own recal schedule.
     sh = {"MITER_EXP_SMALLH": "1"}
-    assert not np.array_equal(
+    np.testing.assert_array_equal(
         _pred("mc3", _fit("mc3", "mccal", sh)), _pred("mc3", _fit("mc3", None, sh))
     )
 
 
-def _n_calibrations(tmp_path: Any, brd: str | None, rounds: int = 40) -> int:
+def _n_calibrations(
+    tmp_path: Any,
+    brd: str | None,
+    rounds: int = 40,
+    extra: dict[str, str | None] | None = None,
+) -> int:
     rng = np.random.default_rng(3)
     X = rng.normal(size=(600, 6))
     y = np.digitize(X[:, 0] + 0.7 * X[:, 1] + rng.normal(size=600), [-0.7, 0.7])
-    log = tmp_path / f"maxt_{brd}.log"
+    log = tmp_path / f"maxt_{brd}_{sorted((extra or {}).items())}.log"
     m = MiterClassifier(
         n_estimators=rounds,
         learning_rate=0.1,
@@ -277,7 +281,9 @@ def _n_calibrations(tmp_path: Any, brd: str | None, rounds: int = 40) -> int:
         early_stopping_rounds=None,
         multiclass_trees="per_class",
     )
-    with _env({**_FULL, "MITER_EXP_BRD": brd, "MITER_EXP_MAXT_LOG": str(log)}):
+    with _env(
+        {**_FULL, **(extra or {}), "MITER_EXP_BRD": brd, "MITER_EXP_MAXT_LOG": str(log)}
+    ):
         m.fit(X, y)
     return sum(1 for _ in open(log)) if log.exists() else 0
 
@@ -287,6 +293,8 @@ def test_mccal_recal_schedule_per_stream(tmp_path: Any) -> None:
     40 rounds = 3 x 7 = 21 calibrations. Without mccal one stream on the global tree index 3t + k is unchanged: trees
     0, 1, 2, 4, ..., 64 = 8."""
     assert _n_calibrations(tmp_path, "mccal") == 21
+    # bug-perclass-recal-index: SMALLH's per-class streams use their own rounds too.
+    assert _n_calibrations(tmp_path, None, extra={"MITER_EXP_SMALLH": "1"}) == 21
     assert _n_calibrations(tmp_path, None) == 8
 
 
