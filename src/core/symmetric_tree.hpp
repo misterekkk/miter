@@ -213,14 +213,15 @@ struct SymmetricWorkspace {
         bool catsc = false;     // F5 / §6.2: EBCAT's DerSimonian-Laird Q from sc_2ll (SMALLH)
         bool obl = false;       // v2.1 whitened oblique directions, exact projections (exp_obl)
         // MITER_EXP_BRD=core (= wy,ebdq,bp; notes/miter_v2/PORT_CORE.md, core/exp_brd.hpp):
-        bool wy = false;    // stage 5: joint WY bar, Storey m_bar, SBB evidence, lookahead keep
-        bool ebdq = false;  // EBDQ depth for evidence-free trees (needs wy)
-        bool bp = false;    // stage 6: Gaussian tree posterior + exact 1-D MAP leaves (needs wy)
-        bool step = false;  // F8 incurr_step: posterior-coupled step in [lr, 2 lr] (needs wy)
-        bool ebdqw = false; // EBDQ_WCNT_S: K_hat from the strict weighted count (replaces ebdq's)
+        bool wy = false;     // stage 5: joint WY bar, Storey m_bar, SBB evidence, lookahead keep
+        bool ebdq = false;   // EBDQ depth for evidence-free trees (needs wy)
+        bool bp = false;     // stage 6: Gaussian tree posterior + exact 1-D MAP leaves (needs wy)
+        bool step = false;   // F8 incurr_step: posterior-coupled step in [lr, 2 lr] (needs wy)
+        bool ebdqw = false;  // EBDQ_WCNT_S: K_hat from the strict weighted count (replaces ebdq's)
+        bool oblkne = false; // AUDIT_W23 P-1: the oblique family's cut count = its distinct edges
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
-                   step || ebdqw;
+                   step || ebdqw || oblkne;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth

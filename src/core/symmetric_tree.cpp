@@ -629,6 +629,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.ebdq = true;
         } else if (tok == "bp") {
             cfg.bp = true;
+        } else if (tok == "oblkne") {
+            cfg.oblkne = true;
         } else if (tok == "ebdqw") {
             cfg.ebdqw = true;
         } else if (tok == "step") {
@@ -640,7 +642,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
         } else {
             throw std::invalid_argument("MITER_EXP_BRD: expected 0, all or a comma list of units, "
                                         "phi, sparsebin, stop, mccal, catsc, obl, wy, ebdq, bp, "
-                                        "core, step, ebdqw, got " +
+                                        "core, step, ebdqw, oblkne, got " +
                                         s);
         }
         pos = end + 1U;
@@ -1760,10 +1762,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
             return psel ? pen_nu * psel_pen_ordered(k, n_leaves) : 0.0;
         };
-        // MITER_EXP_BRD=obl: the oblique family's cut count is the distinct hybrid edges the scan
-        // tried (AUDIT_W23 P-1), as an axis feature's a1_codes - 1; else kObliqueBins - 1.
-        const auto obl_k = [](const ObliqueSplitCandidate& c) {
-            return (c.n_cuts > 0U) ? static_cast<double>(c.n_cuts) : kObliqueBins - 1.0;
+        // MITER_EXP_BRD=obl,oblkne: the oblique family's cut count is the distinct hybrid edges
+        // the scan tried (AUDIT_W23 P-1), as an axis feature's a1_codes - 1; else kObliqueBins - 1
+        // (63; the auditor's DEV run did not support the edge count: 52 +6.2 %).
+        const bool oblkne = sym.brd.oblkne;
+        const auto obl_k = [oblkne](const ObliqueSplitCandidate& c) {
+            return (oblkne && c.n_cuts > 0U) ? static_cast<double>(c.n_cuts) : kObliqueBins - 1.0;
         };
         // A1-SF classes of an axis feature with k cutpoints and of a categorical with C categories.
         const auto axis_cls = [](double k) { return (k > 1.0) ? std::size_t{1} : std::size_t{0}; };

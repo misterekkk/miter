@@ -282,3 +282,23 @@ TEST(ExpObl, HybridEdgesUnsortedEqualsSorted) {
         }
     }
 }
+
+// AUDIT_W23 P-3.1: the code-space weights (whitened direction / code SD) against numpy, with code
+// SDs 1 : 13 : 0.2 (kills a dropped, multiplied or misindexed SD and a skipped whitening).
+TEST(ExpObl, CodeWeightsMatchNumpy) {
+    const double R[9] = {1.0, 0.6, 0.2, 0.6, 1.0, -0.3, 0.2, -0.3, 1.0};
+    const double u[3] = {0.3, -1.1, 0.7};
+    const double sd[3] = {1.0, 13.0, 0.2};
+    double w[3];
+    eo::code_weights(R, u, 3, sd, w);
+    EXPECT_NEAR(w[0], 0.47373043530420633, 1e-12);
+    EXPECT_NEAR(w[1], -0.06578008200714756, 1e-12);
+    EXPECT_NEAR(w[2], 1.0525354120878103, 1e-12);
+    const double R2[4] = {1.0, 0.999, 0.999, 1.0};
+    const double u2[2] = {1.0, 0.4};
+    const double sd2[2] = {2.5, 0.5};
+    double w2[2];
+    eo::code_weights(R2, u2, 2, sd2, w2);
+    EXPECT_NEAR(w2[0], 0.3028892676042575, 1e-12);
+    EXPECT_NEAR(w2[1], -1.3063124776461073, 1e-12);
+}

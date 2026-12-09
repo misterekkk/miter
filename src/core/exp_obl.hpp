@@ -135,6 +135,18 @@ inline void whiten_direction(const double* R, const double* u, int k, double eps
     }
 }
 
+/// The oblique candidate's code-space weights (AUDIT_W23 P-3.1): u whitened in the unit-SD space of
+/// the k picked codes (correlation R, whiten_direction with kWhitenEps / kEigenFloor), then moved
+/// to the code scale, w_q / sd_q (sd_q: the q-th picked code's SD).
+inline void code_weights(const double* R, const double* u, int k, const double* sd,
+                         double* w) noexcept {
+    double wz[3];
+    whiten_direction(R, u, k, kWhitenEps, kEigenFloor, wz);
+    for (int q = 0; q < k; ++q) {
+        w[q] = wz[q] / sd[q];
+    }
+}
+
 /// Hybrid edges of nv valid projections (sorted in place): the values at the n_q equal-count
 /// positions (i v) / n_q, i = 1..n_q-1, and the smallest values at or above the n_w equal-width
 /// steps min + i (max - min) / n_w, i = 1..n_w-1, kept when above the minimum, strictly increasing

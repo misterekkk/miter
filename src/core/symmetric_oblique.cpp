@@ -924,10 +924,11 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             // MITER_EXP_BRD=obl: whiten u in the unit-SD space of the picked codes, then move
             // the direction to the code scale (w_q / sd_q; exp_obl.hpp).
             double R[9];
-            double wz[3];
+            double sd_k[3];
             bool ok_sd = k <= 3;
             for (int q = 0; q < k && ok_sd; ++q) {
                 const std::uint32_t fa = scratch.eligible_num_indices[picked[q]];
+                sd_k[q] = sym.obl_wh.sd[fa];
                 ok_sd = sym.obl_wh.sd[fa] > 0.0;
                 for (int r = 0; r < k && ok_sd; ++r) {
                     R[q * k + r] = sym.obl_wh.corr_of(fa, scratch.eligible_num_indices[picked[r]]);
@@ -938,9 +939,10 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 scratch.cand_meta[j].k = 0U;
                 continue;
             }
-            exp_obl::whiten_direction(R, raw_w, k, exp_obl::kWhitenEps, exp_obl::kEigenFloor, wz);
+            double cw[3];
+            exp_obl::code_weights(R, raw_w, k, sd_k, cw);
             for (int q = 0; q < k; ++q) {
-                raw_w[q] = wz[q] / sym.obl_wh.sd[scratch.eligible_num_indices[picked[q]]];
+                raw_w[q] = cw[q];
             }
         }
         if (!quantize_oblique_weights(raw_w, k, wq)) {

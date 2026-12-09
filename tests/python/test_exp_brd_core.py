@@ -289,3 +289,24 @@ def test_ebdqw_khat(kind: str, tmp_path: Any) -> None:
 def test_ebdqw_needs_wy() -> None:
     with pytest.raises(ValueError, match="ebdqw needs wy"):
         _fit("bin", "ebdqw", n_estimators=2)
+
+
+@pytest.mark.parametrize("kind", ["bin", "reg"])
+def test_obl_nan_route_train_equals_predict(kind: str) -> None:
+    """AUDIT_W23 P-3.6: with 20 % NaN cells under obl, the training scores (train_loss_, from the grower's own row
+    routing) equal the loss of predict on the same rows (the model's routing): a NaN row of an oblique split goes to
+    the same side in training and in prediction."""
+    rng = np.random.default_rng(11)
+    n, p = 1500, 6
+    X = rng.normal(size=(n, p))
+    s = X[:, 0] - X[:, 1] + 0.5 * X[:, 2] * X[:, 3]
+    X[rng.uniform(size=X.shape) < 0.2] = np.nan
+    df = pd.DataFrame(X, columns=[f"x{i}" for i in range(p)])
+    y = (s + 0.3 * rng.normal(size=n) > 0).astype(int) if kind == "bin" else s + 0.3 * rng.normal(size=n)
+    m = _fit(kind, "units,obl", data=(df, y), n_estimators=15, record_train_loss=True)
+    if kind == "bin":
+        pr = np.clip(m.predict_proba(df)[:, 1], 1e-15, 1 - 1e-15)
+        loss = float(np.mean(-(y * np.log(pr) + (1 - y) * np.log(1 - pr))))
+    else:
+        loss = float(np.mean((m.predict(df) - y) ** 2))
+    assert m.train_loss_[-1] == pytest.approx(loss, rel=1e-6)
