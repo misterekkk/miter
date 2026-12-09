@@ -597,6 +597,52 @@ int smallh_from_env() {
     return mode;
 }
 
+SymmetricWorkspace::BrdConfig brd_config_from_env() {
+    SymmetricWorkspace::BrdConfig cfg;
+    const char* v = std::getenv("MITER_EXP_BRD"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
+        return cfg;
+    }
+    const std::string s(v);
+    std::size_t pos = 0U;
+    while (pos <= s.size()) {
+        const std::size_t end = std::min(s.find(',', pos), s.size());
+        const std::string tok = s.substr(pos, end - pos);
+        if (tok == "units") {
+            cfg.units = true;
+        } else if (tok == "phi") {
+            cfg.phi = true;
+        } else if (tok == "sparsebin") {
+            cfg.sparsebin = true;
+        } else if (tok == "stop") {
+            cfg.stop = true;
+        } else if (tok == "mccal") {
+            cfg.mccal = true;
+        } else if (tok == "catsc") {
+            cfg.catsc = true;
+        } else if (tok == "all") {
+            cfg.units = cfg.phi = cfg.sparsebin = cfg.stop = cfg.mccal = cfg.catsc = true;
+        } else {
+            throw std::invalid_argument("MITER_EXP_BRD: expected 0, all or a comma list of units, "
+                                        "phi, sparsebin, stop, mccal, catsc, got " +
+                                        s);
+        }
+        pos = end + 1U;
+    }
+    const bool pq = ugain_config_from_env().mode == 3;
+    if ((cfg.phi || cfg.sparsebin || cfg.catsc) && !pq) {
+        throw std::invalid_argument(
+            "MITER_EXP_BRD: phi, sparsebin and catsc need MITER_EXP_UGAIN=pq");
+    }
+    if (cfg.catsc && smallh_from_env() == 0) {
+        throw std::invalid_argument("MITER_EXP_BRD: catsc needs MITER_EXP_SMALLH");
+    }
+    if ((cfg.stop || cfg.mccal) && !maxt_config_from_env().on) {
+        throw std::invalid_argument("MITER_EXP_BRD: stop and mccal need MITER_EXP_MAXT");
+    }
+    return cfg;
+}
+
 double smallh_loss_r(Objective objective) noexcept {
     switch (objective) {
     case Objective::Binary:
@@ -619,6 +665,7 @@ void validate_exp_switches_from_env() {
     const int ug = ugain_config_from_env().mode;
     const auto mcfg = maxt_config_from_env();
     (void)u2_config_from_env(ug, mcfg.psel, mcfg.on);
+    (void)brd_config_from_env();
 }
 
 void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
@@ -785,6 +832,9 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     smallh = sh_mode > 0;
     smallh_eb = (sh_mode & 2) != 0;
     smallh_nocap = (sh_mode & 4) != 0;
+    brd = brd_config_from_env();
+    brd_u_ratio = 0.0; // the booster sets it (BRD phi)
+    brd_dev = 0.0;
     sh_hcap = 0.0;
     sh_r = 0.0; // the booster sets the loss's R
     maxt_stream = 0U;
@@ -909,7 +959,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // MITER_EXP_SMALLH: one calibration per gradient stream (sym.maxt_stream, the class of a
     // per-class multiclass tree): the stream's own first tree calibrates it, instead of class 0's
     // first tree for every class (a rare class's null is not class 0's).
-    if (sym.smallh && !sym.maxt_in_cal && sym.maxt_stream != sym.maxt_loaded) {
+    // MITER_EXP_BRD=mccal: the same per-class streams without SMALLH (BRD v2.1 F5's per-class
+    // calibration; the prototype's "per_class" mode).
+    if ((sym.smallh || sym.brd.mccal) && !sym.maxt_in_cal && sym.maxt_stream != sym.maxt_loaded) {
         const std::size_t need = std::max(sym.maxt_stream, sym.maxt_loaded) + 1U;
         if (sym.maxt_streams.size() < need) {
             sym.maxt_streams.resize(need);
@@ -1049,6 +1101,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
     }
     const bool in_cal = sym.maxt_in_cal;
+    if (!in_cal) {
+        sym.brd_dev = -std::numeric_limits<double>::infinity(); // MITER_EXP_BRD=stop
+    }
     // B2-SF (MITER_EXP_B2=sf): MAXT's bar scores the levels for the prune instead of stopping
     // growth.
     const bool b2_sf = !in_cal && sym.u2.b2 == 3;
@@ -1371,9 +1426,19 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     cnt[l] = static_cast<double>(leaf_c[l]);
                 }
             }
-            sym.ug_d0 = exp_noise::fit_level(n_leaves, cnt, leaf_g, leaf_h, leaf_q,
-                                             sym.ug_phi.data(), sh_r, sh_hc)
-                            .d0;
+            if (sym.brd.phi && sym.brd_u_ratio > 0.0) {
+                // MITER_EXP_BRD=phi (BRD v2.1 F2b): one empirical-Bayes phi for the level's
+                // leaves (exp_noise::eb_var_phi), kappa = 2; no within-level spread (d0 = inf).
+                const double ph = exp_noise::eb_var_phi(n_root, g_seq, h_seq, leaf_ids, in_b,
+                                                        n_leaves, sym.brd_u_ratio, 2.0);
+                std::fill(sym.ug_phi.begin(),
+                          sym.ug_phi.begin() + static_cast<std::ptrdiff_t>(n_leaves), ph);
+                sym.ug_d0 = std::numeric_limits<double>::infinity();
+            } else {
+                sym.ug_d0 = exp_noise::fit_level(n_leaves, cnt, leaf_g, leaf_h, leaf_q,
+                                                 sym.ug_phi.data(), sh_r, sh_hc)
+                                .d0;
+            }
             sym.ug_pq_active = true;
             pq_lv = sym_detail::ug_noise_of(sym);
             pqp = &pq_lv;
@@ -1921,6 +1986,13 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         if (a1sf_use && b2 == 0 && !(a1sf_level_gain > params_in.min_gain_to_split)) {
             break;
         }
+        if (!in_cal && sym.brd.stop && sym.maxt.on && nu > 0.0 && d == 0U) {
+            // MITER_EXP_BRD=stop (BRD v2.1 F8): the root level's evidence above MAXT's bar, in
+            // units of 2 nu (a chi-square's -log p is about half its statistic): about nats, as
+            // the prototype's dev_0 = U_0 - null_bar_0 (REPORT.md §3.2). Root only: the max over
+            // a B2=sf tree's levels is biased up under the null (notes/miter_v2/PORT_W1.md).
+            sym.brd_dev = (choice.gain - sym.maxt.kappa * sym.maxt_tau[d] * nu) / (2.0 * nu);
+        }
         if (in_cal) {
             // SFLIP shadow: record the level's best gain and null scale; the shadow never stops.
             sym.maxt_raw[d] = choice.gain;
@@ -2439,8 +2511,15 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             for (std::size_t l = 0; l < n_final_leaves; ++l) {
                 cnt[l] = static_cast<double>(leaf_c[l]);
             }
-            (void)exp_noise::fit_level(n_final_leaves, cnt, leaf_g, leaf_h, leaf_q2, a2_phi, sh_r,
-                                       sh_hc);
+            if (sym.brd.phi && sym.brd_u_ratio > 0.0) {
+                // MITER_EXP_BRD=phi: the final leaves' one phi (exp_noise::eb_var_phi).
+                const double ph = exp_noise::eb_var_phi(n_root, g_exact, h_exact, leaf_ids, nullptr,
+                                                        n_final_leaves, sym.brd_u_ratio, 2.0);
+                std::fill(a2_phi, a2_phi + n_final_leaves, ph);
+            } else {
+                (void)exp_noise::fit_level(n_final_leaves, cnt, leaf_g, leaf_h, leaf_q2, a2_phi,
+                                           sh_r, sh_hc);
+            }
             double hs[kSymMaxLeaves];
             for (std::size_t l = 0; l < n_final_leaves; ++l) {
                 hs[l] = exp_noise::sec_h(leaf_g[l], leaf_h[l], sh_r, cnt[l] * sh_hc);

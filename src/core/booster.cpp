@@ -7,7 +7,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -132,6 +135,83 @@ void pz0_limit(const Params& params, std::size_t rounds, std::size_t best_iter,
         result.es_limit_window = rounds - c->round;
     }
 }
+
+/// MITER_EXP_BRD=units (BRD v2.1 F2c/F2d; notes/miter_v2/PORT_W1.md): the prior precision of a
+/// leaf value in the engine's hessian units is one row's information, its sup hessian (Jeffreys /
+/// unit-information prior): 1/4 binary, 1/2 miter's softmax (2p(1-p)), 1 squared loss, each times
+/// the mean sample weight (the prior scales with the rows' weights, so w -> c w leaves the fit
+/// unchanged). lambda_l2 multiplies it (lambda_l2 = 1: one row). The prototype's prior is
+/// c_unit (L_l / c_l) / (w_disp phi) in phi-divided units, i.e. c_unit L_bar in hessian units once
+/// its MAP step is put in the BP's units (F2d's fix), and phi cancels; here L_bar uses the fit's
+/// mean weight instead of each leaf's (the histograms do not carry weight sums).
+double brd_unit_info(Objective objective, std::span<const double> sample_weight) {
+    double sup_h = 1.0;
+    if (objective == Objective::Binary) {
+        sup_h = 0.25;
+    } else if (objective == Objective::Multiclass) {
+        sup_h = 0.5;
+    }
+    if (sample_weight.empty()) {
+        return sup_h;
+    }
+    double sw = 0.0;
+    for (const double w : sample_weight) {
+        sw += w;
+    }
+    const double mw = sw / static_cast<double>(sample_weight.size());
+    return (mw > 0.0 && std::isfinite(mw)) ? sup_h * mw : sup_h;
+}
+
+/// MITER_EXP_BRD=stop (BRD v2.1 F8, test_stop_f8.py's incurr_noholdout): without a validation set,
+/// stop when the rolling mean of the rounds' evidence above the null bar (each round: the largest
+/// root-level SymmetricWorkspace::brd_dev of its trees, -1 for a tree with no root candidate) over
+/// the last W = max(10, ceil(1 / learning_rate)) rounds stays <= 0 for W consecutive rounds. Every
+/// round trained is kept (no rewind), as in the prototype.
+class BrdStop {
+public:
+    BrdStop(bool on, double lr) : on_(on) {
+        w_ = static_cast<std::size_t>(std::max(10.0, std::ceil(1.0 / lr)));
+        const char* lp = std::getenv("MITER_EXP_BRD_LOG"); // NOLINT(concurrency-mt-unsafe)
+        if (on_ && lp != nullptr && *lp != '\0') {
+            log_ = std::fopen(lp, "a"); // NOLINT(cppcoreguidelines-owning-memory)
+        }
+    }
+    BrdStop(const BrdStop&) = delete;
+    BrdStop& operator=(const BrdStop&) = delete;
+    ~BrdStop() {
+        if (log_ != nullptr) {
+            std::fclose(log_); // NOLINT(cppcoreguidelines-owning-memory)
+        }
+    }
+    [[nodiscard]] bool on() const { return on_; }
+    /// The round's evidence; true = stop after this round.
+    bool after_round(double ev) {
+        hist_.push_back(std::isfinite(ev) ? ev : -1.0);
+        if (log_ != nullptr) { // MITER_EXP_BRD_LOG: one line per round
+            (void)std::fprintf(log_, "brd_stop round=%zu ev=%.6g streak=%zu\n", hist_.size(),
+                               hist_.back(), streak_);
+        }
+        if (hist_.size() < w_) {
+            return false;
+        }
+        double sum = 0.0;
+        for (std::size_t i = hist_.size() - w_; i < hist_.size(); ++i) {
+            sum += hist_[i];
+        }
+        if (sum / static_cast<double>(w_) <= 0.0) {
+            return ++streak_ >= w_;
+        }
+        streak_ = 0U;
+        return false;
+    }
+
+private:
+    bool on_ = false;
+    std::size_t w_ = 10U;
+    std::size_t streak_ = 0U;
+    std::vector<double> hist_;
+    std::FILE* log_ = nullptr;
+};
 
 /// MITER_EXP_UGAIN keeps each row's g^2 in float32 (SymmetricWorkspace::ug_g2), which overflows
 /// to +inf past |g| = 2^64 (about 1.8e19): every UGAIN gain became NaN (UGAIN=1: no split at all)
@@ -499,6 +579,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                                      : 0.0;
         ws.sym.sh_r = shared ? 0.0 : sh_r_cls;
         ws.sym.sh_hcap = shared ? 0.0 : sh_hc_cls;
+        // MITER_EXP_BRD=phi: Var(g) / h = 1/2 for miter's softmax (unweighted, class trees only).
+        ws.sym.brd_u_ratio = (ws.sym.brd.phi && !shared && sample_weight.empty()) ? 0.5 : 0.0;
         const int n_threads = std::max(resolve_num_threads(params.n_jobs), 1);
         static_cast<void>(n_threads); // read only by the OpenMP pragmas below
         std::vector<float> sketch_g;
@@ -535,6 +617,16 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         const bool step_stats = step.wants_stats() && params.grow_policy == GrowPolicy::Symmetric;
         ws.sym.step_stats = step_stats;
         Params round_params = params;
+        // MITER_EXP_BRD (research switch, off by default): units scales lambda, phi gives the
+        // class trees their nominal Var(g) / h, stop ends the fit in-currency (no validation set).
+        const bool brd_units = ws.sym.brd.units;
+        if (brd_units) {
+            round_params.lambda_l2 =
+                params.lambda_l2 * brd_unit_info(Objective::Multiclass, sample_weight);
+        }
+        BrdStop brd_stop(ws.sym.brd.stop && !has_valid &&
+                             params.grow_policy == GrowPolicy::Symmetric,
+                         params.learning_rate);
         exp_step::PairedWindow pw;
         pw.init(valid_sample_weight);
         std::vector<float> pw_loss;
@@ -543,9 +635,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
 
         for (int t = 0; t < params.n_estimators; ++t) {
             round_params.learning_rate = step.eta();
-            const Params& rp = step.active() ? round_params : params;
+            const Params& rp = (step.active() || brd_units) ? round_params : params;
             double round_sig = 0.0;
             double round_tot = 0.0;
+            double round_ev = -std::numeric_limits<double>::infinity(); // MITER_EXP_BRD=stop
             if (params.time_limit > 0.0 && t > 0) {
                 const double elapsed =
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - start_clock)
@@ -600,9 +693,19 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     // K rounds, so each class's CTRs use every permutation in turn.
                     shared_ctx.perm_seq = static_cast<std::size_t>(t) / K;
                 }
-                Tree shape = grow_tree(ds, sketch_g.data(), sketch_h.data(), rp,
-                                       static_cast<std::size_t>(t) * K, ws, nullptr,
-                                       ctr_active ? &shared_ctx : nullptr);
+                // MITER_EXP_BRD=units: the sketch's hessians are the weights (sup h = 1 per
+                // row), the class leaves' are 2p(1-p) (rp's lambda below).
+                std::optional<Params> sketch_params;
+                if (brd_units) {
+                    sketch_params.emplace(rp);
+                    sketch_params->lambda_l2 =
+                        params.lambda_l2 * brd_unit_info(Objective::Regression, sample_weight);
+                }
+                Tree shape =
+                    grow_tree(ds, sketch_g.data(), sketch_h.data(),
+                              sketch_params ? *sketch_params : rp, static_cast<std::size_t>(t) * K,
+                              ws, nullptr, ctr_active ? &shared_ctx : nullptr);
+                round_ev = ws.sym.brd_dev;
                 if (ctr_active) {
                     finalize_pending_ctr_tables(ds, ctr_state, shared_ctx.target_y,
                                                 shared_ctx.prior, shared_ctx.sample_weight,
@@ -624,7 +727,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 const float* gq = g.data();
                 const float* h_ptr = h.data();
                 double* sc = scores.data();
-                const double lam = params.lambda_l2;
+                const double lam = rp.lambda_l2; // params' unless MITER_EXP_BRD=units
                 const double lr = rp.learning_rate;
                 const bool loo_f = ws.sym.loo_f;
                 const int a2 = ws.sym.a2;
@@ -778,6 +881,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         round_sig += ws.sym.step_sig;
                         round_tot += ws.sym.step_tot;
                     }
+                    if (brd_stop.on()) {
+                        const double dv = ws.sym.brd_dev;
+                        round_ev = std::max(round_ev, std::isfinite(dv) ? dv : -1.0);
+                    }
                     if (ctr_active) {
                         finalize_pending_ctr_tables(ds, ctr_state, ctr_ctx.target_y, ctr_ctx.prior,
                                                     ctr_ctx.sample_weight, params.ctr_prior_weight,
@@ -795,6 +902,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             if (!has_valid && step.wants_stats()) {
                 step.after_round(model.n_rounds(), round_sig, round_tot,
                                  std::numeric_limits<double>::quiet_NaN());
+            }
+            if (brd_stop.on() && brd_stop.after_round(round_ev)) {
+                break;
             }
             if (has_valid) {
                 const std::int16_t* valid_codes =
@@ -937,6 +1047,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     ws.sym.sh_hcap = (ws.sym.sh_r > 0.0 && !ws.sym.smallh_nocap && sample_weight.empty())
                          ? 0.25 / ws.sym.sh_r
                          : 0.0;
+    // MITER_EXP_BRD=phi: Var(g) / h = 1 for binary log loss (unweighted); regression keeps Smyth.
+    ws.sym.brd_u_ratio =
+        (ws.sym.brd.phi && objective == Objective::Binary && sample_weight.empty()) ? 1.0 : 0.0;
 
     bool ctr_active =
         ((params.max_ctr_complexity > 0 || params.max_ctr_complexity == kCtrComplexityAuto) &&
@@ -994,6 +1107,14 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     const bool step_stats = step.wants_stats() && params.grow_policy == GrowPolicy::Symmetric;
     ws.sym.step_stats = step_stats;
     Params round_params = params;
+    // MITER_EXP_BRD (research switch, off by default): units scales lambda (brd_unit_info), stop
+    // ends a fit without a validation set in-currency (BrdStop).
+    const bool brd_units = ws.sym.brd.units;
+    if (brd_units) {
+        round_params.lambda_l2 = params.lambda_l2 * brd_unit_info(objective, sample_weight);
+    }
+    BrdStop brd_stop(ws.sym.brd.stop && !has_valid && params.grow_policy == GrowPolicy::Symmetric,
+                     params.learning_rate);
     exp_step::PairedWindow pw;
     pw.init(valid_sample_weight);
     std::vector<float> pw_loss;
@@ -1001,7 +1122,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
 
     for (int t = 0; t < params.n_estimators; ++t) {
         round_params.learning_rate = step.eta();
-        const Params& rp = step.active() ? round_params : params;
+        const Params& rp = (step.active() || brd_units) ? round_params : params;
         if (params.time_limit > 0.0 && t > 0) {
             const double elapsed =
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - start_clock)
@@ -1031,6 +1152,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         if (!has_valid && step.wants_stats()) {
             step.after_round(model.trees.size(), round_sig, round_tot,
                              std::numeric_limits<double>::quiet_NaN());
+        }
+        if (brd_stop.on() && brd_stop.after_round(ws.sym.brd_dev)) {
+            break;
         }
         if (has_valid) {
             const std::int16_t* valid_codes =

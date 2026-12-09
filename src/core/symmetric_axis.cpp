@@ -566,6 +566,9 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     }
 
     if (n_used <= params.max_cat_to_onehot) {
+        // MITER_EXP_BRD=sparsebin (BRD v2.1 F4a): a binary column's children get the sandwich
+        // floor on their noise (eval_multi_leaf_gain_ug).
+        const bool snd_bin = pq != nullptr && pq->snd_bin && n_used == 2 && qh != nullptr;
         double pscore[kSymMaxLeaves] = {};
         if (qh != nullptr) {
             ugain_parent_scores(leaf_g, leaf_h, leaf_c, leaf_q, n_leaves, lam, pscore, pq);
@@ -601,12 +604,13 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                 }
             }
             double gain = 0.0;
-            const bool ok = (qh != nullptr)
-                                ? eval_multi_leaf_gain_ug(gl, hl, cl, ql, leaf_g, leaf_h, leaf_c,
-                                                          leaf_q, pscore, n_leaves, lam, min_h,
-                                                          min_c, min_gain, gain, pq)
-                                : eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, pscore,
-                                                       n_leaves, lam, min_h, min_c, min_gain, gain);
+            const bool ok =
+                (qh != nullptr)
+                    ? eval_multi_leaf_gain_ug(gl, hl, cl, ql, leaf_g, leaf_h, leaf_c, leaf_q,
+                                              pscore, n_leaves, lam, min_h, min_c, min_gain, gain,
+                                              pq, 0.0, 0.0, snd_bin)
+                    : eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, pscore, n_leaves,
+                                           lam, min_h, min_c, min_gain, gain);
             if (ok && gain > cand.gain) {
                 cand.gain = gain;
                 best_b = static_cast<std::int32_t>(b);
@@ -658,7 +662,8 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
             }
         }
         eb_tau2 = ebcat_tau2(fh, n_leaves, nb, nb, leaf_c, ebcat_v, eb_m,
-                             (pq != nullptr || qh != nullptr) ? eb_v : nullptr, sh_r, sh_hc);
+                             (pq != nullptr || qh != nullptr) ? eb_v : nullptr, sh_r, sh_hc,
+                             pq != nullptr && pq->sc_q);
         if (!(eb_tau2 > 0.0)) {
             return cand;
         }

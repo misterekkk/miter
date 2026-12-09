@@ -2,7 +2,9 @@
 // split searches in symmetric_{axis,ctr,efb,oblique}.cpp export to symmetric_tree.cpp.
 #pragma once
 
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -40,6 +42,8 @@ struct UgNoise {
     double d0 = std::numeric_limits<double>::infinity();
     double sh_r = 0.0;
     double sh_hcap = 0.0; // SMALLH: sup h per row (the cap of sec_h is rows * sh_hcap); 0 = none
+    bool sc_q = false;    // MITER_EXP_BRD=catsc: EBCAT's D from sc_2ll (ebcat_tau2)
+    bool snd_bin = false; // MITER_EXP_BRD=sparsebin: sandwich floor on binary categoricals
 };
 
 inline UgNoise ug_noise_of(const SymmetricWorkspace& sym) noexcept {
@@ -49,6 +53,8 @@ inline UgNoise ug_noise_of(const SymmetricWorkspace& sym) noexcept {
         pq.d0 = sym.ug_d0;
         pq.sh_r = sym.sh_r;
         pq.sh_hcap = sym.sh_hcap;
+        pq.sc_q = sym.brd.catsc;
+        pq.snd_bin = sym.brd.sparsebin;
     }
     return pq;
 }
@@ -193,16 +199,25 @@ inline bool eval_multi_leaf_gain(const double* gl_arr, const double* hl_arr,
     return true;
 }
 
+// MITER_EXP_BRD=sparsebin: the sandwich noise of a unit with c rows, gradient sum G, hessian sum
+// H and sum of g^2 Q around the score shift mu: sum (g_i - hbar mu)^2, hbar = H / c (>= 0).
+inline double sandwich_q(double q, double g, double h, std::int32_t c, double mu) noexcept {
+    if (c <= 0) {
+        return 0.0;
+    }
+    const double hb = h / static_cast<double>(c);
+    const double s = q - 2.0 * mu * hb * g + mu * mu * hb * hb * static_cast<double>(c);
+    return (s > 0.0 && std::isfinite(s)) ? s : 0.0;
+}
+
 // MITER_EXP_UGAIN: eval_multi_leaf_gain with the debiased child scores (G^2 - Q) / (H + lam).
 // parent_score holds the parents' debiased scores (ugain_parent_scores).
-inline bool eval_multi_leaf_gain_ug(const double* gl_arr, const double* hl_arr,
-                                    const std::int32_t* cl_arr, const double* ql_arr,
-                                    const double* leaf_g, const double* leaf_h,
-                                    const std::int32_t* leaf_c, const double* leaf_q,
-                                    const double* parent_score, std::size_t n_leaves, double lam,
-                                    double min_h, std::int32_t min_c, double min_gain,
-                                    double& total_gain_out, const UgNoise* pq = nullptr,
-                                    double sh_r = 0.0, double sh_hcap = 0.0) noexcept {
+inline bool eval_multi_leaf_gain_ug(
+    const double* gl_arr, const double* hl_arr, const std::int32_t* cl_arr, const double* ql_arr,
+    const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c, const double* leaf_q,
+    const double* parent_score, std::size_t n_leaves, double lam, double min_h, std::int32_t min_c,
+    double min_gain, double& total_gain_out, const UgNoise* pq = nullptr, double sh_r = 0.0,
+    double sh_hcap = 0.0, bool snd = false) noexcept {
     // MITER_EXP_SMALLH: pq's sh_r, or (no pq: EBCAT's posterior Q) the caller's.
     if (pq != nullptr) {
         sh_r = pq->sh_r;
@@ -233,8 +248,17 @@ inline bool eval_multi_leaf_gain_ug(const double* gl_arr, const double* hl_arr,
         }
         const double gl = gl_arr[l];
         const double gr = leaf_g[l] - gl;
-        const double ql = ug_child_q(pq, l, gl, hl, cl, ql_arr[l]);
-        const double qr = ug_child_q(pq, l, gr, hr, cr, leaf_q[l] - ql_arr[l]);
+        double ql = ug_child_q(pq, l, gl, hl, cl, ql_arr[l]);
+        double qr = ug_child_q(pq, l, gr, hr, cr, leaf_q[l] - ql_arr[l]);
+        if (snd) {
+            // MITER_EXP_BRD=sparsebin: the noise of a child's G is at least its Huber-White
+            // sandwich, sum over its rows of (g_i - h_i mu)^2 with mu = G / H of the parent
+            // (the no-split model), here with each child's mean hessian for h_i (exact for one
+            // row and for unit hessians): Q - 2 mu Hbar G + mu^2 Hbar^2 n.
+            const double mu = (leaf_h[l] > 0.0) ? leaf_g[l] / leaf_h[l] : 0.0;
+            ql = std::max(ql, sandwich_q(ql_arr[l], gl, hl, cl, mu));
+            qr = std::max(qr, sandwich_q(leaf_q[l] - ql_arr[l], gr, hr, cr, mu));
+        }
         total_gain +=
             (gl * gl - ql) / ug_den(gl, hl, lam, sh_r, static_cast<double>(cl) * sh_hcap) +
             (gr * gr - qr) / ug_den(gr, hr, lam, sh_r, static_cast<double>(cr) * sh_hcap) -

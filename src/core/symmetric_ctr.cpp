@@ -770,7 +770,8 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             double eb_ps[kSymMaxLeaves];
             if (eb) {
                 eb_tau2 = ebcat_tau2(hist_f, n_leaves, stride, stride, leaf_c, sym.ebcat_v_cur,
-                                     eb_m, (pq != nullptr) ? eb_v : nullptr, sh_r, sh_hc);
+                                     eb_m, (pq != nullptr) ? eb_v : nullptr, sh_r, sh_hc,
+                                     pq != nullptr && pq->sc_q);
                 if (!(eb_tau2 > 0.0)) {
                     job_results[ji] = CtrSplitCandidate{};
                     continue;

@@ -199,6 +199,26 @@ struct SymmetricWorkspace {
     // per-leaf factor (exp_noise::leaf_tau2).
     bool smallh = false;
     bool smallh_eb = false;
+    // MITER_EXP_BRD (research switch, off by default; notes/miter_v2/PORT_W1.md): pieces of the
+    // BRD v2.1 prototype (notes/gemini_brd_v21/REPORT.md) on this engine, one token each (see
+    // brd_config_from_env). Read by prepare; the booster reads it too (units, phi, stop).
+    struct BrdConfig {
+        bool units = false;     // F2c/F2d: lambda in units of one row's sup hessian (booster)
+        bool phi = false;       // F2b: one empirical-Bayes classification phi per level
+        bool sparsebin = false; // F4a: sandwich floor of a binary categorical's child noise
+        bool stop = false;      // F8: in-currency stop without a validation set (booster)
+        bool mccal = false;     // F5: per-class MAXT calibration streams (without SMALLH)
+        bool catsc = false;     // F5 / §6.2: EBCAT's DerSimonian-Laird Q from sc_2ll (SMALLH)
+        [[nodiscard]] bool any() const {
+            return units || phi || sparsebin || stop || mccal || catsc;
+        }
+    } brd;
+    // BRD phi: Var(g_i) / h_i at nominal dispersion (exp_noise::eb_var_phi), set by the booster:
+    // 1 binary, 1/2 softmax; 0 = keep the Smyth fit (regression, sample weights, shared sketch).
+    double brd_u_ratio = 0.0;
+    // BRD stop: the last tree's root-level evidence above MAXT's bar, (gain - kappa tau_0 nu) /
+    // (2 nu) (about nats); -inf when the root had no valid candidate.
+    double brd_dev = 0.0;
     double sh_r = 0.0;
     // sh_hcap: sup h per row, 1 / (4 R), for the smoothness cap of exp_noise::sec_h (rows *
     // sh_hcap); set by the booster with sh_r; 0 with sample weights (rows * sup h unknown) or the
@@ -337,6 +357,12 @@ int oblw_from_env();
 // exp_noise::sec_h: bit 4). Throws std::invalid_argument on another value, and when it is on
 // without MITER_EXP_UGAIN=pq (its gains are the pooled-noise debiased gains).
 int smallh_from_env();
+
+// MITER_EXP_BRD: unset / "0" = off; else a comma list of the tokens units, phi, sparsebin, stop,
+// mccal, catsc, or "all" (every token). Throws std::invalid_argument on another token and when a
+// token's base is missing: phi, sparsebin and catsc need MITER_EXP_UGAIN=pq, catsc also
+// MITER_EXP_SMALLH, stop and mccal MITER_EXP_MAXT.
+SymmetricWorkspace::BrdConfig brd_config_from_env();
 
 // MITER_EXP_SMALLH's R for an objective (exp_noise::sec_h): 1 binary, 1/2 multiclass (miter's
 // softmax hessian 2p(1-p)), 0 regression.
