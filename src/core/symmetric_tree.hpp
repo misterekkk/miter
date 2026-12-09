@@ -229,6 +229,10 @@ struct SymmetricWorkspace {
     // calibration of each stream is kept in maxt_streams while another stream's is in use.
     std::size_t maxt_stream = 0U;
     std::size_t maxt_loaded = 0U;
+    // MITER_EXP_BRD=mccal: the class stream's own round (the booster's t), on which MAXT's recal
+    // doubling schedule runs instead of the global tree index t K + k (at K = 3 class 0's trees
+    // 3t never hit a power of 2). SIZE_MAX = schedule on the tree index (every other fit).
+    std::size_t maxt_round = static_cast<std::size_t>(-1);
     struct MaxtStreamCal {
         bool calibrated = false;
         std::array<double, 8> tau{};

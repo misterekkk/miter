@@ -878,6 +878,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         ctr_ctx.perm_seq = static_cast<std::size_t>(t); // one per round
                     }
                     ws.sym.maxt_stream = k; // MITER_EXP_SMALLH: per-class calibration
+                    // MITER_EXP_BRD=mccal: the stream's recal schedule runs on its own round t.
+                    ws.sym.maxt_round = ws.sym.brd.mccal ? static_cast<std::size_t>(t)
+                                                         : static_cast<std::size_t>(-1);
                     Tree tree = grow_tree(ds, g.data() + k * n, h.data() + k * n, rp,
                                           static_cast<std::size_t>(t) * K + k, ws,
                                           scores.data() + k * n, ctr_active ? &ctr_ctx : nullptr);

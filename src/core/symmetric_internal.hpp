@@ -44,6 +44,9 @@ struct UgNoise {
     double sh_hcap = 0.0; // SMALLH: sup h per row (the cap of sec_h is rows * sh_hcap); 0 = none
     bool sc_q = false;    // MITER_EXP_BRD=catsc: EBCAT's D from sc_2ll (ebcat_tau2)
     bool snd_bin = false; // MITER_EXP_BRD=sparsebin: sandwich floor on binary categoricals
+    // MITER_EXP_BRD=phi: phi is per raw hessian unit (exp_noise::eb_var_phi), so a unit's pooled
+    // noise is H phi with its raw H; SMALLH's secant H~ stays in the gain's denominator only.
+    bool q_raw_h = false;
 };
 
 inline UgNoise ug_noise_of(const SymmetricWorkspace& sym) noexcept {
@@ -55,6 +58,7 @@ inline UgNoise ug_noise_of(const SymmetricWorkspace& sym) noexcept {
         pq.sh_hcap = sym.sh_hcap;
         pq.sc_q = sym.brd.catsc;
         pq.snd_bin = sym.brd.sparsebin;
+        pq.q_raw_h = sym.brd.phi && sym.brd_u_ratio > 0.0;
     }
     return pq;
 }
@@ -65,7 +69,9 @@ inline double ug_child_q(const UgNoise* pq, std::size_t l, double g, double h, s
                ? q
                : exp_noise::child_q(
                      pq->phi[l], pq->d0, g,
-                     exp_noise::sec_h(g, h, pq->sh_r, static_cast<double>(c) * pq->sh_hcap),
+                     pq->q_raw_h
+                         ? h
+                         : exp_noise::sec_h(g, h, pq->sh_r, static_cast<double>(c) * pq->sh_hcap),
                      static_cast<double>(c), q);
 }
 
@@ -199,15 +205,31 @@ inline bool eval_multi_leaf_gain(const double* gl_arr, const double* hl_arr,
     return true;
 }
 
-// MITER_EXP_BRD=sparsebin: the sandwich noise of a unit with c rows, gradient sum G, hessian sum
-// H and sum of g^2 Q around the score shift mu: sum (g_i - hbar mu)^2, hbar = H / c (>= 0).
-inline double sandwich_q(double q, double g, double h, std::int32_t c, double mu) noexcept {
-    if (c <= 0) {
-        return 0.0;
+// MITER_EXP_BRD=sparsebin: categorical columns with at most this many bins get the exact sandwich
+// histogram (snd_build_qhist); the floor acts when exactly 2 of their levels are used.
+inline constexpr std::size_t kSndMaxBins = 4U;
+
+// MITER_EXP_BRD=sparsebin (BRD v2.1 F4a, the prototype's q_snd): the Huber-White sandwich of each
+// (leaf, bin) unit, sum over its rows of (g_i - h_i mu_l)^2 with mu_l = G_l / H_l of the leaf (the
+// no-split model), into qh[l * stride + bin].h (the Q histogram's free field; .g and .c are left
+// alone). Rows in increasing t: thread-count independent.
+inline void snd_build_qhist(const std::uint8_t* col, const std::uint32_t* rows, std::size_t n_root,
+                            bool is_contiguous, const std::uint8_t* leaf_ids, const float* g,
+                            const float* h, const double* leaf_g, const double* leaf_h,
+                            std::size_t n_leaves, std::size_t stride, HistBin* qh) noexcept {
+    double mu[kSymMaxLeaves];
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        mu[l] = (leaf_h[l] > 0.0) ? leaf_g[l] / leaf_h[l] : 0.0;
+        for (std::size_t b = 0; b < stride; ++b) {
+            qh[l * stride + b].h = 0.0;
+        }
     }
-    const double hb = h / static_cast<double>(c);
-    const double s = q - 2.0 * mu * hb * g + mu * mu * hb * hb * static_cast<double>(c);
-    return (s > 0.0 && std::isfinite(s)) ? s : 0.0;
+    for (std::size_t t = 0; t < n_root; ++t) {
+        const std::size_t r = is_contiguous ? t : rows[t];
+        const std::size_t l = leaf_ids[t];
+        const double e = static_cast<double>(g[t]) - static_cast<double>(h[t]) * mu[l];
+        qh[l * stride + col[r]].h += e * e;
+    }
 }
 
 // MITER_EXP_UGAIN: eval_multi_leaf_gain with the debiased child scores (G^2 - Q) / (H + lam).
@@ -217,7 +239,7 @@ inline bool eval_multi_leaf_gain_ug(
     const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c, const double* leaf_q,
     const double* parent_score, std::size_t n_leaves, double lam, double min_h, std::int32_t min_c,
     double min_gain, double& total_gain_out, const UgNoise* pq = nullptr, double sh_r = 0.0,
-    double sh_hcap = 0.0, bool snd = false) noexcept {
+    double sh_hcap = 0.0, const double* snd_l = nullptr, const double* snd_tot = nullptr) noexcept {
     // MITER_EXP_SMALLH: pq's sh_r, or (no pq: EBCAT's posterior Q) the caller's.
     if (pq != nullptr) {
         sh_r = pq->sh_r;
@@ -250,14 +272,12 @@ inline bool eval_multi_leaf_gain_ug(
         const double gr = leaf_g[l] - gl;
         double ql = ug_child_q(pq, l, gl, hl, cl, ql_arr[l]);
         double qr = ug_child_q(pq, l, gr, hr, cr, leaf_q[l] - ql_arr[l]);
-        if (snd) {
+        if (snd_l != nullptr) {
             // MITER_EXP_BRD=sparsebin: the noise of a child's G is at least its Huber-White
             // sandwich, sum over its rows of (g_i - h_i mu)^2 with mu = G / H of the parent
-            // (the no-split model), here with each child's mean hessian for h_i (exact for one
-            // row and for unit hessians): Q - 2 mu Hbar G + mu^2 Hbar^2 n.
-            const double mu = (leaf_h[l] > 0.0) ? leaf_g[l] / leaf_h[l] : 0.0;
-            ql = std::max(ql, sandwich_q(ql_arr[l], gl, hl, cl, mu));
-            qr = std::max(qr, sandwich_q(leaf_q[l] - ql_arr[l], gr, hr, cr, mu));
+            // (snd_build_qhist; snd_tot = the parent's, so the right child's = the rest).
+            ql = std::max(ql, snd_l[l]);
+            qr = std::max(qr, std::max(snd_tot[l] - snd_l[l], 0.0));
         }
         total_gain +=
             (gl * gl - ql) / ug_den(gl, hl, lam, sh_r, static_cast<double>(cl) * sh_hcap) +
@@ -286,7 +306,8 @@ inline void ugain_parent_scores(const double* leaf_g, const double* leaf_h,
         // MITER_EXP_UGAIN=pq: the parent's Q is H * its posterior phi (SMALLH: H~ * phi).
         const double hs =
             exp_noise::sec_h(leaf_g[l], leaf_h[l], sh_r, static_cast<double>(leaf_c[l]) * sh_hcap);
-        const double q = (pq == nullptr) ? leaf_q[l] : hs * pq->phi[l];
+        // MITER_EXP_BRD=phi: H phi with the raw H (UgNoise::q_raw_h).
+        const double q = (pq == nullptr) ? leaf_q[l] : (pq->q_raw_h ? leaf_h[l] : hs) * pq->phi[l];
         out[l] = (leaf_c[l] > 0 && (leaf_h[l] + lam) > 0.0)
                      ? (leaf_g[l] * leaf_g[l] - q) / (hs + lam)
                      : 0.0;

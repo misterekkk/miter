@@ -568,7 +568,18 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     if (n_used <= params.max_cat_to_onehot) {
         // MITER_EXP_BRD=sparsebin (BRD v2.1 F4a): a binary column's children get the sandwich
         // floor on their noise (eval_multi_leaf_gain_ug).
-        const bool snd_bin = pq != nullptr && pq->snd_bin && n_used == 2 && qh != nullptr;
+        // (the sandwich sums are in qh's .h field, snd_build_qhist).
+        const bool snd_bin =
+            pq != nullptr && pq->snd_bin && n_used == 2 && qh != nullptr && nb <= kSndMaxBins;
+        double snd_tot[kSymMaxLeaves] = {};
+        double snd_l[kSymMaxLeaves] = {};
+        if (snd_bin) {
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                for (std::uint16_t b = 0; b < nb; ++b) {
+                    snd_tot[l] += qh[l * nb + b].h;
+                }
+            }
+        }
         double pscore[kSymMaxLeaves] = {};
         if (qh != nullptr) {
             ugain_parent_scores(leaf_g, leaf_h, leaf_c, leaf_q, n_leaves, lam, pscore, pq);
@@ -596,6 +607,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                     hl[l] = hb.h;
                     cl[l] = hb.c;
                     ql[l] = (qh != nullptr) ? qh[l * nb + b].g : 0.0;
+                    snd_l[l] = snd_bin ? qh[l * nb + b].h : 0.0;
                 } else {
                     gl[l] = 0.0;
                     hl[l] = 0.0;
@@ -604,13 +616,13 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                 }
             }
             double gain = 0.0;
-            const bool ok =
-                (qh != nullptr)
-                    ? eval_multi_leaf_gain_ug(gl, hl, cl, ql, leaf_g, leaf_h, leaf_c, leaf_q,
-                                              pscore, n_leaves, lam, min_h, min_c, min_gain, gain,
-                                              pq, 0.0, 0.0, snd_bin)
-                    : eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, pscore, n_leaves,
-                                           lam, min_h, min_c, min_gain, gain);
+            const bool ok = (qh != nullptr)
+                                ? eval_multi_leaf_gain_ug(
+                                      gl, hl, cl, ql, leaf_g, leaf_h, leaf_c, leaf_q, pscore,
+                                      n_leaves, lam, min_h, min_c, min_gain, gain, pq, 0.0, 0.0,
+                                      snd_bin ? snd_l : nullptr, snd_bin ? snd_tot : nullptr)
+                                : eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, pscore,
+                                                       n_leaves, lam, min_h, min_c, min_gain, gain);
             if (ok && gain > cand.gain) {
                 cand.gain = gain;
                 best_b = static_cast<std::int32_t>(b);

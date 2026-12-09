@@ -839,6 +839,7 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     sh_r = 0.0; // the booster sets the loss's R
     maxt_stream = 0U;
     maxt_loaded = 0U;
+    maxt_round = static_cast<std::size_t>(-1);
     maxt_streams.clear();
     maxt_in_cal = false;
     maxt_calibrated = false;
@@ -988,13 +989,15 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // spread and tails), which change as the fit absorbs the signal; a bar from tree 0 only can sit
     // far above every later level (Internet-Ads: no level beat it after tree ~50). The shadows are
     // re-run at trees 1, 2, 4, 8, ... (a doubling schedule: O(log T) calibrations).
-    if (sym.maxt.on && sym.maxt.recal && sym.maxt_calibrated && !sym.maxt_in_cal &&
-        tree_index > 0U && (tree_index & (tree_index - 1U)) == 0U &&
-        tree_index != sym.maxt_last_cal) {
+    // MITER_EXP_BRD=mccal: per class stream, on the stream's own round (sym.maxt_round).
+    const std::size_t sched =
+        (sym.maxt_round != static_cast<std::size_t>(-1)) ? sym.maxt_round : tree_index;
+    if (sym.maxt.on && sym.maxt.recal && sym.maxt_calibrated && !sym.maxt_in_cal && sched > 0U &&
+        (sched & (sched - 1U)) == 0U && sched != sym.maxt_last_cal) {
         sym.maxt_calibrated = false;
     }
     if ((sym.maxt.on || sym.u2.a1 == 3) && !sym.maxt_calibrated && !sym.maxt_in_cal) {
-        sym.maxt_last_cal = tree_index;
+        sym.maxt_last_cal = sched;
         const auto t0 = std::chrono::steady_clock::now();
         sym.maxt_in_cal = true;
         sym.maxt_gflip.resize(n);
@@ -1660,6 +1663,16 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
         };
 
+        // MITER_EXP_BRD=sparsebin: the exact sandwich histogram of a categorical column with few
+        // bins (after ug_build_q, which keeps .h out of its subtraction state).
+        const auto snd_build_q = [&](const std::uint8_t* col, std::size_t stride,
+                                     HistBin* qh) noexcept {
+            if (pqp != nullptr && pqp->snd_bin && stride <= sym_detail::kSndMaxBins) {
+                sym_detail::snd_build_qhist(col, rows, n_root, is_contiguous, leaf_ids, g_seq,
+                                            h_seq, leaf_g, leaf_h, n_leaves, stride, qh);
+            }
+        };
+
         // 1. Axis-aligned numeric splits (bundled features first: one pass per bundle).
         if (n_num_act > 0U && !sym.efb_bundles.empty()) {
             for (std::size_t bi = 0U; bi < sym.efb_bundles.size(); ++bi) {
@@ -1874,6 +1887,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     if (ug_mode > 0) {
                         qh_f = sym.ug_qhist.data() + tid * 4U * sym.max_level_leaves * 256U;
                         ug_build_q(f, col, nb, qh_f);
+                        snd_build_q(col, nb, qh_f);
                     }
                     cand_res[idx] = scan_sym_cat_feature(
                         f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
@@ -1905,6 +1919,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     if (ug_mode > 0) {
                         qh_f = sym.ug_qhist.data();
                         ug_build_q(f, col, nb, qh_f);
+                        snd_build_q(col, nb, qh_f);
                     }
                     const CatSplitCandidate c = scan_sym_cat_feature(
                         f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
@@ -2251,8 +2266,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     const double hs =
                         exp_noise::sec_h(honest_pg[pl], honest_ph[pl], pqp ? sh_r : 0.0,
                                          static_cast<double>(honest_pc[pl]) * sh_hc);
-                    const double qp =
-                        (pqp == nullptr) ? qc[2U * pl] + qc[2U * pl + 1U] : hs * pqp->phi[pl];
+                    const double qp = (pqp == nullptr)
+                                          ? qc[2U * pl] + qc[2U * pl + 1U]
+                                          : (pqp->q_raw_h ? honest_ph[pl] : hs) * pqp->phi[pl];
                     dg -= (honest_pg[pl] * honest_pg[pl] - qp) / (hs + lam);
                 }
             }
@@ -2501,6 +2517,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     const bool sh_eb = sym.smallh_eb && !in_cal;
     double a2_phi[kSymMaxLeaves] = {};
     double eb_lam[kSymMaxLeaves] = {};
+    // MITER_EXP_BRD=phi: one raw-unit phi, so Q = H phi with the raw H (UgNoise::q_raw_h).
+    const bool brd_qraw = sym.brd.phi && sym.brd_u_ratio > 0.0;
     if (a2 > 0 || sym.step_stats || sh_eb) {
         for (std::size_t t = 0; t < n_root; ++t) {
             const auto gv = static_cast<double>(g_exact[t]);
@@ -2511,7 +2529,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             for (std::size_t l = 0; l < n_final_leaves; ++l) {
                 cnt[l] = static_cast<double>(leaf_c[l]);
             }
-            if (sym.brd.phi && sym.brd_u_ratio > 0.0) {
+            if (brd_qraw) {
                 // MITER_EXP_BRD=phi: the final leaves' one phi (exp_noise::eb_var_phi).
                 const double ph = exp_noise::eb_var_phi(n_root, g_exact, h_exact, leaf_ids, nullptr,
                                                         n_final_leaves, sym.brd_u_ratio, 2.0);
@@ -2523,7 +2541,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             double hs[kSymMaxLeaves];
             for (std::size_t l = 0; l < n_final_leaves; ++l) {
                 hs[l] = exp_noise::sec_h(leaf_g[l], leaf_h[l], sh_r, cnt[l] * sh_hc);
-                leaf_q2[l] = hs[l] * a2_phi[l];
+                leaf_q2[l] = (brd_qraw ? leaf_h[l] : hs[l]) * a2_phi[l]; // BRD phi: raw H
             }
             if (sh_eb) {
                 const double tau2 = exp_noise::leaf_tau2(n_final_leaves, cnt, leaf_g, hs, a2_phi);
@@ -2598,7 +2616,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 double q_loo = leaf_q2[l] - gi * gi;
                 if (a2_pq) {
                     // SMALLH (sh_r > 0): the leave-one-out unit's own secant information.
-                    q_loo = (sh_r > 0.0)
+                    q_loo = (sh_r > 0.0 && !brd_qraw)
                                 ? exp_noise::sec_h(leaf_g[l] - gi, leaf_h[l] - hi, sh_r,
                                                    static_cast<double>(leaf_c[l] - 1) * sh_hc) *
                                       a2_phi[l]
