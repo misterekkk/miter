@@ -456,3 +456,32 @@ def test_all_thread_count_independent(kind: str) -> None:
     a = _pred(kind, _fit(kind, "all", sh, n_jobs=1))
     b = _pred(kind, _fit(kind, "all", sh, n_jobs=4))
     np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize("ugain", [True, False])
+def test_obl_acts_and_is_thread_count_independent(ugain: bool) -> None:
+    """MITER_EXP_BRD=obl: whitened oblique directions with exact integer projections and hybrid bins, on the
+    UGAIN path and on the plain exact path; n_jobs does not change a bit."""
+    rng = np.random.default_rng(11)
+    n = 600
+    a = rng.normal(size=n)
+    X = np.column_stack(
+        [a, 0.95 * a + 0.3 * rng.normal(size=n), rng.normal(size=(n, 3))]
+    )
+    y = (X[:, 0] - X[:, 1] + 0.3 * rng.normal(size=n) > 0).astype(int)
+    env = dict(_FULL) if ugain else {k: None for k in _FULL}
+    out = []
+    for brd, nj in (("obl", 1), ("obl", 4), (None, 1)):
+        m = MiterClassifier(
+            n_estimators=30,
+            max_depth=4,
+            lambda_l2=1.0,
+            random_state=3,
+            n_jobs=nj,
+            early_stopping_rounds=None,
+        )
+        with _env({**env, "MITER_EXP_BRD": brd}):
+            m.fit(X, y)
+        out.append(m.predict_proba(X))
+    np.testing.assert_array_equal(out[0], out[1])
+    assert not np.array_equal(out[0], out[2])
