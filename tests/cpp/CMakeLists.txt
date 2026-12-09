@@ -23,6 +23,7 @@ add_executable(miter_tests
     test_exp_a1sf.cpp
     test_exp_brd.cpp
     test_exp_obl.cpp
+    test_exp_brd_core.cpp
 )
 
 target_include_directories(miter_tests PRIVATE

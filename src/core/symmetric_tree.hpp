@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/exp_brd.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_obl.hpp"
 #include "core/histogram.hpp"
@@ -211,10 +212,49 @@ struct SymmetricWorkspace {
         bool mccal = false;     // F5: per-class MAXT calibration streams (without SMALLH)
         bool catsc = false;     // F5 / §6.2: EBCAT's DerSimonian-Laird Q from sc_2ll (SMALLH)
         bool obl = false;       // v2.1 whitened oblique directions, exact projections (exp_obl)
+        // MITER_EXP_BRD=core (= wy,ebdq,bp; notes/miter_v2/PORT_CORE.md, core/exp_brd.hpp):
+        bool wy = false;   // stage 5: joint WY bar, Storey m_bar, SBB evidence, lookahead keep
+        bool ebdq = false; // EBDQ depth for evidence-free trees (needs wy)
+        bool bp = false;   // stage 6: Gaussian tree posterior + exact 1-D MAP leaves (needs wy)
         [[nodiscard]] bool any() const {
-            return units || phi || sparsebin || stop || mccal || catsc || obl;
+            return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp;
         }
     } brd;
+    // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth
+    // (depths >= 3 use depth 2's), recalibrated at the stream's rounds 0, 16, 64, 256, 1024, ...
+    struct BrdCoreStream {
+        bool calibrated = false;
+        std::size_t last_round = static_cast<std::size_t>(-1);
+        std::array<exp_brd::WyCal, 8> cal{};
+    };
+    std::vector<BrdCoreStream> brd_streams;
+    // MITER_EXP_BRD=ebdq: the fit's evidence-backed trees' votes sum_{d < k*} q_d (one list for
+    // the fit, as the prototype's shared calibration state).
+    std::vector<double> brd_votes;
+    // A wy shadow (maxt_in_cal with wy): the largest U = -ln p_adj per depth 0..2 over the
+    // axis / categorical / CTR families (ac) and over the oblique winner (ob), and the counts
+    // of candidate features (m_ac) and oblique directions (m_ob) at the root.
+    std::array<double, 3> brd_sh_ac{};
+    std::array<double, 3> brd_sh_ob{};
+    double brd_sh_mac = 0.0;
+    double brd_sh_mob = 0.0;
+    // The current level's candidate log p-values (wy), and whether each is the oblique winner.
+    std::vector<double> brd_lps;
+    std::vector<char> brd_lp_obl;
+    std::vector<float> brd_gperm; // a shadow's permuted gradients
+    std::vector<float> brd_hperm;
+    // Set by the booster for MITER_EXP_BRD=bp: the objective of the tree's leaves (0 = Gaussian
+    // posterior mean, also the shared multiclass sketch; 1 = Bernoulli MAP; 2 = softmax MAP of
+    // class brd_k of brd_K), the labels, the sample weights (nullptr: unit), the scores before the
+    // tree (multiclass: the round's start, class-major K x n; binary: nullptr, the grower's
+    // train_scores) and one row's information l_unit (sup h x mean weight).
+    int brd_obj = 0;
+    const double* brd_y = nullptr;
+    const double* brd_w = nullptr;
+    const double* brd_F = nullptr;
+    std::size_t brd_K = 1U;
+    std::size_t brd_k = 0U;
+    double brd_lunit = 1.0;
     // MITER_EXP_BRD=obl: the fit's unit-SD statistics and correlations of the eligible codes
     // (built at the first oblique search of the fit).
     exp_obl::Whitener obl_wh;

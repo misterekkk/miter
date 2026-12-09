@@ -631,6 +631,18 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         BrdStop brd_stop(ws.sym.brd.stop && !has_valid && !shared &&
                              params.grow_policy == GrowPolicy::Symmetric,
                          params.learning_rate);
+        // MITER_EXP_BRD=bp: the class trees' exact softmax MAP leaves read the labels, the weights
+        // and the scores at the round's start (brd_F0); the shared sketch's leaves are the
+        // booster's K Newton vectors below (the grower's Gaussian leaf is discarded).
+        std::vector<double> brd_F0;
+        if (ws.sym.brd.bp) {
+            ws.sym.brd_obj = shared ? 0 : 2;
+            ws.sym.brd_y = y.data();
+            ws.sym.brd_w = sample_weight.empty() ? nullptr : sample_weight.data();
+            ws.sym.brd_K = K;
+            ws.sym.brd_lunit = brd_unit_info(shared ? Objective::Regression : Objective::Multiclass,
+                                             sample_weight);
+        }
         exp_step::PairedWindow pw;
         pw.init(valid_sample_weight);
         std::vector<float> pw_loss;
@@ -654,6 +666,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
 
             compute_multiclass_gradients(scores.data(), n, k_classes, y, sample_weight, g.data(),
                                          h.data(), params.n_jobs);
+            if (ws.sym.brd.bp && !shared) {
+                brd_F0.assign(scores.begin(), scores.end());
+                ws.sym.brd_F = brd_F0.data();
+            }
             if (shared) {
                 // One symmetric structure per round, grown on a random projection of the K
                 // gradients (fresh Gaussian coefficients each round, unit hessians); each class
@@ -704,6 +720,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     sketch_params.emplace(rp);
                     sketch_params->lambda_l2 =
                         params.lambda_l2 * brd_unit_info(Objective::Regression, sample_weight);
+                }
+                if (ws.sym.brd.wy) {
+                    ws.sym.maxt_round = static_cast<std::size_t>(t); // wy's schedule: the round
                 }
                 Tree shape =
                     grow_tree(ds, sketch_g.data(), sketch_h.data(),
@@ -881,9 +900,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     // Per-class streams (MITER_EXP_SMALLH, MITER_EXP_BRD=mccal): a stream's recal
                     // schedule runs on its own round t, not on the tree index t K + k (where class
                     // 0 of K = 3 never recalibrated after tree 0; bug-perclass-recal-index).
-                    ws.sym.maxt_round = (ws.sym.brd.mccal || ws.sym.smallh)
+                    ws.sym.maxt_round = (ws.sym.brd.mccal || ws.sym.smallh || ws.sym.brd.wy)
                                             ? static_cast<std::size_t>(t)
                                             : static_cast<std::size_t>(-1);
+                    ws.sym.brd_k = k; // MITER_EXP_BRD=bp: the class of the softmax MAP
                     Tree tree = grow_tree(ds, g.data() + k * n, h.data() + k * n, rp,
                                           static_cast<std::size_t>(t) * K + k, ws,
                                           scores.data() + k * n, ctr_active ? &ctr_ctx : nullptr);
@@ -1125,6 +1145,17 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     }
     BrdStop brd_stop(ws.sym.brd.stop && !has_valid && params.grow_policy == GrowPolicy::Symmetric,
                      params.learning_rate);
+    // MITER_EXP_BRD=bp: binary leaves are the exact Bernoulli MAP (labels, weights; the scores are
+    // the grower's train_scores); regression leaves the Gaussian posterior mean.
+    if (ws.sym.brd.bp) {
+        ws.sym.brd_obj = (objective == Objective::Binary) ? 1 : 0;
+        ws.sym.brd_y = y.data();
+        ws.sym.brd_w = sample_weight.empty() ? nullptr : sample_weight.data();
+        ws.sym.brd_F = nullptr;
+        ws.sym.brd_K = 1U;
+        ws.sym.brd_k = 0U;
+        ws.sym.brd_lunit = brd_unit_info(objective, sample_weight);
+    }
     exp_step::PairedWindow pw;
     pw.init(valid_sample_weight);
     std::vector<float> pw_loss;
