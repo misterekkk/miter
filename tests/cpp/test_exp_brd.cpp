@@ -205,3 +205,26 @@ TEST(ExpBrd, SandwichFloorBoundsOneRowSpike) {
                 10.0 - 2.0 * 0.2 * 1.0 * 4.0 + 0.04 * 1.0 * 5.0, 1e-12);
     EXPECT_EQ(miter::sym_detail::sandwich_q(1.0, 0.0, 1.0, 0, 0.5), 0.0);
 }
+
+// EBCAT's DerSimonian-Laird tau2 under SMALLH: with catsc a confidently wrong bin's D term is its
+// sc_2ll (about twice the secant quadratic form), so tau2 rises; without SMALLH (sh_r = 0) the
+// switch changes nothing.
+TEST(ExpBrd, EbcatTau2CatscRaisesTau) {
+    const std::vector<miter::HistBin> bins = {
+        {40.0, 1.0, 50}, {-40.0, 1.0, 50}, {0.5, 10.0, 50}, {-0.5, 10.0, 50}};
+    double m = 0.0;
+    const double t_plain =
+        miter::ebcat_tau2(bins.data(), 1U, 4U, 4U, nullptr, 1.0, &m, nullptr, 1.0, 0.25, false);
+    const double t_sc =
+        miter::ebcat_tau2(bins.data(), 1U, 4U, 4U, nullptr, 1.0, &m, nullptr, 1.0, 0.25, true);
+    EXPECT_GT(t_plain, 0.0);
+    EXPECT_GT(t_sc, 1.5 * t_plain);
+    const double v_leaf = 1.0;
+    EXPECT_GT(
+        miter::ebcat_tau2(bins.data(), 1U, 4U, 4U, nullptr, 1.0, &m, &v_leaf, 1.0, 0.25, true),
+        1.5 * miter::ebcat_tau2(bins.data(), 1U, 4U, 4U, nullptr, 1.0, &m, &v_leaf, 1.0, 0.25,
+                                false));
+    EXPECT_EQ(
+        miter::ebcat_tau2(bins.data(), 1U, 4U, 4U, nullptr, 1.0, &m, nullptr, 0.0, 0.0, true),
+        miter::ebcat_tau2(bins.data(), 1U, 4U, 4U, nullptr, 1.0, &m, nullptr, 0.0, 0.0, false));
+}

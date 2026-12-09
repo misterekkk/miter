@@ -202,11 +202,40 @@ def test_sparsebin_acts_on_binary_categoricals_only() -> None:
     )
 
 
+def _strong_cat(seed: int) -> tuple[pd.DataFrame, np.ndarray]:
+    """30 categories with large log-odds effects: bins the model gets confidently wrong (large x)."""
+    rng = np.random.default_rng(seed)
+    n = 600
+    c = rng.integers(0, 30, size=n)
+    eff = rng.normal(scale=2.5, size=30)
+    X = pd.DataFrame({"x0": rng.normal(size=n), "c": pd.Categorical(c.astype(str))})
+    p = 1.0 / (1.0 + np.exp(-(eff[c] + 0.5 * X["x0"].to_numpy())))
+    return X, (rng.random(n) < p).astype(int)
+
+
 def test_catsc_acts_on_ebcat_under_smallh() -> None:
     sh = {"MITER_EXP_SMALLH": "1"}
-    assert not np.array_equal(
-        _pred("bin", _fit("bin", "catsc", sh)), _pred("bin", _fit("bin", None, sh))
-    )
+    # Strong categorical effects (the libm's log1p moves SMALLH fits a little across platforms; a
+    # weak categorical can leave EBCAT's decision unchanged on one of them).
+    moved = []
+    for seed in range(3):
+        X, y = _strong_cat(seed)
+        out = []
+        for brd in ("catsc", None):
+            m = MiterClassifier(
+                n_estimators=40,
+                learning_rate=0.1,
+                max_depth=4,
+                lambda_l2=1.0,
+                random_state=2,
+                n_jobs=1,
+                early_stopping_rounds=None,
+            )
+            with _env({**_FULL, **sh, "MITER_EXP_BRD": brd}):
+                m.fit(X, y)
+            out.append(m.predict_proba(X))
+        moved.append(not np.array_equal(out[0], out[1]))
+    assert any(moved)
     np.testing.assert_array_equal(
         _pred("bin", _fit("bin", "catsc", sh, cats=False)),
         _pred("bin", _fit("bin", None, sh, cats=False)),
