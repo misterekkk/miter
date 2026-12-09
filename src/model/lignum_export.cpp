@@ -273,7 +273,8 @@ bool export_split(const Model& model, const Tree& tree, const Node& n, std::uint
                 "export_raw_forest: oblique split with NaN fill codes (MITER_EXP_BRD=oblnan0)");
         }
         if (n.oblique_fine) {
-            // MITER_EXP_BRD=oblfine: lignum routes on Q16 codes; miter's evaluator predicts instead.
+            // MITER_EXP_BRD=oblfine: lignum routes on Q16 codes; miter's evaluator predicts
+            // instead.
             throw std::invalid_argument(
                 "export_raw_forest: oblique split on fine codes (MITER_EXP_BRD=oblfine)");
         }

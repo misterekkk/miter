@@ -179,8 +179,8 @@ struct ObliqueSplitCandidate {
     // only a row with all k inputs NaN goes to the missing side (nan_go_left).
     bool nan_fill = false;
     std::int16_t fill[kObliqueMaxK] = {};
-    // MITER_EXP_BRD=oblfine (k <= 3): weights x 24-bit fine codes (fill[q] counts as fill[q] * 2^8);
-    // threshold is on that int64 scale.
+    // MITER_EXP_BRD=oblfine (k <= 3): weights x 24-bit fine codes (fill[q] counts as fill[q] *
+    // 2^8); threshold is on that int64 scale.
     bool fine = false;
 };
 

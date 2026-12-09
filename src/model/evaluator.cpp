@@ -187,9 +187,8 @@ std::uint32_t leaf_of_u16(const Tree& tree, const std::uint16_t* row_codes, cons
     if (tree.oblivious) {
         std::uint32_t leaf = 0U;
         for (const Node& node : tree.nodes) {
-            const bool go_left =
-                goes_left_u16(tree, node, row_codes, model, row_cat_hashes, feature_to_cat_idx,
-                              row_fine);
+            const bool go_left = goes_left_u16(tree, node, row_codes, model, row_cat_hashes,
+                                               feature_to_cat_idx, row_fine);
             leaf = (leaf << 1U) | (go_left ? 0U : 1U);
         }
         return leaf;
@@ -200,8 +199,8 @@ std::uint32_t leaf_of_u16(const Tree& tree, const std::uint16_t* row_codes, cons
         if (node.kind == NodeKind::Leaf) {
             return nid;
         }
-        const bool go_left =
-            goes_left_u16(tree, node, row_codes, model, row_cat_hashes, feature_to_cat_idx, row_fine);
+        const bool go_left = goes_left_u16(tree, node, row_codes, model, row_cat_hashes,
+                                           feature_to_cat_idx, row_fine);
         nid = go_left ? node.left_child : node.right_child;
     }
 }
@@ -564,8 +563,7 @@ void Evaluator::predict_raw_views(const Model& model, std::size_t n_rows,
         const std::size_t block_elems = kEvalBlockRows * p;
         std::vector<std::uint16_t> all_block_codes(static_cast<std::size_t>(n_threads) *
                                                    block_elems);
-        std::vector<std::int32_t> all_block_fine(static_cast<std::size_t>(n_threads) *
-                                                 fine_elems);
+        std::vector<std::int32_t> all_block_fine(static_cast<std::size_t>(n_threads) * fine_elems);
 #pragma omp parallel num_threads(n_threads)
         {
             const auto tid = static_cast<std::size_t>(omp_get_thread_num());
@@ -780,8 +778,7 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
                                                    block_elems);
         std::vector<std::uint32_t> all_block_cats(static_cast<std::size_t>(n_threads) *
                                                   cat_buf_elems);
-        std::vector<std::int32_t> all_block_fine(static_cast<std::size_t>(n_threads) *
-                                                 fine_elems);
+        std::vector<std::int32_t> all_block_fine(static_cast<std::size_t>(n_threads) * fine_elems);
 #pragma omp parallel num_threads(n_threads)
         {
             const auto tid = static_cast<std::size_t>(omp_get_thread_num());
@@ -791,8 +788,7 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
             std::int32_t* block_fine = all_block_fine.data() + tid * fine_elems;
 #pragma omp for schedule(static)
             for (std::ptrdiff_t bi = 0; bi < static_cast<std::ptrdiff_t>(n_blocks); ++bi) {
-                eval_block(static_cast<std::size_t>(bi), block_codes, block_cat_hashes,
-                           block_fine);
+                eval_block(static_cast<std::size_t>(bi), block_codes, block_cat_hashes, block_fine);
             }
         }
 #endif

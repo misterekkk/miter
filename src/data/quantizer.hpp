@@ -2,8 +2,8 @@
 
 #include <miter/params.hpp>
 
-#include <cstddef>
 #include <climits>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>

@@ -240,8 +240,8 @@ struct SymmetricWorkspace {
         bool pbox = false;   // Pitman-Box kurtosis factor on categorical p-values
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
-                   step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || ksmyth || welch ||
-                   pbox;
+                   step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || ksmyth ||
+                   welch || pbox;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth

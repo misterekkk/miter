@@ -299,7 +299,8 @@ std::int32_t Q16Quantizer::encode_fine(double x) const noexcept {
         const auto idx = static_cast<std::size_t>(it - knots.begin()) - 1U;
         const double denom = knots[idx + 1U] - knots[idx];
         const double frac = std::clamp((denom > 0.0) ? ((x - knots[idx]) / denom) : 0.0, 0.0, 1.0);
-        const double m_inv = static_cast<double>(kQ16MaxCode) / static_cast<double>(knots.size() - 1U);
+        const double m_inv =
+            static_cast<double>(kQ16MaxCode) / static_cast<double>(knots.size() - 1U);
         v = (static_cast<double>(idx) + frac) * m_inv * fine;
     } else {
         v = (x - lo) * scale * fine;

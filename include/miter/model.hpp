@@ -46,7 +46,7 @@ struct Node {
     std::uint32_t oblique_features[3] = {0, 0, 0};
     std::int16_t oblique_weights[3] = {0, 0, 0};
     std::int16_t oblique_fill[3] = {0, 0, 0}; // signed codes; used only when oblique_nan_fill
-    std::int64_t oblique_threshold_i64 = 0; // Oblique with oblique_fine: left iff P < it
+    std::int64_t oblique_threshold_i64 = 0;   // Oblique with oblique_fine: left iff P < it
     std::uint32_t overflow_offset = 0;   // Index into Tree::oblique_overflow when oblique_k > 3
     std::uint32_t cat_bitset_offset = 0; // Index into Tree::cat_bitsets when kind == Categorical
     double leaf_value = 0.0;             // Scaled by learning_rate

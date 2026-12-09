@@ -219,7 +219,9 @@ bool brd_has_token(std::initializer_list<const char*> toks) {
 
 /// MITER_EXP_BRD=oblraw (or the oblfaith bundle): whether the fit keeps its raw numeric values for
 /// the oblique whitener.
-bool brd_keeps_raw() { return brd_has_token({"oblraw", "oblfaith"}); }
+bool brd_keeps_raw() {
+    return brd_has_token({"oblraw", "oblfaith"});
+}
 
 /// MITER_EXP_BRD=oblfine: the 24-bit fine codes of numeric columns [0, n_fine) into `out`
 /// (column-major, n_rows per column).

@@ -636,10 +636,10 @@ void write_node(std::ostringstream& os, const Tree& tree, const Node& nd, bool w
         const std::int16_t* weights =
             (k <= 3U) ? nd.oblique_weights
                       : tree.oblique_overflow[nd.overflow_offset].weights.data();
-        const std::int64_t thr = (k <= 3U)
-                                     ? (nd.oblique_fine ? nd.oblique_threshold_i64
-                                                        : static_cast<std::int64_t>(nd.threshold_i32))
-                                     : tree.oblique_overflow[nd.overflow_offset].threshold_i64;
+        const std::int64_t thr =
+            (k <= 3U) ? (nd.oblique_fine ? nd.oblique_threshold_i64
+                                         : static_cast<std::int64_t>(nd.threshold_i32))
+                      : tree.oblique_overflow[nd.overflow_offset].threshold_i64;
         write_children(os, nd, with_children);
         os << ", \"k\": " << static_cast<unsigned int>(k) << ", \"features\": [";
         for (std::uint8_t q = 0; q < k; ++q) {

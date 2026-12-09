@@ -995,7 +995,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         valid_scores.data() + k * valid_ds->n_rows, valid_ds->bins_col_major.data(),
                         params.n_jobs, nullptr, 0U, ctr_active ? &model : nullptr, valid_cat_hashes,
                         ctr_active ? &ws.feature_to_cat_idx : nullptr,
-                        valid_ds->n_fine_cols > 0U ? valid_ds->fine_codes_col_major.data() : nullptr,
+                        valid_ds->n_fine_cols > 0U ? valid_ds->fine_codes_col_major.data()
+                                                   : nullptr,
                         valid_ds->n_fine_cols);
                 }
                 const double vloss =
