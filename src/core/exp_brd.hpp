@@ -27,9 +27,11 @@
 // prior.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numbers>
 #include <vector>
 
 #include "core/exp_lookelsewhere.hpp"
@@ -202,6 +204,85 @@ inline std::size_t ebdq_khat(std::vector<double> votes) {
     std::sort(votes.begin(), votes.end());
     const double med = votes[(votes.size() - 1U) / 2U]; // statistics.median_low
     return static_cast<std::size_t>(std::max(1.0, std::floor(med)));
+}
+
+// Upper-tail standard normal quantile z with P(Z > z) = a (0 < a < 1): Acklam's rational start,
+// then two Halley steps on erfc (|rel err| ~ 1e-15, as scipy.stats.norm.isf).
+inline double norm_isf(double a) noexcept {
+    if (!(a > 0.0)) {
+        return std::numeric_limits<double>::infinity();
+    }
+    if (!(a < 1.0)) {
+        return -std::numeric_limits<double>::infinity();
+    }
+    const double p = 1.0 - a; // lower-tail probability (start only; refined on a below)
+    constexpr double c_a[6] = {-3.969683028665376e+01, 2.209460984245205e+02,
+                               -2.759285104469687e+02, 1.383577518672690e+02,
+                               -3.066479806614716e+01, 2.506628277459239e+00};
+    constexpr double c_b[5] = {-5.447609879822406e+01, 1.615858368580409e+02,
+                               -1.556989798598866e+02, 6.680131188771972e+01,
+                               -1.328068155288572e+01};
+    constexpr double c_c[6] = {-7.784894002430293e-03, -3.223964580411365e-01,
+                               -2.400758277161838e+00, -2.549732539343734e+00,
+                               4.374664141464968e+00,  2.938163982698783e+00};
+    constexpr double c_d[4] = {7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e+00,
+                               3.754408661907416e+00};
+    const double lo = std::min(a, p);
+    double x = 0.0;
+    if (lo < 0.02425) {
+        const double q = std::sqrt(-2.0 * std::log(lo));
+        x = (((((c_c[0] * q + c_c[1]) * q + c_c[2]) * q + c_c[3]) * q + c_c[4]) * q + c_c[5]) /
+            ((((c_d[0] * q + c_d[1]) * q + c_d[2]) * q + c_d[3]) * q + 1.0);
+        x = (a < p) ? -x : x; // x = the lower quantile of lo; P(Z > z) = a is z = -x when lo = a
+    } else {
+        const double q = p - 0.5;
+        const double r = q * q;
+        x = (((((c_a[0] * r + c_a[1]) * r + c_a[2]) * r + c_a[3]) * r + c_a[4]) * r + c_a[5]) * q /
+            (((((c_b[0] * r + c_b[1]) * r + c_b[2]) * r + c_b[3]) * r + c_b[4]) * r + 1.0);
+    }
+    for (int it = 0; it < 2; ++it) { // Halley on f(z) = 0.5 erfc(z / sqrt 2) - a
+        const double e = 0.5 * std::erfc(x / std::numbers::sqrt2) - a;
+        const double u = -e * std::sqrt(2.0 * std::numbers::pi) * std::exp(0.5 * x * x);
+        x = x - u / (1.0 + 0.5 * x * u);
+    }
+    return x;
+}
+
+// EBDQ_WCNT_S (notes/brd_depth/wide/v2/README.md, cnt_rule.py; owner-approved 2026-12-09): the null
+// mean mu0(k) = E[q_k 1(keep >= k) | evidence-backed] under pure noise for k = 2..8, from
+// null_walk.py's Monte Carlo of V21's level walk (iid null levels, lookahead-2 stop, depth <= 8,
+// keep = first argmax of the cumulative prefix, q = 1 / (1 + m e^{-lbf})), max over m in {1, 4, 16,
+// 64, 256} per k (p0.json "mu0"; the max is m = 1 for every k).
+inline constexpr std::array<double, 7> kWcntMu0 = {
+    0.4011009438398103,  0.2877210811463127,   0.1742223464689878, 0.10701035445099115,
+    0.06370200157640327, 0.038221548952820705, 0.01956929467920928};
+// The bar's own one-sided level for m -> inf: 1 - exp(-e^{-gamma}) (p0.json "alpha"; WCNT's level).
+inline constexpr double kWcntAlphaBar = 0.4296239983254678;
+inline constexpr double kWcntAlphaStrict = 0.05;
+
+// K_hat of an evidence-free tree under EBDQ_WCNT_S. sum_y[k - 2] = sum over the n evidence-backed
+// trees so far of y_{t,k} = q_{t,k} 1(keep_t >= k) (q_{t,k}: the SBB posterior of the tree's level
+// k, 1-based). Depth k passes if mean y > mu0(k) + z sqrt(mu0 (1 - mu0) / n) with z = isf(a_n),
+// a_n = alpha 6 / (pi^2 n^2) / 7 when spend (alpha spent over the n-th backed tree, Bonferroni over
+// k = 2..8: P(K_hat ever > 1 | noise) <= alpha), a_n = alpha otherwise (spend = false and alpha =
+// kWcntAlphaBar is the uncorrected WCNT). The largest passing k, else 1.
+inline std::size_t ebdqw_khat(const double* sum_y, std::size_t n, double alpha,
+                              bool spend) noexcept {
+    if (n == 0U) {
+        return 1U;
+    }
+    const auto nd = static_cast<double>(n);
+    const double a_n =
+        spend ? alpha * 6.0 / (std::numbers::pi * std::numbers::pi * nd * nd) / 7.0 : alpha;
+    const double z = norm_isf(a_n);
+    std::size_t best = 1U;
+    for (std::size_t k = 2U; k <= 8U; ++k) {
+        const double mu = kWcntMu0[k - 2U];
+        if (sum_y[k - 2U] / nd > mu + z * std::sqrt(mu * (1.0 - mu) / nd)) {
+            best = k;
+        }
+    }
+    return best;
 }
 
 // Solves A x = b (n <= 9) by Gaussian elimination with partial pivoting; A is overwritten.

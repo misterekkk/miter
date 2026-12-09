@@ -213,13 +213,14 @@ struct SymmetricWorkspace {
         bool catsc = false;     // F5 / §6.2: EBCAT's DerSimonian-Laird Q from sc_2ll (SMALLH)
         bool obl = false;       // v2.1 whitened oblique directions, exact projections (exp_obl)
         // MITER_EXP_BRD=core (= wy,ebdq,bp; notes/miter_v2/PORT_CORE.md, core/exp_brd.hpp):
-        bool wy = false;   // stage 5: joint WY bar, Storey m_bar, SBB evidence, lookahead keep
-        bool ebdq = false; // EBDQ depth for evidence-free trees (needs wy)
-        bool bp = false;   // stage 6: Gaussian tree posterior + exact 1-D MAP leaves (needs wy)
-        bool step = false; // F8 incurr_step: posterior-coupled step in [lr, 2 lr] (needs wy)
+        bool wy = false;    // stage 5: joint WY bar, Storey m_bar, SBB evidence, lookahead keep
+        bool ebdq = false;  // EBDQ depth for evidence-free trees (needs wy)
+        bool bp = false;    // stage 6: Gaussian tree posterior + exact 1-D MAP leaves (needs wy)
+        bool step = false;  // F8 incurr_step: posterior-coupled step in [lr, 2 lr] (needs wy)
+        bool ebdqw = false; // EBDQ_WCNT_S: K_hat from the strict weighted count (replaces ebdq's)
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
-                   step;
+                   step || ebdqw;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth
@@ -233,6 +234,10 @@ struct SymmetricWorkspace {
     // MITER_EXP_BRD=ebdq: the fit's evidence-backed trees' votes sum_{d < k*} q_d (one list for
     // the fit, as the prototype's shared calibration state).
     std::vector<double> brd_votes;
+    // MITER_EXP_BRD=ebdqw: per depth k = 2..8 the sum over evidence-backed trees of q_k 1(keep >=
+    // k), and their number (fit-wide, as ebdq's votes).
+    std::array<double, 7> brd_wsum{};
+    std::size_t brd_wn = 0U;
     // A wy shadow (maxt_in_cal with wy): the largest U = -ln p_adj per depth 0..2 over the
     // axis / categorical / CTR families (ac) and over the oblique winner (ob), and the counts
     // of candidate features (m_ac) and oblique directions (m_ob) at the root.

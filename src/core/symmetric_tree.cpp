@@ -629,6 +629,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.ebdq = true;
         } else if (tok == "bp") {
             cfg.bp = true;
+        } else if (tok == "ebdqw") {
+            cfg.ebdqw = true;
         } else if (tok == "step") {
             cfg.step = true;
         } else if (tok == "core") {
@@ -638,7 +640,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
         } else {
             throw std::invalid_argument("MITER_EXP_BRD: expected 0, all or a comma list of units, "
                                         "phi, sparsebin, stop, mccal, catsc, obl, wy, ebdq, bp, "
-                                        "core, step, got " +
+                                        "core, step, ebdqw, got " +
                                         s);
         }
         pos = end + 1U;
@@ -659,6 +661,12 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     }
     if ((cfg.ebdq || cfg.bp) && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: ebdq and bp need wy (or use core)");
+    }
+    if (cfg.ebdqw && !cfg.wy) {
+        throw std::invalid_argument("MITER_EXP_BRD: ebdqw needs wy (or core)");
+    }
+    if (cfg.ebdqw) {
+        cfg.ebdq = true; // the EBDQ machinery (lookahead to K_hat, keep K_hat); ebdqw's K_hat
     }
     if (cfg.step && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: step needs wy (or core)");
@@ -880,6 +888,8 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     maxt_streams.clear();
     brd_streams.clear(); // MITER_EXP_BRD=wy / ebdq: per fit
     brd_votes.clear();
+    brd_wsum.fill(0.0);
+    brd_wn = 0U;
     maxt_in_cal = false;
     maxt_calibrated = false;
     maxt_last_cal = 0U;
@@ -1536,7 +1546,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     double wy_best_cum = -std::numeric_limits<double>::infinity();
     int wy_streak = 0;
     std::size_t wy_grown21 = 0U; // depth at which V21 alone would have stopped (0: not yet)
-    const std::size_t wy_khat = (wy_fit && sym.brd.ebdq) ? exp_brd::ebdq_khat(sym.brd_votes) : 1U;
+    const std::size_t wy_khat =
+        (wy_fit && sym.brd.ebdq)
+            ? (sym.brd.ebdqw ? exp_brd::ebdqw_khat(sym.brd_wsum.data(), sym.brd_wn,
+                                                   exp_brd::kWcntAlphaStrict, true)
+                             : exp_brd::ebdq_khat(sym.brd_votes))
+            : 1U;
     for (std::size_t d = 0U; d < depth_limit; ++d) {
         if (n_root < 2U) {
             break;
@@ -2713,6 +2728,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     vote += wy_q[d];
                 }
                 sym.brd_votes.push_back(vote);
+                if (sym.brd.ebdqw) { // y_{t,k} = q_{t,k} 1(keep >= k), k = 2..8 (1-based levels)
+                    for (std::size_t k = 2U; k <= std::min<std::size_t>(keep, 8U); ++k) {
+                        sym.brd_wsum[k - 2U] += wy_q[k - 1U];
+                    }
+                    ++sym.brd_wn;
+                }
             } else {
                 keep = std::max<std::size_t>(1U, std::min(wy_khat, grown));
             }

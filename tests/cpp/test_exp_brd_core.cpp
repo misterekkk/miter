@@ -207,3 +207,55 @@ TEST(ExpBrdCore, BernoulliMapMatchesPrototype) {
     EXPECT_LE(vb, 50.0 + 1e-9);
     EXPECT_GT(vb, 10.0);
 }
+
+// EBDQ_WCNT_S (notes/brd_depth/wide/v2/README.md, cnt_rule.py). References: scipy.stats.norm.isf
+// and cnt_rule.py's _khat on the same inputs (scratchpad core/wcnt_ref.py).
+TEST(ExpBrdCore, NormIsfMatchesScipy) {
+    EXPECT_NEAR(eb::norm_isf(0.4296239983254678), 0.17733151629338503, 1e-13);
+    EXPECT_NEAR(eb::norm_isf(0.05), 1.6448536269514729, 1e-13);
+    EXPECT_NEAR(eb::norm_isf(1e-3), 3.090232306167813, 1e-12);
+    EXPECT_NEAR(eb::norm_isf(0.5), 0.0, 1e-14);
+    EXPECT_NEAR(eb::norm_isf(0.9), -1.2815515655446004, 1e-13);
+    EXPECT_NEAR(eb::norm_isf(1e-12), 7.034483825301131, 1e-10);
+}
+
+TEST(ExpBrdCore, EbdqwNoiseGivesKhatOne) {
+    // Every depth's mean y exactly at its noise mean mu0(k): no depth passes, at any n, strict or
+    // not.
+    for (const std::size_t n : {1U, 5U, 50U, 5000U}) {
+        double s[7];
+        for (std::size_t k = 0; k < 7U; ++k) {
+            s[k] = eb::kWcntMu0[k] * static_cast<double>(n);
+        }
+        EXPECT_EQ(eb::ebdqw_khat(s, n, eb::kWcntAlphaStrict, true), 1U);
+        EXPECT_EQ(eb::ebdqw_khat(s, n, eb::kWcntAlphaBar, false), 1U);
+    }
+    EXPECT_EQ(eb::ebdqw_khat(nullptr, 0U, 0.05, true), 1U);
+    // Half a null SD above mu0 at n = 200: the uncorrected level (z = 0.177) passes every depth,
+    // the strict one (z ~ 4.4) none.
+    double s[7];
+    for (std::size_t k = 0; k < 7U; ++k) {
+        const double mu = eb::kWcntMu0[k];
+        s[k] = 200.0 * (mu + 0.5 * std::sqrt(mu * (1.0 - mu) / 200.0));
+    }
+    EXPECT_EQ(eb::ebdqw_khat(s, 200U, eb::kWcntAlphaBar, false), 8U);
+    EXPECT_EQ(eb::ebdqw_khat(s, 200U, eb::kWcntAlphaStrict, true), 1U);
+}
+
+TEST(ExpBrdCore, EbdqwMatchesPrototype) {
+    // 40 backed trees keeping 6 levels at q 0.99: both rules give 6.
+    double deep[7] = {};
+    for (std::size_t k = 2; k <= 6; ++k) {
+        deep[k - 2] = 40.0 * 0.99;
+    }
+    EXPECT_EQ(eb::ebdqw_khat(deep, 40U, eb::kWcntAlphaBar, false), 6U);
+    EXPECT_EQ(eb::ebdqw_khat(deep, 40U, eb::kWcntAlphaStrict, true), 6U);
+    // 5 trees keeping 3 at q 0.6: WCNT 3, WCNT_S 1.
+    double weak[7] = {5 * 0.6, 5 * 0.6, 0, 0, 0, 0, 0};
+    EXPECT_EQ(eb::ebdqw_khat(weak, 5U, eb::kWcntAlphaBar, false), 3U);
+    EXPECT_EQ(eb::ebdqw_khat(weak, 5U, eb::kWcntAlphaStrict, true), 1U);
+    // 10 trees, keeps {1,2,4,3,1,5,2,2,8,1}, per-depth sums of q 1(keep >= k): WCNT 8, WCNT_S 1.
+    double mixed[7] = {5.618767, 2.442439, 1.42997, 1.718882, 0.435818, 0.573321, 0.858554};
+    EXPECT_EQ(eb::ebdqw_khat(mixed, 10U, eb::kWcntAlphaBar, false), 8U);
+    EXPECT_EQ(eb::ebdqw_khat(mixed, 10U, eb::kWcntAlphaStrict, true), 1U);
+}

@@ -274,3 +274,18 @@ def test_incurr_step_changes_fit_and_is_thread_independent() -> None:
 def test_incurr_step_needs_wy() -> None:
     with pytest.raises(ValueError, match="step needs wy"):
         _fit("bin", "step", n_estimators=2)
+
+
+@pytest.mark.parametrize("kind", ["noise", "regnoise", "reg"])
+def test_ebdqw_khat(kind: str, tmp_path: Any) -> None:
+    """ebdqw (EBDQ_WCNT_S): K_hat from the strict weighted count; pure noise keeps K_hat = 1 (fit-wide alpha 0.05)."""
+    rows = _tree_log(kind, tmp_path / "t.log", brd="core,ebdqw", n_estimators=60)
+    khat = np.array([r["khat"] for r in rows])
+    if kind != "reg":
+        assert khat.max() <= 1.0
+    assert khat.min() >= 1.0
+
+
+def test_ebdqw_needs_wy() -> None:
+    with pytest.raises(ValueError, match="ebdqw needs wy"):
+        _fit("bin", "ebdqw", n_estimators=2)
