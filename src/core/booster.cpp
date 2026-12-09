@@ -171,7 +171,8 @@ double brd_unit_info(Objective objective, std::span<const double> sample_weight)
 /// clip(mean ev / 3, 0, 1)), so it stays in [lr, 2 lr] and returns to lr as the evidence fades.
 class BrdStop {
 public:
-    BrdStop(bool stop_on, bool step_on, double lr) : stop_(stop_on), step_(step_on), lr_(lr), cur_(lr) {
+    BrdStop(bool stop_on, bool step_on, double lr)
+        : stop_(stop_on), step_(step_on), lr_(lr), cur_(lr) {
         w_ = static_cast<std::size_t>(std::max(10.0, std::ceil(1.0 / lr)));
         const char* lp = std::getenv("MITER_EXP_BRD_LOG"); // NOLINT(concurrency-mt-unsafe)
         if (on() && lp != nullptr && *lp != '\0') {
@@ -210,7 +211,7 @@ public:
         const double mean_q = sq / static_cast<double>(w_);
         if (step_) {
             const double target = 1.0 + std::clamp((mean_q - 0.5) / 0.4, 0.0, 1.0) *
-                                             std::clamp(mean_ev / 3.0, 0.0, 1.0);
+                                            std::clamp(mean_ev / 3.0, 0.0, 1.0);
             cur_ = 0.9 * cur_ + 0.1 * (lr_ * target);
         }
         if (!stop_) {
@@ -1195,7 +1196,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
 
     for (int t = 0; t < params.n_estimators; ++t) {
         round_params.learning_rate = brd_stop.step_on() ? brd_stop.lr() : step.eta();
-        const Params& rp = (step.active() || brd_units || brd_stop.step_on()) ? round_params : params;
+        const Params& rp =
+            (step.active() || brd_units || brd_stop.step_on()) ? round_params : params;
         if (params.time_limit > 0.0 && t > 0) {
             const double elapsed =
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - start_clock)

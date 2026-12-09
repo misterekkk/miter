@@ -196,8 +196,8 @@ inline std::size_t obl_hybrid_edges(std::int64_t* vals, std::size_t nv, std::int
 /// values of {vals[idx]} above vmin, ascending, which sorting the <= 38 candidates and dropping
 /// repeats gives too. `vals` (nv >= 1 values in [vmin, vmax]) is reordered; `tmp` is scratch of nv.
 inline std::size_t obl_hybrid_edges_unsorted(std::int64_t* vals, std::int64_t* tmp, std::size_t nv,
-                                             std::int64_t vmin, std::int64_t vmax,
-                                             std::int64_t* qe, std::size_t qe_size) noexcept {
+                                             std::int64_t vmin, std::int64_t vmax, std::int64_t* qe,
+                                             std::size_t qe_size) noexcept {
     std::size_t ne = 0U;
     if (nv >= 2U && vmin < vmax) {
         constexpr std::size_t kNe = kHybridNq - 1;
@@ -230,7 +230,8 @@ inline std::size_t obl_hybrid_edges_unsorted(std::int64_t* vals, std::int64_t* t
         }
         const auto width =
             static_cast<unsigned>(std::bit_width(static_cast<std::uint64_t>(vmax - vmin)));
-        oblique_radix_select(vals, tmp, nv, 0U, ranks, 0U, kNe, vmin, (width > 8U) ? width - 8U : 0U);
+        oblique_radix_select(vals, tmp, nv, 0U, ranks, 0U, kNe, vmin,
+                             (width > 8U) ? width - 8U : 0U);
         for (std::size_t i = 0; i < kNe; ++i) {
             if (ranks[i] > 0U) {
                 cand[nc++] = vals[ranks[i]];

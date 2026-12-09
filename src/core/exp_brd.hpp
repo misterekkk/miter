@@ -22,8 +22,9 @@
 //   sum_{d < k*} q_d of the fit's evidence-backed trees so far (1 while there is none).
 // Stage 6, leaves: one Gaussian posterior over the kept levels (root, a main effect per level and
 // the interactions below each level, variances from q_d and the level's excess evidence), solved
-// exactly (tree belief propagation + a (K+1) x (K+1) system), plus a one-row Jeffreys prior per leaf;
-// each classification leaf is then the exact 1-D MAP of its rows' log-likelihood under that prior.
+// exactly (tree belief propagation + a (K+1) x (K+1) system), plus a one-row Jeffreys prior per
+// leaf; each classification leaf is then the exact 1-D MAP of its rows' log-likelihood under that
+// prior.
 
 #include <algorithm>
 #include <cmath>
@@ -426,7 +427,8 @@ inline void tree_posterior(std::size_t K, const double* G, const double* H, cons
             p_left = std::clamp(hl / tot_mass, 1e-6, 1.0 - 1e-6);
         }
         for (std::size_t l = 0; l < L; ++l) {
-            S[l * (K + 1U) + d + 1U] = (((l >> (K - 1U - d)) & 1U) == 1U) ? p_left : -(1.0 - p_left);
+            S[l * (K + 1U) + d + 1U] =
+                (((l >> (K - 1U - d)) & 1U) == 1U) ? p_left : -(1.0 - p_left);
         }
     }
     std::vector<double> dvar(K + 1U);

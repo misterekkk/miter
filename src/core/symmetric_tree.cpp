@@ -1,8 +1,8 @@
 #include "core/symmetric_tree.hpp"
 
 #include <algorithm>
-#include <bit>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -1046,8 +1046,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
         auto& st = sym.brd_streams[sym.maxt_stream];
         const std::size_t v16 = sched / 16U;
-        const bool due = sched == 0U || (sched % 16U == 0U && v16 > 0U && (v16 & (v16 - 1U)) == 0U &&
-                                         (std::countr_zero(v16) % 2) == 0);
+        const bool due =
+            sched == 0U || (sched % 16U == 0U && v16 > 0U && (v16 & (v16 - 1U)) == 0U &&
+                            (std::countr_zero(v16) % 2) == 0);
         if (!st.calibrated || (due && sched != st.last_round)) {
             st.last_round = sched;
             sym.maxt_in_cal = true;
@@ -1498,8 +1499,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // 2026-12-07, Bug 4). Their CTR splits are registered after the prune (kept levels only), and
     // cat_split_gain (the CTR combination partners' ranking for later trees) is rebuilt from the
     // kept levels; during growth it still sees every grown level, as before.
-    const bool b2_defer_ctr = (sym.u2.b2 > 0 || sym.brd.wy) && !sym.maxt_in_cal && ctr_ctx != nullptr &&
-                              ctr_ctx->state != nullptr && ctr_ctx->model != nullptr;
+    const bool b2_defer_ctr = (sym.u2.b2 > 0 || sym.brd.wy) && !sym.maxt_in_cal &&
+                              ctr_ctx != nullptr && ctr_ctx->state != nullptr &&
+                              ctr_ctx->model != nullptr;
     std::vector<double> b2_cat_gain_before;
     if (b2_defer_ctr) {
         b2_cat_gain_before = ctr_ctx->state->cat_split_gain;
@@ -2595,11 +2597,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 const double capl = static_cast<double>(leaf_c[cl]) * sh_hc;
                 const double capr = static_cast<double>(leaf_c[cr]) * sh_hc;
                 const double capp = static_cast<double>(honest_pc[pl]) * sh_hc;
-                const double t = std::max(
-                    exp_noise::sc_2ll(leaf_g[cl], leaf_h[cl], sh_r, capl) +
-                        exp_noise::sc_2ll(leaf_g[cr], leaf_h[cr], sh_r, capr) -
-                        exp_noise::sc_2ll(honest_pg[pl], honest_ph[pl], sh_r, capp),
-                    0.0);
+                const double t =
+                    std::max(exp_noise::sc_2ll(leaf_g[cl], leaf_h[cl], sh_r, capl) +
+                                 exp_noise::sc_2ll(leaf_g[cr], leaf_h[cr], sh_r, capr) -
+                                 exp_noise::sc_2ll(honest_pg[pl], honest_ph[pl], sh_r, capp),
+                             0.0);
                 const double nul = std::max(sym.ug_phi[pl], 1e-30);
                 const double hle = exp_noise::sec_h(leaf_g[cl], leaf_h[cl], sh_r, capl);
                 const double hre = exp_noise::sec_h(leaf_g[cr], leaf_h[cr], sh_r, capr);
@@ -2615,8 +2617,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 nu_sum += nul;
                 ++s_sp;
             }
-            const double c_main =
-                (s_sp > 1U) ? (so_z * so_z) / std::max(s_om, 1e-30) : c_tot;
+            const double c_main = (s_sp > 1U) ? (so_z * so_z) / std::max(s_om, 1e-30) : c_tot;
             const double w_int =
                 (s_sp > 1U) ? std::max(w_sum - w2_sum / std::max(w_sum, 1e-30), 0.0) : 0.0;
             const double nu_leaf = nu_sum / static_cast<double>(std::max<std::size_t>(s_sp, 1U));
@@ -2625,8 +2626,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             const double e_int =
                 (s_sp > 1U) ? std::max(c_int - static_cast<double>(s_sp - 1U), 0.0) * nu_leaf : 0.0;
             wy_tm2[d] = wy_qd * e_main / std::max(w_sum, 1e-12);
-            wy_ti2[d] = (s_sp > 1U && w_int > 1e-12) ? wy_qd * e_int / std::max(2.0 * w_int, 1e-12)
-                                                     : 0.0;
+            wy_ti2[d] =
+                (s_sp > 1U && w_int > 1e-12) ? wy_qd * e_int / std::max(2.0 * w_int, 1e-12) : 0.0;
             wy_dev[d] = wy_devd;
             wy_q[d] = wy_qd;
             wy_cum += wy_devd;
@@ -2742,9 +2743,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         if (tl != nullptr && *tl != '\0') {
             std::FILE* fh = std::fopen(tl, "a"); // NOLINT(cppcoreguidelines-owning-memory)
             if (fh != nullptr) {
-                (void)std::fprintf(fh, "brd_tree stream=%zu tree=%zu grown=%zu g21=%zu kept=%zu khat=%zu ev=%.4g",
-                                   sym.maxt_stream, tree_index, grown, g21, actual_depth, wy_khat,
-                                   best_ev);
+                (void)std::fprintf(
+                    fh, "brd_tree stream=%zu tree=%zu grown=%zu g21=%zu kept=%zu khat=%zu ev=%.4g",
+                    sym.maxt_stream, tree_index, grown, g21, actual_depth, wy_khat, best_ev);
                 for (std::size_t d = 0; d < grown; ++d) {
                     (void)std::fprintf(fh, " %.3g/%.3g", wy_dev[d], wy_q[d]);
                 }
@@ -3087,9 +3088,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 }
                 const std::size_t a = start[l];
                 const std::size_t m = start[l + 1U] - a;
-                const double v = exp_brd::bernoulli_map(
-                    m, fo.data() + a, yo.data() + a, wo.empty() ? nullptr : wo.data() + a,
-                    alpha * pm[l], phi_f[l] * pp[l] / alpha);
+                const double v = exp_brd::bernoulli_map(m, fo.data() + a, yo.data() + a,
+                                                        wo.empty() ? nullptr : wo.data() + a,
+                                                        alpha * pm[l], phi_f[l] * pp[l] / alpha);
                 bp_vals[l] = (lr / alpha_step) * v;
             }
         }

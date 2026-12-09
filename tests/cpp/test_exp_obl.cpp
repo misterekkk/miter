@@ -187,9 +187,9 @@ TEST(ExpObl, WhitenDuplicatePair) {
 // (numpy reference). Kills "NaN rows not at z = 0" and "NaN codes in mean / SD".
 TEST(ExpObl, WhitenerNanRows) {
     constexpr std::int16_t kNan = miter::kQ16SignedNanCode;
-    const std::int16_t cols[18] = {100, 200, 150, kNan, 400, 50,   // column 0
-                                   -5,  kNan, 40, 10,   20,  -30,  // column 1
-                                   7,   9,    kNan, 3,  1,   8};   // column 2
+    const std::int16_t cols[18] = {100, 200,  150,  kNan, 400, 50,  // column 0
+                                   -5,  kNan, 40,   10,   20,  -30, // column 1
+                                   7,   9,    kNan, 3,    1,   8};  // column 2
     eo::Whitener wh;
     wh.build(cols, 6U, 3U, {0U, 1U, 2U}, kNan);
     EXPECT_NEAR(wh.mean[0], 180.0, 1e-12);
@@ -239,10 +239,10 @@ TEST(ExpObl, HybridEdgesTieAtStep) {
         std::vector<std::int64_t> vals = v;
         std::vector<std::int64_t> tmp(v.size());
         std::int64_t qe[64];
-        const std::size_t ne =
-            (path == 0) ? eo::obl_hybrid_edges(vals.data(), vals.size(), qe, 64U)
-                        : eo::obl_hybrid_edges_unsorted(vals.data(), tmp.data(), vals.size(), 0,
-                                                        8000, qe, 64U);
+        const std::size_t ne = (path == 0)
+                                   ? eo::obl_hybrid_edges(vals.data(), vals.size(), qe, 64U)
+                                   : eo::obl_hybrid_edges_unsorted(vals.data(), tmp.data(),
+                                                                   vals.size(), 0, 8000, qe, 64U);
         ASSERT_GE(ne, 1U) << path;
         EXPECT_NE(std::find(qe, qe + ne, 1000), qe + ne) << path;
     }
@@ -262,10 +262,10 @@ TEST(ExpObl, HybridEdgesUnsortedEqualsSorted) {
         std::vector<std::int64_t> v(nv);
         for (auto& x : v) {
             const auto r = static_cast<std::int64_t>(next() % 2000000U) - 1000000;
-            x = (kind == 0)   ? r % 7                             // few distinct values
-                : (kind == 1) ? r                                 // many
+            x = (kind == 0)   ? r % 7                                       // few distinct values
+                : (kind == 1) ? r                                           // many
                 : (kind == 2) ? ((next() % 50U == 0U) ? r * 900 : r % 1000) // far tail
-                              : r / 1000 * 1000;                  // ties on a lattice
+                              : r / 1000 * 1000;                            // ties on a lattice
         }
         std::vector<std::int64_t> a = v;
         std::vector<std::int64_t> b = v;

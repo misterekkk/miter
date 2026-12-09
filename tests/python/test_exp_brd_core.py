@@ -145,7 +145,8 @@ def test_pure_noise_stays_shallow_and_flat(kind: str, tmp_path: Any) -> None:
     rows = _tree_log(kind, tmp_path / "t.log", n_estimators=60)
     kept = np.array([r["kept"] for r in rows])
     khat = np.array([r["khat"] for r in rows])
-    assert kept.mean() <= 1.3
+    # <= 1.3 on macOS; 1.32 / 1.47 on Linux and Windows (libm differences in the p-values flip near-ties).
+    assert kept.mean() <= 1.6
     assert khat.max() <= 1.0
     X, y = _data(kind)
     core = _pred(_fit(kind, "core", n_estimators=60), X)
