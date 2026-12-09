@@ -7,6 +7,7 @@ self-concordant 2LL under SMALLH, §6.2). Mirrors of the prototype's invariance 
 from __future__ import annotations
 
 import os
+import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -253,11 +254,127 @@ def test_mccal_per_class_streams() -> None:
     np.testing.assert_array_equal(
         _pred("bin", _fit("bin", "mccal")), _pred("bin", _fit("bin", None))
     )
-    # Under SMALLH the streams are per class already.
+    # Under SMALLH the streams are per class already; mccal still moves each stream's recal
+    # schedule onto its own round (audit W1 Issue 1).
     sh = {"MITER_EXP_SMALLH": "1"}
-    np.testing.assert_array_equal(
+    assert not np.array_equal(
         _pred("mc3", _fit("mc3", "mccal", sh)), _pred("mc3", _fit("mc3", None, sh))
     )
+
+
+def _n_calibrations(tmp_path: Any, brd: str | None, rounds: int = 40) -> int:
+    rng = np.random.default_rng(3)
+    X = rng.normal(size=(600, 6))
+    y = np.digitize(X[:, 0] + 0.7 * X[:, 1] + rng.normal(size=600), [-0.7, 0.7])
+    log = tmp_path / f"maxt_{brd}.log"
+    m = MiterClassifier(
+        n_estimators=rounds,
+        learning_rate=0.1,
+        max_depth=4,
+        lambda_l2=1.0,
+        random_state=1,
+        n_jobs=1,
+        early_stopping_rounds=None,
+        multiclass_trees="per_class",
+    )
+    with _env({**_FULL, "MITER_EXP_BRD": brd, "MITER_EXP_MAXT_LOG": str(log)}):
+        m.fit(X, y)
+    return sum(1 for _ in open(log)) if log.exists() else 0
+
+
+def test_mccal_recal_schedule_per_stream(tmp_path: Any) -> None:
+    """Audit W1 Issue 1: with recal=1 each class stream recalibrates at its own rounds 0, 1, 2, 4, ..., 32: K = 3,
+    40 rounds = 3 x 7 = 21 calibrations. Without mccal one stream on the global tree index 3t + k is unchanged: trees
+    0, 1, 2, 4, ..., 64 = 8."""
+    assert _n_calibrations(tmp_path, "mccal") == 21
+    assert _n_calibrations(tmp_path, None) == 8
+
+
+def test_units_multiclass() -> None:
+    """Audit W1 (c): per-class softmax trees take lambda x 1/2 (sup 2p(1-p)); a shared round grows its structure on
+    the unit-hessian sketch with lambda x 1 and its class leaves take lambda x 1/2."""
+    rng = np.random.default_rng(4)
+    X = rng.normal(size=(500, 3))
+    for k_cls, mode, depth, rounds in ((3, "per_class", 4, 15), (5, "shared", 1, 1)):
+        y = np.digitize(
+            3.0 * X[:, 0] + rng.normal(size=500), np.linspace(-2, 2, k_cls - 1)
+        )
+        out = {}
+        for brd, lam in (("units", 1.0), (None, 0.5), (None, 1.0)):
+            m = MiterClassifier(
+                n_estimators=rounds,
+                learning_rate=1.0 if mode == "shared" else 0.1,
+                max_depth=depth,
+                lambda_l2=lam,
+                random_state=2,
+                n_jobs=1,
+                early_stopping_rounds=None,
+                multiclass_trees=mode,
+            )
+            with _env({"MITER_EXP_BRD": brd}):
+                m.fit(X, y)
+            out[(brd, lam)] = (m.predict_proba(X), list(m.feature_importances_))
+        np.testing.assert_allclose(
+            out[("units", 1.0)][0], out[(None, 0.5)][0], rtol=0, atol=1e-12
+        )
+        assert not np.allclose(out[("units", 1.0)][0], out[(None, 1.0)][0])
+        if mode == "shared":
+            assert out[("units", 1.0)][1] == out[(None, 1.0)][1]
+
+
+@pytest.mark.parametrize(
+    ("kw", "acts"),
+    [
+        # The partition search's EBCAT only (symmetric_axis.cpp): CTR off.
+        ({"max_ctr_complexity": 0}, True),
+        # The CTR's EBCAT only (symmetric_ctr.cpp): no partition group reaches min_data_per_group.
+        ({"min_data_per_group": 100000}, True),
+        # Neither: catsc has nothing to act on.
+        ({"min_data_per_group": 100000, "max_ctr_complexity": 0}, False),
+    ],
+)
+def test_catsc_each_call_site(kw: dict[str, int], acts: bool) -> None:
+    """Audit W1 (b): catsc acts at each of its two EBCAT call sites on its own."""
+    moved = []
+    for seed in range(3):
+        X, y = _strong_cat(seed)
+        out = []
+        for brd in ("catsc", None):
+            m = MiterClassifier(
+                n_estimators=40,
+                learning_rate=0.1,
+                max_depth=4,
+                lambda_l2=1.0,
+                random_state=2,
+                n_jobs=1,
+                early_stopping_rounds=None,
+                **kw,
+            )
+            with _env({**_FULL, "MITER_EXP_SMALLH": "1", "MITER_EXP_BRD": brd}):
+                m.fit(X, y)
+            out.append(m.predict_proba(X))
+        moved.append(not np.array_equal(out[0], out[1]))
+    assert any(moved) == acts
+
+
+def test_noop_tokens_warn() -> None:
+    """Audit W1 Issue 8: a token that cannot act on this fit says so, once per fit; a fit where all act is silent."""
+    with pytest.warns(RuntimeWarning, match="phi"):
+        _fit("reg", "phi")
+    with pytest.warns(RuntimeWarning, match="stop"):
+        X, y = _data("bin")
+        m = MiterClassifier(
+            n_estimators=5, n_jobs=1, max_depth=3, early_stopping_rounds=5
+        )
+        with _env({**_FULL, "MITER_EXP_BRD": "stop"}):
+            m.fit(X[:300], y[:300], eval_set=[(X[300:], y[300:])])
+    with pytest.warns(RuntimeWarning, match="mccal"):
+        _fit("bin", "mccal")
+    with pytest.warns(RuntimeWarning, match="sparsebin"):
+        _fit("bin", "sparsebin", cats=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        _fit("bin", "units,phi,sparsebin,stop", n_estimators=5)
 
 
 def test_stop_in_currency() -> None:

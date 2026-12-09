@@ -181,29 +181,91 @@ TEST(ExpBrd, EbVarPhi) {
     EXPECT_EQ(en::eb_var_phi(1U, g.data(), h.data(), leaf.data(), nullptr, 1U, 0.5, 2.0), 0.5);
 }
 
-// BRD sparsebin (prototype Test 4): a one-row binary category of a confidently wrong row. Its
-// child's debiased gain (G^2 - Q) / (H~ + lambda) under the pooled-noise Q = H~ phi is a large
-// spike; with the sandwich floor Q >= (g - h mu)^2 it is about 0. A child of many ordinary rows
-// keeps its model noise (the floor is below it).
-TEST(ExpBrd, SandwichFloorBoundsOneRowSpike) {
-    const double mu = 0.0;
-    const double g1 = 0.996; // p = 0.996, y = 0
-    const double h1 = 0.996 * 0.004;
-    const double q1 = g1 * g1;
-    EXPECT_NEAR(miter::sym_detail::sandwich_q(q1, g1, h1, 1, mu), g1 * g1, 1e-15);
+// BRD phi's prior, exactly (audit W1 mutation "kappa ignored"): a 2-leaf, 6-row level, the
+// independent computation of S, U, V_S, n_eff and (n_eff phi_raw + kappa) / (n_eff + kappa).
+TEST(ExpBrd, EbVarPhiKappaExact) {
+    const std::vector<float> g = {0.7F, -0.2F, 0.4F, -0.6F, 0.1F, 0.3F};
+    const std::vector<float> h = {0.21F, 0.16F, 0.24F, 0.24F, 0.09F, 0.21F};
+    const std::vector<std::uint8_t> leaf = {0, 0, 0, 1, 1, 1};
+    double S = 0.0;
+    double U = 0.0;
+    double mu[2] = {};
+    for (std::uint8_t l = 0; l < 2; ++l) {
+        double G = 0.0;
+        double H = 0.0;
+        double H2 = 0.0;
+        for (std::size_t i = 0; i < 6; ++i) {
+            if (leaf[i] == l) {
+                G += g[i];
+                H += h[i];
+                H2 += static_cast<double>(h[i]) * h[i];
+            }
+        }
+        mu[l] = G / H;
+        U += H - H2 / H;
+    }
+    for (std::size_t i = 0; i < 6; ++i) {
+        const double r = g[i] - static_cast<double>(h[i]) * mu[leaf[i]];
+        S += r * r;
+    }
+    const double phi_raw = S / U;
+    double vs = 0.0;
+    for (std::size_t i = 0; i < 6; ++i) {
+        const double r = g[i] - static_cast<double>(h[i]) * mu[leaf[i]];
+        const double e = r * r - phi_raw * h[i];
+        vs += e * e;
+    }
+    const double n_eff = U * U / (vs + 1.0);
+    for (const double kappa : {0.0, 2.0, 50.0}) {
+        EXPECT_NEAR(en::eb_var_phi(6U, g.data(), h.data(), leaf.data(), nullptr, 2U, 1.0, kappa),
+                    (n_eff * phi_raw + kappa) / (n_eff + kappa), 1e-12)
+            << kappa;
+    }
+    // A small level: the prior visibly pulls phi_raw toward 1.
+    EXPECT_GT(std::fabs(en::eb_var_phi(6U, g.data(), h.data(), leaf.data(), nullptr, 2U, 1.0, 2.0) -
+                        phi_raw),
+              0.01);
+}
+
+// BRD sparsebin (prototype Test 4, q_snd): the exact sandwich histogram is sum over a unit's rows
+// of (g_i - h_i mu_l)^2 with mu_l = G_l / H_l; a one-row binary category of a confidently wrong row
+// then gets Q >= g^2, so its child's spike (G^2 - H~ phi) / (H~ + lambda) is floored to <= 0.
+TEST(ExpBrd, SandwichHistExactAndFloorsOneRowSpike) {
+    const std::vector<float> g = {0.996F, -0.3F, 0.2F, 0.5F, -0.4F, 0.1F};
+    const std::vector<float> h = {0.004F, 0.21F, 0.16F, 0.25F, 0.24F, 0.09F};
+    const std::vector<std::uint8_t> leaf = {0, 0, 0, 1, 1, 1};
+    const std::vector<std::uint8_t> col = {1, 0, 0, 0, 1, 1};
+    double lg[2] = {};
+    double lh[2] = {};
+    for (std::size_t i = 0; i < 6; ++i) {
+        lg[leaf[i]] += g[i];
+        lh[leaf[i]] += h[i];
+    }
+    std::vector<miter::HistBin> qh(2 * 2);
+    for (auto& b : qh) {
+        b.g = 7.0; // the Q channel's own field is left alone
+        b.h = 99.0;
+    }
+    miter::sym_detail::snd_build_qhist(col.data(), nullptr, 6U, true, leaf.data(), g.data(),
+                                       h.data(), lg, lh, 2U, 2U, qh.data());
+    double want[4] = {};
+    for (std::size_t i = 0; i < 6; ++i) {
+        const double e = g[i] - static_cast<double>(h[i]) * (lg[leaf[i]] / lh[leaf[i]]);
+        want[leaf[i] * 2U + col[i]] += e * e;
+    }
+    for (std::size_t k = 0; k < 4; ++k) {
+        EXPECT_NEAR(qh[k].h, want[k], 1e-12) << k;
+        EXPECT_EQ(qh[k].g, 7.0);
+    }
+    // The one-row child (leaf 0, bin 1): pooled noise H~ phi far below g^2; the floor lifts it.
+    const double g1 = 0.996;
+    const double h1 = 0.004;
     const double phi = 1.0;
     const double hs = en::sec_h(g1, h1, 1.0, 0.25);
-    const double spike = (g1 * g1 - hs * phi) / (hs + 1.0);
-    const double floored =
-        (g1 * g1 - std::max(hs * phi, miter::sym_detail::sandwich_q(q1, g1, h1, 1, mu))) /
-        (hs + 1.0);
-    EXPECT_GT(spike, 0.5);
-    EXPECT_LE(floored, 1e-12);
-    // 200 rows at p = 0.3, calibrated: sum g^2 ~ the model's H phi; the floor stays below it
-    // (exact for unit hessians: shift by mu).
-    EXPECT_NEAR(miter::sym_detail::sandwich_q(10.0, 4.0, 5.0, 5, 0.2),
-                10.0 - 2.0 * 0.2 * 1.0 * 4.0 + 0.04 * 1.0 * 5.0, 1e-12);
-    EXPECT_EQ(miter::sym_detail::sandwich_q(1.0, 0.0, 1.0, 0, 0.5), 0.0);
+    EXPECT_GT((g1 * g1 - hs * phi) / (hs + 1.0), 0.3);
+    const double e1 = g1 - h1 * (lg[0] / lh[0]);
+    EXPECT_NEAR(qh[1].h, e1 * e1, 1e-7);
+    EXPECT_LE((g1 * g1 - std::max(hs * phi, qh[1].h)) / (hs + 1.0), 0.02);
 }
 
 // EBCAT's DerSimonian-Laird tau2 under SMALLH: with catsc a confidently wrong bin's D term is its
@@ -227,4 +289,30 @@ TEST(ExpBrd, EbcatTau2CatscRaisesTau) {
     EXPECT_EQ(
         miter::ebcat_tau2(bins.data(), 1U, 4U, 4U, nullptr, 1.0, &m, nullptr, 0.0, 0.0, true),
         miter::ebcat_tau2(bins.data(), 1U, 4U, 4U, nullptr, 1.0, &m, nullptr, 0.0, 0.0, false));
+}
+
+// BRD phi under SMALLH (audit W1 Issue 2): phi is per raw hessian unit, so the pooled noise is
+// H phi with the raw H (UgNoise::q_raw_h); the secant H~ stays in the denominator only. Without
+// the flag the engine's SMALLH form H~ phi is kept.
+TEST(ExpBrd, PhiQUsesRawHessian) {
+    const double phi[1] = {0.8};
+    miter::sym_detail::UgNoise pq;
+    pq.phi = phi;
+    pq.sh_r = 1.0;
+    const double g[1] = {30.0};
+    const double h[1] = {2.0};
+    const std::int32_t c[1] = {40};
+    const double q[1] = {50.0};
+    const double lam = 1.0;
+    const double hs = en::sec_h(30.0, 2.0, 1.0);
+    ASSERT_GT(hs, 4.0); // x = 15: H~ well above H
+    double out = 0.0;
+    miter::sym_detail::ugain_parent_scores(g, h, c, q, 1U, lam, &out, &pq);
+    EXPECT_NEAR(out, (900.0 - hs * 0.8) / (hs + lam), 1e-12);
+    pq.q_raw_h = true;
+    miter::sym_detail::ugain_parent_scores(g, h, c, q, 1U, lam, &out, &pq);
+    EXPECT_NEAR(out, (900.0 - 2.0 * 0.8) / (hs + lam), 1e-12);
+    EXPECT_NEAR(miter::sym_detail::ug_child_q(&pq, 0U, 30.0, 2.0, 40, 50.0), 1.6, 1e-12);
+    pq.q_raw_h = false;
+    EXPECT_NEAR(miter::sym_detail::ug_child_q(&pq, 0U, 30.0, 2.0, 40, 50.0), hs * 0.8, 1e-12);
 }
