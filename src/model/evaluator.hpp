@@ -36,13 +36,16 @@ public:
 
     /// Adds the tree's value to `scores[i]` for each row. A vector tree (K values per leaf) adds
     /// class k's value to `scores[k * n_rows + i]` (class-major), all K classes in one walk.
+    /// Axis splits read `axis_codes_col_major` when given (MITER_EXP_QGUARD2's axis view), else
+    /// `codes_col_major`; oblique splits always read `codes_col_major`.
     static void add_tree_predictions_from_codes(
         const Tree& tree, const std::int16_t* codes_col_major, std::size_t n_rows,
         std::size_t n_num_features, const std::vector<std::size_t>& feature_to_num_idx,
         double* scores, const std::uint8_t* bins_col_major = nullptr, int n_jobs = 1,
         const std::uint32_t* row_subset = nullptr, std::size_t n_subset = 0,
         const Model* model = nullptr, const std::uint32_t* cat_hashes_col_major = nullptr,
-        const std::vector<std::size_t>* feature_to_cat_idx = nullptr) noexcept;
+        const std::vector<std::size_t>* feature_to_cat_idx = nullptr,
+        const std::int16_t* axis_codes_col_major = nullptr) noexcept;
 };
 
 } // namespace miter

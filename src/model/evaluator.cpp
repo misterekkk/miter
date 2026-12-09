@@ -111,9 +111,11 @@ float eval_ctr_value(const Model& model, std::uint32_t ctr_id, const std::uint32
 }
 
 /// Whether the row goes left at split `node` of `tree`.
+/// MITER_EXP_QGUARD2: `row_codes` holds the axis view in [0, p) and the linear codes oblique
+/// splits read at [obl_off, obl_off + p) (obl_off = p); with one view obl_off is 0.
 bool goes_left_u16(const Tree& tree, const Node& node, const std::uint16_t* row_codes,
                    const Model* model, const std::uint32_t* row_cat_hashes,
-                   const std::size_t* feature_to_cat_idx) noexcept {
+                   const std::size_t* feature_to_cat_idx, std::size_t obl_off = 0U) noexcept {
     bool go_left = false;
     if (node.kind == NodeKind::Axis) {
         const std::uint16_t u = row_codes[node.feature];
@@ -128,10 +130,10 @@ bool goes_left_u16(const Tree& tree, const Node& node, const std::uint16_t* row_
     } else {
         const std::uint8_t k = node.oblique_k;
         if (k <= 3U) {
-            const std::uint16_t u0 = row_codes[node.oblique_features[0]];
-            const std::uint16_t u1 = row_codes[node.oblique_features[1]];
-            const std::uint16_t u2 =
-                (k == 3U) ? row_codes[node.oblique_features[2]] : std::uint16_t{0};
+            const std::uint16_t* oc = row_codes + obl_off;
+            const std::uint16_t u0 = oc[node.oblique_features[0]];
+            const std::uint16_t u1 = oc[node.oblique_features[1]];
+            const std::uint16_t u2 = (k == 3U) ? oc[node.oblique_features[2]] : std::uint16_t{0};
             if (u0 == kQ16NanCode || u1 == kQ16NanCode || (k == 3U && u2 == kQ16NanCode)) {
                 go_left = node.nan_go_left;
             } else {
@@ -149,7 +151,7 @@ bool goes_left_u16(const Tree& tree, const Node& node, const std::uint16_t* row_
             std::int64_t acc = 0;
             bool missing = false;
             for (std::uint8_t q = 0; q < k; ++q) {
-                const std::uint16_t u = row_codes[ov.features[q]];
+                const std::uint16_t u = row_codes[obl_off + ov.features[q]];
                 if (u == kQ16NanCode) {
                     missing = true;
                     break;
@@ -167,12 +169,13 @@ bool goes_left_u16(const Tree& tree, const Node& node, const std::uint16_t* row_
 /// (oblivious form: bit depth - 1 - d set when the row goes right at level d).
 std::uint32_t leaf_of_u16(const Tree& tree, const std::uint16_t* row_codes, const Model* model,
                           const std::uint32_t* row_cat_hashes,
-                          const std::size_t* feature_to_cat_idx) noexcept {
+                          const std::size_t* feature_to_cat_idx,
+                          std::size_t obl_off = 0U) noexcept {
     if (tree.oblivious) {
         std::uint32_t leaf = 0U;
         for (const Node& node : tree.nodes) {
-            const bool go_left =
-                goes_left_u16(tree, node, row_codes, model, row_cat_hashes, feature_to_cat_idx);
+            const bool go_left = goes_left_u16(tree, node, row_codes, model, row_cat_hashes,
+                                               feature_to_cat_idx, obl_off);
             leaf = (leaf << 1U) | (go_left ? 0U : 1U);
         }
         return leaf;
@@ -183,17 +186,18 @@ std::uint32_t leaf_of_u16(const Tree& tree, const std::uint16_t* row_codes, cons
         if (node.kind == NodeKind::Leaf) {
             return nid;
         }
-        const bool go_left =
-            goes_left_u16(tree, node, row_codes, model, row_cat_hashes, feature_to_cat_idx);
+        const bool go_left = goes_left_u16(tree, node, row_codes, model, row_cat_hashes,
+                                           feature_to_cat_idx, obl_off);
         nid = go_left ? node.left_child : node.right_child;
     }
 }
 
 double eval_tree_u16(const Tree& tree, const std::uint16_t* row_codes, const Model* model = nullptr,
                      const std::uint32_t* row_cat_hashes = nullptr,
-                     const std::size_t* feature_to_cat_idx = nullptr) noexcept {
+                     const std::size_t* feature_to_cat_idx = nullptr,
+                     std::size_t obl_off = 0U) noexcept {
     const std::uint32_t leaf =
-        leaf_of_u16(tree, row_codes, model, row_cat_hashes, feature_to_cat_idx);
+        leaf_of_u16(tree, row_codes, model, row_cat_hashes, feature_to_cat_idx, obl_off);
     return tree.oblivious ? tree.leaf_values[leaf] : tree.nodes[leaf].leaf_value;
 }
 
@@ -201,11 +205,12 @@ double eval_tree_u16(const Tree& tree, const std::uint16_t* row_codes, const Mod
 /// one per class otherwise); each class still sums its rounds in model order.
 void add_round_u16(const Model& model, std::size_t t, std::size_t K, const std::uint16_t* row_codes,
                    double* dst, const std::uint32_t* row_cat_hashes = nullptr,
-                   const std::size_t* feature_to_cat_idx = nullptr) noexcept {
+                   const std::size_t* feature_to_cat_idx = nullptr,
+                   std::size_t obl_off = 0U) noexcept {
     if (model.shared_rounds()) {
         const Tree& tree = model.trees[t];
         const std::uint32_t leaf =
-            leaf_of_u16(tree, row_codes, &model, row_cat_hashes, feature_to_cat_idx);
+            leaf_of_u16(tree, row_codes, &model, row_cat_hashes, feature_to_cat_idx, obl_off);
         const std::size_t slot = tree.oblivious ? leaf : tree.leaf_slot(leaf);
         const double* v = tree.leaf_values.data() + slot * K;
         for (std::size_t k = 0; k < K; ++k) {
@@ -214,7 +219,7 @@ void add_round_u16(const Model& model, std::size_t t, std::size_t K, const std::
     } else {
         for (std::size_t k = 0; k < K; ++k) {
             dst[k] += eval_tree_u16(model.trees[t * K + k], row_codes, &model, row_cat_hashes,
-                                    feature_to_cat_idx);
+                                    feature_to_cat_idx, obl_off);
         }
     }
 }
@@ -454,6 +459,21 @@ void Evaluator::predict_raw_views(const Model& model, std::size_t n_rows,
         quantizers[f] = Q16Quantizer{model.quantizers[f].lo, model.quantizers[f].scale,
                                      model.quantizers[f].is_constant, model.quantizers[f].knots};
     }
+    // MITER_EXP_QGUARD2: each row holds the axis view's codes, then the linear codes (width 2p).
+    const bool two_view = !model.axis_quantizers.empty();
+    if (two_view && model.axis_quantizers.size() != p) {
+        throw std::invalid_argument("Evaluator axis_quantizers size mismatch");
+    }
+    const std::size_t W = two_view ? 2U * p : p;
+    const std::size_t obl_off = two_view ? p : 0U;
+    std::vector<Q16Quantizer> axis_q;
+    if (two_view) {
+        axis_q.resize(p);
+        for (std::size_t f = 0; f < p; ++f) {
+            const QuantizerInfo& qa = model.axis_quantizers[f];
+            axis_q[f] = Q16Quantizer{qa.lo, qa.scale, qa.is_constant, qa.knots};
+        }
+    }
 
     const std::size_t n_blocks = (n_rows + kEvalBlockRows - 1U) / kEvalBlockRows;
     const int n_threads = resolve_num_threads(n_jobs);
@@ -468,12 +488,22 @@ void Evaluator::predict_raw_views(const Model& model, std::size_t n_rows,
             if (col.f64 != nullptr) {
                 for (std::size_t r = 0; r < blk; ++r) {
                     const double x = col.f64[(base + r) * col.row_stride];
-                    block_codes[r * p + f] = q.encode_u16(x);
+                    block_codes[r * W + obl_off + f] = q.encode_u16(x);
                 }
             } else {
                 for (std::size_t r = 0; r < blk; ++r) {
                     const double x = static_cast<double>(col.f32[(base + r) * col.row_stride]);
-                    block_codes[r * p + f] = q.encode_u16(x);
+                    block_codes[r * W + obl_off + f] = q.encode_u16(x);
+                }
+            }
+            if (two_view) {
+                const Q16Quantizer& qa = axis_q[f];
+                for (std::size_t r = 0; r < blk; ++r) {
+                    const double x =
+                        (col.f64 != nullptr)
+                            ? col.f64[(base + r) * col.row_stride]
+                            : static_cast<double>(col.f32[(base + r) * col.row_stride]);
+                    block_codes[r * W + f] = qa.encode_u16(x);
                 }
             }
         }
@@ -481,21 +511,22 @@ void Evaluator::predict_raw_views(const Model& model, std::size_t n_rows,
         if (K == 1U) {
             for (std::size_t r = 0; r < blk; ++r) {
                 double score = model.init_score;
-                const std::uint16_t* row_codes = block_codes + r * p;
+                const std::uint16_t* row_codes = block_codes + r * W;
                 for (std::size_t t = 0; t < n_rounds; ++t) {
-                    score += eval_tree_u16(model.trees[t], row_codes);
+                    score += eval_tree_u16(model.trees[t], row_codes, nullptr, nullptr, nullptr,
+                                           obl_off);
                 }
                 out[base + r] = score;
             }
         } else {
             for (std::size_t r = 0; r < blk; ++r) {
-                const std::uint16_t* row_codes = block_codes + r * p;
+                const std::uint16_t* row_codes = block_codes + r * W;
                 double* dst = out + (base + r) * K;
                 for (std::size_t k = 0; k < K; ++k) {
                     dst[k] = model.init_scores[k];
                 }
                 for (std::size_t t = 0; t < n_rounds; ++t) {
-                    add_round_u16(model, t, K, row_codes, dst);
+                    add_round_u16(model, t, K, row_codes, dst, nullptr, nullptr, obl_off);
                 }
             }
         }
@@ -503,7 +534,7 @@ void Evaluator::predict_raw_views(const Model& model, std::size_t n_rows,
 
     if (n_threads > 1 && n_rows >= 4096U && n_blocks >= 2U) {
 #ifdef _OPENMP
-        const std::size_t block_elems = kEvalBlockRows * p;
+        const std::size_t block_elems = kEvalBlockRows * W;
         std::vector<std::uint16_t> all_block_codes(static_cast<std::size_t>(n_threads) *
                                                    block_elems);
 #pragma omp parallel num_threads(n_threads)
@@ -517,7 +548,7 @@ void Evaluator::predict_raw_views(const Model& model, std::size_t n_rows,
         }
 #endif
     } else {
-        std::vector<std::uint16_t> block_codes(kEvalBlockRows * p);
+        std::vector<std::uint16_t> block_codes(kEvalBlockRows * W);
         for (std::size_t bi = 0; bi < n_blocks; ++bi) {
             eval_block(bi, block_codes.data());
         }
@@ -558,6 +589,7 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
         bool is_cat = false;
         std::size_t sub_idx = 0U;
         Q16Quantizer quant;
+        Q16Quantizer axis_quant; // MITER_EXP_QGUARD2 only
         std::uint8_t other_code = 0U;
         std::uint8_t missing_code = 1U;
         std::vector<std::uint8_t> vocab_to_code;
@@ -565,6 +597,14 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
     };
 
     const bool has_ctrs = !model.ctr_tables.empty();
+    // MITER_EXP_QGUARD2: each row holds the axis view's codes (and the categorical codes), then
+    // the numeric features' linear codes (width 2p).
+    const bool two_view = !model.axis_quantizers.empty();
+    if (two_view && model.axis_quantizers.size() != p) {
+        throw std::invalid_argument("Evaluator axis_quantizers size mismatch");
+    }
+    const std::size_t W = two_view ? 2U * p : p;
+    const std::size_t obl_off = two_view ? p : 0U;
     std::vector<MixedColMeta> meta(p);
     std::vector<std::size_t> feature_to_cat_idx(p, 0U);
     std::size_t n_idx = 0U;
@@ -576,6 +616,10 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
             meta[f].quant =
                 Q16Quantizer{model.quantizers[f].lo, model.quantizers[f].scale,
                              model.quantizers[f].is_constant, model.quantizers[f].knots};
+            if (two_view) {
+                const QuantizerInfo& qa = model.axis_quantizers[f];
+                meta[f].axis_quant = Q16Quantizer{qa.lo, qa.scale, qa.is_constant, qa.knots};
+            }
         } else {
             const auto& cats = model.cat_features[f].categories;
             const auto other = static_cast<std::uint8_t>(cats.size());
@@ -633,12 +677,21 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
                 if (col.f64 != nullptr) {
                     for (std::size_t r = 0; r < blk; ++r) {
                         const double x = col.f64[(base + r) * col.row_stride];
-                        block_codes[r * p + f] = m.quant.encode_u16(x);
+                        block_codes[r * W + obl_off + f] = m.quant.encode_u16(x);
                     }
                 } else {
                     for (std::size_t r = 0; r < blk; ++r) {
                         const double x = static_cast<double>(col.f32[(base + r) * col.row_stride]);
-                        block_codes[r * p + f] = m.quant.encode_u16(x);
+                        block_codes[r * W + obl_off + f] = m.quant.encode_u16(x);
+                    }
+                }
+                if (two_view) {
+                    for (std::size_t r = 0; r < blk; ++r) {
+                        const double x =
+                            (col.f64 != nullptr)
+                                ? col.f64[(base + r) * col.row_stride]
+                                : static_cast<double>(col.f32[(base + r) * col.row_stride]);
+                        block_codes[r * W + f] = m.axis_quant.encode_u16(x);
                     }
                 }
             } else {
@@ -648,7 +701,7 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
                     for (std::size_t r = 0; r < blk; ++r) {
                         const std::int32_t idx = col.indices[base + r];
                         const bool valid = idx >= 0 && static_cast<std::size_t>(idx) < vocab_sz;
-                        block_codes[r * p + f] = static_cast<std::uint16_t>(
+                        block_codes[r * W + f] = static_cast<std::uint16_t>(
                             valid ? m.vocab_to_code[static_cast<std::size_t>(idx)]
                                   : m.missing_code);
                         block_cat_hashes[r * expected_cat + m.sub_idx] =
@@ -661,7 +714,7 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
                             (idx < 0 || static_cast<std::size_t>(idx) >= vocab_sz)
                                 ? m.missing_code
                                 : m.vocab_to_code[static_cast<std::size_t>(idx)];
-                        block_codes[r * p + f] = static_cast<std::uint16_t>(code);
+                        block_codes[r * W + f] = static_cast<std::uint16_t>(code);
                     }
                 }
             }
@@ -670,18 +723,18 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
         if (K == 1U) {
             for (std::size_t r = 0; r < blk; ++r) {
                 double score = model.init_score;
-                const std::uint16_t* row_codes = block_codes + r * p;
+                const std::uint16_t* row_codes = block_codes + r * W;
                 const std::uint32_t* row_cats =
                     has_ctrs ? (block_cat_hashes + r * expected_cat) : nullptr;
                 for (std::size_t t = 0; t < n_rounds; ++t) {
                     score += eval_tree_u16(model.trees[t], row_codes, &model, row_cats,
-                                           feature_to_cat_idx.data());
+                                           feature_to_cat_idx.data(), obl_off);
                 }
                 out[base + r] = score;
             }
         } else {
             for (std::size_t r = 0; r < blk; ++r) {
-                const std::uint16_t* row_codes = block_codes + r * p;
+                const std::uint16_t* row_codes = block_codes + r * W;
                 const std::uint32_t* row_cats =
                     has_ctrs ? (block_cat_hashes + r * expected_cat) : nullptr;
                 double* dst = out + (base + r) * K;
@@ -689,7 +742,8 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
                     dst[k] = model.init_scores[k];
                 }
                 for (std::size_t t = 0; t < n_rounds; ++t) {
-                    add_round_u16(model, t, K, row_codes, dst, row_cats, feature_to_cat_idx.data());
+                    add_round_u16(model, t, K, row_codes, dst, row_cats, feature_to_cat_idx.data(),
+                                  obl_off);
                 }
             }
         }
@@ -698,7 +752,7 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
     const std::size_t cat_buf_elems = has_ctrs ? (kEvalBlockRows * expected_cat) : 0U;
     if (n_threads > 1 && n_rows >= 4096U && n_blocks >= 2U) {
 #ifdef _OPENMP
-        const std::size_t block_elems = kEvalBlockRows * p;
+        const std::size_t block_elems = kEvalBlockRows * W;
         std::vector<std::uint16_t> all_block_codes(static_cast<std::size_t>(n_threads) *
                                                    block_elems);
         std::vector<std::uint32_t> all_block_cats(static_cast<std::size_t>(n_threads) *
@@ -716,7 +770,7 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
         }
 #endif
     } else {
-        std::vector<std::uint16_t> block_codes(kEvalBlockRows * p);
+        std::vector<std::uint16_t> block_codes(kEvalBlockRows * W);
         std::vector<std::uint32_t> block_cat_hashes(cat_buf_elems);
         for (std::size_t bi = 0; bi < n_blocks; ++bi) {
             eval_block(bi, block_codes.data(), block_cat_hashes.data());
@@ -769,8 +823,11 @@ void Evaluator::add_tree_predictions_from_codes(
     std::size_t n_num_features, const std::vector<std::size_t>& feature_to_num_idx, double* scores,
     const std::uint8_t* bins_col_major, int n_jobs, const std::uint32_t* row_subset,
     std::size_t n_subset, const Model* model, const std::uint32_t* cat_hashes_col_major,
-    const std::vector<std::size_t>* feature_to_cat_idx) noexcept {
+    const std::vector<std::size_t>* feature_to_cat_idx,
+    const std::int16_t* axis_codes_col_major) noexcept {
     const int n_threads = resolve_num_threads(n_jobs);
+    const std::int16_t* axis_codes =
+        (axis_codes_col_major != nullptr) ? axis_codes_col_major : codes_col_major;
     // With a row subset only rows row_subset[0, n_subset) are scored (n_rows stays the stride).
     const std::size_t n_iter = (row_subset != nullptr) ? n_subset : n_rows;
     const bool use_omp = (n_threads > 1) && (n_iter >= 4096U);
@@ -789,7 +846,7 @@ void Evaluator::add_tree_predictions_from_codes(
             }
             const std::size_t num_idx = feature_to_num_idx[node.feature];
             const std::uint16_t u =
-                Q16Quantizer::to_unsigned_code(codes_col_major[num_idx * n_rows + i]);
+                Q16Quantizer::to_unsigned_code(axis_codes[num_idx * n_rows + i]);
             go_left = (u == kQ16NanCode) ? node.nan_go_left : (u < node.threshold_u16);
         } else if (node.kind == NodeKind::Categorical) {
             if (bins_col_major == nullptr) {

@@ -862,30 +862,37 @@ std::string write_model_json(const Model& model, int format_version) {
     }
     os << "],\n";
 
-    os << "  \"quantizers\": [";
-    for (std::size_t i = 0; i < model.quantizers.size(); ++i) {
-        if (i > 0U) {
-            os << ", ";
-        }
-        const auto& q = model.quantizers[i];
-        os << "{\"lo\": ";
-        write_finite_double(os, q.lo, "quantizer lo");
-        os << ", \"scale\": ";
-        write_finite_double(os, q.scale, "quantizer scale");
-        os << ", \"is_constant\": " << (q.is_constant ? "true" : "false");
-        if (!q.knots.empty()) {
-            os << ", \"knots\": [";
-            for (std::size_t ki = 0; ki < q.knots.size(); ++ki) {
-                if (ki > 0U) {
-                    os << ", ";
-                }
-                write_finite_double(os, q.knots[ki], "quantizer knots");
+    const auto write_quantizers = [&os](const char* key, const std::vector<QuantizerInfo>& qs) {
+        os << "  \"" << key << "\": [";
+        for (std::size_t i = 0; i < qs.size(); ++i) {
+            if (i > 0U) {
+                os << ", ";
             }
-            os << "]";
+            const auto& q = qs[i];
+            os << "{\"lo\": ";
+            write_finite_double(os, q.lo, "quantizer lo");
+            os << ", \"scale\": ";
+            write_finite_double(os, q.scale, "quantizer scale");
+            os << ", \"is_constant\": " << (q.is_constant ? "true" : "false");
+            if (!q.knots.empty()) {
+                os << ", \"knots\": [";
+                for (std::size_t ki = 0; ki < q.knots.size(); ++ki) {
+                    if (ki > 0U) {
+                        os << ", ";
+                    }
+                    write_finite_double(os, q.knots[ki], "quantizer knots");
+                }
+                os << "]";
+            }
+            os << "}";
         }
-        os << "}";
+        os << "],\n";
+    };
+    write_quantizers("quantizers", model.quantizers);
+    // MITER_EXP_QGUARD2: written only when the model has a second (axis) view.
+    if (!model.axis_quantizers.empty()) {
+        write_quantizers("axis_quantizers", model.axis_quantizers);
     }
-    os << "],\n";
 
     // MITER_EXP_QB=dual: written only when the model has dual copies.
     if (!model.dual_source.empty()) {
@@ -1122,7 +1129,7 @@ Node parse_node(const JsonObject& no, Tree& tree, const Model& model, std::size_
         if (model.feature_kinds[static_cast<std::size_t>(feat)] != 0U) {
             throw std::runtime_error("Axis split on a categorical feature in model JSON");
         }
-        if (model.quantizers[static_cast<std::size_t>(feat)].is_constant && thr >= 1 &&
+        if (model.axis_quantizer(static_cast<std::size_t>(feat)).is_constant && thr >= 1 &&
             thr <= 65534) {
             throw std::runtime_error("Invalid threshold_u16 on constant feature in model JSON");
         }
@@ -1483,39 +1490,50 @@ Model model_from_json(std::string_view json_text) {
         }
         model.feature_kinds.push_back(static_cast<std::uint8_t>(kind_i));
     }
-    for (const auto& qv : require_field(root, "quantizers").as_array()) {
-        const auto& qo = qv.as_object();
-        QuantizerInfo q;
-        q.lo = require_field(qo, "lo").as_double();
-        q.scale = require_field(qo, "scale").as_double();
-        q.is_constant = require_field(qo, "is_constant").as_bool();
-        if (const auto kn = qo.find("knots"); kn != qo.end()) {
-            const auto& karr = kn->second.as_array();
-            if (!karr.empty()) {
-                if (karr.size() < 2U || karr.size() > kMaxQuantizerKnots) {
-                    throw std::runtime_error(
-                        "Quantizer knots must have size in [2, 257] in model JSON");
-                }
-                q.knots.reserve(karr.size());
-                for (const auto& kv : karr) {
-                    const double val = kv.as_double();
-                    if (!std::isfinite(val)) {
-                        throw std::runtime_error("Quantizer knot must be finite in model JSON");
-                    }
-                    if (!q.knots.empty() && val <= q.knots.back()) {
+    const auto read_quantizers = [](const JsonValue& arr, std::vector<QuantizerInfo>& out) {
+        for (const auto& qv : arr.as_array()) {
+            const auto& qo = qv.as_object();
+            QuantizerInfo q;
+            q.lo = require_field(qo, "lo").as_double();
+            q.scale = require_field(qo, "scale").as_double();
+            q.is_constant = require_field(qo, "is_constant").as_bool();
+            if (const auto kn = qo.find("knots"); kn != qo.end()) {
+                const auto& karr = kn->second.as_array();
+                if (!karr.empty()) {
+                    if (karr.size() < 2U || karr.size() > kMaxQuantizerKnots) {
                         throw std::runtime_error(
-                            "Quantizer knots must be strictly increasing in model JSON");
+                            "Quantizer knots must have size in [2, 257] in model JSON");
                     }
-                    q.knots.push_back(val);
+                    q.knots.reserve(karr.size());
+                    for (const auto& kv : karr) {
+                        const double val = kv.as_double();
+                        if (!std::isfinite(val)) {
+                            throw std::runtime_error("Quantizer knot must be finite in model JSON");
+                        }
+                        if (!q.knots.empty() && val <= q.knots.back()) {
+                            throw std::runtime_error(
+                                "Quantizer knots must be strictly increasing in model JSON");
+                        }
+                        q.knots.push_back(val);
+                    }
                 }
             }
+            // Linear codes use lo and scale; quantile codes (knots) and constant columns do not.
+            if (!std::isfinite(q.lo) || !std::isfinite(q.scale) ||
+                (!q.is_constant && q.knots.empty() && !(q.scale > 0.0))) {
+                throw std::runtime_error(
+                    "Quantizer lo/scale must be finite (scale > 0) in model JSON");
+            }
+            out.push_back(std::move(q));
         }
-        // Linear codes use lo and scale; quantile codes (knots) and constant columns do not.
-        if (!std::isfinite(q.lo) || !std::isfinite(q.scale) ||
-            (!q.is_constant && q.knots.empty() && !(q.scale > 0.0))) {
-            throw std::runtime_error("Quantizer lo/scale must be finite (scale > 0) in model JSON");
+    };
+    read_quantizers(require_field(root, "quantizers"), model.quantizers);
+    // MITER_EXP_QGUARD2: optional; absent in every model without the switch.
+    if (const auto aq_it = root.find("axis_quantizers"); aq_it != root.end()) {
+        read_quantizers(aq_it->second, model.axis_quantizers);
+        if (model.axis_quantizers.size() != model.n_features) {
+            throw std::runtime_error("axis_quantizers size mismatch in model JSON");
         }
-        model.quantizers.push_back(std::move(q));
     }
 
     if (const auto cf_it = root.find("cat_features"); cf_it != root.end()) {

@@ -321,6 +321,59 @@ Q16Quantizer fit_column_quantizer(const std::vector<double>& col, QuantizerMode 
     return Q16Quantizer::fit(col, QuantizerMode::Quantile);
 }
 
+/// MITER_EXP_QGUARD2 (research switch, off by default; notes/fixmodel/QGUARD_98_DIAG.md section 4):
+/// "two views" of every numeric column. Axis splits only use the order of the values, so their
+/// bins come from quantile (rank-scale) codes, which never crush the bulk of a skewed column;
+/// oblique projections add codes as numbers, so they keep the linear codes, under which a weighted
+/// sum of codes is a weighted sum of the raw values. No per-column rule: every column whose
+/// quantizer is linear gets both views. Values: unset / "" / "0" = off, "1" = on.
+bool parse_qguard2_env() {
+    const char* v = std::getenv("MITER_EXP_QGUARD2"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr) {
+        return false;
+    }
+    const std::string s(v);
+    if (s.empty() || s == "0") {
+        return false;
+    }
+    if (s == "1") {
+        return true;
+    }
+    throw std::invalid_argument("MITER_EXP_QGUARD2: expected 0 or 1, got '" + s + "'");
+}
+
+/// Whether a column with main quantizer `q` gets its own axis view under MITER_EXP_QGUARD2: its
+/// codes are linear (a quantile or constant quantizer already is its own rank view).
+bool wants_axis_view(const Q16Quantizer& q) noexcept {
+    return !q.is_constant && q.knots.empty();
+}
+
+/// Encodes one numeric column: main codes into `dst_codes` (signed), and the codes the axis
+/// binner sees into `u_axis` (the main codes, or the axis view's when `q_axis` is given; then its
+/// signed codes also go to `dst_axis`).
+void encode_numeric_column(const std::vector<double>& col, const Q16Quantizer& q,
+                           const Q16Quantizer* q_axis, std::int16_t* dst_codes,
+                           std::int16_t* dst_axis, std::vector<std::uint16_t>& u_axis) {
+    const std::size_t n = col.size();
+    if (q_axis == nullptr) {
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::uint16_t u = q.encode_u16(col[i]);
+            u_axis[i] = u;
+            dst_codes[i] = Q16Quantizer::to_signed_code(u);
+        }
+        if (dst_axis != nullptr) {
+            std::copy(dst_codes, dst_codes + n, dst_axis);
+        }
+        return;
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        dst_codes[i] = Q16Quantizer::to_signed_code(q.encode_u16(col[i]));
+        const std::uint16_t ua = q_axis->encode_u16(col[i]);
+        u_axis[i] = ua;
+        dst_axis[i] = Q16Quantizer::to_signed_code(ua);
+    }
+}
+
 } // namespace
 
 Dataset Dataset::fit_numeric(const double* data, std::size_t n_rows, std::size_t n_cols,
@@ -451,8 +504,14 @@ Dataset Dataset::fit_mixed_core(std::size_t n_rows, std::vector<FeatureKind> kin
     ds.cat_encoders_.resize(ds.n_cat_features_);
     ds.codes_col_major_.resize(n_rows * ds.n_num_features_);
     ds.bins_col_major_.resize(n_rows * ds.n_features_);
+    const bool two_view = parse_qguard2_env() && ds.n_num_features_ > 0U;
+    if (two_view) {
+        ds.axis_quantizers_.resize(ds.n_num_features_);
+        ds.axis_codes_col_major_.resize(n_rows * ds.n_num_features_);
+    }
 
     std::int16_t* codes_ptr = ds.codes_col_major_.data();
+    std::int16_t* axis_ptr = two_view ? ds.axis_codes_col_major_.data() : nullptr;
     std::uint8_t* bins_ptr = ds.bins_col_major_.data();
     const int n_threads = resolve_num_threads(cfg.n_jobs);
     const QuantizerMode qmode = cfg.quantizer_mode == QuantizerMode::AutoDataset
@@ -500,12 +559,15 @@ Dataset Dataset::fit_mixed_core(std::size_t n_rows, std::vector<FeatureKind> kin
                                             ? Q16Quantizer::fit(col_f64, QuantizerMode::Quantile)
                                             : fit_column_quantizer(col_f64, qmode, qb);
                     const Q16Quantizer& q = ds.quantizers_[j];
-                    std::int16_t* dst_code_col = codes_ptr + j * n_rows;
-                    for (std::size_t i = 0; i < n_rows; ++i) {
-                        const std::uint16_t u = q.encode_u16(col_f64[i]);
-                        u_col[i] = u;
-                        dst_code_col[i] = Q16Quantizer::to_signed_code(u);
+                    const Q16Quantizer* q_axis = nullptr;
+                    if (two_view) {
+                        ds.axis_quantizers_[j] =
+                            wants_axis_view(q) ? Q16Quantizer::fit(col_f64, QuantizerMode::Quantile)
+                                               : q;
+                        q_axis = wants_axis_view(q) ? &ds.axis_quantizers_[j] : nullptr;
                     }
+                    encode_numeric_column(col_f64, q, q_axis, codes_ptr + j * n_rows,
+                                          two_view ? axis_ptr + j * n_rows : nullptr, u_col);
                     ds.binners_[j] = AxisBinner::fit(u_col, cfg.max_bin);
                     const std::size_t f = ds.num_feature_indices_[j];
                     ds.binners_[j].transform(u_col, bins_ptr + f * n_rows);
@@ -532,12 +594,14 @@ Dataset Dataset::fit_mixed_core(std::size_t n_rows, std::vector<FeatureKind> kin
                                     ? Q16Quantizer::fit(col_f64, QuantizerMode::Quantile)
                                     : fit_column_quantizer(col_f64, qmode, qb);
             const Q16Quantizer& q = ds.quantizers_[j];
-            std::int16_t* dst_code_col = codes_ptr + j * n_rows;
-            for (std::size_t i = 0; i < n_rows; ++i) {
-                const std::uint16_t u = q.encode_u16(col_f64[i]);
-                u_col[i] = u;
-                dst_code_col[i] = Q16Quantizer::to_signed_code(u);
+            const Q16Quantizer* q_axis = nullptr;
+            if (two_view) {
+                ds.axis_quantizers_[j] =
+                    wants_axis_view(q) ? Q16Quantizer::fit(col_f64, QuantizerMode::Quantile) : q;
+                q_axis = wants_axis_view(q) ? &ds.axis_quantizers_[j] : nullptr;
             }
+            encode_numeric_column(col_f64, q, q_axis, codes_ptr + j * n_rows,
+                                  two_view ? axis_ptr + j * n_rows : nullptr, u_col);
             ds.binners_[j] = AxisBinner::fit(u_col, cfg.max_bin);
             const std::size_t f = ds.num_feature_indices_[j];
             ds.binners_[j].transform(u_col, bins_ptr + f * n_rows);
@@ -611,8 +675,13 @@ TransformedData Dataset::transform_mixed(std::size_t n_rows,
     out.n_features = n_features_;
     out.codes_col_major.resize(n_rows * n_num_features_);
     out.bins_col_major.resize(n_rows * n_features_);
+    const bool two_view = this->two_view();
+    if (two_view) {
+        out.axis_codes_col_major.resize(n_rows * n_num_features_);
+    }
 
     std::int16_t* codes_ptr = out.codes_col_major.data();
+    std::int16_t* axis_ptr = two_view ? out.axis_codes_col_major.data() : nullptr;
     std::uint8_t* bins_ptr = out.bins_col_major.data();
     const int n_threads = resolve_num_threads(n_jobs);
 
@@ -651,12 +720,10 @@ TransformedData Dataset::transform_mixed(std::size_t n_rows,
                     const auto j = static_cast<std::size_t>(j_signed);
                     extract_numeric_column(num_cols[j], n_rows, col_f64);
                     const Q16Quantizer& q = quantizers_[j];
-                    std::int16_t* dst_code_col = codes_ptr + j * n_rows;
-                    for (std::size_t i = 0; i < n_rows; ++i) {
-                        const std::uint16_t u = q.encode_u16(col_f64[i]);
-                        u_col[i] = u;
-                        dst_code_col[i] = Q16Quantizer::to_signed_code(u);
-                    }
+                    const Q16Quantizer* q_axis =
+                        (two_view && wants_axis_view(q)) ? &axis_quantizers_[j] : nullptr;
+                    encode_numeric_column(col_f64, q, q_axis, codes_ptr + j * n_rows,
+                                          two_view ? axis_ptr + j * n_rows : nullptr, u_col);
                     const std::size_t f = num_feature_indices_[j];
                     binners_[j].transform(u_col, bins_ptr + f * n_rows);
                 } catch (...) {
@@ -679,12 +746,10 @@ TransformedData Dataset::transform_mixed(std::size_t n_rows,
         for (std::size_t j = 0; j < n_num_features_; ++j) {
             extract_numeric_column(num_cols[j], n_rows, col_f64);
             const Q16Quantizer& q = quantizers_[j];
-            std::int16_t* dst_code_col = codes_ptr + j * n_rows;
-            for (std::size_t i = 0; i < n_rows; ++i) {
-                const std::uint16_t u = q.encode_u16(col_f64[i]);
-                u_col[i] = u;
-                dst_code_col[i] = Q16Quantizer::to_signed_code(u);
-            }
+            const Q16Quantizer* q_axis =
+                (two_view && wants_axis_view(q)) ? &axis_quantizers_[j] : nullptr;
+            encode_numeric_column(col_f64, q, q_axis, codes_ptr + j * n_rows,
+                                  two_view ? axis_ptr + j * n_rows : nullptr, u_col);
             const std::size_t f = num_feature_indices_[j];
             binners_[j].transform(u_col, bins_ptr + f * n_rows);
         }

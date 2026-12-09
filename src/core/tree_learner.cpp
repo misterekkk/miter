@@ -1292,9 +1292,10 @@ Tree grow_tree(const Dataset& ds, const float* g, const float* h, const Params& 
     if (bagging && train_scores != nullptr && !ws.oob_rows.empty()) {
         // Rows outside the bag follow the finished tree, exactly as prediction would.
         const std::int16_t* codes = (p_num > 0U) ? ds.codes_col_major().data() : nullptr;
-        Evaluator::add_tree_predictions_from_codes(tree, codes, n, p_num, ws.feature_to_num_idx,
-                                                   train_scores, bins_base, params.n_jobs,
-                                                   ws.oob_rows.data(), ws.oob_rows.size());
+        Evaluator::add_tree_predictions_from_codes(
+            tree, codes, n, p_num, ws.feature_to_num_idx, train_scores, bins_base, params.n_jobs,
+            ws.oob_rows.data(), ws.oob_rows.size(), nullptr, nullptr, nullptr,
+            (p_num > 0U) ? ds.axis_codes_data() : nullptr);
     }
 
     return tree;

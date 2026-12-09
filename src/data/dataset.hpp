@@ -41,8 +41,17 @@ struct TransformedData {
     std::size_t n_num_features = 0;
     std::size_t n_features = 0;
     AlignedBuffer<std::int16_t> codes_col_major;
+    /// MITER_EXP_QGUARD2: the axis view's codes (rank scale); empty without the switch, when the
+    /// axis view is `codes_col_major` itself.
+    AlignedBuffer<std::int16_t> axis_codes_col_major;
     AlignedBuffer<std::uint8_t> bins_col_major;
     AlignedBuffer<std::uint32_t> cat_hashes_col_major;
+
+    /// The codes axis splits compare against (`axis_codes_col_major`, else `codes_col_major`).
+    const std::int16_t* axis_codes() const noexcept {
+        return axis_codes_col_major.size() > 0U ? axis_codes_col_major.data()
+                                                : codes_col_major.data();
+    }
 };
 
 /**
@@ -110,6 +119,22 @@ public:
 
     const std::vector<Q16Quantizer>& quantizers() const noexcept { return quantizers_; }
 
+    /// MITER_EXP_QGUARD2 ("two views"): every numeric column whose quantizer is linear also gets a
+    /// quantile (rank-scale) quantizer; axis bins, axis thresholds and axis routing use it, while
+    /// `codes_col_major()` keeps the linear codes for oblique projections. Without the switch
+    /// there is one view and the axis quantizer is `quantizer(num_idx)`.
+    bool two_view() const noexcept { return !axis_quantizers_.empty(); }
+
+    const Q16Quantizer& axis_quantizer(std::size_t num_idx) const {
+        return two_view() ? axis_quantizers_.at(num_idx) : quantizers_.at(num_idx);
+    }
+
+    /// The codes axis splits compare against: the axis view's with MITER_EXP_QGUARD2, else
+    /// `codes_col_major()`.
+    const std::int16_t* axis_codes_data() const noexcept {
+        return two_view() ? axis_codes_col_major_.data() : codes_col_major_.data();
+    }
+
     const AxisBinner& binner(std::size_t feature_idx) const;
 
     const CatEncoder& cat_encoder(std::size_t feature_idx) const;
@@ -151,9 +176,11 @@ private:
     std::vector<std::size_t> feature_to_sub_idx_;
     std::vector<std::size_t> dual_source_;
     std::vector<Q16Quantizer> quantizers_;
+    std::vector<Q16Quantizer> axis_quantizers_; // MITER_EXP_QGUARD2 only, else empty
     std::vector<AxisBinner> binners_;
     std::vector<CatEncoder> cat_encoders_;
     AlignedBuffer<std::int16_t> codes_col_major_;
+    AlignedBuffer<std::int16_t> axis_codes_col_major_; // MITER_EXP_QGUARD2 only, else empty
     AlignedBuffer<std::uint8_t> bins_col_major_;
     AlignedBuffer<std::uint32_t> cat_hashes_col_major_;
 };

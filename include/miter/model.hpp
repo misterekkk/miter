@@ -157,6 +157,11 @@ struct Model {
     std::string estimator_params;
     std::vector<std::uint8_t> feature_kinds; // 0 = Numeric, 1 = Categorical
     std::vector<QuantizerInfo> quantizers;
+    /// MITER_EXP_QGUARD2 ("two views"): per feature, the quantizer whose codes axis splits compare
+    /// against (`threshold_u16`); `quantizers` then serves oblique splits only. Entries of
+    /// categorical features are unused. Empty, and not written to JSON, without the switch: axis
+    /// splits then use `quantizers`.
+    std::vector<QuantizerInfo> axis_quantizers;
     std::vector<CatFeatureInfo> cat_features;
     std::vector<CtrProjection> ctr_projections;
     std::vector<CtrTable> ctr_tables;
@@ -169,6 +174,10 @@ struct Model {
     /// tree. A model uses one layout for all its rounds.
     std::vector<Tree> trees;
 
+    /// The quantizer axis splits on feature `f` use (see `axis_quantizers`).
+    [[nodiscard]] const QuantizerInfo& axis_quantizer(std::size_t f) const {
+        return axis_quantizers.empty() ? quantizers.at(f) : axis_quantizers.at(f);
+    }
     /// Features a caller passes to predict: n_features minus the MITER_EXP_QB=dual copies.
     [[nodiscard]] std::size_t n_input_features() const noexcept {
         return n_features - dual_source.size();

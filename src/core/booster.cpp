@@ -511,6 +511,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             const std::size_t f = num_indices[j];
             const auto& q = ds.quantizer(j);
             model.quantizers[f] = QuantizerInfo{q.lo, q.scale, q.is_constant, q.knots};
+            if (ds.two_view()) {
+                const auto& qa = ds.axis_quantizer(j);
+                model.axis_quantizers.resize(p);
+                model.axis_quantizers[f] = QuantizerInfo{qa.lo, qa.scale, qa.is_constant, qa.knots};
+            }
             feature_to_num_idx[f] = j;
         }
         for (const std::size_t f : ds.cat_feature_indices()) {
@@ -930,7 +935,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         valid_ds->n_num_features, feature_to_num_idx,
                         valid_scores.data() + k * valid_ds->n_rows, valid_ds->bins_col_major.data(),
                         params.n_jobs, nullptr, 0U, ctr_active ? &model : nullptr, valid_cat_hashes,
-                        ctr_active ? &ws.feature_to_cat_idx : nullptr);
+                        ctr_active ? &ws.feature_to_cat_idx : nullptr,
+                        (valid_ds->n_num_features > 0U) ? valid_ds->axis_codes() : nullptr);
                 }
                 const double vloss =
                     compute_multiclass_loss(valid_scores.data(), valid_ds->n_rows, k_classes,
@@ -1039,6 +1045,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         const std::size_t f = num_indices[j];
         const auto& q = ds.quantizer(j);
         model.quantizers[f] = QuantizerInfo{q.lo, q.scale, q.is_constant, q.knots};
+        if (ds.two_view()) {
+            const auto& qa = ds.axis_quantizer(j);
+            model.axis_quantizers.resize(p);
+            model.axis_quantizers[f] = QuantizerInfo{qa.lo, qa.scale, qa.is_constant, qa.knots};
+        }
         feature_to_num_idx[f] = j;
     }
     for (const std::size_t f : ds.cat_feature_indices()) {
@@ -1175,7 +1186,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 model.trees.back(), valid_codes, valid_ds->n_rows, valid_ds->n_num_features,
                 feature_to_num_idx, valid_scores.data(), valid_ds->bins_col_major.data(),
                 params.n_jobs, nullptr, 0U, ctr_active ? &model : nullptr, valid_cat_hashes,
-                ctr_active ? &ws.feature_to_cat_idx : nullptr);
+                ctr_active ? &ws.feature_to_cat_idx : nullptr,
+                (valid_ds->n_num_features > 0U) ? valid_ds->axis_codes() : nullptr);
             const double vloss =
                 compute_loss(objective, valid_scores, y_valid, valid_sample_weight, params.n_jobs);
             result.valid_loss.push_back(vloss);

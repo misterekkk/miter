@@ -877,8 +877,10 @@ namespace {
 void add_oob_scores_ordered_ctr(const Dataset& ds, const Tree& tree, const TreeWorkspace& ws,
                                 std::size_t depth, const double* leaf_vals, double* train_scores) {
     const std::size_t n = ds.n_rows();
-    // Axis and oblique levels exist only with numeric features, so the codes are there.
+    // Axis and oblique levels exist only with numeric features, so the codes are there. Axis
+    // levels read the axis view (MITER_EXP_QGUARD2), oblique levels the linear codes.
     const std::int16_t* codes = ds.codes_col_major().data();
+    const std::int16_t* axis_codes = ds.axis_codes_data();
     const std::uint8_t* bins = ds.bins_col_major().data();
     const std::uint8_t* ctr_bits = ws.oob_ctr_bits.data();
     const auto& f2n = ws.feature_to_num_idx;
@@ -890,7 +892,7 @@ void add_oob_scores_ordered_ctr(const Dataset& ds, const Tree& tree, const TreeW
             std::size_t right = 0U;
             if (nd.kind == NodeKind::Axis) {
                 const std::uint16_t u =
-                    Q16Quantizer::to_unsigned_code(codes[f2n[nd.feature] * n + r]);
+                    Q16Quantizer::to_unsigned_code(axis_codes[f2n[nd.feature] * n + r]);
                 right = (u == kQ16NanCode) ? (nd.nan_go_left ? 0U : 1U)
                                            : static_cast<std::size_t>(u >= nd.threshold_u16);
             } else if (nd.kind == NodeKind::Ctr) {
@@ -2681,7 +2683,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     params.n_jobs, ws.oob_rows.data(), ws.oob_rows.size(),
                     allow_ctr ? ctr_ctx->model : nullptr,
                     allow_ctr ? ds.cat_hashes_col_major().data() : nullptr,
-                    allow_ctr ? &ws.feature_to_cat_idx : nullptr);
+                    allow_ctr ? &ws.feature_to_cat_idx : nullptr,
+                    (p_num > 0U) ? ds.axis_codes_data() : nullptr);
             }
         }
     }
