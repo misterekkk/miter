@@ -258,6 +258,44 @@ def test_stop_in_currency() -> None:
     np.testing.assert_array_equal(out[0], out[1])
 
 
+def test_stop_per_class_trees_only() -> None:
+    """Shared multiclass trees (one structure per round on a random projection of the K gradients) have no
+    per-class evidence: stop leaves them alone; per-class trees of the same data may stop."""
+    rng = np.random.default_rng(9)
+    X = pd.DataFrame(rng.normal(size=(400, 4)), columns=[f"x{i}" for i in range(4)])
+    y = rng.integers(0, 5, size=400)
+    out = {}
+    for brd in ("stop", None):
+        m = MiterClassifier(
+            n_estimators=300,
+            learning_rate=0.05,
+            max_depth=5,
+            lambda_l2=1.0,
+            random_state=2,
+            n_jobs=1,
+            early_stopping_rounds=None,
+            multiclass_trees="shared",
+        )
+        with _env({**_FULL, "MITER_EXP_BRD": brd}):
+            m.fit(X, y)
+        out[brd] = m.predict_proba(X)
+        assert m.best_iteration_ == 300
+    np.testing.assert_array_equal(out["stop"], out[None])
+    m = MiterClassifier(
+        n_estimators=300,
+        learning_rate=0.05,
+        max_depth=5,
+        lambda_l2=1.0,
+        random_state=2,
+        n_jobs=1,
+        early_stopping_rounds=None,
+        multiclass_trees="per_class",
+    )
+    with _env({**_FULL, "MITER_EXP_BRD": "stop"}):
+        m.fit(X, y)
+    assert m.best_iteration_ < 300
+
+
 @pytest.mark.parametrize("kind", ["bin", "mc3"])
 def test_all_thread_count_independent(kind: str) -> None:
     sh = {"MITER_EXP_SMALLH": "1"}

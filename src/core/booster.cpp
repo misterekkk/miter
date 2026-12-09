@@ -624,7 +624,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             round_params.lambda_l2 =
                 params.lambda_l2 * brd_unit_info(Objective::Multiclass, sample_weight);
         }
-        BrdStop brd_stop(ws.sym.brd.stop && !has_valid &&
+        // stop: per-class trees only. A shared round grows one structure on a random projection
+        // of the K gradients (fresh each round); the prototype's K per-class evidences have no
+        // settled counterpart there (open design item, notes/miter_v2/PORT_W1.md), so a shared
+        // fit runs its n_estimators as without the switch.
+        BrdStop brd_stop(ws.sym.brd.stop && !has_valid && !shared &&
                              params.grow_policy == GrowPolicy::Symmetric,
                          params.learning_rate);
         exp_step::PairedWindow pw;
