@@ -620,11 +620,13 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.mccal = true;
         } else if (tok == "catsc") {
             cfg.catsc = true;
+        } else if (tok == "obl") {
+            cfg.obl = true;
         } else if (tok == "all") {
-            cfg.units = cfg.phi = cfg.sparsebin = cfg.stop = cfg.mccal = cfg.catsc = true;
+            cfg.units = cfg.phi = cfg.sparsebin = cfg.stop = cfg.mccal = cfg.catsc = cfg.obl = true;
         } else {
             throw std::invalid_argument("MITER_EXP_BRD: expected 0, all or a comma list of units, "
-                                        "phi, sparsebin, stop, mccal, catsc, got " +
+                                        "phi, sparsebin, stop, mccal, catsc, obl, got " +
                                         s);
         }
         pos = end + 1U;
@@ -833,6 +835,10 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     smallh_eb = (sh_mode & 2) != 0;
     smallh_nocap = (sh_mode & 4) != 0;
     brd = brd_config_from_env();
+    obl_wh.reset();
+    if (brd.obl && qb_buf.empty()) {
+        qb_buf.resize(3U * max_threads * n); // MITER_EXP_BRD=obl: the hybrid edges' sort buffer
+    }
     brd_u_ratio = 0.0; // the booster sets it (BRD phi)
     brd_dev = 0.0;
     sh_hcap = 0.0;
@@ -1947,8 +1953,14 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             (params.oblique_max_depth < 0 || static_cast<int>(d) <= params.oblique_max_depth) &&
             (ws.oblique.cur_m > 0U);
         if (allow_oblique) {
-            // MITER_EXP_UGAIN searches every row (no oblique_sample_rows sample).
-            const bool sampled = ug_mode == 0 && params.oblique_sample_rows > 0 &&
+            // MITER_EXP_BRD=obl: the fit's unit-SD statistics of the eligible codes, once.
+            if (sym.brd.obl && !sym.obl_wh.built) {
+                sym.obl_wh.build(ds.codes_col_major().data(), ds.n_rows(), ds.n_num_features(),
+                                 ws.oblique.all_eligible_num_indices, kQ16SignedNanCode);
+            }
+            // MITER_EXP_UGAIN and MITER_EXP_BRD=obl search every row (no oblique_sample_rows
+            // sample).
+            const bool sampled = ug_mode == 0 && !sym.brd.obl && params.oblique_sample_rows > 0 &&
                                  n_root > static_cast<std::size_t>(params.oblique_sample_rows);
             choice.oblique =
                 sampled

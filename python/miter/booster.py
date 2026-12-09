@@ -605,7 +605,7 @@ def _warn_brd_noops(
         return
     toks = set(raw.split(","))
     if "all" in toks:
-        toks = {"units", "phi", "sparsebin", "stop", "mccal", "catsc"}
+        toks = {"units", "phi", "sparsebin", "stop", "mccal", "catsc", "obl"}
     reg = objective == _core.Objective.Regression
     mc = objective == _core.Objective.Multiclass
     mode = params.multiclass_trees

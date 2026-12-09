@@ -12,6 +12,7 @@
 
 #include "core/ctr.hpp"
 #include "core/exp_lookelsewhere.hpp"
+#include "core/exp_obl.hpp"
 #include "core/histogram.hpp"
 #include "core/oblique.hpp"
 #include "data/dataset.hpp"
@@ -209,10 +210,14 @@ struct SymmetricWorkspace {
         bool stop = false;      // F8: in-currency stop without a validation set (booster)
         bool mccal = false;     // F5: per-class MAXT calibration streams (without SMALLH)
         bool catsc = false;     // F5 / §6.2: EBCAT's DerSimonian-Laird Q from sc_2ll (SMALLH)
+        bool obl = false;       // v2.1 whitened oblique directions, exact projections (exp_obl)
         [[nodiscard]] bool any() const {
-            return units || phi || sparsebin || stop || mccal || catsc;
+            return units || phi || sparsebin || stop || mccal || catsc || obl;
         }
     } brd;
+    // MITER_EXP_BRD=obl: the fit's unit-SD statistics and correlations of the eligible codes
+    // (built at the first oblique search of the fit).
+    exp_obl::Whitener obl_wh;
     // BRD phi: Var(g_i) / h_i at nominal dispersion (exp_noise::eb_var_phi), set by the booster:
     // 1 binary, 1/2 softmax; 0 = keep the Smyth fit (regression, sample weights, shared sketch).
     double brd_u_ratio = 0.0;
