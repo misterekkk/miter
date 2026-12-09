@@ -43,6 +43,10 @@ struct TransformedData {
     AlignedBuffer<std::int16_t> codes_col_major;
     AlignedBuffer<std::uint8_t> bins_col_major;
     AlignedBuffer<std::uint32_t> cat_hashes_col_major;
+    // MITER_EXP_BRD=oblfine: the first n_fine_cols numeric columns' 24-bit fine codes
+    // (Q16Quantizer::encode_fine), column-major; empty when the training Dataset has none.
+    std::vector<std::int32_t> fine_codes_col_major;
+    std::size_t n_fine_cols = 0;
 };
 
 /**
@@ -141,6 +145,15 @@ public:
     }
     static constexpr std::size_t kMaxRawCells = 50000000U; // 400 MB of doubles
 
+    /// MITER_EXP_BRD=oblfine (research switch, off by default): the 24-bit fine codes of the input
+    /// numeric columns (num_idx < n_fine_cols(), column-major, n_rows() per column) for the
+    /// oblique projections; nullptr without the switch or above kMaxFineCells values.
+    [[nodiscard]] const std::int32_t* fine_codes() const noexcept {
+        return (n_fine_cols_ > 0U) ? fine_codes_.data() : nullptr;
+    }
+    [[nodiscard]] std::size_t n_fine_cols() const noexcept { return n_fine_cols_; }
+    static constexpr std::size_t kMaxFineCells = 100000000U; // 400 MB of int32
+
 private:
     static Dataset fit_mixed_core(std::size_t n_rows, std::vector<FeatureKind> kinds,
                                   std::vector<std::string> feature_names,
@@ -167,6 +180,8 @@ private:
     AlignedBuffer<std::uint32_t> cat_hashes_col_major_;
     std::vector<double> raw_num_; // MITER_EXP_BRD=oblraw: n_raw_cols_ columns of n_rows_ values
     std::size_t n_raw_cols_ = 0;
+    std::vector<std::int32_t> fine_codes_; // MITER_EXP_BRD=oblfine: n_fine_cols_ columns
+    std::size_t n_fine_cols_ = 0;
 };
 
 } // namespace miter

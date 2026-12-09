@@ -114,7 +114,8 @@ float eval_ctr_value(const Model& model, std::uint32_t ctr_id, const std::uint32
 /// Whether the row goes left at split `node` of `tree`.
 bool goes_left_u16(const Tree& tree, const Node& node, const std::uint16_t* row_codes,
                    const Model* model, const std::uint32_t* row_cat_hashes,
-                   const std::size_t* feature_to_cat_idx) noexcept {
+                   const std::size_t* feature_to_cat_idx,
+                   const std::int32_t* row_fine = nullptr) noexcept {
     bool go_left = false;
     if (node.kind == NodeKind::Axis) {
         const std::uint16_t u = row_codes[node.feature];
@@ -128,7 +129,15 @@ bool goes_left_u16(const Tree& tree, const Node& node, const std::uint16_t* row_
         go_left = (val < node.ctr_threshold);
     } else {
         const std::uint8_t k = node.oblique_k;
-        if (k <= 3U) {
+        if (k <= 3U && node.oblique_fine) { // MITER_EXP_BRD=oblfine
+            if (row_fine == nullptr) {
+                return node.nan_go_left; // not reached: predict_raw_* fill row_fine for such models
+            }
+            const std::int32_t cs[3] = {
+                row_fine[node.oblique_features[0]], row_fine[node.oblique_features[1]],
+                (k == 3U) ? row_fine[node.oblique_features[2]] : std::int32_t{0}};
+            go_left = oblique_fine_goes_left(node, cs);
+        } else if (k <= 3U) {
             const std::uint16_t u0 = row_codes[node.oblique_features[0]];
             const std::uint16_t u1 = row_codes[node.oblique_features[1]];
             const std::uint16_t u2 =
@@ -173,12 +182,14 @@ bool goes_left_u16(const Tree& tree, const Node& node, const std::uint16_t* row_
 /// (oblivious form: bit depth - 1 - d set when the row goes right at level d).
 std::uint32_t leaf_of_u16(const Tree& tree, const std::uint16_t* row_codes, const Model* model,
                           const std::uint32_t* row_cat_hashes,
-                          const std::size_t* feature_to_cat_idx) noexcept {
+                          const std::size_t* feature_to_cat_idx,
+                          const std::int32_t* row_fine = nullptr) noexcept {
     if (tree.oblivious) {
         std::uint32_t leaf = 0U;
         for (const Node& node : tree.nodes) {
             const bool go_left =
-                goes_left_u16(tree, node, row_codes, model, row_cat_hashes, feature_to_cat_idx);
+                goes_left_u16(tree, node, row_codes, model, row_cat_hashes, feature_to_cat_idx,
+                              row_fine);
             leaf = (leaf << 1U) | (go_left ? 0U : 1U);
         }
         return leaf;
@@ -190,16 +201,17 @@ std::uint32_t leaf_of_u16(const Tree& tree, const std::uint16_t* row_codes, cons
             return nid;
         }
         const bool go_left =
-            goes_left_u16(tree, node, row_codes, model, row_cat_hashes, feature_to_cat_idx);
+            goes_left_u16(tree, node, row_codes, model, row_cat_hashes, feature_to_cat_idx, row_fine);
         nid = go_left ? node.left_child : node.right_child;
     }
 }
 
 double eval_tree_u16(const Tree& tree, const std::uint16_t* row_codes, const Model* model = nullptr,
                      const std::uint32_t* row_cat_hashes = nullptr,
-                     const std::size_t* feature_to_cat_idx = nullptr) noexcept {
+                     const std::size_t* feature_to_cat_idx = nullptr,
+                     const std::int32_t* row_fine = nullptr) noexcept {
     const std::uint32_t leaf =
-        leaf_of_u16(tree, row_codes, model, row_cat_hashes, feature_to_cat_idx);
+        leaf_of_u16(tree, row_codes, model, row_cat_hashes, feature_to_cat_idx, row_fine);
     return tree.oblivious ? tree.leaf_values[leaf] : tree.nodes[leaf].leaf_value;
 }
 
@@ -207,11 +219,12 @@ double eval_tree_u16(const Tree& tree, const std::uint16_t* row_codes, const Mod
 /// one per class otherwise); each class still sums its rounds in model order.
 void add_round_u16(const Model& model, std::size_t t, std::size_t K, const std::uint16_t* row_codes,
                    double* dst, const std::uint32_t* row_cat_hashes = nullptr,
-                   const std::size_t* feature_to_cat_idx = nullptr) noexcept {
+                   const std::size_t* feature_to_cat_idx = nullptr,
+                   const std::int32_t* row_fine = nullptr) noexcept {
     if (model.shared_rounds()) {
         const Tree& tree = model.trees[t];
         const std::uint32_t leaf =
-            leaf_of_u16(tree, row_codes, &model, row_cat_hashes, feature_to_cat_idx);
+            leaf_of_u16(tree, row_codes, &model, row_cat_hashes, feature_to_cat_idx, row_fine);
         const std::size_t slot = tree.oblivious ? leaf : tree.leaf_slot(leaf);
         const double* v = tree.leaf_values.data() + slot * K;
         for (std::size_t k = 0; k < K; ++k) {
@@ -220,9 +233,33 @@ void add_round_u16(const Model& model, std::size_t t, std::size_t K, const std::
     } else {
         for (std::size_t k = 0; k < K; ++k) {
             dst[k] += eval_tree_u16(model.trees[t * K + k], row_codes, &model, row_cat_hashes,
-                                    feature_to_cat_idx);
+                                    feature_to_cat_idx, row_fine);
         }
     }
+}
+
+/// MITER_EXP_BRD=oblfine: per feature, whether an oblique split of the first `n_rounds` rounds
+/// projects it on fine codes (empty when none does).
+std::vector<std::uint8_t> fine_features_of(const Model& model, std::size_t n_rounds) {
+    std::vector<std::uint8_t> used;
+    const std::size_t per_round =
+        (model.objective == Objective::Multiclass && model.n_classes > 1U && !model.shared_rounds())
+            ? static_cast<std::size_t>(model.n_classes)
+            : 1U;
+    const std::size_t n_trees = std::min(model.trees.size(), n_rounds * per_round);
+    for (std::size_t t = 0; t < n_trees; ++t) {
+        for (const Node& nd : model.trees[t].nodes) {
+            if (nd.kind == NodeKind::Oblique && nd.oblique_k <= 3U && nd.oblique_fine) {
+                if (used.empty()) {
+                    used.assign(model.n_features, 0U);
+                }
+                for (std::uint8_t q = 0; q < nd.oblique_k; ++q) {
+                    used[nd.oblique_features[q]] = 1U;
+                }
+            }
+        }
+    }
+    return used;
 }
 
 /// The layout `SymmetricTreeLearner` writes: level d is nodes 2^d - 1 .. 2^(d+1) - 2, all with
@@ -460,26 +497,37 @@ void Evaluator::predict_raw_views(const Model& model, std::size_t n_rows,
         quantizers[f] = Q16Quantizer{model.quantizers[f].lo, model.quantizers[f].scale,
                                      model.quantizers[f].is_constant, model.quantizers[f].knots};
     }
+    // MITER_EXP_BRD=oblfine: the fine codes of the features fine oblique splits project.
+    const std::vector<std::uint8_t> fine_used = fine_features_of(model, n_rounds);
+    const bool has_fine = !fine_used.empty();
 
     const std::size_t n_blocks = (n_rows + kEvalBlockRows - 1U) / kEvalBlockRows;
     const int n_threads = resolve_num_threads(n_jobs);
 
-    auto eval_block = [&](std::size_t blk_idx, std::uint16_t* block_codes) noexcept {
+    auto eval_block = [&](std::size_t blk_idx, std::uint16_t* block_codes,
+                          std::int32_t* block_fine) noexcept {
         const std::size_t base = blk_idx * kEvalBlockRows;
         const std::size_t blk = std::min(kEvalBlockRows, n_rows - base);
 
         for (std::size_t f = 0; f < p; ++f) {
             const NumericColumnView& col = num_cols[f];
             const Q16Quantizer& q = quantizers[f];
+            const bool fine_f = has_fine && fine_used[f] != 0U;
             if (col.f64 != nullptr) {
                 for (std::size_t r = 0; r < blk; ++r) {
                     const double x = col.f64[(base + r) * col.row_stride];
                     block_codes[r * p + f] = q.encode_u16(x);
+                    if (fine_f) {
+                        block_fine[r * p + f] = q.encode_fine(x);
+                    }
                 }
             } else {
                 for (std::size_t r = 0; r < blk; ++r) {
                     const double x = static_cast<double>(col.f32[(base + r) * col.row_stride]);
                     block_codes[r * p + f] = q.encode_u16(x);
+                    if (fine_f) {
+                        block_fine[r * p + f] = q.encode_fine(x);
+                    }
                 }
             }
         }
@@ -488,44 +536,52 @@ void Evaluator::predict_raw_views(const Model& model, std::size_t n_rows,
             for (std::size_t r = 0; r < blk; ++r) {
                 double score = model.init_score;
                 const std::uint16_t* row_codes = block_codes + r * p;
+                const std::int32_t* row_fine = has_fine ? block_fine + r * p : nullptr;
                 for (std::size_t t = 0; t < n_rounds; ++t) {
-                    score += eval_tree_u16(model.trees[t], row_codes);
+                    score += eval_tree_u16(model.trees[t], row_codes, nullptr, nullptr, nullptr,
+                                           row_fine);
                 }
                 out[base + r] = score;
             }
         } else {
             for (std::size_t r = 0; r < blk; ++r) {
                 const std::uint16_t* row_codes = block_codes + r * p;
+                const std::int32_t* row_fine = has_fine ? block_fine + r * p : nullptr;
                 double* dst = out + (base + r) * K;
                 for (std::size_t k = 0; k < K; ++k) {
                     dst[k] = model.init_scores[k];
                 }
                 for (std::size_t t = 0; t < n_rounds; ++t) {
-                    add_round_u16(model, t, K, row_codes, dst);
+                    add_round_u16(model, t, K, row_codes, dst, nullptr, nullptr, row_fine);
                 }
             }
         }
     };
+    const std::size_t fine_elems = has_fine ? kEvalBlockRows * p : 0U;
 
     if (n_threads > 1 && n_rows >= 4096U && n_blocks >= 2U) {
 #ifdef _OPENMP
         const std::size_t block_elems = kEvalBlockRows * p;
         std::vector<std::uint16_t> all_block_codes(static_cast<std::size_t>(n_threads) *
                                                    block_elems);
+        std::vector<std::int32_t> all_block_fine(static_cast<std::size_t>(n_threads) *
+                                                 fine_elems);
 #pragma omp parallel num_threads(n_threads)
         {
             const auto tid = static_cast<std::size_t>(omp_get_thread_num());
             std::uint16_t* block_codes = all_block_codes.data() + tid * block_elems;
+            std::int32_t* block_fine = all_block_fine.data() + tid * fine_elems;
 #pragma omp for schedule(static)
             for (std::ptrdiff_t bi = 0; bi < static_cast<std::ptrdiff_t>(n_blocks); ++bi) {
-                eval_block(static_cast<std::size_t>(bi), block_codes);
+                eval_block(static_cast<std::size_t>(bi), block_codes, block_fine);
             }
         }
 #endif
     } else {
         std::vector<std::uint16_t> block_codes(kEvalBlockRows * p);
+        std::vector<std::int32_t> block_fine(fine_elems);
         for (std::size_t bi = 0; bi < n_blocks; ++bi) {
-            eval_block(bi, block_codes.data());
+            eval_block(bi, block_codes.data(), block_fine.data());
         }
     }
 }
@@ -627,8 +683,13 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
     const std::size_t n_blocks = (n_rows + kEvalBlockRows - 1U) / kEvalBlockRows;
     const int n_threads = resolve_num_threads(n_jobs);
 
+    // MITER_EXP_BRD=oblfine: the fine codes of the features fine oblique splits project.
+    const std::vector<std::uint8_t> fine_used = fine_features_of(model, n_rounds);
+    const bool has_fine = !fine_used.empty();
+    const std::size_t fine_elems = has_fine ? kEvalBlockRows * p : 0U;
+
     auto eval_block = [&](std::size_t blk_idx, std::uint16_t* block_codes,
-                          std::uint32_t* block_cat_hashes) noexcept {
+                          std::uint32_t* block_cat_hashes, std::int32_t* block_fine) noexcept {
         const std::size_t base = blk_idx * kEvalBlockRows;
         const std::size_t blk = std::min(kEvalBlockRows, n_rows - base);
 
@@ -636,15 +697,22 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
             const MixedColMeta& m = meta[f];
             if (!m.is_cat) {
                 const NumericColumnView& col = num_cols[m.sub_idx];
+                const bool fine_f = has_fine && fine_used[f] != 0U;
                 if (col.f64 != nullptr) {
                     for (std::size_t r = 0; r < blk; ++r) {
                         const double x = col.f64[(base + r) * col.row_stride];
                         block_codes[r * p + f] = m.quant.encode_u16(x);
+                        if (fine_f) {
+                            block_fine[r * p + f] = m.quant.encode_fine(x);
+                        }
                     }
                 } else {
                     for (std::size_t r = 0; r < blk; ++r) {
                         const double x = static_cast<double>(col.f32[(base + r) * col.row_stride]);
                         block_codes[r * p + f] = m.quant.encode_u16(x);
+                        if (fine_f) {
+                            block_fine[r * p + f] = m.quant.encode_fine(x);
+                        }
                     }
                 }
             } else {
@@ -679,9 +747,10 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
                 const std::uint16_t* row_codes = block_codes + r * p;
                 const std::uint32_t* row_cats =
                     has_ctrs ? (block_cat_hashes + r * expected_cat) : nullptr;
+                const std::int32_t* row_fine = has_fine ? block_fine + r * p : nullptr;
                 for (std::size_t t = 0; t < n_rounds; ++t) {
                     score += eval_tree_u16(model.trees[t], row_codes, &model, row_cats,
-                                           feature_to_cat_idx.data());
+                                           feature_to_cat_idx.data(), row_fine);
                 }
                 out[base + r] = score;
             }
@@ -690,12 +759,14 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
                 const std::uint16_t* row_codes = block_codes + r * p;
                 const std::uint32_t* row_cats =
                     has_ctrs ? (block_cat_hashes + r * expected_cat) : nullptr;
+                const std::int32_t* row_fine = has_fine ? block_fine + r * p : nullptr;
                 double* dst = out + (base + r) * K;
                 for (std::size_t k = 0; k < K; ++k) {
                     dst[k] = model.init_scores[k];
                 }
                 for (std::size_t t = 0; t < n_rounds; ++t) {
-                    add_round_u16(model, t, K, row_codes, dst, row_cats, feature_to_cat_idx.data());
+                    add_round_u16(model, t, K, row_codes, dst, row_cats, feature_to_cat_idx.data(),
+                                  row_fine);
                 }
             }
         }
@@ -709,23 +780,28 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
                                                    block_elems);
         std::vector<std::uint32_t> all_block_cats(static_cast<std::size_t>(n_threads) *
                                                   cat_buf_elems);
+        std::vector<std::int32_t> all_block_fine(static_cast<std::size_t>(n_threads) *
+                                                 fine_elems);
 #pragma omp parallel num_threads(n_threads)
         {
             const auto tid = static_cast<std::size_t>(omp_get_thread_num());
             std::uint16_t* block_codes = all_block_codes.data() + tid * block_elems;
             std::uint32_t* block_cat_hashes =
                 (cat_buf_elems > 0U) ? (all_block_cats.data() + tid * cat_buf_elems) : nullptr;
+            std::int32_t* block_fine = all_block_fine.data() + tid * fine_elems;
 #pragma omp for schedule(static)
             for (std::ptrdiff_t bi = 0; bi < static_cast<std::ptrdiff_t>(n_blocks); ++bi) {
-                eval_block(static_cast<std::size_t>(bi), block_codes, block_cat_hashes);
+                eval_block(static_cast<std::size_t>(bi), block_codes, block_cat_hashes,
+                           block_fine);
             }
         }
 #endif
     } else {
         std::vector<std::uint16_t> block_codes(kEvalBlockRows * p);
         std::vector<std::uint32_t> block_cat_hashes(cat_buf_elems);
+        std::vector<std::int32_t> block_fine(fine_elems);
         for (std::size_t bi = 0; bi < n_blocks; ++bi) {
-            eval_block(bi, block_codes.data(), block_cat_hashes.data());
+            eval_block(bi, block_codes.data(), block_cat_hashes.data(), block_fine.data());
         }
     }
 }
@@ -775,7 +851,8 @@ void Evaluator::add_tree_predictions_from_codes(
     std::size_t n_num_features, const std::vector<std::size_t>& feature_to_num_idx, double* scores,
     const std::uint8_t* bins_col_major, int n_jobs, const std::uint32_t* row_subset,
     std::size_t n_subset, const Model* model, const std::uint32_t* cat_hashes_col_major,
-    const std::vector<std::size_t>* feature_to_cat_idx) noexcept {
+    const std::vector<std::size_t>* feature_to_cat_idx, const std::int32_t* fine_col_major,
+    std::size_t n_fine_cols) noexcept {
     const int n_threads = resolve_num_threads(n_jobs);
     // With a row subset only rows row_subset[0, n_subset) are scored (n_rows stays the stride).
     const std::size_t n_iter = (row_subset != nullptr) ? n_subset : n_rows;
@@ -816,7 +893,17 @@ void Evaluator::add_tree_predictions_from_codes(
                 return -1;
             }
             const std::uint8_t k = node.oblique_k;
-            if (k <= 3U) {
+            if (k <= 3U && node.oblique_fine) { // MITER_EXP_BRD=oblfine
+                std::int32_t cs[3] = {0, 0, 0};
+                for (std::uint8_t q = 0; q < k; ++q) {
+                    const std::size_t num_idx = feature_to_num_idx[node.oblique_features[q]];
+                    if (fine_col_major == nullptr || num_idx >= n_fine_cols) {
+                        return -1;
+                    }
+                    cs[q] = fine_col_major[num_idx * n_rows + i];
+                }
+                go_left = oblique_fine_goes_left(node, cs);
+            } else if (k <= 3U) {
                 const std::int16_t c0 =
                     codes_col_major[feature_to_num_idx[node.oblique_features[0]] * n_rows + i];
                 const std::int16_t c1 =

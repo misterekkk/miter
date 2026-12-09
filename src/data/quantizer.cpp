@@ -277,4 +277,46 @@ std::uint16_t Q16Quantizer::encode_u16(double x) const noexcept {
     return static_cast<std::uint16_t>(rounded);
 }
 
+std::int32_t Q16Quantizer::encode_fine(double x) const noexcept {
+    if (std::isnan(x)) {
+        return kOblFineNanCode;
+    }
+    constexpr std::int32_t kFineOffset = kQ16CodeOffset * kOblFineScale;
+    if (is_constant) {
+        return -kFineOffset;
+    }
+    const double fine = static_cast<double>(kOblFineScale);
+    const double max_fine_d = static_cast<double>(kQ16MaxCode) * fine;
+    double v = 0.0;
+    if (!knots.empty()) {
+        if (x <= knots.front()) {
+            return -kFineOffset;
+        }
+        if (x >= knots.back()) {
+            return static_cast<std::int32_t>(kQ16MaxCode) * kOblFineScale - kFineOffset;
+        }
+        const auto it = std::upper_bound(knots.begin(), knots.end(), x);
+        const auto idx = static_cast<std::size_t>(it - knots.begin()) - 1U;
+        const double denom = knots[idx + 1U] - knots[idx];
+        const double frac = std::clamp((denom > 0.0) ? ((x - knots[idx]) / denom) : 0.0, 0.0, 1.0);
+        const double m_inv = static_cast<double>(kQ16MaxCode) / static_cast<double>(knots.size() - 1U);
+        v = (static_cast<double>(idx) + frac) * m_inv * fine;
+    } else {
+        v = (x - lo) * scale * fine;
+    }
+    // Same order of checks as encode_u16 (v <= 0 first), so NaN-free inputs never reach the cast
+    // out of range.
+    if (v <= 0.0) {
+        return -kFineOffset;
+    }
+    if (v >= max_fine_d) {
+        return static_cast<std::int32_t>(kQ16MaxCode) * kOblFineScale - kFineOffset;
+    }
+    const double rounded = std::floor(v + 0.5);
+    if (rounded >= max_fine_d) {
+        return static_cast<std::int32_t>(kQ16MaxCode) * kOblFineScale - kFineOffset;
+    }
+    return static_cast<std::int32_t>(rounded) - kFineOffset;
+}
+
 } // namespace miter

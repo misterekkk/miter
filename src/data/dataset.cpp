@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <exception>
+#include <initializer_list>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -194,10 +195,9 @@ QuantizerMode resolve_auto_dataset(const std::vector<NumericColumnView>& num_col
     return median >= kAutoDatasetLogKurtosis ? QuantizerMode::Quantile : QuantizerMode::Linear;
 }
 
-/// MITER_EXP_BRD=oblraw (or the oblfaith bundle): whether the fit keeps its raw numeric values for
-/// the oblique whitener (symmetric_tree.cpp validates the whole value; this only looks for the
-/// two tokens).
-bool brd_keeps_raw() {
+/// Whether MITER_EXP_BRD lists one of `toks` (symmetric_tree.cpp validates the whole value; this
+/// only looks for the tokens).
+bool brd_has_token(std::initializer_list<const char*> toks) {
     const char* v = std::getenv("MITER_EXP_BRD"); // NOLINT(concurrency-mt-unsafe)
     if (v == nullptr) {
         return false;
@@ -207,12 +207,35 @@ bool brd_keeps_raw() {
     while (pos <= s.size()) {
         const std::size_t end = std::min(s.find(',', pos), s.size());
         const std::string tok = s.substr(pos, end - pos);
-        if (tok == "oblraw" || tok == "oblfaith") {
-            return true;
+        for (const char* t : toks) {
+            if (tok == t) {
+                return true;
+            }
         }
         pos = end + 1U;
     }
     return false;
+}
+
+/// MITER_EXP_BRD=oblraw (or the oblfaith bundle): whether the fit keeps its raw numeric values for
+/// the oblique whitener.
+bool brd_keeps_raw() { return brd_has_token({"oblraw", "oblfaith"}); }
+
+/// MITER_EXP_BRD=oblfine: the 24-bit fine codes of numeric columns [0, n_fine) into `out`
+/// (column-major, n_rows per column).
+void fill_fine_codes(const std::vector<NumericColumnView>& num_cols, std::size_t n_rows,
+                     const std::vector<Q16Quantizer>& quantizers, std::size_t n_fine,
+                     std::vector<std::int32_t>& out) {
+    out.resize(n_rows * n_fine);
+    std::vector<double> col_f64(n_rows);
+    for (std::size_t j = 0; j < n_fine; ++j) {
+        extract_numeric_column(num_cols[j], n_rows, col_f64);
+        const Q16Quantizer& q = quantizers[j];
+        std::int32_t* dst = out.data() + j * n_rows;
+        for (std::size_t i = 0; i < n_rows; ++i) {
+            dst[i] = q.encode_fine(col_f64[i]);
+        }
+    }
 }
 
 /// MITER_EXP_QB (research switch, off by default): per-feature automatic choice between linear and
@@ -589,6 +612,12 @@ Dataset Dataset::fit_mixed_core(std::size_t n_rows, std::vector<FeatureKind> kin
     }
     fill_cat_hashes(cat_cols, n_rows, ds.cat_hashes_col_major_);
 
+    // MITER_EXP_BRD=oblfine: the input numeric columns' fine codes (not the dual copies).
+    if (n_dual_from > 0U && brd_has_token({"oblfine"}) && n_rows * n_dual_from <= kMaxFineCells) {
+        fill_fine_codes(num_cols, n_rows, ds.quantizers_, n_dual_from, ds.fine_codes_);
+        ds.n_fine_cols_ = n_dual_from;
+    }
+
     return ds;
 }
 
@@ -731,6 +760,11 @@ TransformedData Dataset::transform_mixed(std::size_t n_rows,
             bins_ptr + f * n_rows);
     }
     fill_cat_hashes(cat_cols, n_rows, out.cat_hashes_col_major);
+
+    if (n_fine_cols_ > 0U) { // MITER_EXP_BRD=oblfine: the same fine codes as the training data
+        fill_fine_codes(num_cols, n_rows, quantizers_, n_fine_cols_, out.fine_codes_col_major);
+        out.n_fine_cols = n_fine_cols_;
+    }
 
     return out;
 }

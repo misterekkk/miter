@@ -25,6 +25,7 @@
 #include "core/tree_learner.hpp"
 #include "data/quantizer.hpp"
 #include "model/evaluator.hpp"
+#include "model/oblique_route.hpp"
 #include "util/fast_div.hpp"
 #include "util/threading.hpp"
 
@@ -1002,6 +1003,26 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
     const std::size_t hist_elems = n_leaves * kStride;
 
+    // MITER_EXP_BRD=oblfine: a k <= 3 candidate whose inputs all have fine codes projects on them
+    // (the dual copies are out of the pool, so every candidate does); fcol = their columns.
+    const bool fine = sym.brd.oblfine && codes_override == nullptr && ds.fine_codes() != nullptr;
+    const auto fine_ok_for = [fine, &ds, n_rows](const std::uint32_t* fn, std::uint8_t k,
+                                                 const std::int32_t** fcol) noexcept {
+        if (!fine || k > 3U) {
+            return false;
+        }
+        for (std::uint8_t q = 0; q < k; ++q) {
+            if (fn[q] >= ds.n_fine_cols()) {
+                return false;
+            }
+            fcol[q] = ds.fine_codes() + static_cast<std::size_t>(fn[q]) * n_rows;
+        }
+        if (k == 2U) {
+            fcol[2] = fcol[0];
+        }
+        return true;
+    };
+
     if (sym.ucfg.mode > 0) {
         // MITER_EXP_UGAIN: every candidate through the exact int64 projection (the same bins and
         // thresholds as the fast paths), with a Q histogram next to each histogram.
@@ -1044,11 +1065,18 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 col[q] = codes + static_cast<std::size_t>(fn[q]) * n_rows;
                 fq[q] = nanfill ? sym.obl_wh.nan_fill(fn[q]) : std::int16_t{0};
             }
+            // MITER_EXP_BRD=oblfine: the projection on the 24-bit fine codes.
+            const std::int32_t* fcol[3] = {};
+            const bool fine_c = fine_ok_for(fn, k, fcol);
             for (std::size_t t = 0; t < n_root; ++t) {
                 const std::size_t idx = is_contiguous ? t : leaf_rows[t];
                 std::int64_t acc = 0;
                 bool miss = false;
-                if (nanfill) {
+                if (fine_c) {
+                    const std::int32_t cs[3] = {fcol[0][idx], fcol[1][idx],
+                                                (k == 3U) ? fcol[2][idx] : std::int32_t{0}};
+                    miss = !oblique_fine_project(cs, w, fq, k, nanfill, acc);
+                } else if (nanfill) {
                     std::uint8_t nn = 0U;
                     for (std::uint8_t q = 0; q < k; ++q) {
                         std::int16_t c = col[q][idx];
@@ -1143,6 +1171,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 cand.valid = true;
                 cand.n_cuts = n_cuts;
                 cand.nan_fill = nanfill;
+                cand.fine = fine_c;
                 for (std::uint8_t q = 0; q < k; ++q) {
                     cand.fill[q] = fq[q];
                 }
@@ -1193,6 +1222,9 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                     col[q] = codes + static_cast<std::size_t>(fn[q]) * n_rows;
                     fq[q] = nanfill ? sym.obl_wh.nan_fill(fn[q]) : std::int16_t{0};
                 }
+                // MITER_EXP_BRD=oblfine: the projection on the 24-bit fine codes.
+                const std::int32_t* fcol[3] = {};
+                const bool fine_c = fine_ok_for(fn, k, fcol);
                 std::int64_t pmin = std::numeric_limits<std::int64_t>::max();
                 std::int64_t pmax = std::numeric_limits<std::int64_t>::min();
                 std::size_t vcnt = 0U;
@@ -1200,7 +1232,11 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                     const std::size_t idx = is_contiguous ? t : leaf_rows[t];
                     std::int64_t acc = 0;
                     bool miss = false;
-                    if (nanfill) {
+                    if (fine_c) {
+                        const std::int32_t cs[3] = {fcol[0][idx], fcol[1][idx],
+                                                    (k == 3U) ? fcol[2][idx] : std::int32_t{0}};
+                        miss = !oblique_fine_project(cs, w, fq, k, nanfill, acc);
+                    } else if (nanfill) {
                         std::uint8_t nn = 0U;
                         for (std::uint8_t q = 0; q < k; ++q) {
                             std::int16_t c = col[q][idx];
@@ -1271,6 +1307,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                         cand.valid = true;
                         cand.n_cuts = n_cuts;
                         cand.nan_fill = nanfill;
+                        cand.fine = fine_c;
                         for (std::uint8_t q = 0; q < k; ++q) {
                             cand.fill[q] = fq[q];
                         }

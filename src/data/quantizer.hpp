@@ -3,6 +3,7 @@
 #include <miter/params.hpp>
 
 #include <cstddef>
+#include <climits>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -17,6 +18,13 @@ inline constexpr double kQ16QuantileLo = 0.0001;
 inline constexpr double kQ16QuantileHi = 0.9999;
 inline constexpr std::size_t kQ16QuantileIntervals = 256U;
 inline constexpr std::size_t kQ16AutoMinSliceSpan = 32U;
+/// MITER_EXP_BRD=oblfine (research switch, off by default): the oblique projections' fine codes,
+/// the same map as the Q16 code with kOblFineShift more bits (24-bit). Fine signed code
+/// c_f = clamp(floor(v * 2^F + 0.5), 0, 65534 * 2^F) - 32768 * 2^F (v = the Q16 map before
+/// rounding); NaN = kOblFineNanCode. A Q16 signed code c sits at c * 2^F on the fine scale.
+inline constexpr int kOblFineShift = 8;
+inline constexpr std::int32_t kOblFineScale = std::int32_t{1} << kOblFineShift;
+inline constexpr std::int32_t kOblFineNanCode = INT32_MIN;
 /// Outlier guard of the linear map (quantizer.cpp, apply_outlier_fences): the bulk is the values
 /// between the k-th smallest and k-th largest, k = max(1, floor(kQ16BulkTail * n)); values more
 /// than kQ16FenceWidths bulk widths beyond it are outliers. Only a column with outliers past its
@@ -62,6 +70,9 @@ struct Q16Quantizer {
     }
 
     std::int16_t encode_i16(double x) const noexcept { return to_signed_code(encode_u16(x)); }
+
+    /// MITER_EXP_BRD=oblfine: the signed 24-bit fine code of x (kOblFineNanCode for NaN).
+    std::int32_t encode_fine(double x) const noexcept;
 };
 
 } // namespace miter

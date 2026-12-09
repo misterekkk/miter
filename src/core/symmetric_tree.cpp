@@ -640,6 +640,9 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.obldual0 = true;
         } else if (tok == "oblnan0") {
             cfg.oblnan0 = true;
+        } else if (tok == "oblfine") {
+            cfg.oblfine = true;
+            cfg.obldual0 = true; // the dual quantile copies leave the oblique pool
         } else if (tok == "oblfaith") {
             cfg.oblraw = cfg.obldual0 = cfg.oblnan0 = true;
         } else if (tok == "ksmyth") {
@@ -660,7 +663,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             throw std::invalid_argument("MITER_EXP_BRD: expected 0, all or a comma list of units, "
                                         "phi, sparsebin, stop, mccal, catsc, obl, wy, ebdq, bp, "
                                         "core, step, ebdqw, oblkne, oblraw, obldual0, oblnan0, "
-                                        "oblfaith, ksmyth, welch, pbox, regfaith, got " +
+                                        "oblfine, oblfaith, ksmyth, welch, pbox, regfaith, got " +
                                         s);
         }
         pos = end + 1U;
@@ -695,9 +698,9 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     if (cfg.step && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: step needs wy (or core)");
     }
-    if ((cfg.oblraw || cfg.obldual0 || cfg.oblnan0) && !cfg.obl) {
+    if ((cfg.oblraw || cfg.obldual0 || cfg.oblnan0 || cfg.oblfine) && !cfg.obl) {
         throw std::invalid_argument(
-            "MITER_EXP_BRD: oblraw, obldual0, oblnan0 and oblfaith need obl");
+            "MITER_EXP_BRD: oblraw, obldual0, oblnan0, oblfine and oblfaith need obl");
     }
     if (cfg.wy) {
         // The level's p-values are MITER_EXP_A1's look-elsewhere p-values on the pooled-noise
@@ -1011,6 +1014,12 @@ void add_oob_scores_ordered_ctr(const Dataset& ds, const Tree& tree, const TreeW
             } else if (nd.kind == NodeKind::Categorical) {
                 const std::uint8_t code = bins[static_cast<std::size_t>(nd.feature) * n + r];
                 right = cat_bitset_test(tree.cat_bitsets[nd.cat_bitset_offset], code) ? 0U : 1U;
+            } else if (nd.oblique_k <= 3U && nd.oblique_fine) { // MITER_EXP_BRD=oblfine
+                std::int32_t cs[3] = {0, 0, 0};
+                for (std::uint8_t q = 0U; q < nd.oblique_k; ++q) {
+                    cs[q] = ds.fine_codes()[f2n[nd.oblique_features[q]] * n + r];
+                }
+                right = oblique_fine_goes_left(nd, cs) ? 0U : 1U;
             } else if (nd.oblique_k <= 3U && nd.oblique_nan_fill) { // MITER_EXP_BRD=oblnan0
                 std::int16_t cs[3] = {0, 0, 0};
                 for (std::uint8_t q = 0U; q < nd.oblique_k; ++q) {
@@ -2581,7 +2590,32 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                });
         } else {
             const auto& ob = choice.oblique;
-            if (ob.k <= 3U) {
+            if (ob.fine) {
+                // MITER_EXP_BRD=oblfine: the evaluator's rule on the fine codes
+                // (model/oblique_route.hpp).
+                const std::int32_t* fc = ds.fine_codes();
+                const std::int32_t* f0 = fc + static_cast<std::size_t>(ob.num_indices[0]) * n;
+                const std::int32_t* f1 = fc + static_cast<std::size_t>(ob.num_indices[1]) * n;
+                const std::int32_t* f2 =
+                    (ob.k == 3U) ? (fc + static_cast<std::size_t>(ob.num_indices[2]) * n) : f0;
+                Node nd;
+                nd.oblique_k = ob.k;
+                nd.nan_go_left = ob.nan_go_left;
+                nd.oblique_fine = true;
+                nd.oblique_nan_fill = ob.nan_fill;
+                nd.oblique_threshold_i64 = ob.threshold;
+                for (std::uint8_t q = 0; q < ob.k; ++q) {
+                    nd.oblique_weights[q] = ob.weights[q];
+                    nd.oblique_fill[q] = ob.fill[q];
+                }
+                advance_sym_leaves(choice, leaf_ids, n_root, next_leaves, params.n_jobs, sym, g_seq,
+                                   h_seq, leaf_g, leaf_h, leaf_c,
+                                   [f0, f1, f2, rows, is_contiguous, nd](std::size_t t) noexcept {
+                                       const std::size_t idx = is_contiguous ? t : rows[t];
+                                       const std::int32_t cs[3] = {f0[idx], f1[idx], f2[idx]};
+                                       return oblique_fine_goes_left(nd, cs);
+                                   });
+            } else if (ob.k <= 3U) {
                 const std::int16_t* c0 =
                     codes_base + static_cast<std::size_t>(ob.num_indices[0]) * n;
                 const std::int16_t* c1 =
@@ -3068,7 +3102,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                             nd.oblique_fill[q] = ob.fill[q];
                         }
                     }
-                    nd.threshold_i32 = static_cast<std::int32_t>(ob.threshold);
+                    if (ob.fine) { // MITER_EXP_BRD=oblfine
+                        nd.oblique_fine = true;
+                        nd.oblique_threshold_i64 = ob.threshold;
+                    } else {
+                        nd.threshold_i32 = static_cast<std::int32_t>(ob.threshold);
+                    }
                 } else {
                     nd.overflow_offset = shared_offset;
                 }
@@ -3392,7 +3431,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     params.n_jobs, ws.oob_rows.data(), ws.oob_rows.size(),
                     allow_ctr ? ctr_ctx->model : nullptr,
                     allow_ctr ? ds.cat_hashes_col_major().data() : nullptr,
-                    allow_ctr ? &ws.feature_to_cat_idx : nullptr);
+                    allow_ctr ? &ws.feature_to_cat_idx : nullptr, ds.fine_codes(),
+                    ds.n_fine_cols());
             }
         }
     }

@@ -994,7 +994,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         valid_ds->n_num_features, feature_to_num_idx,
                         valid_scores.data() + k * valid_ds->n_rows, valid_ds->bins_col_major.data(),
                         params.n_jobs, nullptr, 0U, ctr_active ? &model : nullptr, valid_cat_hashes,
-                        ctr_active ? &ws.feature_to_cat_idx : nullptr);
+                        ctr_active ? &ws.feature_to_cat_idx : nullptr,
+                        valid_ds->n_fine_cols > 0U ? valid_ds->fine_codes_col_major.data() : nullptr,
+                        valid_ds->n_fine_cols);
                 }
                 const double vloss =
                     compute_multiclass_loss(valid_scores.data(), valid_ds->n_rows, k_classes,
@@ -1257,7 +1259,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 model.trees.back(), valid_codes, valid_ds->n_rows, valid_ds->n_num_features,
                 feature_to_num_idx, valid_scores.data(), valid_ds->bins_col_major.data(),
                 params.n_jobs, nullptr, 0U, ctr_active ? &model : nullptr, valid_cat_hashes,
-                ctr_active ? &ws.feature_to_cat_idx : nullptr);
+                ctr_active ? &ws.feature_to_cat_idx : nullptr,
+                valid_ds->n_fine_cols > 0U ? valid_ds->fine_codes_col_major.data() : nullptr,
+                valid_ds->n_fine_cols);
             const double vloss =
                 compute_loss(objective, valid_scores, y_valid, valid_sample_weight, params.n_jobs);
             result.valid_loss.push_back(vloss);

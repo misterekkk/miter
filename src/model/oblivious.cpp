@@ -23,7 +23,8 @@ bool same_split(const Node& a, const Node& b) noexcept {
         }
     }
     return a.kind == b.kind && a.nan_go_left == b.nan_go_left && a.oblique_k == b.oblique_k &&
-           a.oblique_nan_fill == b.oblique_nan_fill && a.feature == b.feature &&
+           a.oblique_nan_fill == b.oblique_nan_fill && a.oblique_fine == b.oblique_fine &&
+           a.oblique_threshold_i64 == b.oblique_threshold_i64 && a.feature == b.feature &&
            a.threshold_u16 == b.threshold_u16 && a.threshold_i32 == b.threshold_i32 &&
            std::bit_cast<std::uint32_t>(a.ctr_threshold) ==
                std::bit_cast<std::uint32_t>(b.ctr_threshold) &&

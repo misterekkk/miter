@@ -231,13 +231,16 @@ struct SymmetricWorkspace {
         bool oblraw = false;   // whitener moments / correlation from the raw floats (no Q16 clip)
         bool obldual0 = false; // no MITER_EXP_QB=dual quantile copies in the oblique pool
         bool oblnan0 = false;  // a NaN input at z = 0 in the projection (missing bin: all k NaN)
+        // MITER_EXP_BRD=oblfine (needs obl; sets obldual0): projections on the inputs' 24-bit fine
+        // codes (Dataset::fine_codes), int64 sums and thresholds (notes/obl_gap_49/REPORT.md).
+        bool oblfine = false;
         // Piece 3, regression noise (needs MITER_EXP_UGAIN=pq; `regfaith` = all three):
         bool ksmyth = false; // kurtosis-adjusted log-scale Smyth EB of the leaves' phi
         bool welch = false;  // Bessel-corrected within-child Welch floor of a child's noise
         bool pbox = false;   // Pitman-Box kurtosis factor on categorical p-values
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
-                   step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || ksmyth || welch ||
+                   step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || ksmyth || welch ||
                    pbox;
         }
     } brd;

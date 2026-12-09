@@ -33,6 +33,10 @@ struct Node {
     // z = 0) in the projection; the row goes the nan_go_left way only when all k inputs are NaN.
     // false (every model without the switch): any NaN input sends the row the nan_go_left way.
     bool oblique_nan_fill = false;
+    // MITER_EXP_BRD=oblfine (oblique k <= 3 only): the projection runs on the inputs' 24-bit fine
+    // codes (Q16Quantizer::encode_fine; a fill code counts as oblique_fill[q] * 2^8) and the row
+    // goes left iff P < oblique_threshold_i64 (threshold_i32 unused). false: the Q16 int32 rule.
+    bool oblique_fine = false;
     std::uint32_t left_child = 0;
     std::uint32_t right_child = 0;
     std::uint32_t feature = 0;
@@ -42,6 +46,7 @@ struct Node {
     std::uint32_t oblique_features[3] = {0, 0, 0};
     std::int16_t oblique_weights[3] = {0, 0, 0};
     std::int16_t oblique_fill[3] = {0, 0, 0}; // signed codes; used only when oblique_nan_fill
+    std::int64_t oblique_threshold_i64 = 0; // Oblique with oblique_fine: left iff P < it
     std::uint32_t overflow_offset = 0;   // Index into Tree::oblique_overflow when oblique_k > 3
     std::uint32_t cat_bitset_offset = 0; // Index into Tree::cat_bitsets when kind == Categorical
     double leaf_value = 0.0;             // Scaled by learning_rate

@@ -637,7 +637,8 @@ void write_node(std::ostringstream& os, const Tree& tree, const Node& nd, bool w
             (k <= 3U) ? nd.oblique_weights
                       : tree.oblique_overflow[nd.overflow_offset].weights.data();
         const std::int64_t thr = (k <= 3U)
-                                     ? static_cast<std::int64_t>(nd.threshold_i32)
+                                     ? (nd.oblique_fine ? nd.oblique_threshold_i64
+                                                        : static_cast<std::int64_t>(nd.threshold_i32))
                                      : tree.oblique_overflow[nd.overflow_offset].threshold_i64;
         write_children(os, nd, with_children);
         os << ", \"k\": " << static_cast<unsigned int>(k) << ", \"features\": [";
@@ -664,6 +665,9 @@ void write_node(std::ostringstream& os, const Tree& tree, const Node& nd, bool w
                 os << nd.oblique_fill[q];
             }
             os << "]";
+        }
+        if (k <= 3U && nd.oblique_fine) { // MITER_EXP_BRD=oblfine (absent: Q16 codes)
+            os << ", \"fine\": true";
         }
         os << ", \"threshold\": " << thr
            << ", \"nan_go_left\": " << (nd.nan_go_left ? "true" : "false") << ", \"split_gain\": ";
@@ -1201,11 +1205,22 @@ Node parse_node(const JsonObject& no, Tree& tree, const Model& model, std::size_
         nd.nan_go_left = require_field(no, "nan_go_left").as_bool();
         nd.split_gain = require_field(no, "split_gain").as_double();
 
+        // MITER_EXP_BRD=oblfine: a projection on the 24-bit fine codes (models without it: Q16).
+        const auto fine_it = no.find("fine");
+        const bool fine = fine_it != no.end() && fine_it->second.as_bool();
+        if (fine && k > 3U) {
+            throw std::runtime_error("Oblique fine split with k > 3 in model JSON");
+        }
         if (k <= 3U) {
-            if (thr < -2147483648LL || thr > 2147483647LL) {
-                throw std::runtime_error("Oblique int32 threshold out of range in JSON");
+            if (fine) {
+                nd.oblique_fine = true;
+                nd.oblique_threshold_i64 = thr;
+            } else {
+                if (thr < -2147483648LL || thr > 2147483647LL) {
+                    throw std::runtime_error("Oblique int32 threshold out of range in JSON");
+                }
+                nd.threshold_i32 = static_cast<std::int32_t>(thr);
             }
-            nd.threshold_i32 = static_cast<std::int32_t>(thr);
             for (std::uint8_t q = 0; q < k; ++q) {
                 const std::int64_t fi = feats_arr[q].as_i64();
                 const std::int64_t wi = weights_arr[q].as_i64();
