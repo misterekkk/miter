@@ -3070,13 +3070,19 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     wo[o] = sym.brd_w[r];
                 }
             }
+            // The prior in the MAP's Bernoulli scale uses the engine's hessian factor alpha (h =
+            // 2p(1-p)); the step is the prototype's Friedman factor alpha_K = K / (K - 1)
+            // (sim_brd_v21.py: (lr / alpha_K) * MAP), i.e. 2 (K - 1) / K times the engine's Newton
+            // scale. The prototype's centring of the K class updates is a no-op for softmax.
             const double alpha = (obj == 2) ? 2.0 : 1.0;
+            const double kk_d = static_cast<double>(sym.brd_K);
+            const double alpha_step = (obj == 2 && sym.brd_K > 1U) ? kk_d / (kk_d - 1.0) : alpha;
             for (std::size_t l = 0; l < L; ++l) {
                 if (leaf_c[l] <= 0) {
                     continue;
                 }
                 if (!std::isfinite(pp[l])) {
-                    bp_vals[l] = lr * post[l];
+                    bp_vals[l] = lr * (alpha / alpha_step) * post[l];
                     continue;
                 }
                 const std::size_t a = start[l];
@@ -3084,7 +3090,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 const double v = exp_brd::bernoulli_map(
                     m, fo.data() + a, yo.data() + a, wo.empty() ? nullptr : wo.data() + a,
                     alpha * pm[l], phi_f[l] * pp[l] / alpha);
-                bp_vals[l] = (lr / alpha) * v;
+                bp_vals[l] = (lr / alpha_step) * v;
             }
         }
     }
