@@ -633,6 +633,8 @@ def _warn_brd_noops(
         why.append("mccal (per-class multiclass trees without SMALLH, whose streams are per class already)")
     if "catsc" in toks and (reg or shared or not has_cats):
         why.append("catsc (classification with categorical columns, not shared multiclass trees)")
+    if ("bp" in toks or "core" in toks) and shared:
+        why.append("bp (shared multiclass trees keep the booster's K Newton leaf vectors)")
     if "obl" in toks and params.m_mult == 0:
         why.append("obl (m_mult=0: no oblique candidates)")
     if why:

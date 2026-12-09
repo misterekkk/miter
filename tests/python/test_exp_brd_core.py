@@ -1,0 +1,237 @@
+"""MITER_EXP_BRD=core (= wy, ebdq, bp; research switch, off by default): the BRD v2.1 statistical core on the engine
+(notes/miter_v2/PORT_CORE.md). wy: joint Westfall-Young bar, Storey m_bar, SBB evidence, lookahead keep rule; ebdq:
+empirical-Bayes depth of evidence-free trees; bp: Gaussian tree posterior + exact 1-D MAP leaves. Null behaviour,
+scale invariance, thread-count independence, the calibration schedule and the stop on BRD's statistic."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+from miter import MiterClassifier, MiterRegressor
+
+_BASE = {
+    "MITER_EXP_UGAIN": "pq",
+    "MITER_EXP_A2": "1",
+    "MITER_EXP_MAXT": "kappa=1,h3=stack,recal=1",
+    "MITER_EXP_B2": "sf",
+    "MITER_EXP_EBCAT": "full",
+    "MITER_EXP_A1": "sf",
+    "MITER_EXP_SMALLH": "1",
+}
+
+
+@contextmanager
+def _env(keys: dict[str, str | None]) -> Iterator[None]:
+    old = {k: os.environ.get(k) for k in keys}
+    for k, v in keys.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+    try:
+        yield
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def _data(
+    kind: str, n: int = 500, p: int = 5, seed: int = 3
+) -> tuple[pd.DataFrame, np.ndarray]:
+    rng = np.random.default_rng(seed)
+    X = rng.normal(size=(n, p))
+    df = pd.DataFrame(X, columns=[f"x{i}" for i in range(p)])
+    c = rng.integers(0, 6, size=n)
+    df["c"] = pd.Categorical(c.astype(str))
+    s = X[:, 0] + 0.7 * X[:, 1] * X[:, 2] + 0.4 * (c % 3)
+    if kind == "reg":
+        return df, s + 0.5 * rng.normal(size=n)
+    if kind == "bin":
+        return df, (s + rng.logistic(size=n) > 0.5).astype(int)
+    if kind in ("mc3", "mc5"):
+        cuts = [-0.3, 0.9] if kind == "mc3" else [-0.8, 0.0, 0.7, 1.5]
+        return df, np.digitize(s + 0.5 * rng.normal(size=n), cuts)
+    if kind == "noise":
+        return df, (rng.random(n) < 0.4).astype(int)
+    if kind == "regnoise":
+        return df, 3.0 * rng.normal(size=n)
+    raise ValueError(kind)
+
+
+def _fit(
+    kind: str,
+    brd: str | None,
+    extra: dict[str, str | None] | None = None,
+    data: Any = None,
+    sample_weight: Any = None,
+    **kw: Any,
+) -> Any:
+    X, y = _data(kind) if data is None else data
+    est = MiterRegressor if kind in ("reg", "regnoise") else MiterClassifier
+    params = dict(
+        n_estimators=40,
+        learning_rate=0.1,
+        max_depth=6,
+        lambda_l2=1.0,
+        random_state=2,
+        n_jobs=1,
+        early_stopping_rounds=None,
+    )
+    params.update(kw)
+    m = est(**params)
+    with _env({**_BASE, **(extra or {}), "MITER_EXP_BRD": brd}):
+        m.fit(X, y, sample_weight=sample_weight)
+    return m
+
+
+def _spread(a: np.ndarray) -> float:
+    return float(np.std(a[:, 1] if a.ndim == 2 else a))
+
+
+def _pred(m: Any, X: Any) -> np.ndarray:
+    return m.predict(X) if isinstance(m, MiterRegressor) else m.predict_proba(X)
+
+
+@pytest.mark.parametrize(
+    ("value", "env"),
+    [
+        ("core", {"MITER_EXP_UGAIN": None, "MITER_EXP_SMALLH": None}),
+        ("core", {"MITER_EXP_A1": None, "MITER_EXP_B2": None}),
+        ("ebdq", {}),
+        ("bp", {}),
+        ("wy,bogus", {}),
+    ],
+)
+def test_bad_values_raise(value: str, env: dict[str, str | None]) -> None:
+    with pytest.raises(ValueError, match="MITER_EXP"):
+        _fit("bin", value, extra=env)
+
+
+@pytest.mark.parametrize("kind", ["bin", "mc3", "mc5", "reg"])
+@pytest.mark.parametrize("tok", ["wy", "wy,ebdq", "core"])
+def test_tokens_act(kind: str, tok: str) -> None:
+    X, _ = _data(kind)
+    a = _pred(_fit(kind, None), X)
+    b = _pred(_fit(kind, tok), X)
+    assert not np.array_equal(a, b)
+    assert np.all(np.isfinite(b))
+
+
+def _tree_log(
+    kind: str, path: Any, brd: str = "core", **kw: Any
+) -> list[dict[str, float]]:
+    _fit(kind, brd, extra={"MITER_EXP_BRD_TREE_LOG": str(path)}, **kw)
+    rows = []
+    for line in path.read_text().splitlines():
+        f = dict(t.split("=", 1) for t in line.split()[1:] if "=" in t)
+        rows.append({k: float(v) for k, v in f.items()})
+    return rows
+
+
+@pytest.mark.parametrize("kind", ["noise", "regnoise"])
+def test_pure_noise_stays_shallow_and_flat(kind: str, tmp_path: Any) -> None:
+    """On pure noise no level beats the bar: trees keep about one level (K_hat 1; the prototype's null control:
+    depth ~1.1). The posterior leaves still move (q_d ~ 1 / (1 + m_bar) ~ 0.25-0.4 with 6 features, as in the
+    prototype); without a holdout the stop ends that drift (test_stop_on_brd_evidence). Not more than NEW2's."""
+    rows = _tree_log(kind, tmp_path / "t.log", n_estimators=60)
+    kept = np.array([r["kept"] for r in rows])
+    khat = np.array([r["khat"] for r in rows])
+    assert kept.mean() <= 1.3
+    assert khat.max() <= 1.0
+    X, y = _data(kind)
+    core = _pred(_fit(kind, "core", n_estimators=60), X)
+    base = _pred(_fit(kind, None, n_estimators=60), X)
+    assert _spread(core) <= 1.05 * _spread(base)
+
+
+def test_signal_grows_deep(tmp_path: Any) -> None:
+    rows = _tree_log("reg", tmp_path / "t.log", n_estimators=30)
+    assert rows[0]["kept"] >= 3  # the first trees carry evidence at several levels
+    assert rows[0]["ev"] > 0
+
+
+def test_regression_target_scale_invariant() -> None:
+    """y -> 1000 y: every statistic is a ratio of gain to noise, so the model scales by 1000 (up to float32
+    gradients)."""
+    X, y = _data("reg")
+    a = _fit("reg", "core", data=(X, y))
+    b = _fit("reg", "core", data=(X, 1000.0 * y))
+    np.testing.assert_allclose(
+        b.predict(X) / 1000.0, a.predict(X), rtol=1e-4, atol=1e-4 * np.std(y)
+    )
+
+
+@pytest.mark.parametrize("scale", [8.0, 10.0])
+def test_weight_scale_invariant(scale: float) -> None:
+    """w -> c w for every row (with `units`, which puts lambda in one-row units; without it the
+    switch-off engine itself moves by ~0.4): the same regression model. Short fit: over a long
+    fit near-tied candidates flip on the last-bit differences of the float gradients and the
+    paths drift apart (classification already in tree 0; open question in PORT_CORE.md)."""
+    X, y = _data("reg")
+    a = _fit(
+        "reg", "units,core", data=(X, y), sample_weight=np.ones(len(y)), n_estimators=12
+    )
+    b = _fit(
+        "reg",
+        "units,core",
+        data=(X, y),
+        sample_weight=np.full(len(y), scale),
+        n_estimators=12,
+    )
+    np.testing.assert_allclose(_pred(b, X), _pred(a, X), rtol=1e-5, atol=1e-6)
+
+
+@pytest.mark.parametrize("kind", ["bin", "mc3", "mc5", "reg"])
+def test_thread_count_independent(kind: str) -> None:
+    """n = 3,000, p = 12 (n_root x m >= 32,768: the OpenMP candidate loops and the per-thread buffers run)."""
+    data = _data(kind, n=3000, p=12, seed=8)
+    a = _pred(
+        _fit(kind, "units,phi,obl,core", data=data, n_jobs=1, n_estimators=12), data[0]
+    )
+    b = _pred(
+        _fit(kind, "units,phi,obl,core", data=data, n_jobs=4, n_estimators=12), data[0]
+    )
+    np.testing.assert_array_equal(a, b)
+
+
+def _cal_rounds(kind: str, path: Any, n_estimators: int) -> list[tuple[int, int]]:
+    _fit(
+        kind,
+        "core",
+        extra={"MITER_EXP_BRD_CAL_LOG": str(path)},
+        n_estimators=n_estimators,
+    )
+    out = []
+    for line in path.read_text().splitlines():
+        f = dict(t.split("=", 1) for t in line.split()[1:3])
+        out.append((int(f["stream"]), int(f["round"])))
+    return out
+
+
+def test_calibration_schedule(tmp_path: Any) -> None:
+    """The bar is recalibrated at each stream's rounds 0, 16, 64, 256, ...; per-class trees: one stream per class."""
+    assert _cal_rounds("bin", tmp_path / "b.log", 70) == [(0, 0), (0, 16), (0, 64)]
+    mc = _cal_rounds("mc3", tmp_path / "m.log", 20)
+    assert sorted(mc) == sorted([(k, r) for k in range(3) for r in (0, 16)])
+    sh = _cal_rounds(
+        "mc5", tmp_path / "s.log", 20
+    )  # shared trees: one stream, on the round
+    assert sh == [(0, 0), (0, 16)]
+
+
+def test_stop_on_brd_evidence() -> None:
+    """stop under core: the root's net evidence U_0 - null_bar_0 (nats); pure noise stops early, a signal later."""
+    kw = dict(n_estimators=600, learning_rate=0.05)
+    noise = _fit("noise", "core,stop", **kw)
+    sig = _fit("bin", "core,stop", **kw)
+    assert noise.best_iteration_ < 150
+    assert sig.best_iteration_ > noise.best_iteration_
