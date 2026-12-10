@@ -1124,8 +1124,10 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                     }
                 }
                 if (sym.brd.obl) {
+                    // MITER_EXP_BRD=obledge: the edges from a row sample (all rows binned below).
+                    const std::size_t ns = sym.brd.obledge ? exp_obl::obl_edge_sample(vals, nv) : nv;
                     n_cuts = static_cast<std::uint32_t>(exp_obl::obl_hybrid_edges_unsorted(
-                        vals, vals + n_root, nv, pmin, pmax, qe, kObliqueBins));
+                        vals, vals + n_root, ns, pmin, pmax, qe, kObliqueBins));
                 } else {
                     oblique_equal_count_edges_unsorted(vals, vals + n_root, nv, pmin, pmax,
                                                        pmax + 1, qe);
@@ -1268,8 +1270,11 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                     std::int64_t qe[kObliqueBins] = {};
                     std::uint32_t n_cuts = 0U; // MITER_EXP_BRD=obl (P-1)
                     if (sym.brd.obl) {
+                        // MITER_EXP_BRD=obledge: the edges from a row sample.
+                        const std::size_t ns =
+                            sym.brd.obledge ? exp_obl::obl_edge_sample(vals, vcnt) : vcnt;
                         n_cuts = static_cast<std::uint32_t>(exp_obl::obl_hybrid_edges_unsorted(
-                            vals, vals + n_root, vcnt, pmin, pmax, qe, kObliqueBins));
+                            vals, vals + n_root, ns, pmin, pmax, qe, kObliqueBins));
                     } else {
                         oblique_equal_count_edges_unsorted(vals, vals + n_root, vcnt, pmin, pmax,
                                                            pmax + 1, qe);

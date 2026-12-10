@@ -645,6 +645,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.obldual0 = true; // the dual quantile copies leave the oblique pool
         } else if (tok == "pair") {
             cfg.pair = true;
+        } else if (tok == "obledge") {
+            cfg.obledge = true;
         } else if (tok == "oblfaith") {
             cfg.oblraw = cfg.obldual0 = cfg.oblnan0 = true;
         } else if (tok == "ksmyth") {
@@ -666,7 +668,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
                 "MITER_EXP_BRD: expected 0, all or a comma list of units, "
                 "phi, sparsebin, stop, mccal, catsc, obl, wy, ebdq, bp, "
                 "core, step, ebdqw, oblkne, oblraw, obldual0, oblnan0, "
-                "oblfine, pair, oblfaith, ksmyth, welch, pbox, regfaith, got " +
+                "oblfine, pair, obledge, oblfaith, ksmyth, welch, pbox, regfaith, got " +
                 s);
         }
         pos = end + 1U;
@@ -704,9 +706,9 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     if (cfg.step && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: step needs wy (or core)");
     }
-    if ((cfg.oblraw || cfg.obldual0 || cfg.oblnan0 || cfg.oblfine) && !cfg.obl) {
+    if ((cfg.oblraw || cfg.obldual0 || cfg.oblnan0 || cfg.oblfine || cfg.obledge) && !cfg.obl) {
         throw std::invalid_argument(
-            "MITER_EXP_BRD: oblraw, obldual0, oblnan0, oblfine and oblfaith need obl");
+            "MITER_EXP_BRD: oblraw, obldual0, oblnan0, oblfine, obledge and oblfaith need obl");
     }
     if (cfg.wy) {
         // The level's p-values are MITER_EXP_A1's look-elsewhere p-values on the pooled-noise

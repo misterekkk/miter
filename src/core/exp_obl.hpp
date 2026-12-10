@@ -265,6 +265,24 @@ inline std::size_t obl_hybrid_edges_unsorted(std::int64_t* vals, std::int64_t* t
     return ne;
 }
 
+/// MITER_EXP_BRD=obledge (brd-speed fix 2): the hybrid edges' input reduced to a systematic sample
+/// of at most kEdgeSample values: every ceil(nv / kEdgeSample)-th value in row order, kept in
+/// place at the front of `vals`. Returns the sample size (nv when nv <= kEdgeSample). Only the
+/// edges come from the sample; the caller bins and scores every row. vmin / vmax stay the full
+/// range's (the equal-width steps span all rows).
+inline constexpr std::size_t kEdgeSample = 2048U;
+inline std::size_t obl_edge_sample(std::int64_t* vals, std::size_t nv) noexcept {
+    if (nv <= kEdgeSample) {
+        return nv;
+    }
+    const std::size_t stride = (nv + kEdgeSample - 1U) / kEdgeSample;
+    std::size_t ns = 0U;
+    for (std::size_t i = 0U; i < nv; i += stride) {
+        vals[ns++] = vals[i];
+    }
+    return ns;
+}
+
 /// MITER_EXP_BRD=oblraw: per numeric index, the raw column (nullptr: the codes) and its linear
 /// code map u = (x - lo) * scale (+ the 0.5 rounding and the clip at 0 / 65534), so a raw value x
 /// sits at code c = (x - lo) * scale - 32768 on the signed code scale.

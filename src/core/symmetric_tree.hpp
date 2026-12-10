@@ -238,6 +238,10 @@ struct SymmetricWorkspace {
         // MITER_EXP_BRD=pair (needs wy; piece 4): the within-leaf 2-way interaction screen at
         // depth <= 2 when the level has no net evidence (exp_pair.hpp).
         bool pair = false;
+        // MITER_EXP_BRD=obledge (needs obl; brd-speed fix 2): a candidate's hybrid edges from a
+        // systematic sample of at most exp_obl::kEdgeSample of the level's valid projections
+        // (every ceil(nv / kEdgeSample)-th in row order); histogram and gain stay on all rows.
+        bool obledge = false;
         // Piece 3, regression noise (needs MITER_EXP_UGAIN=pq; `regfaith` = all three):
         bool ksmyth = false; // kurtosis-adjusted log-scale Smyth EB of the leaves' phi
         bool welch = false;  // Bessel-corrected within-child Welch floor of a child's noise
@@ -245,6 +249,7 @@ struct SymmetricWorkspace {
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
+                   obledge ||
                    ksmyth || welch || pbox;
         }
     } brd;
