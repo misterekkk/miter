@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/det_math.hpp"
 #include "util/threading.hpp"
 
 namespace miter {
@@ -187,7 +188,7 @@ QuantizerMode resolve_auto_dataset(const std::vector<NumericColumnView>& num_col
     lk.reserve(num_cols.size());
     for (const NumericColumnView& view : num_cols) {
         extract_numeric_column(view, n_rows, col);
-        lk.push_back(std::log1p(std::max(excess_kurtosis(col), 0.0)));
+        lk.push_back(detm::log1p_safe_det(std::max(excess_kurtosis(col), 0.0)));
     }
     std::sort(lk.begin(), lk.end());
     const std::size_t m = lk.size();
@@ -328,10 +329,10 @@ double linear_occupancy_entropy(const std::vector<double>& col, const Q16Quantiz
     for (const std::size_t c : counts) {
         if (c > 0U) {
             const double pr = static_cast<double>(c) * inv_n;
-            h -= pr * std::log(pr);
+            h -= pr * detm::log_det(pr);
         }
     }
-    return h / std::log(static_cast<double>(bins));
+    return h / detm::log_det(static_cast<double>(bins));
 }
 
 std::size_t count_distinct_finite(const std::vector<double>& col) {

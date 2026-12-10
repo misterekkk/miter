@@ -20,6 +20,17 @@ namespace miter {
 
 namespace {
 
+// The probability links stay on the system's exp: predictions must equal lignum's bit for bit
+// (tests/python/test_lignum_parity.py), and lignum uses std::exp. The fitted model is the same on
+// every platform (training uses core/det_math.hpp); only this last step follows libm.
+double sigmoid_libm(double z) noexcept {
+    if (z >= 0.0) {
+        return 1.0 / (1.0 + std::exp(-z));
+    }
+    const double ez = std::exp(z);
+    return ez / (1.0 + ez);
+}
+
 constexpr std::size_t kEvalBlockRows = 256;
 
 template <typename FloatT>
@@ -804,7 +815,7 @@ void Evaluator::predict_raw_mixed(const Model& model, std::size_t n_rows,
 
 void Evaluator::predict_proba_from_raw(const double* raw, std::size_t n_rows, double* proba_2col) {
     for (std::size_t i = 0; i < n_rows; ++i) {
-        const double p1 = sigmoid(raw[i]);
+        const double p1 = sigmoid_libm(raw[i]);
         proba_2col[2U * i] = 1.0 - p1;
         proba_2col[2U * i + 1U] = p1;
     }

@@ -16,12 +16,15 @@
 #include <string>
 #include <vector>
 
+#include "core/det_math.hpp"
+
 #ifdef _OPENMP
 #include <omp.h>
 #endif
 
 #include "core/categorical.hpp"
 #include "core/exp_lookelsewhere.hpp"
+#include "core/exp_mc.hpp"
 #include "core/exp_noise.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_internal.hpp"
@@ -389,7 +392,7 @@ inline double psel_pen_ordered(double k, std::size_t n_leaves) noexcept {
     if (!(k > 1.0)) {
         return 0.0;
     }
-    return 2.0 * std::log(1.0 + kPselA[psel_row(n_leaves)] * std::log(k));
+    return 2.0 * detm::log_det(1.0 + kPselA[psel_row(n_leaves)] * detm::log_det(k));
 }
 
 inline double psel_pen_cat(std::size_t n_cats, int max_onehot, std::size_t n_leaves) noexcept {
@@ -754,16 +757,19 @@ void validate_exp_switches_from_env() {
     const auto mcfg = maxt_config_from_env();
     (void)u2_config_from_env(ug, mcfg.psel, mcfg.on);
     (void)brd_config_from_env();
+    (void)exp_mc::mc_mode_from_env(); // MITER_EXP_MC
 }
 
 void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
-    const std::size_t n = ds.n_rows();
+    // MITER_EXP_MC=shex: mc_k stacked class copies of the rows (positions), mc_k root leaves.
+    const std::size_t n_rows = ds.n_rows();
+    const std::size_t n = n_rows * mc_k;
     samp_codes.clear();
     samp_codes_stride = 0U;
     compact_trees = compact_trees_enabled();
-    const int d = (params.max_depth > 0) ? params.max_depth : default_symmetric_depth(n);
+    const int d = (params.max_depth > 0) ? params.max_depth : default_symmetric_depth(n_rows);
     max_depth = static_cast<std::size_t>(std::clamp(d, 1, 8));
-    max_level_leaves = std::size_t{1} << (max_depth - 1U);
+    max_level_leaves = mc_k << (max_depth - 1U);
     max_prev_leaves = max_level_leaves / 2U;
     max_threads = static_cast<std::size_t>(std::max(resolve_num_threads(params.n_jobs), 1));
     max_chunks = (n + kDetChunkRows - 1U) / kDetChunkRows;
@@ -898,8 +904,8 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
             const bool is_cat = ds.feature_kinds()[f] == FeatureKind::Categorical;
             const int skip = is_cat ? -1 : static_cast<int>(ds.binner(f).nan_bin());
             std::array<bool, 256> seen{};
-            const std::uint8_t* col = bins + f * n;
-            for (std::size_t i = 0; i < n; ++i) {
+            const std::uint8_t* col = bins + f * n_rows;
+            for (std::size_t i = 0; i < n_rows; ++i) {
                 seen[col[i]] = true;
             }
             int cnt = 0;
@@ -955,7 +961,7 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
         small_qw.resize(small_g.size());
     }
 
-    const std::size_t final_leaves = std::size_t{1} << max_depth;
+    const std::size_t final_leaves = mc_k << max_depth;
     chunk_leaf_g.resize(max_chunks * final_leaves);
     chunk_leaf_h.resize(max_chunks * final_leaves);
     chunk_leaf_c.resize(max_chunks * final_leaves);
@@ -1095,14 +1101,30 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // null too. min_gain_to_split stays the level's existence test: the level is grown only if
     // some family's gain is above it (below, a1sf_level_gain), as before.
     std::optional<Params> b2_params;
-    if ((sym.u2.b2 > 0 && (!sym.maxt_in_cal || sym.u2.b2 == 3)) || sym.u2.a1 == 3 || sym.brd.wy) {
+    const bool no_min_gain =
+        (sym.u2.b2 > 0 && (!sym.maxt_in_cal || sym.u2.b2 == 3)) || sym.u2.a1 == 3 || sym.brd.wy;
+    if (no_min_gain || sym.mc_k > 1U) {
         b2_params.emplace(params_in);
-        b2_params->min_gain_to_split = -std::numeric_limits<double>::infinity();
+        if (no_min_gain) {
+            b2_params->min_gain_to_split = -std::numeric_limits<double>::infinity();
+        }
+        if (sym.mc_k > 1U) {
+            // MITER_EXP_MC=shex: no min_sum_hessian_in_leaf per (class, leaf) cell. A class
+            // fitted out of a leaf (p ~ 0, H_k ~ 0) would fail it and block every split of the
+            // level for all classes; zero-hessian sides still count as empty, and lambda keeps
+            // the booster's class leaves finite (PORT_MC.md).
+            b2_params->min_sum_hessian_in_leaf = 0.0;
+        }
     }
     const Params& params = b2_params ? *b2_params : params_in;
     const std::size_t depth_limit = sym.max_depth;
     const std::uint32_t* rows = ws.row_indices.data();
-    const bool is_contiguous = !bagging;
+    // MITER_EXP_MC=shex (core/exp_mc.hpp): mck stacked class copies of the rows; position
+    // k n_per + i is row rows[k n_per + i] = i with class k's g and h. Positions map to rows
+    // through `rows`, as under bagging, but g and h are already per position.
+    const std::size_t mck = sym.mc_k;
+    const std::size_t n_per = n_root / mck;
+    const bool is_contiguous = !bagging && mck == 1U;
 
     // MITER_EXP_MAXT, SFLIP: before the fit's first tree, `reps` shadow growths of it on
     // sign-flipped gradients (same rows, features, oblique directions, CTR candidates, lambda and
@@ -1168,8 +1190,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             std::array<std::vector<double>, 3> ob;
             double mac = 0.0;
             double mob = 0.0;
-            sym.brd_gperm.resize(n);
-            sym.brd_hperm.resize(n);
+            sym.brd_gperm.resize(n_root);
+            sym.brd_hperm.resize(n_root);
             std::vector<std::uint32_t> perm(n);
             const auto seed = static_cast<std::uint64_t>(params.random_state);
             for (int r = 0; r < exp_brd::kNPerm; ++r) {
@@ -1190,9 +1212,21 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     const auto j = static_cast<std::size_t>(next() % i);
                     std::swap(perm[i - 1U], perm[j]);
                 }
-                for (std::size_t i = 0; i < n; ++i) {
-                    sym.brd_gperm[i] = g[perm[i]];
-                    sym.brd_hperm[i] = h[perm[i]];
+                if (mck > 1U) {
+                    // MITER_EXP_MC=shex: one permutation of the rows, the same for every class
+                    // (a row's K gradients move together, as the joint null needs).
+                    for (std::size_t k = 0; k < mck; ++k) {
+                        const std::size_t o = k * n_per;
+                        for (std::size_t i = 0; i < n_per; ++i) {
+                            sym.brd_gperm[o + i] = g[o + perm[i]];
+                            sym.brd_hperm[o + i] = h[o + perm[i]];
+                        }
+                    }
+                } else {
+                    for (std::size_t i = 0; i < n; ++i) {
+                        sym.brd_gperm[i] = g[perm[i]];
+                        sym.brd_hperm[i] = h[perm[i]];
+                    }
                 }
                 sym.brd_sh_ac.fill(0.0);
                 sym.brd_sh_ob.fill(0.0);
@@ -1233,16 +1267,24 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         sym.maxt_last_cal = sched;
         const auto t0 = std::chrono::steady_clock::now();
         sym.maxt_in_cal = true;
-        sym.maxt_gflip.resize(n);
+        sym.maxt_gflip.resize(std::max(n, n_root));
         std::array<double, 8> sum_tau{};
         std::array<double, 8> sum_raw{};
         std::array<double, 8> sum_nu{};
         sym.maxt_cnt.fill(0);
         const auto seed = static_cast<std::uint64_t>(params.random_state);
         for (int r = 0; r < sym.maxt.reps; ++r) {
-            for (std::size_t i = 0; i < n; ++i) {
-                sym.maxt_gflip[i] =
-                    sflip_negative(seed, static_cast<std::uint64_t>(r), i) ? -g[i] : g[i];
+            if (mck > 1U) {
+                // MITER_EXP_MC=shex: one sign per row, shared by the row's K class copies.
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    sym.maxt_gflip[t] =
+                        sflip_negative(seed, static_cast<std::uint64_t>(r), rows[t]) ? -g[t] : g[t];
+                }
+            } else {
+                for (std::size_t i = 0; i < n; ++i) {
+                    sym.maxt_gflip[i] =
+                        sflip_negative(seed, static_cast<std::uint64_t>(r), i) ? -g[i] : g[i];
+                }
             }
             sym.maxt_raw.fill(std::numeric_limits<double>::quiet_NaN());
             (void)grow_symmetric_tree(ds, sym.maxt_gflip.data(), h, params_in, tree_index, ws,
@@ -1392,7 +1434,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         sym.honest_b.resize(n_root);
         const auto seed = static_cast<std::uint64_t>(params.random_state);
         for (std::size_t t = 0; t < n_root; ++t) {
-            const std::uint64_t r = bagging ? rows[t] : t;
+            const std::uint64_t r = is_contiguous ? t : rows[t];
             const bool b = honest_in_b(seed, tree_index, r);
             sym.honest_b[t] = b ? 1U : 0U;
             sym.honest_g[t] = b ? 0.0F : g_seq[t];
@@ -1485,6 +1527,22 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         leaf_g[0] = gs;
         leaf_h[0] = hs;
         leaf_c[0] = static_cast<std::int32_t>(n_root);
+        if (mck > 1U) {
+            // MITER_EXP_MC=shex: class k's copies start in root leaf k (serial sums in position
+            // order: thread-count independent).
+            for (std::size_t k = 0; k < mck; ++k) {
+                double gk = 0.0;
+                double hk = 0.0;
+                for (std::size_t t = k * n_per; t < (k + 1U) * n_per; ++t) {
+                    gk += static_cast<double>(g_seq[t]);
+                    hk += static_cast<double>(h_seq[t]);
+                    leaf_ids[t] = static_cast<std::uint8_t>(k);
+                }
+                leaf_g[k] = gk;
+                leaf_h[k] = hk;
+                leaf_c[k] = static_cast<std::int32_t>(n_per);
+            }
+        }
         bool all_one = (hs == static_cast<double>(n_root));
         if (all_one) {
             for (std::size_t t = 0U; t < n_root; ++t) {
@@ -1521,7 +1579,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         return sc;
     };
     if (honest) {
-        honest_leaf_stats(1U);
+        honest_leaf_stats(mck);
     }
     // MITER_EXP_UGAIN: Q = sum of g^2 per leaf of the current level.
     double* const leaf_q = sym.ug_leaf_q_buf.data();
@@ -1533,7 +1591,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
     };
     if (ug_mode > 0) {
-        ug_leaf_q_sums(1U);
+        ug_leaf_q_sums(mck);
     }
     // MAXT / PSEL: the level's null scale nu = s^2 * rho over its n_lv leaves. s^2 = sum_l (Q_l -
     // G_l^2 / n_l) / sum_l H_l over the rows the search sees (Q = sum g^2), the gain units of a
@@ -1662,7 +1720,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             sym.brd_lps.clear();
             sym.brd_lp_obl.clear();
         }
-        const std::size_t n_leaves = std::size_t{1} << d;
+        const std::size_t n_leaves = mck << d; // MITER_EXP_MC=shex: (class, leaf) cells
         double total_h = 0.0;
         double parent_score[kSymMaxLeaves] = {};
         for (std::size_t l = 0; l < n_leaves; ++l) {
@@ -2219,7 +2277,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     }
                     cand_res[idx] = scan_sym_cat_feature(
                         f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
-                        min_gain, params, qh_f, ug_lq, ebcat_v, pqp, sym.ebcat.smooth);
+                        min_gain, params, qh_f, ug_lq, ebcat_v, pqp, sym.ebcat.smooth, mck);
                 }
                 for (const CatSplitCandidate& c : cand_res) {
                     if (c.valid) {
@@ -2251,7 +2309,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     }
                     const CatSplitCandidate c = scan_sym_cat_feature(
                         f, nb, n_leaves, hist_f, leaf_g, leaf_h, leaf_c, total_h, lam, min_h, min_c,
-                        min_gain, params, qh_f, ug_lq, ebcat_v, pqp, sym.ebcat.smooth);
+                        min_gain, params, qh_f, ug_lq, ebcat_v, pqp, sym.ebcat.smooth, mck);
                     if (c.valid) {
                         const double sc = c.gain - cat_pen(f, c.gain);
                         if (sc > cat_score) {
@@ -2382,7 +2440,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
         } else if (wy_fit) {
             const auto& cal = sym.brd_streams[sym.maxt_stream].cal[d];
-            const double lt_ob = std::log(std::max(cal.m_obl_eff, 1.0));
+            const double lt_ob = detm::log_det(std::max(cal.m_obl_eff, 1.0));
             for (std::size_t i = 0; i < sym.brd_lps.size(); ++i) {
                 if (sym.brd_lp_obl[i] != 0) {
                     sym.brd_lps[i] = exp_a1::log_sidak(sym.brd_lps[i], lt_ob);
@@ -2952,7 +3010,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 const double lp_all = exp_a1::log_chi2_sf(static_cast<double>(s_sp), c_tot);
                 const double lp_fam =
                     (s_sp > 1U) ? std::min(0.0, std::min(exp_a1::log_chi2_sf(1.0, c_main), lp_all) +
-                                                    std::log(2.0))
+                                                    detm::log_det(2.0))
                                 : lp_all;
                 wy_qd = exp_brd::sbb_q(-lp_fam, wy_mbar);
                 wy_devd = -lp_fam - wy_nullbar;
@@ -2998,7 +3056,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             for (std::size_t t = 0; t < n_root; ++t) {
                 leaf_ids[t] = static_cast<std::uint8_t>(leaf_ids[t] >> shift);
             }
-            const std::size_t n_keep = std::size_t{1} << keep;
+            const std::size_t n_keep = mck << keep;
             const std::size_t per = std::size_t{1} << shift;
             for (std::size_t l = 0; l < n_keep; ++l) {
                 double sg = 0.0;
@@ -3061,7 +3119,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             for (std::size_t t = 0; t < n_root; ++t) {
                 leaf_ids[t] = static_cast<std::uint8_t>(leaf_ids[t] >> shift);
             }
-            const std::size_t n_keep = std::size_t{1} << keep;
+            const std::size_t n_keep = mck << keep;
             const std::size_t per = std::size_t{1} << shift;
             for (std::size_t l = 0; l < n_keep; ++l) {
                 double sg = 0.0;
@@ -3148,7 +3206,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
 
     // honest_min_depth: leaf values on all rows.
     if (honest) {
-        const std::size_t n_lv = std::size_t{1} << actual_depth;
+        const std::size_t n_lv = mck << actual_depth;
         std::fill(leaf_g, leaf_g + n_lv, 0.0);
         std::fill(leaf_h, leaf_h + n_lv, 0.0);
         std::fill(leaf_c, leaf_c + n_lv, 0);
@@ -3163,6 +3221,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // The tree: one split per level (the oblivious form), or the complete binary tree of depth
     // actual_depth with each level's split copied into its 2^d nodes (the full form).
     const std::size_t n_final_leaves = std::size_t{1} << actual_depth;
+    // MITER_EXP_MC=shex: the statistics below run over the (class, leaf) cells; the tree stores
+    // class 0's values, which the booster replaces with its K Newton leaf vectors.
+    const std::size_t n_stat_leaves = mck << actual_depth;
     const bool compact = sym.compact_trees;
     Tree tree;
     tree.n_leaves = static_cast<std::uint32_t>(n_final_leaves);
@@ -3238,7 +3299,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         // Leaf values from the exact gradients (the split search saw the quantized ones): per
         // chunk sums reduced in chunk order, as advance_sym_leaves does.
         const std::size_t n_chunks = (n_root + kDetChunkRows - 1U) / kDetChunkRows;
-        const std::size_t L = n_final_leaves;
+        const std::size_t L = n_stat_leaves;
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1)                                                      \
     num_threads(n_threads) if (n_threads > 1 && n_chunks > 1U && n_root >= 32768U)
@@ -3289,26 +3350,26 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
         if (a2_pq || sh_eb) {
             double cnt[kSymMaxLeaves];
-            for (std::size_t l = 0; l < n_final_leaves; ++l) {
+            for (std::size_t l = 0; l < n_stat_leaves; ++l) {
                 cnt[l] = static_cast<double>(leaf_c[l]);
             }
             if (brd_qraw) {
                 // MITER_EXP_BRD=phi: the final leaves' one phi (exp_noise::eb_var_phi).
                 const double ph = exp_noise::eb_var_phi(n_root, g_exact, h_exact, leaf_ids, nullptr,
-                                                        n_final_leaves, sym.brd_u_ratio, 2.0);
-                std::fill(a2_phi, a2_phi + n_final_leaves, ph);
+                                                        n_stat_leaves, sym.brd_u_ratio, 2.0);
+                std::fill(a2_phi, a2_phi + n_stat_leaves, ph);
             } else {
-                (void)exp_noise::fit_level(n_final_leaves, cnt, leaf_g, leaf_h, leaf_q2, a2_phi,
+                (void)exp_noise::fit_level(n_stat_leaves, cnt, leaf_g, leaf_h, leaf_q2, a2_phi,
                                            sh_r, sh_hc);
             }
             double hs[kSymMaxLeaves];
-            for (std::size_t l = 0; l < n_final_leaves; ++l) {
+            for (std::size_t l = 0; l < n_stat_leaves; ++l) {
                 hs[l] = exp_noise::sec_h(leaf_g[l], leaf_h[l], sh_r, cnt[l] * sh_hc);
                 leaf_q2[l] = (brd_qraw ? leaf_h[l] : hs[l]) * a2_phi[l]; // BRD phi: raw H
             }
             if (sh_eb) {
-                const double tau2 = exp_noise::leaf_tau2(n_final_leaves, cnt, leaf_g, hs, a2_phi);
-                for (std::size_t l = 0; l < n_final_leaves; ++l) {
+                const double tau2 = exp_noise::leaf_tau2(n_stat_leaves, cnt, leaf_g, hs, a2_phi);
+                for (std::size_t l = 0; l < n_stat_leaves; ++l) {
                     eb_lam[l] = exp_noise::eb_lambda(a2_phi[l], tau2);
                 }
             }
@@ -3319,7 +3380,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         // MITER_EXP_STEP: the tree's debiased (signal) and plain gain scores, in leaf order.
         double sig = 0.0;
         double tot = 0.0;
-        for (std::size_t l = 0; l < n_final_leaves; ++l) {
+        for (std::size_t l = 0; l < n_stat_leaves; ++l) {
             const double denom = exp_noise::sec_h(leaf_g[l], leaf_h[l], sh_r,
                                                   static_cast<double>(leaf_c[l]) * sh_hc) +
                                  lam;
@@ -3341,10 +3402,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // prior (binary: Bernoulli; class k of softmax: Bernoulli on F_k - logsumexp of the others,
     // in miter's hessian 2p(1-p): pm x 2 and pp phi / 2, the step / 2). Replaces lambda, A2 and
     // SMALLH's leaf (lambda stays in the split search).
-    const bool bp_fit = wy_fit && sym.brd.bp;
+    const bool bp_fit = wy_fit && sym.brd.bp && mck == 1U; // shex: the booster's leaves
     double bp_vals[kSymMaxLeaves] = {};
     if (bp_fit) {
-        const std::size_t L = n_final_leaves;
+        const std::size_t L = n_stat_leaves;
         const std::size_t K = actual_depth;
         double cnt[kSymMaxLeaves] = {};
         double qq[kSymMaxLeaves] = {};
@@ -3415,10 +3476,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     double se = 0.0;
                     for (std::size_t j = 0; j < sym.brd_K; ++j) {
                         if (j != kk) {
-                            se += std::exp(sym.brd_F[j * nr + r] - mx);
+                            se += detm::exp_det(sym.brd_F[j * nr + r] - mx);
                         }
                     }
-                    fo[o] = sym.brd_F[kk * nr + r] - (mx + std::log(se));
+                    fo[o] = sym.brd_F[kk * nr + r] - (mx + detm::log_det(se));
                     yo[o] = (static_cast<std::size_t>(sym.brd_y[r]) == kk) ? 1.0 : 0.0;
                 }
                 if (!wo.empty()) {

@@ -23,6 +23,7 @@ add_executable(miter_tests
     test_exp_a1sf.cpp
     test_exp_brd.cpp
     test_exp_obl.cpp
+    test_det_math.cpp
     test_exp_brd_core.cpp
     test_exp_obl_faith.cpp
     test_exp_pair.cpp

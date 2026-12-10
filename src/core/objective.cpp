@@ -6,16 +6,17 @@
 #include <stdexcept>
 #include <vector>
 
+#include "core/det_math.hpp"
 #include "util/threading.hpp"
 
 namespace miter {
 
 double sigmoid(double z) noexcept {
     if (z >= 0.0) {
-        const double ez = std::exp(-z);
+        const double ez = detm::exp_det(-z);
         return 1.0 / (1.0 + ez);
     }
-    const double ez = std::exp(z);
+    const double ez = detm::exp_det(z);
     return ez / (1.0 + ez);
 }
 
@@ -139,7 +140,7 @@ std::vector<double> compute_multiclass_init_scores(std::span<const double> y,
     double mean_log = 0.0;
     for (std::size_t k = 0; k < K; ++k) {
         const double p_k = std::clamp(class_w[k] / total_w, 1e-15, 1.0);
-        init_scores[k] = std::log(p_k);
+        init_scores[k] = detm::log_det(p_k);
         mean_log += init_scores[k];
     }
     mean_log /= static_cast<double>(K);
@@ -231,7 +232,7 @@ double compute_init_score(Objective obj, std::span<const double> y,
         return mean;
     }
     const double p0 = std::clamp(mean, 1e-15, 1.0 - 1e-15);
-    return std::log(p0 / (1.0 - p0));
+    return detm::log_det(p0 / (1.0 - p0));
 }
 
 void compute_gradients(Objective obj, std::span<const double> scores, std::span<const double> y,
@@ -355,7 +356,7 @@ void compute_loss_chunk(Objective obj, const double* scores, const double* y,
             const double z = scores[i];
             const double max_z = (z > 0.0) ? z : 0.0;
             const double abs_z = (z >= 0.0) ? z : -z;
-            tl += max_z - y[i] * z + std::log1p(std::exp(-abs_z));
+            tl += max_z - y[i] * z + detm::log1p_safe_det(detm::exp_det(-abs_z));
         }
         loss_out = tl;
         w_out = static_cast<double>(i1 - i0);
@@ -366,7 +367,7 @@ void compute_loss_chunk(Objective obj, const double* scores, const double* y,
         const double max_z = (z > 0.0) ? z : 0.0;
         const double abs_z = (z >= 0.0) ? z : -z;
         const double w = sample_weight[i];
-        tl += w * (max_z - y[i] * z + std::log1p(std::exp(-abs_z)));
+        tl += w * (max_z - y[i] * z + detm::log1p_safe_det(detm::exp_det(-abs_z)));
         tw += w;
     }
     loss_out = tl;
@@ -444,7 +445,7 @@ void compute_multiclass_gradients(const double* scores_class_major, std::size_t 
         }
         double sum_exp = 0.0;
         for (std::size_t k = 0U; k < K; ++k) {
-            const double e = std::exp(scores_class_major[k * n + i] - max_z);
+            const double e = detm::exp_det(scores_class_major[k * n + i] - max_z);
             probs_buf[k] = e;
             sum_exp += e;
         }
@@ -508,10 +509,10 @@ double compute_multiclass_loss(const double* scores_class_major, std::size_t n,
             }
             double sum_exp = 0.0;
             for (std::size_t k = 0U; k < K; ++k) {
-                sum_exp += std::exp(scores_class_major[k * n + i] - max_z);
+                sum_exp += detm::exp_det(scores_class_major[k * n + i] - max_z);
             }
             const auto yi = static_cast<std::size_t>(y[i]);
-            const double l_i = max_z + std::log(sum_exp) - scores_class_major[yi * n + i];
+            const double l_i = max_z + detm::log_det(sum_exp) - scores_class_major[yi * n + i];
             const double w = has_w ? sample_weight[i] : 1.0;
             tl += w * l_i;
             tw += w;

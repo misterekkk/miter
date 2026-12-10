@@ -7,6 +7,7 @@
 #include <cstring>
 #include <limits>
 #include <numeric>
+#include <stdexcept>
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -858,8 +859,9 @@ void TreeWorkspace::prepare(const Dataset& ds, const Params& params) {
     // MITER_EXP_BRD=obldual0: symmetric trees only (the token is read again by sym.prepare).
     oblique.exclude_dual =
         params.grow_policy == GrowPolicy::Symmetric && brd_config_from_env().obldual0;
-    oblique.prepare(ds, params);
-    const std::size_t n = ds.n_rows();
+    oblique.prepare(ds, params, sym.mc_k); // MITER_EXP_MC=shex: stacked positions
+    // MITER_EXP_MC=shex: sym.mc_k stacked class copies of the rows (symmetric trees only).
+    const std::size_t n = ds.n_rows() * sym.mc_k;
     const std::size_t max_chunks = (n + kDetChunkRows - 1U) / kDetChunkRows;
     row_indices.resize(n);
     chunk_g.resize(max_chunks);
@@ -950,7 +952,17 @@ Tree grow_tree(const Dataset& ds, const float* g, const float* h, const Params& 
     const auto max_leaves = static_cast<std::size_t>(std::max(params.num_leaves, 1));
     const bool bagging = params.bagging_fraction < 1.0;
     std::size_t n_root = n;
-    if (bagging) {
+    const std::size_t mck = ws.sym.mc_k;
+    if (mck > 1U) {
+        // MITER_EXP_MC=shex: g and h hold K class blocks of n rows; position k n + i is row i.
+        if (bagging || params.grow_policy != GrowPolicy::Symmetric) {
+            throw std::logic_error("stacked multiclass trees need symmetric trees, no bagging");
+        }
+        n_root = n * mck;
+        for (std::size_t t = 0; t < n_root; ++t) {
+            ws.row_indices[t] = static_cast<std::uint32_t>(t % n);
+        }
+    } else if (bagging) {
         n_root = draw_bag(params, tree_index, n, ws.row_indices.data(), ws.oob_rows);
     } else {
         std::iota(ws.row_indices.begin(), ws.row_indices.end(), 0U);

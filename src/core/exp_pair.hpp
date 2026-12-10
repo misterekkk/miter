@@ -17,6 +17,7 @@
 #include <limits>
 #include <vector>
 
+#include "core/det_math.hpp"
 #include "core/exp_brd.hpp"
 #include "core/exp_lookelsewhere.hpp"
 
@@ -225,7 +226,7 @@ inline Seed screen(const Columns& cols, const std::uint8_t* bins, std::size_t n,
             const double zm =
                 (v_sum[i] > 1e-18) ? c_sum[i] * c_sum[i] / std::max(v_sum[i], 1e-30) : 0.0;
             const double lp_m = exp_a1::log_chi2_sf(1.0, zm);
-            u_p = -std::min(0.0, std::min(lp_m, lp_tot) + std::log(2.0));
+            u_p = -std::min(0.0, std::min(lp_m, lp_tot) + detm::log_det(2.0));
         } else {
             u_p = -lp_tot;
         }

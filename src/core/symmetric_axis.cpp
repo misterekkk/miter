@@ -535,13 +535,126 @@ scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std::uint16_t nb, bool
     return cand;
 }
 
+namespace {
+
+/// MITER_EXP_MC=shex: the ordering key of a grouped categorical on stacked class leaves. Softmax
+/// gradients sum to 0 over the classes, so the usual key sum_leaves G / H is 0 for every category
+/// there. Each group q gets its class vector v_qk = G_qk / (H_qk + cat_smooth) (sums over the real
+/// leaves of class k's cells, with EBCAT's shrinkage when on), and the key is v_q's coordinate on
+/// the leading principal direction of the H-weighted, centred v (power iteration from the group
+/// farthest from the mean, 8 steps: deterministic). K = 2 gives v_q1 = -v_q0 up to the hessian
+/// weights, i.e. the per-class order. Ties and the scan below are as without the switch.
+template <typename BinG>
+void mc_order_scores(CatGroup* groups, int n_groups, const HistBin* fh, std::uint16_t nb,
+                     std::size_t n_leaves, std::size_t mc_k, const std::int32_t* leaf_c,
+                     const std::int32_t* tot_c, std::int32_t min_grp, double smooth,
+                     const BinG& bin_g) {
+    const std::size_t n_real = n_leaves / mc_k;
+    const auto ng = static_cast<std::size_t>(n_groups);
+    std::vector<double> vec(ng * mc_k, 0.0);
+    std::vector<double> wq(ng, 0.0);
+    std::vector<double> mu(mc_k, 0.0);
+    double w_tot = 0.0;
+    for (std::size_t q = 0; q < ng; ++q) {
+        const std::int16_t bin = groups[q].bin;
+        for (std::size_t k = 0; k < mc_k; ++k) {
+            double gs = 0.0;
+            double hs = 0.0;
+            for (std::uint16_t b = 0; b < nb; ++b) {
+                const bool in_group = (bin >= 0) ? (b == static_cast<std::uint16_t>(bin))
+                                                 : (tot_c[b] > 0 && tot_c[b] < min_grp);
+                if (!in_group) {
+                    continue;
+                }
+                for (std::size_t l = k * n_real; l < (k + 1U) * n_real; ++l) {
+                    if (leaf_c[l] <= 0) {
+                        continue; // an empty leaf's histogram is not rebuilt: stale bins
+                    }
+                    gs += bin_g(l, b);
+                    hs += fh[l * nb + b].h;
+                }
+            }
+            const double den = hs + smooth;
+            vec[q * mc_k + k] = (den > 0.0) ? gs / den : 0.0;
+            wq[q] += hs;
+        }
+        w_tot += wq[q];
+        for (std::size_t k = 0; k < mc_k; ++k) {
+            mu[k] += wq[q] * vec[q * mc_k + k];
+        }
+    }
+    if (!(w_tot > 0.0)) {
+        return;
+    }
+    for (std::size_t k = 0; k < mc_k; ++k) {
+        mu[k] /= w_tot;
+    }
+    for (std::size_t q = 0; q < ng; ++q) {
+        for (std::size_t k = 0; k < mc_k; ++k) {
+            vec[q * mc_k + k] -= mu[k];
+        }
+    }
+    std::size_t anchor = 0U;
+    double max_e = -1.0;
+    for (std::size_t q = 0; q < ng; ++q) {
+        double e = 0.0;
+        for (std::size_t k = 0; k < mc_k; ++k) {
+            e += vec[q * mc_k + k] * vec[q * mc_k + k];
+        }
+        e *= wq[q];
+        if (e > max_e) {
+            max_e = e;
+            anchor = q;
+        }
+    }
+    std::vector<double> u(vec.begin() + static_cast<std::ptrdiff_t>(anchor * mc_k),
+                          vec.begin() + static_cast<std::ptrdiff_t>((anchor + 1U) * mc_k));
+    std::vector<double> nxt(mc_k);
+    for (int it = 0; it <= 8; ++it) {
+        double n2 = 0.0;
+        for (const double x : u) {
+            n2 += x * x;
+        }
+        if (!(n2 > 0.0)) {
+            return; // every group at the mean: keep the default key
+        }
+        const double inv = 1.0 / std::sqrt(n2);
+        for (double& x : u) {
+            x *= inv;
+        }
+        if (it == 8) {
+            break;
+        }
+        std::fill(nxt.begin(), nxt.end(), 0.0);
+        for (std::size_t q = 0; q < ng; ++q) {
+            double proj = 0.0;
+            for (std::size_t k = 0; k < mc_k; ++k) {
+                proj += vec[q * mc_k + k] * u[k];
+            }
+            for (std::size_t k = 0; k < mc_k; ++k) {
+                nxt[k] += wq[q] * proj * vec[q * mc_k + k];
+            }
+        }
+        u.swap(nxt);
+    }
+    for (std::size_t q = 0; q < ng; ++q) {
+        double proj = 0.0;
+        for (std::size_t k = 0; k < mc_k; ++k) {
+            proj += vec[q * mc_k + k] * u[k];
+        }
+        groups[q].score = proj;
+    }
+}
+
+} // namespace
+
 CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::size_t n_leaves,
                                        const HistBin* fh, const double* leaf_g,
                                        const double* leaf_h, const std::int32_t* leaf_c,
                                        double total_h, double lam, double min_h, std::int32_t min_c,
                                        double min_gain, const Params& params, const HistBin* qh,
                                        const double* leaf_q, double ebcat_v, const UgNoise* pq,
-                                       bool eb_own_prior) noexcept {
+                                       bool eb_own_prior, std::size_t mc_k) noexcept {
     CatSplitCandidate cand;
     double tot_g[256] = {};
     double tot_h[256] = {};
@@ -728,7 +841,9 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     std::int32_t rare_c = 0;
     double rare_g = 0.0;
     double rare_h = 0.0;
-    const std::int32_t min_grp = std::max(params.min_data_per_group, 1);
+    // MITER_EXP_MC=shex: tot_c counts each row once per class copy (mc_k times).
+    const std::int32_t min_grp =
+        std::max(params.min_data_per_group, 1) * static_cast<std::int32_t>(mc_k);
 
     for (std::uint16_t b = 0; b < nb; ++b) {
         if (tot_c[b] <= 0) {
@@ -760,6 +875,10 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                                               static_cast<double>(groups[q].c) * sh_hc) +
                              smooth;
         groups[q].score = (denom > 0.0) ? (groups[q].g / denom) : 0.0;
+    }
+    if (mc_k > 1U) {
+        mc_order_scores(groups, n_groups, fh, nb, n_leaves, mc_k, leaf_c, tot_c, min_grp, smooth,
+                        bin_g);
     }
     std::sort(groups, groups + n_groups, [](const CatGroup& a, const CatGroup& b) {
         if (a.score != b.score) {

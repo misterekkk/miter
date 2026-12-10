@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "core/det_math.hpp"
+
 namespace miter {
 
 /**
@@ -42,11 +44,16 @@ public:
         constexpr double kTwoPi = 6.283185307179586476925286766559;
         const double u1 = next_uniform01();
         const double u2 = next_uniform01();
-        const double r = std::sqrt(-2.0 * std::log(u1));
+        // log / sin / cos of det_math: the same normals (oblique weights, sketch vectors) on every
+        // platform (issue #22).
+        const double r = std::sqrt(-2.0 * detm::log_det(u1));
         const double theta = kTwoPi * u2;
-        spare_ = r * std::sin(theta);
+        double sn = 0.0;
+        double cs = 0.0;
+        detm::sincos_det(theta, sn, cs);
+        spare_ = r * sn;
         has_spare_ = true;
-        return r * std::cos(theta);
+        return r * cs;
     }
 
     void sample_k_distinct(std::size_t n, std::size_t k, std::uint32_t* out) noexcept {

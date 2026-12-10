@@ -1060,7 +1060,9 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
 #endif
             // Pass 1: each row's projection (kMissing where a code is missing), min and max.
             constexpr std::int64_t kMissing = std::numeric_limits<std::int64_t>::min();
-            std::int64_t* proj = sym.ug_proj.data() + tid * n_rows;
+            // One slot per thread of the workspace's row positions (MITER_EXP_MC=shex: n_root is K
+            // stacked copies of the rows, so a slot of n_rows would overlap the next thread's).
+            std::int64_t* proj = sym.ug_proj.data() + tid * (sym.ug_proj.size() / sym.max_threads);
             std::int64_t pmin = std::numeric_limits<std::int64_t>::max();
             std::int64_t pmax = std::numeric_limits<std::int64_t>::min();
             std::int32_t vcnt = 0;
