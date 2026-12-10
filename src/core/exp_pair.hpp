@@ -108,21 +108,36 @@ inline Seed screen(const Columns& cols, const std::uint8_t* bins, std::size_t n,
     std::vector<double> vs(pp);
     std::vector<double> mean(p);
     std::vector<double> mrow(p);
+    // Speed (brd-speed, bit-identical): the leaf's median signs are read once per (column, row),
+    // column by column (sequential in the column-major bins), into a row-major sign matrix; a
+    // column's mean is its exact integer sign sum over the rows (as the +-1.0 sums before). The
+    // contrasts keep their row order per pair, so every sum is the same as the per-row loop's.
+    std::vector<std::int8_t> sg;
     for (std::size_t l = 0; l < n_leaves; ++l) {
         const auto& rl = lr[l];
         if (rl.empty()) {
             continue;
         }
-        const auto nl = static_cast<double>(rl.size());
+        const std::size_t m = rl.size();
+        const auto nl = static_cast<double>(m);
         double gm = 0.0;
-        std::fill(mean.begin(), mean.end(), 0.0);
         for (const std::uint32_t t : rl) {
-            const std::size_t idx = is_contiguous ? t : rows[t];
             gm += static_cast<double>(g[t]);
-            for (std::size_t j = 0; j < p; ++j) {
-                const std::uint8_t b = bins[static_cast<std::size_t>(cols.feature[j]) * n + idx];
-                mean[j] += (b > cols.med[j] && b != cols.nan_bin[j]) ? 1.0 : -1.0;
+        }
+        sg.resize(m * p);
+        for (std::size_t j = 0; j < p; ++j) {
+            const std::uint8_t* col = bins + static_cast<std::size_t>(cols.feature[j]) * n;
+            const std::uint8_t med = cols.med[j];
+            const std::uint8_t nanb = cols.nan_bin[j];
+            std::int64_t ssum = 0;
+            for (std::size_t r = 0; r < m; ++r) {
+                const std::uint32_t t = rl[r];
+                const std::uint8_t b = col[is_contiguous ? t : rows[t]];
+                const std::int8_t sv = (b > med && b != nanb) ? std::int8_t{1} : std::int8_t{-1};
+                sg[r * p + j] = sv;
+                ssum += sv;
             }
+            mean[j] = static_cast<double>(ssum);
         }
         gm /= nl;
         for (std::size_t j = 0; j < p; ++j) {
@@ -131,23 +146,32 @@ inline Seed screen(const Columns& cols, const std::uint8_t* bins, std::size_t n,
         std::fill(cl.begin(), cl.end(), 0.0);
         std::fill(vm.begin(), vm.end(), 0.0);
         std::fill(vs.begin(), vs.end(), 0.0);
-        for (const std::uint32_t t : rl) {
-            const std::size_t idx = is_contiguous ? t : rows[t];
+        double* __restrict clp = cl.data();
+        double* __restrict vmp = vm.data();
+        double* __restrict vsp = vs.data();
+        double* __restrict mr = mrow.data();
+        for (std::size_t r = 0; r < m; ++r) {
+            const std::uint32_t t = rl[r];
             const double gl = static_cast<double>(g[t]) - gm;
             const double ul = static_cast<double>(u[t]);
+            const double gg = gl * gl;
+            const std::int8_t* sr = sg.data() + r * p;
             for (std::size_t j = 0; j < p; ++j) {
-                const std::uint8_t b = bins[static_cast<std::size_t>(cols.feature[j]) * n + idx];
-                mrow[j] = ((b > cols.med[j] && b != cols.nan_bin[j]) ? 1.0 : -1.0) - mean[j];
+                mr[j] = static_cast<double>(sr[j]) - mean[j];
             }
             for (std::size_t j = 0; j + 1U < p; ++j) {
-                const double mj = mrow[j];
+                const double mj = mr[j];
                 const double mj2 = mj * mj;
+                const double gmj = gl * mj;
+                double* __restrict cj = clp + j * p;
+                double* __restrict vmj = vmp + j * p;
+                double* __restrict vsj = vsp + j * p;
                 for (std::size_t k = j + 1U; k < p; ++k) {
-                    const double mk = mrow[k];
+                    const double mk = mr[k];
                     const double m22 = mj2 * mk * mk;
-                    cl[j * p + k] += gl * mj * mk;
-                    vm[j * p + k] += ul * m22;
-                    vs[j * p + k] += gl * gl * m22;
+                    cj[k] += gmj * mk;
+                    vmj[k] += ul * m22;
+                    vsj[k] += gg * m22;
                 }
             }
         }
