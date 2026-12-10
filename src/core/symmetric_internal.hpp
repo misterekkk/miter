@@ -679,6 +679,11 @@ inline void sym_accum_leaf_dual_with_nan(const HistBin* __restrict hp, const His
 // same states as sym_accum_leaf_hybrid_no_nan / sym_accum_leaf_dual_with_nan (B: NaN rows right,
 // positions [0, T) or, with check_nan, [0, T]; A: NaN rows left, positions [0, T)). qp is the
 // leaf's Q histogram (.g = sum of g^2), lq the leaf's Q, ps its debiased parent score.
+// Speed (brd-speed, bit-identical to the plain per-bin evaluation): a bin with no rows (all of
+// g, h, c and Q zero) leaves the prefix sums unchanged, so its states and terms are the previous
+// bin's and are not evaluated again; a leaf with an empty NaN bin has A = B (the NaN-left sums
+// equal the NaN-right ones); each side's secant information sec_h is computed once and shared by
+// its pooled Q and its denominator; the leaf's noise-model fields are read once.
 inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __restrict qp,
                                  std::size_t T, bool check_nan, std::size_t nan_bin, double lg,
                                  double lh, std::int32_t lc, double lq, double ps, double lam,
@@ -695,6 +700,22 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
     const double hz = 1e-12 * lh;
     const HistBin nb = check_nan ? hp[nan_bin] : HistBin{};
     const double nq = check_nan ? qp[nan_bin].g : 0.0;
+    // ug_child_q with this leaf's fields hoisted; s = sec_h(g, h, sh_r, c sh_hc) of the side.
+    const bool has_pq = pq != nullptr;
+    const bool welch = has_pq && pq->welch;
+    const bool raw_h = has_pq && pq->q_raw_h;
+    const double phi_l = (has_pq && pq->phi != nullptr) ? pq->phi[leaf] : 0.0;
+    const double d0 = has_pq ? pq->d0 : 0.0;
+    const double mu_l = (welch && pq->mu != nullptr) ? pq->mu[leaf] : 0.0;
+    auto child_q = [&](double gv, double hv, std::int32_t cv, double qv,
+                       double s) noexcept -> double {
+        if (!has_pq) {
+            return qv;
+        }
+        const double cd = static_cast<double>(cv);
+        const double qm = exp_noise::child_q(phi_l, d0, gv, raw_h ? hv : s, cd, qv);
+        return welch ? std::max(qm, exp_brd::welch_floor_q(gv, hv, cd, qv, mu_l)) : qm;
+    };
     auto eval_state = [&](double gv, double hv, std::int32_t cv, double qv,
                           double& term_out) noexcept -> std::uint8_t {
         const std::int32_t cr = lc - cv;
@@ -712,10 +733,11 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
             return 0U; // as the plain scorers (outside audit 2026-12-07, Bug 5)
         }
         const double gr = lg - gv;
-        const double qv2 = ug_child_q(pq, leaf, gv, hv, cv, qv);
-        const double qr = ug_child_q(pq, leaf, gr, hr, cr, lq - qv);
-        term_out = (gv * gv - qv2) / ug_den(gv, hv, lam, sh_r, static_cast<double>(cv) * sh_hc) +
-                   (gr * gr - qr) / ug_den(gr, hr, lam, sh_r, static_cast<double>(cr) * sh_hc) - ps;
+        const double sl = exp_noise::sec_h(gv, hv, sh_r, static_cast<double>(cv) * sh_hc);
+        const double sr = exp_noise::sec_h(gr, hr, sh_r, static_cast<double>(cr) * sh_hc);
+        const double qv2 = child_q(gv, hv, cv, qv, sl);
+        const double qr = child_q(gr, hr, cr, lq - qv, sr);
+        term_out = (gv * gv - qv2) / (sl + lam) + (gr * gr - qr) / (sr + lam) - ps;
         return 1U;
     };
     auto put = [](std::uint8_t st, double term, double* tot, std::uint8_t* bad, std::uint8_t* any,
@@ -727,33 +749,56 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
             bad[b] = 1U;
         }
     };
+    // NaN-left sums differ from the NaN-right ones only when the NaN bin holds something.
+    const bool nan_live = check_nan && (hist_cell_nz(nb) || nq != 0.0);
     double g = 0.0;
     double h = 0.0;
     double q = 0.0;
     std::int32_t c = 0;
-    double term = 0.0;
+    double termB = 0.0;
+    double termA = 0.0;
+    std::uint8_t stB = 0U;
+    std::uint8_t stA = 0U;
+    bool have = false; // states hold the current prefix
     for (std::size_t b = 0U; b < T; ++b) {
-        g += hp[b].g;
-        h += hp[b].h;
-        c += hp[b].c;
-        q += qp[b].g;
-        if (lc - c <= 0) {
-            return;
+        const HistBin& hb = hp[b];
+        const double qb = qp[b].g;
+        if (!have || hist_cell_nz(hb) || qb != 0.0) {
+            g += hb.g;
+            h += hb.h;
+            c += hb.c;
+            q += qb;
+            if (lc - c <= 0) {
+                return;
+            }
+            stB = eval_state(g, h, c, q, termB);
+            if (nan_live) {
+                stA = eval_state(g + nb.g, h + nb.h, c + nb.c, q + nq, termA);
+            } else {
+                stA = stB;
+                termA = termB;
+            }
+            have = true;
         }
-        put(eval_state(g, h, c, q, term), term, totB, badB, anyB, b);
+        put(stB, termB, totB, badB, anyB, b);
         if (check_nan) {
-            put(eval_state(g + nb.g, h + nb.h, c + nb.c, q + nq, term), term, totA, badA, anyA, b);
+            put(stA, termA, totA, badA, anyA, b);
         }
     }
     if (check_nan) {
-        g += hp[T].g;
-        h += hp[T].h;
-        c += hp[T].c;
-        q += qp[T].g;
-        if (lc - c <= 0) {
-            return;
+        const HistBin& hb = hp[T];
+        const double qb = qp[T].g;
+        if (!have || hist_cell_nz(hb) || qb != 0.0) {
+            g += hb.g;
+            h += hb.h;
+            c += hb.c;
+            q += qb;
+            if (lc - c <= 0) {
+                return;
+            }
+            stB = eval_state(g, h, c, q, termB);
         }
-        put(eval_state(g, h, c, q, term), term, totB, badB, anyB, T);
+        put(stB, termB, totB, badB, anyB, T);
     }
 }
 
