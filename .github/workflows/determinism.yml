@@ -40,7 +40,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install miter
-        run: python -m pip install . numpy pandas
+        run: python -m pip install . numpy pandas scikit-learn
 
       - name: Model hashes
         shell: bash
@@ -48,6 +48,10 @@ jobs:
           mkdir -p out
           python benchmarks/ci/model_hashes.py "out/hash-${{ matrix.os }}.txt" > /dev/null
           echo "$(python -c 'import platform; print(platform.system(), platform.machine())')" > "out/platform-${{ matrix.os }}.txt"
+
+      - name: BRD engine hashes (exp/brd-speed, report only)
+        shell: bash
+        run: python benchmarks/ci/brd_hashes.py "out/brd-${{ matrix.os }}.txt"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -63,6 +67,20 @@ jobs:
         with:
           path: out
           merge-multiple: true
+
+      - name: Compare BRD engine hashes (report only)
+        run: |
+          python - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import glob
+          files = sorted(glob.glob("out/brd-*.txt"))
+          rows = {f[len("out/brd-"):-4]: dict(l.rsplit(" ", 1) for l in open(f).read().split("\n") if l) for f in files}
+          keys = sorted(next(iter(rows.values())))
+          print("## BRD engine hashes\n")
+          print("| fit | " + " | ".join(rows) + " |")
+          print("|---" * (len(rows) + 1) + "|")
+          for k in keys:
+              print(f"| {k} | " + " | ".join(r.get(k, "-") for r in rows.values()) + " |")
+          PY
 
       - name: Compare (report only)
         run: |
