@@ -100,8 +100,8 @@ inline double trigamma_inverse(double y) noexcept {
 // cap (sample weights: rows * sup h is not known from the histograms).
 // log(1 + x) for finite x >= 0 in plain arithmetic (no libm), the same bits on every platform
 // and vectorizable (brd-speed round 2). 1 + x = m 2^k with m in [sqrt(1/2), sqrt(2)); log m =
-// 2 atanh(s), s = (m - 1) / (m + 1), |s| <= 0.1716, by its series to s^23 (truncation < 1e-17
-// relative); the rounding of 1 + x is corrected by (x - (u - 1)) / u. Relative error ~1e-16
+// 2 atanh(s), s = (m - 1) / (m + 1), |s| <= 0.1716, by its series to s^23 (Estrin) (truncation <
+// 1e-17 relative); the rounding of 1 + x is corrected by (x - (u - 1)) / u. Relative error ~1e-16
 // (gtest BrdSpeed.Log1pDet against std::log1p).
 inline double log1p_det(double x) noexcept {
     const double u = 1.0 + x;
@@ -114,17 +114,19 @@ inline double log1p_det(double x) noexcept {
     const double f = m - 1.0;
     const double sv = f / (2.0 + f);
     const double z = sv * sv;
-    double p = 1.0 / 23.0;
-    p = p * z + 1.0 / 21.0;
-    p = p * z + 1.0 / 19.0;
-    p = p * z + 1.0 / 17.0;
-    p = p * z + 1.0 / 15.0;
-    p = p * z + 1.0 / 13.0;
-    p = p * z + 1.0 / 11.0;
-    p = p * z + 1.0 / 9.0;
-    p = p * z + 1.0 / 7.0;
-    p = p * z + 1.0 / 5.0;
-    p = p * z + 1.0 / 3.0;
+    // p(z) = sum_{j=0..10} z^j / (2j + 3) by Estrin's scheme (short dependency chain).
+    const double z2 = z * z;
+    const double z4 = z2 * z2;
+    const double z8 = z4 * z4;
+    const double e0 = (1.0 / 3.0) + z * (1.0 / 5.0);
+    const double e1 = (1.0 / 7.0) + z * (1.0 / 9.0);
+    const double e2 = (1.0 / 11.0) + z * (1.0 / 13.0);
+    const double e3 = (1.0 / 15.0) + z * (1.0 / 17.0);
+    const double e4 = (1.0 / 19.0) + z * (1.0 / 21.0);
+    const double f0 = e0 + z2 * e1;
+    const double f1 = e2 + z2 * e3;
+    const double f2 = e4 + z2 * (1.0 / 23.0);
+    const double p = (f0 + z4 * f1) + z8 * f2;
     const double logm = 2.0 * sv + 2.0 * sv * (z * p);
     const double c = (x - (u - 1.0)) / u; // 0 when 1 + x is exact
     constexpr double kLn2Hi = 6.93147180369123816490e-01;
@@ -132,19 +134,22 @@ inline double log1p_det(double x) noexcept {
     return k * kLn2Hi + (logm + (c + k * kLn2Lo));
 }
 
-// sec_h without branches (selects only), so a loop over bins vectorizes; log1p_det for the log.
+// brd-speed round 2: the log is log1p_det (portable, the same bits on every platform).
 inline double sec_h(double G, double H, double R, double L = 0.0) noexcept {
-    const double aG = std::fabs(G);
-    const bool okH = H > 0.0;
-    const double Hs = okH ? H : 1.0;
-    const double x = R * aG / Hs;
-    const bool ok = (R > 0.0) & okH & (x > 0.0);
-    const bool fin = x <= std::numeric_limits<double>::max();
-    const double xs = (ok & fin) ? x : 1.0;
-    // log1p_det(DBL_MAX) = 709.782712893384 (x = inf: the slope R |G| / log1p(max) as before)
-    double s = fin ? Hs * (xs / log1p_det(xs)) : R * aG / 709.782712893384;
-    s = ((L > 0.0) & (s > L)) ? std::max(L, H) : s;
-    return ok ? s : H;
+    if (!(R > 0.0) || !(H > 0.0)) {
+        return H;
+    }
+    const double x = R * std::fabs(G) / H;
+    if (!(x > 0.0)) {
+        return H;
+    }
+    // H x / log1p(x) = R |G| / log1p(x): one division fewer (brd-speed round 2).
+    double s = std::isfinite(x) ? R * std::fabs(G) / log1p_det(x)
+                                : R * std::fabs(G) / log1p_det(std::numeric_limits<double>::max());
+    if (L > 0.0 && s > L) {
+        s = std::max(L, H);
+    }
+    return s;
 }
 
 // MITER_EXP_BRD=catsc (research switch, off by default; notes/miter_v2/PORT_W1.md, BRD v2.1 §6.2):
@@ -346,14 +351,14 @@ inline NoiseFit fit_level(std::size_t n_lv, const double* cnt, const double* G, 
 // c <= 1 or d0 = inf: H_c * phi_p. With n rows, H_c phi_c = H_c (d0 phi_p + S n / H) / (d0 + n -
 // 1).
 inline double child_q(double phi_p, double d0, double G, double H, double c, double Q) noexcept {
-    // Selects only (vectorizable); the selected value's arithmetic is the branchy form's.
-    const double cs = (c >= 2.0) ? c : 2.0;
-    const double Hs = (H > 0.0) ? H : 1.0;
-    const double S = std::max(Q - G * G / cs, 0.0);
-    const double mod = Hs * (d0 * phi_p + S * cs / Hs) / (d0 + cs - 1.0);
-    const double pooled = H * phi_p;
-    const double r = (!(c >= 2.0) || std::isinf(d0)) ? pooled : mod;
-    return (H > 0.0) ? r : 0.0;
+    if (!(H > 0.0)) {
+        return 0.0;
+    }
+    if (!(c >= 2.0) || std::isinf(d0)) {
+        return H * phi_p;
+    }
+    const double S = std::max(Q - G * G / c, 0.0);
+    return (H * d0 * phi_p + S * c) / (d0 + c - 1.0); // = H (d0 phi_p + S c / H) / (d0 + c - 1)
 }
 
 // MITER_EXP_SMALLH=eb: the between-leaf variance tau^2 of a tree's leaf effects theta_l (prior
