@@ -2442,8 +2442,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         ? lp_of(exp_a1::Family::Scan, ebcat_cuts(n_cats), choice.cat.gain)
                         : lp_of(oh ? exp_a1::Family::OneHot : exp_a1::Family::Grouped, n_cats,
                                 choice.cat.gain);
-                consider(NodeKind::Categorical, lp, choice.cat.gain, !(sym.brd.catfix && oh),
-                         0.0);
+                consider(NodeKind::Categorical, lp, choice.cat.gain, !(sym.brd.catfix && oh), 0.0);
                 pb_va = 1.0;
             }
             if (choice.oblique.valid) {
