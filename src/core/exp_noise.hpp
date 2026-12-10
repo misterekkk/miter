@@ -19,6 +19,8 @@
 #include <cstdint>
 #include <limits>
 
+#include "core/det_math.hpp"
+
 namespace miter::exp_noise {
 
 // digamma psi(x), x > 0 (recurrence to x >= 10, then the asymptotic series).
@@ -29,7 +31,7 @@ inline double digamma(double x) noexcept {
         x += 1.0;
     }
     const double f = 1.0 / (x * x);
-    return r + std::log(x) - 0.5 / x -
+    return r + detm::log_det(x) - 0.5 / x -
            f * (1.0 / 12.0 - f * (1.0 / 120.0 - f * (1.0 / 252.0 - f * (1.0 / 240.0))));
 }
 
@@ -103,36 +105,7 @@ inline double trigamma_inverse(double y) noexcept {
 // 2 atanh(s), s = (m - 1) / (m + 1), |s| <= 0.1716, by its series to s^23 (Estrin) (truncation <
 // 1e-17 relative); the rounding of 1 + x is corrected by (x - (u - 1)) / u. Relative error ~1e-16
 // (gtest BrdSpeed.Log1pDet against std::log1p).
-inline double log1p_det(double x) noexcept {
-    const double u = 1.0 + x;
-    const auto bits = std::bit_cast<std::uint64_t>(u);
-    const auto k0 = static_cast<std::int64_t>((bits >> 52U) & 0x7ffU) - 1023;
-    double m = std::bit_cast<double>((bits & 0x000fffffffffffffULL) | 0x3ff0000000000000ULL);
-    const bool big = m > 1.4142135623730951;
-    m = big ? m * 0.5 : m;
-    const double k = static_cast<double>(big ? k0 + 1 : k0);
-    const double f = m - 1.0;
-    const double sv = f / (2.0 + f);
-    const double z = sv * sv;
-    // p(z) = sum_{j=0..10} z^j / (2j + 3) by Estrin's scheme (short dependency chain).
-    const double z2 = z * z;
-    const double z4 = z2 * z2;
-    const double z8 = z4 * z4;
-    const double e0 = (1.0 / 3.0) + z * (1.0 / 5.0);
-    const double e1 = (1.0 / 7.0) + z * (1.0 / 9.0);
-    const double e2 = (1.0 / 11.0) + z * (1.0 / 13.0);
-    const double e3 = (1.0 / 15.0) + z * (1.0 / 17.0);
-    const double e4 = (1.0 / 19.0) + z * (1.0 / 21.0);
-    const double f0 = e0 + z2 * e1;
-    const double f1 = e2 + z2 * e3;
-    const double f2 = e4 + z2 * (1.0 / 23.0);
-    const double p = (f0 + z4 * f1) + z8 * f2;
-    const double logm = 2.0 * sv + 2.0 * sv * (z * p);
-    const double c = (x - (u - 1.0)) / u; // 0 when 1 + x is exact
-    constexpr double kLn2Hi = 6.93147180369123816490e-01;
-    constexpr double kLn2Lo = 1.90821492927058770002e-10;
-    return k * kLn2Hi + (logm + (c + k * kLn2Lo));
-}
+using detm::log1p_det; // moved to core/det_math.hpp (issue #22), same bits for x > -1
 
 // brd-speed round 2: the log is log1p_det (portable, the same bits on every platform).
 inline double sec_h(double G, double H, double R, double L = 0.0) noexcept {
@@ -172,7 +145,8 @@ inline double sc_2ll(double G, double H, double R, double L = 0.0) noexcept {
         return g2h;
     }
     const double x = std::min(R * std::fabs(G) / H, 1e12);
-    const double psi = (x > 1e-4) ? (1.0 + x) * std::log1p(x) - x : 0.5 * x * x - (x * x * x) / 6.0;
+    const double psi =
+        (x > 1e-4) ? (1.0 + x) * detm::log1p_det(x) - x : 0.5 * x * x - (x * x * x) / 6.0;
     const double t_sc = (2.0 * H / (R * R)) * psi;
     if (!(L > 0.0)) {
         return t_sc; // no smoothness cap known (sample weights): G^2 / H would undo the bound
@@ -271,7 +245,7 @@ inline NoiseFit smyth_fit(std::size_t n, const double* s2, const double* d) noex
     for (std::size_t j = 0; j < n && k < 256U; ++j) {
         if (d[j] > 0.0 && s2[j] > 0.0 && std::isfinite(s2[j])) {
             const double hd = 0.5 * d[j];
-            const double e = std::log(s2[j]) - digamma(hd) + std::log(hd);
+            const double e = detm::log_det(s2[j]) - digamma(hd) + detm::log_det(hd);
             e_val[k++] = e;
             e_sum += e;
             tri_sum += trigamma(hd);
@@ -283,7 +257,7 @@ inline NoiseFit smyth_fit(std::size_t n, const double* s2, const double* d) noex
     const double kd = static_cast<double>(k);
     const double emean = e_sum / kd;
     if (k < 2U) {
-        fit.s02 = std::exp(emean);
+        fit.s02 = detm::exp_det(emean);
         return fit;
     }
     double ss = 0.0;
@@ -293,9 +267,9 @@ inline NoiseFit smyth_fit(std::size_t n, const double* s2, const double* d) noex
     const double evar = ss / (kd - 1.0) - tri_sum / kd;
     if (evar > 0.0) {
         fit.d0 = 2.0 * trigamma_inverse(evar);
-        fit.s02 = std::exp(emean + digamma(0.5 * fit.d0) - std::log(0.5 * fit.d0));
+        fit.s02 = detm::exp_det(emean + digamma(0.5 * fit.d0) - detm::log_det(0.5 * fit.d0));
     } else {
-        fit.s02 = std::exp(emean);
+        fit.s02 = detm::exp_det(emean);
     }
     if (!std::isfinite(fit.s02)) {
         fit.s02 = 0.0;

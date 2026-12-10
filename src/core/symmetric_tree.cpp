@@ -16,6 +16,8 @@
 #include <string>
 #include <vector>
 
+#include "core/det_math.hpp"
+
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -389,7 +391,7 @@ inline double psel_pen_ordered(double k, std::size_t n_leaves) noexcept {
     if (!(k > 1.0)) {
         return 0.0;
     }
-    return 2.0 * std::log(1.0 + kPselA[psel_row(n_leaves)] * std::log(k));
+    return 2.0 * detm::log_det(1.0 + kPselA[psel_row(n_leaves)] * detm::log_det(k));
 }
 
 inline double psel_pen_cat(std::size_t n_cats, int max_onehot, std::size_t n_leaves) noexcept {
@@ -2382,7 +2384,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
         } else if (wy_fit) {
             const auto& cal = sym.brd_streams[sym.maxt_stream].cal[d];
-            const double lt_ob = std::log(std::max(cal.m_obl_eff, 1.0));
+            const double lt_ob = detm::log_det(std::max(cal.m_obl_eff, 1.0));
             for (std::size_t i = 0; i < sym.brd_lps.size(); ++i) {
                 if (sym.brd_lp_obl[i] != 0) {
                     sym.brd_lps[i] = exp_a1::log_sidak(sym.brd_lps[i], lt_ob);
@@ -2952,7 +2954,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 const double lp_all = exp_a1::log_chi2_sf(static_cast<double>(s_sp), c_tot);
                 const double lp_fam =
                     (s_sp > 1U) ? std::min(0.0, std::min(exp_a1::log_chi2_sf(1.0, c_main), lp_all) +
-                                                    std::log(2.0))
+                                                    detm::log_det(2.0))
                                 : lp_all;
                 wy_qd = exp_brd::sbb_q(-lp_fam, wy_mbar);
                 wy_devd = -lp_fam - wy_nullbar;
@@ -3415,10 +3417,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     double se = 0.0;
                     for (std::size_t j = 0; j < sym.brd_K; ++j) {
                         if (j != kk) {
-                            se += std::exp(sym.brd_F[j * nr + r] - mx);
+                            se += detm::exp_det(sym.brd_F[j * nr + r] - mx);
                         }
                     }
-                    fo[o] = sym.brd_F[kk * nr + r] - (mx + std::log(se));
+                    fo[o] = sym.brd_F[kk * nr + r] - (mx + detm::log_det(se));
                     yo[o] = (static_cast<std::size_t>(sym.brd_y[r]) == kk) ? 1.0 : 0.0;
                 }
                 if (!wo.empty()) {

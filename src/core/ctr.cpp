@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "core/det_math.hpp"
 #include "core/rng.hpp"
 #include "util/threading.hpp"
 
@@ -534,11 +535,12 @@ std::size_t compute_online_counter(const std::uint64_t* proj_hashes, std::size_t
             max_cnt = c;
         }
     }
-    const double log_denom = (max_cnt > 0U) ? std::log1p(static_cast<double>(max_cnt)) : 1.0;
+    const double log_denom =
+        (max_cnt > 0U) ? detm::log1p_safe_det(static_cast<double>(max_cnt)) : 1.0;
     for (std::size_t i = 0; i < n_rows; ++i) {
         const std::size_t slot = find_slot_const(scratch, proj_hashes[i]);
-        out_vals[i] =
-            static_cast<float>(std::log1p(static_cast<double>(scratch.cnt[slot])) / log_denom);
+        out_vals[i] = static_cast<float>(
+            detm::log1p_safe_det(static_cast<double>(scratch.cnt[slot])) / log_denom);
     }
     return n_unique;
 }
@@ -726,7 +728,8 @@ void finalize_pending_ctr_tables(const Dataset& ds, CtrTrainingState& state, con
         dst.values.resize(n_entries);
 
         const double wp = prior_weight * spec.prior_value;
-        const double log_denom = (max_cnt > 0U) ? std::log1p(static_cast<double>(max_cnt)) : 1.0;
+        const double log_denom =
+            (max_cnt > 0U) ? detm::log1p_safe_det(static_cast<double>(max_cnt)) : 1.0;
         for (std::size_t e = 0; e < n_entries; ++e) {
             const std::size_t src_slot = occupied[e];
             const std::uint64_t key = scratch.keys[src_slot];
@@ -735,7 +738,7 @@ void finalize_pending_ctr_tables(const Dataset& ds, CtrTrainingState& state, con
                                                    (scratch.w_sum[src_slot] + prior_weight));
             } else {
                 dst.values[e] = static_cast<float>(
-                    std::log1p(static_cast<double>(scratch.cnt[src_slot])) / log_denom);
+                    detm::log1p_safe_det(static_cast<double>(scratch.cnt[src_slot])) / log_denom);
             }
             std::uint64_t t_idx = ctr_slot_of(key, dst.mask);
             while (dst.slots[t_idx] != 0U) {

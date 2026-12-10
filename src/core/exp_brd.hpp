@@ -34,6 +34,7 @@
 #include <numbers>
 #include <vector>
 
+#include "core/det_math.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_noise.hpp"
 
@@ -59,7 +60,7 @@ inline double inv_harmonic_H(double u) noexcept {
         return 1.0;
     }
     double lo = 1.0;
-    double hi = std::exp(std::max(u - kEulerGamma, 0.0)) + 2.0;
+    double hi = detm::exp_det(std::max(u - kEulerGamma, 0.0)) + 2.0;
     while (harmonic_H(hi) < u && hi < 1e9) {
         hi *= 2.0;
     }
@@ -126,7 +127,7 @@ inline WyCal wy_calibrate(const std::vector<double>& ac, const std::vector<doubl
         const double u0_ob = std::max(robust_gumbel_u0(ob), 1.0);
         const double m_ob_raw = inv_harmonic_capped(u0_ob, m_ob);
         c.m_obl_eff = std::max(1.0, m_ob_raw / m_ac_eff);
-        const double lt = std::log(c.m_obl_eff);
+        const double lt = detm::log_det(c.m_obl_eff);
         for (std::size_t r = 0; r < ac.size(); ++r) {
             joint[r] = std::max(ac[r], -exp_a1::log_sidak(-ob[r], lt));
         }
@@ -148,14 +149,14 @@ inline double storey_mbar(const std::vector<double>& lp, double meff) {
     }
     double above = 0.0;
     for (const double l : lp) {
-        above += (std::exp(l) > 0.5) ? 1.0 : 0.0;
+        above += (detm::exp_det(l) > 0.5) ? 1.0 : 0.0;
     }
     const double pi0 = std::min(1.0, (above + 1.0) / (0.5 * n + 1.0));
     double ksig = 0.0;
     for (const double t : {0.01, 0.05, 0.10, 0.25, 0.50}) {
         double le = 0.0;
         for (const double l : lp) {
-            le += (std::exp(l) <= t) ? 1.0 : 0.0;
+            le += (detm::exp_det(l) <= t) ? 1.0 : 0.0;
         }
         ksig = std::max(ksig, meff * std::max(0.0, le / n - pi0 * t));
     }
@@ -165,15 +166,15 @@ inline double storey_mbar(const std::vector<double>& lp, double meff) {
 // The SBB posterior signal probability of a split with U = -ln p against m_bar tests.
 inline double sbb_q(double u, double m_bar) noexcept {
     const double m = std::max(m_bar, 1.0);
-    const double lbf = (u > 1.0) ? u - 1.0 - std::log(u) : 0.0;
-    const double lq = lbf - std::log(m);
+    const double lbf = (u > 1.0) ? u - 1.0 - detm::log_det(u) : 0.0;
+    const double lq = lbf - detm::log_det(m);
     if (lq >= 35.0) {
         return 1.0;
     }
     if (lq <= -35.0) {
         return 0.0;
     }
-    return 1.0 / (1.0 + std::exp(-lq));
+    return 1.0 / (1.0 + detm::exp_det(-lq));
 }
 
 // V21's kept prefix: k in [1, grown] maximising sum_{d < k} dev_d (the first on ties); 0 if
@@ -230,7 +231,7 @@ inline double norm_isf(double a) noexcept {
     const double lo = std::min(a, p);
     double x = 0.0;
     if (lo < 0.02425) {
-        const double q = std::sqrt(-2.0 * std::log(lo));
+        const double q = std::sqrt(-2.0 * detm::log_det(lo));
         x = (((((c_c[0] * q + c_c[1]) * q + c_c[2]) * q + c_c[3]) * q + c_c[4]) * q + c_c[5]) /
             ((((c_d[0] * q + c_d[1]) * q + c_d[2]) * q + c_d[3]) * q + 1.0);
         x = (a < p) ? -x : x; // x = the lower quantile of lo; P(Z > z) = a is z = -x when lo = a
@@ -241,8 +242,8 @@ inline double norm_isf(double a) noexcept {
             (((((c_b[0] * r + c_b[1]) * r + c_b[2]) * r + c_b[3]) * r + c_b[4]) * r + 1.0);
     }
     for (int it = 0; it < 2; ++it) { // Halley on f(z) = 0.5 erfc(z / sqrt 2) - a
-        const double e = 0.5 * std::erfc(x / std::numbers::sqrt2) - a;
-        const double u = -e * std::sqrt(2.0 * std::numbers::pi) * std::exp(0.5 * x * x);
+        const double e = 0.5 * detm::erfc_det(x / std::numbers::sqrt2) - a;
+        const double u = -e * std::sqrt(2.0 * std::numbers::pi) * detm::exp_det(0.5 * x * x);
         x = x - u / (1.0 + 0.5 * x * u);
     }
     return x;
@@ -682,7 +683,7 @@ inline double bernoulli_map(std::size_t n, const double* F, const double* y, con
         double hess = pp;
         for (std::size_t i = 0; i < n; ++i) {
             const double z = std::clamp(F[i] + v, -40.0, 40.0);
-            const double p = 1.0 / (1.0 + std::exp(-z));
+            const double p = 1.0 / (1.0 + detm::exp_det(-z));
             const double wi = (w != nullptr) ? w[i] : 1.0;
             grad += wi * (p - y[i]);
             hess += wi * p * (1.0 - p);

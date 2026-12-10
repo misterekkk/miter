@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/det_math.hpp"
 #include "core/objective.hpp"
 #include "data/quantizer.hpp"
 #include "model/oblique_route.hpp"
@@ -831,7 +832,7 @@ void Evaluator::predict_proba_softmax(const double* raw, std::size_t n_rows,
         }
         double sum_exp = 0.0;
         for (std::size_t k = 0U; k < K; ++k) {
-            const double e = std::exp(src[k] - max_z);
+            const double e = detm::exp_det(src[k] - max_z);
             dst[k] = e;
             sum_exp += e;
         }

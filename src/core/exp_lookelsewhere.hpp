@@ -35,6 +35,8 @@
 #include <limits>
 #include <vector>
 
+#include "core/det_math.hpp"
+
 namespace miter::exp_a1 {
 
 // ln P(chi2_dof > c) (regularized upper incomplete gamma Q(dof / 2, c / 2)), in logs so that it
@@ -45,7 +47,7 @@ inline double log_chi2_sf(double dof, double c) noexcept {
     }
     const double a = 0.5 * dof;
     const double x = 0.5 * c;
-    const double log_pref = -x + a * std::log(x) - std::lgamma(a);
+    const double log_pref = -x + a * detm::log_det(x) - detm::lgamma_det(a);
     constexpr double kEps = 1e-15;
     constexpr int kMaxIter = 100000;
     if (x < a + 1.0) {
@@ -58,8 +60,8 @@ inline double log_chi2_sf(double dof, double c) noexcept {
                 break;
             }
         }
-        const double p = std::exp(log_pref + std::log(sum)); // lower P(a, x)
-        return std::log1p(-std::min(p, 1.0 - 1e-300));
+        const double p = detm::exp_det(log_pref + detm::log_det(sum)); // lower P(a, x)
+        return detm::log1p_det(-std::min(p, 1.0 - 1e-300));
     }
     constexpr double kTiny = 1e-300;
     double b = x + 1.0 - a;
@@ -84,16 +86,16 @@ inline double log_chi2_sf(double dof, double c) noexcept {
             break;
         }
     }
-    return log_pref + std::log(h);
+    return log_pref + detm::log_det(h);
 }
 
 // ln of the scanned tail above (s-dimensional Miller-Siegmund); needs c > s.
 inline double log_scan_tail(double c, double s, double eps) noexcept {
     const double e = std::clamp(eps, 1e-9, 0.45);
-    const double span = 2.0 * std::log((1.0 - e) / e);
+    const double span = 2.0 * detm::log_det((1.0 - e) / e);
     const double bracket = (1.0 - s / c) * span + 4.0 / c;
-    return 0.5 * s * std::log(c) - 0.5 * c - 0.5 * s * std::log(2.0) - std::lgamma(0.5 * s) +
-           std::log(std::max(bracket, 1e-300));
+    return 0.5 * s * detm::log_det(c) - 0.5 * c - 0.5 * s * detm::log_det(2.0) -
+           detm::lgamma_det(0.5 * s) + detm::log_det(std::max(bracket, 1e-300));
 }
 
 // ln T for an ordered scan of k cutpoints over s leaves at statistic c >= 0.
@@ -102,7 +104,7 @@ inline double log_trials_scan(double c, double s, double eps, double k) noexcept
         return 0.0;
     }
     const double ce = std::max(c, s + 3.0 + std::sqrt(2.0 * s));
-    return std::clamp(log_scan_tail(ce, s, eps) - log_chi2_sf(s, ce), 0.0, std::log(k));
+    return std::clamp(log_scan_tail(ce, s, eps) - log_chi2_sf(s, ce), 0.0, detm::log_det(k));
 }
 
 // ln(1 - (1 - p)^T) from ln p and ln T (Sidak: T independent tests): ~ ln T + ln p in the tail
@@ -114,10 +116,10 @@ inline double log_sidak(double lp, double lt) noexcept {
     if (!(lp < 0.0)) {
         return 0.0;
     }
-    const double lcdf =
-        (lp < -std::log(2.0)) ? std::log1p(-std::exp(lp)) : std::log(-std::expm1(lp));
-    const double pm = -std::expm1(std::exp(lt) * lcdf);
-    return (pm > 0.0) ? std::log(pm) : lp + lt;
+    const double lcdf = (lp < -detm::log_det(2.0)) ? detm::log1p_det(-detm::exp_det(lp))
+                                                   : detm::log_det(-detm::expm1_det(lp));
+    const double pm = -detm::expm1_det(detm::exp_det(lt) * lcdf);
+    return (pm > 0.0) ? detm::log_det(pm) : lp + lt;
 }
 
 // Kinds of family.
@@ -131,14 +133,14 @@ inline double log_p_adj(Family fam, double c, double s, double eps, double k) no
     case Family::Scan:
         return log_sidak(lp, log_trials_scan(c, s, eps, k));
     case Family::OneHot:
-        return log_sidak(lp, (k >= 3.0) ? std::log(k) : 0.0);
+        return log_sidak(lp, (k >= 3.0) ? detm::log_det(k) : 0.0);
     case Family::Grouped: {
         if (!(k >= 2.0)) {
             return lp;
         }
         // ln(2^{C-1} - 1): the number of two-group partitions.
-        const double log_parts =
-            (k - 1.0) * std::log(2.0) + std::log1p(-std::exp(-(k - 1.0) * std::log(2.0)));
+        const double log_parts = (k - 1.0) * detm::log_det(2.0) +
+                                 detm::log1p_det(-detm::exp_det(-(k - 1.0) * detm::log_det(2.0)));
         // hi >= lo always (log_sidak can round 1 ulp below lp at T = 1).
         const double hi = std::max(log_sidak(lp, std::max(log_parts, 0.0)), lp);
         return std::clamp(log_chi2_sf(s * (k - 1.0), c), lp, hi);
@@ -179,9 +181,9 @@ inline double log_hazard(double lp) noexcept {
     if (!(lp < 0.0)) {
         return std::numeric_limits<double>::infinity();
     }
-    const double v =
-        (lp < -std::log(2.0)) ? -std::log1p(-std::exp(lp)) : -std::log(-std::expm1(lp));
-    return std::log(v);
+    const double v = (lp < -detm::log_det(2.0)) ? -detm::log1p_det(-detm::exp_det(lp))
+                                                : -detm::log_det(-detm::expm1_det(lp));
+    return detm::log_det(v);
 }
 
 // One class's calibration (on = false: A1 unchanged).
@@ -210,8 +212,8 @@ inline double log_p_sf(double lp, const SfCal& cal) noexcept {
     if (lh < -30.0) {
         return cal.log1m_pi + lh;
     }
-    const double hz = std::exp(lh);
-    return cal.log1m_pi + std::log(-std::expm1(-hz));
+    const double hz = detm::exp_det(lh);
+    return cal.log1m_pi + detm::log_det(-detm::expm1_det(-hz));
 }
 
 // Penalized maximum-likelihood Weibull fit of theta V^beta ~ Exp(1) to the statistics ln V
@@ -247,7 +249,7 @@ inline SfCal fit_sf(const std::vector<double>& logv, double n_cens, std::size_t 
         s0 = 0.0;
         s1 = 0.0;
         for (const double x : logv) {
-            const double w = std::exp(beta * (x - xmax));
+            const double w = detm::exp_det(beta * (x - xmax));
             s0 += w;
             s1 += w * x;
         }
@@ -257,7 +259,7 @@ inline SfCal fit_sf(const std::vector<double>& logv, double n_cens, std::size_t 
         double s1 = 0.0;
         sums(beta, s0, s1);
         return static_cast<double>(d) * (1.0 / beta + mean_ev - s1 / s0) -
-               std::log(beta) / (prior_sd * prior_sd * beta);
+               detm::log_det(beta) / (prior_sd * prior_sd * beta);
     };
     double lo = 0.25;
     double hi = 4.0;
@@ -283,9 +285,9 @@ inline SfCal fit_sf(const std::vector<double>& logv, double n_cens, std::size_t 
     cal.on = true;
     cal.beta = beta;
     // theta = d / sum V^beta, sum V^beta = exp(beta xmax) s0.
-    cal.log_theta = std::log(static_cast<double>(d)) - beta * xmax - std::log(s0);
+    cal.log_theta = detm::log_det(static_cast<double>(d)) - beta * xmax - detm::log_det(s0);
     cal.log_v0 = xmin;
-    cal.log1m_pi = std::log(static_cast<double>(d) / cal.n_obs);
+    cal.log1m_pi = detm::log_det(static_cast<double>(d) / cal.n_obs);
     return cal;
 }
 

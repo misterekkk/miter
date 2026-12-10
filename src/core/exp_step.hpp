@@ -24,6 +24,8 @@
 #include <utility>
 #include <vector>
 
+#include "core/det_math.hpp"
+
 namespace miter::exp_step {
 
 /// MITER_EXP_ES: false = off (unset, "" or "0"), true = "pz0".
@@ -160,7 +162,7 @@ inline void row_losses(Objective obj, const double* scores, std::size_t n, std::
             const double z = scores[i];
             const double max_z = (z > 0.0) ? z : 0.0;
             const double abs_z = (z >= 0.0) ? z : -z;
-            out[i] = static_cast<float>(max_z - y[i] * z + std::log1p(std::exp(-abs_z)));
+            out[i] = static_cast<float>(max_z - y[i] * z + detm::log1p_det(detm::exp_det(-abs_z)));
         }
     } else {
         const auto K = static_cast<std::size_t>(n_classes);
@@ -171,10 +173,10 @@ inline void row_losses(Objective obj, const double* scores, std::size_t n, std::
             }
             double sum_exp = 0.0;
             for (std::size_t k = 0U; k < K; ++k) {
-                sum_exp += std::exp(scores[k * n + i] - max_z);
+                sum_exp += detm::exp_det(scores[k * n + i] - max_z);
             }
             const auto yi = static_cast<std::size_t>(y[i]);
-            out[i] = static_cast<float>(max_z + std::log(sum_exp) - scores[yi * n + i]);
+            out[i] = static_cast<float>(max_z + detm::log_det(sum_exp) - scores[yi * n + i]);
         }
     }
 }
