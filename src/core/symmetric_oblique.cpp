@@ -1125,7 +1125,8 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 }
                 if (sym.brd.obl) {
                     // MITER_EXP_BRD=obledge: the edges from a row sample (all rows binned below).
-                    const std::size_t ns = sym.brd.obledge ? exp_obl::obl_edge_sample(vals, nv) : nv;
+                    const std::size_t ns =
+                        sym.brd.obledge ? exp_obl::obl_edge_sample(vals, nv) : nv;
                     n_cuts = static_cast<std::uint32_t>(exp_obl::obl_hybrid_edges_unsorted(
                         vals, vals + n_root, ns, pmin, pmax, qe, kObliqueBins));
                 } else {
