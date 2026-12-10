@@ -30,6 +30,8 @@ add_executable(miter_tests
     test_brd_speed.cpp
     test_exp_regfaith.cpp
     test_exp_cat.cpp
+    test_exp_sb.cpp
+    test_exp_deff.cpp
     test_exp_paircat.cpp
 )
 
