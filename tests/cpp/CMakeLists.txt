@@ -26,6 +26,7 @@ add_executable(miter_tests
     test_exp_brd_core.cpp
     test_exp_obl_faith.cpp
     test_exp_pair.cpp
+    test_brd_speed.cpp
     test_exp_regfaith.cpp
 )
 
