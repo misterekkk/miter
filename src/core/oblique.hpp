@@ -279,7 +279,9 @@ struct ObliqueScratch {
         return true;
     }
 
-    void prepare(const Dataset& ds, const Params& params);
+    /// positions_per_row: MITER_EXP_MC=shex grows on that many stacked copies of each row (the
+    /// row-position buffers and chunk counts scale with it); 1 otherwise.
+    void prepare(const Dataset& ds, const Params& params, std::size_t positions_per_row = 1U);
 
     /// Restrict the projection pool to features with selected[feature] != 0 and recompute cur_m
     /// (m_mult * ceil(sqrt(p_eligible))), as the plan's p_eligible "after feature_fraction".

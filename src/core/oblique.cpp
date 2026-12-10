@@ -574,7 +574,8 @@ bool quantize_oblique_weights(const double* w, int k, std::int16_t* wq) noexcept
     return true;
 }
 
-void ObliqueScratch::prepare(const Dataset& ds, const Params& params) {
+void ObliqueScratch::prepare(const Dataset& ds, const Params& params,
+                             std::size_t positions_per_row) {
     eligible_features.clear();
     eligible_num_indices.clear();
     num_has_nan.assign(ds.n_num_features(), 0U);
@@ -616,11 +617,12 @@ void ObliqueScratch::prepare(const Dataset& ds, const Params& params) {
     const auto m0 = static_cast<std::size_t>(std::ceil(std::sqrt(static_cast<double>(p_elig))));
     max_m = static_cast<std::size_t>(params.m_mult) * m0;
     cur_m = max_m;
-    max_chunks = (ds.n_rows() + kDetChunkRows - 1U) / kDetChunkRows;
+    const std::size_t n_pos = ds.n_rows() * positions_per_row;
+    max_chunks = (n_pos + kDetChunkRows - 1U) / kDetChunkRows;
     max_used_feats = std::max<std::size_t>(1U, std::min(ds.n_num_features(), 3U * max_m));
     max_threads = static_cast<std::size_t>(std::max(resolve_num_threads(params.n_jobs), 1));
 
-    const std::size_t needed_proj = std::min(ds.n_rows() * max_m, kObliqueScratchLimitInts);
+    const std::size_t needed_proj = std::min(n_pos * max_m, kObliqueScratchLimitInts);
     proj_buf.resize(needed_proj);
     hists.resize(max_m * static_cast<std::size_t>(kObliqueBins));
     const std::size_t wave_slots = (max_chunks > 1U) ? std::min(max_chunks, kWaveChunks) : 0U;

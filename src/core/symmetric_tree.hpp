@@ -51,7 +51,12 @@ constexpr int default_symmetric_depth(std::size_t n_fit) noexcept {
 
 struct SymmetricWorkspace {
     std::size_t max_depth = 0;
-    std::size_t max_level_leaves = 0; // 1 << (max_depth - 1)
+    // MITER_EXP_MC=shex (core/exp_mc.hpp): K > 1 when the grower runs on K stacked class copies of
+    // the rows (set by the booster before prepare; 1 = the usual single-gradient grower). The
+    // level's (class, leaf) cells are K << d; every leaf- and row-sized buffer below is K times
+    // larger.
+    std::size_t mc_k = 1;
+    std::size_t max_level_leaves = 0; // mc_k << (max_depth - 1)
     std::size_t max_prev_leaves = 0;  // max_level_leaves / 2
     std::size_t prev_axis_total_bins = 0;
     bool use_axis_sub = false;

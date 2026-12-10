@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/exp_mc.hpp"
 #include "core/exp_noise.hpp"
 #include "core/exp_step.hpp"
 #include "core/objective.hpp"
@@ -571,7 +572,19 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         std::vector<float> g(K * n);
         std::vector<float> h(K * n);
 
+        // MITER_EXP_MC=shex (core/exp_mc.hpp): a shared round's structure is scored exactly, on K
+        // stacked class copies of the rows; beyond K * 2^depth = 256 cells, the sketch (Python
+        // warns).
+        const bool mc_exact = [&] {
+            if (exp_mc::mc_mode_from_env() != exp_mc::McMode::Exact ||
+                !use_shared_multiclass(params, K)) {
+                return false;
+            }
+            const int dreq = (params.max_depth > 0) ? params.max_depth : default_symmetric_depth(n);
+            return exp_mc::exact_fits(K, static_cast<std::size_t>(std::clamp(dreq, 1, 8)));
+        }();
         TreeWorkspace ws;
+        ws.sym.mc_k = mc_exact ? K : 1U;
         ws.prepare(ds, params);
         ws.honest_min_depth = honest_min_depth;
 
@@ -615,15 +628,17 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         const double sh_hc_cls = (sh_r_cls > 0.0 && !ws.sym.smallh_nocap && sample_weight.empty())
                                      ? 0.25 / sh_r_cls
                                      : 0.0;
-        ws.sym.sh_r = shared ? 0.0 : sh_r_cls;
-        ws.sym.sh_hcap = shared ? 0.0 : sh_hc_cls;
+        // MITER_EXP_MC=shex: the stacked grower sees the classes' own g and h, as class trees do.
+        const bool sketch = shared && !mc_exact;
+        ws.sym.sh_r = sketch ? 0.0 : sh_r_cls;
+        ws.sym.sh_hcap = sketch ? 0.0 : sh_hc_cls;
         // MITER_EXP_BRD=phi: Var(g) / h = 1/2 for miter's softmax (unweighted, class trees only).
-        ws.sym.brd_u_ratio = (ws.sym.brd.phi && !shared && sample_weight.empty()) ? 0.5 : 0.0;
+        ws.sym.brd_u_ratio = (ws.sym.brd.phi && !sketch && sample_weight.empty()) ? 0.5 : 0.0;
         const int n_threads = std::max(resolve_num_threads(params.n_jobs), 1);
         static_cast<void>(n_threads); // read only by the OpenMP pragmas below
         std::vector<float> sketch_g;
         std::vector<float> sketch_h;
-        if (shared) {
+        if (sketch) {
             sketch_g.resize(n);
             sketch_h.resize(n);
         }
@@ -716,7 +731,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             if (shared) {
                 // One symmetric structure per round, grown on a random projection of the K
                 // gradients (fresh Gaussian coefficients each round, unit hessians); each class
-                // then gets its own Newton leaf values on that structure.
+                // then gets its own Newton leaf values on that structure. MITER_EXP_MC=shex: the
+                // structure is grown on the K classes' own g and h (stacked), no projection.
                 double v[kSharedMaxClasses] = {};
                 CounterRng rng(params.random_state, static_cast<std::uint64_t>(t), 0U, 0U,
                                kPurposeSharedSketch);
@@ -728,10 +744,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 float* skg = sketch_g.data();
                 float* skh = sketch_h.data();
                 const double* swp = sample_weight.empty() ? nullptr : sample_weight.data();
+                const std::size_t n_sk = sketch ? n : 0U;
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static) num_threads(n_threads) if (n_threads > 1 && n >= 32768U)
 #endif
-                for (std::ptrdiff_t is = 0; is < static_cast<std::ptrdiff_t>(n); ++is) {
+                for (std::ptrdiff_t is = 0; is < static_cast<std::ptrdiff_t>(n_sk); ++is) {
                     const auto i = static_cast<std::size_t>(is);
                     double acc = 0.0;
                     for (std::size_t k = 0U; k < K; ++k) {
@@ -759,7 +776,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 // MITER_EXP_BRD=units: the sketch's hessians are the weights (sup h = 1 per
                 // row), the class leaves' are 2p(1-p) (rp's lambda below).
                 std::optional<Params> sketch_params;
-                if (brd_units) {
+                if (brd_units && sketch) {
                     sketch_params.emplace(rp);
                     sketch_params->lambda_l2 =
                         params.lambda_l2 * brd_unit_info(Objective::Regression, sample_weight);
@@ -768,9 +785,12 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     ws.sym.maxt_round = static_cast<std::size_t>(t); // wy's schedule: the round
                 }
                 Tree shape =
-                    grow_tree(ds, sketch_g.data(), sketch_h.data(),
-                              sketch_params ? *sketch_params : rp, static_cast<std::size_t>(t) * K,
-                              ws, nullptr, ctr_active ? &shared_ctx : nullptr);
+                    sketch ? grow_tree(ds, sketch_g.data(), sketch_h.data(),
+                                       sketch_params ? *sketch_params : rp,
+                                       static_cast<std::size_t>(t) * K, ws, nullptr,
+                                       ctr_active ? &shared_ctx : nullptr)
+                           : grow_tree(ds, g.data(), h.data(), rp, static_cast<std::size_t>(t) * K,
+                                       ws, nullptr, ctr_active ? &shared_ctx : nullptr);
                 round_ev = ws.sym.brd_dev;
                 if (ctr_active) {
                     finalize_pending_ctr_tables(ds, ctr_state, shared_ctx.target_y,
