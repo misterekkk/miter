@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/exp_ctrreg.hpp"
 #include "core/exp_mc.hpp"
 #include "core/exp_noise.hpp"
 #include "core/exp_step.hpp"
@@ -1156,6 +1157,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
          ds.n_cat_features() > 0U && params.grow_policy == GrowPolicy::Symmetric);
     CtrTrainingState ctr_state;
     CtrGrowContext ctr_ctx;
+    std::vector<double> ctr_bin_y; // MITER_EXP_CTRREG=borders: the binarized target
     if (ctr_active) {
         ctr_state.prepare(ds, params, objective == Objective::Binary ? 2U : 1U);
         if (ctr_state.effective_max_complexity == 0) {
@@ -1170,6 +1172,16 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         ctr_ctx.sample_weight = sample_weight.empty() ? nullptr : sample_weight.data();
         ctr_ctx.target_id = 0U;
         ctr_ctx.is_unit_target = (objective == Objective::Binary);
+        // MITER_EXP_CTRREG=borders: CatBoost's "Borders" CTR, the share of rows above one
+        // MinEntropy border of y (exp_ctrreg.hpp), on the binary path's priors and CTR borders.
+        double ctr_border = 0.0;
+        if (objective == Objective::Regression && exp_ctrreg::borders_from_env() &&
+            exp_ctrreg::min_entropy_border(y, ctr_border)) {
+            exp_ctrreg::binarize(y, ctr_border, ctr_bin_y);
+            ctr_ctx.target_y = ctr_bin_y.data();
+            ctr_ctx.prior = compute_weighted_target_mean(ctr_bin_y, sample_weight);
+            ctr_ctx.is_unit_target = true;
+        }
     }
 
     TrainResult result;
