@@ -243,7 +243,7 @@ struct SymmetricWorkspace {
         // (every ceil(nv / kEdgeSample)-th in row order); histogram and gain stay on all rows.
         bool obledge = false;
         // MITER_EXP_BRD=obltop (needs obl; brd-speed round 2): under UGAIN, rank the level's
-        // oblique candidates by a cheap screen (equal-width bins, plain gain) and run the exact
+        // oblique candidates by a cheap screen (sampled hybrid edges, plain gain) and run the exact
         // path on the best 3 only; the candidate count m of A1 is unchanged.
         bool obltop = false;
         // Piece 3, regression noise (needs MITER_EXP_UGAIN=pq; `regfaith` = all three):

@@ -1035,8 +1035,9 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
         const UgNoise* pq = (pq_lv.phi != nullptr) ? &pq_lv : nullptr;
         std::vector<ObliqueSplitCandidate> cands(m);
         // MITER_EXP_BRD=obltop (brd-speed round 2): every candidate is ranked by a cheap screen
-        // (equal-width bins, plain Newton gain); the exact path (hybrid edges, Q histogram, UGAIN
-        // scorer) runs on the kOblTop best only. The level's candidate count m (A1) is unchanged.
+        // (hybrid edges of a 256-row sample, plain Newton gain); the exact path (hybrid edges, Q
+        // histogram, UGAIN scorer) runs on the kOblTop best only. The level's candidate count m
+        // (A1) is unchanged.
         constexpr std::size_t kOblTop = 3U;
         const bool top = sym.brd.obltop && m > kOblTop;
         std::vector<double> screen_gain(top ? m : 0U, -std::numeric_limits<double>::infinity());
@@ -1117,18 +1118,33 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             FastDiv64 div;
             div.prepare(static_cast<std::uint64_t>(range));
             if (screen) {
-                // MITER_EXP_BRD=obltop screen: equal-width bins (the fast path's), g / h / c only,
-                // the plain Newton gain; only the ranking of the candidates is used.
+                // MITER_EXP_BRD=obltop screen: the hybrid edges of a <= 256-row systematic sample
+                // of the valid projections, g / h / c only, the plain Newton gain; only the ranking
+                // of the candidates is used.
+                std::int64_t* sv = sym.qb_buf.data() + 3U * tid * n_root;
+                constexpr std::size_t kScreenSample = 256U;
+                const auto nvalid = static_cast<std::size_t>(vcnt);
+                const std::size_t sstride = (nvalid + kScreenSample - 1U) / kScreenSample;
+                std::size_t ns = 0U;
+                std::size_t iv = 0U;
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    if (proj[t] != kMissing) {
+                        if (iv % sstride == 0U) {
+                            sv[ns++] = proj[t];
+                        }
+                        ++iv;
+                    }
+                }
+                std::int64_t sqe[kObliqueBins] = {};
+                exp_obl::obl_hybrid_edges_unsorted(sv, sv + n_root, ns, pmin, pmax, sqe,
+                                                   kObliqueBins);
                 HistBin* sh =
                     sym.oblique_thread_hists.data() + tid * sym.max_level_leaves * kStride;
                 std::memset(static_cast<void*>(sh), 0, hist_elems * sizeof(HistBin));
                 for (std::size_t t = 0; t < n_root; ++t) {
                     const std::int64_t pv = proj[t];
                     const std::uint8_t b =
-                        (pv == kMissing) ? kMissingBinSentinel
-                                         : static_cast<std::uint8_t>(
-                                               div.div(static_cast<std::uint64_t>(pv - pmin) *
-                                                       static_cast<std::uint64_t>(kObliqueBins)));
+                        (pv == kMissing) ? kMissingBinSentinel : oblique_qbin_index64(sqe, pv);
                     HistBin& dst = sh[static_cast<std::size_t>(leaf_ids[t]) * kStride + b];
                     dst.g += static_cast<double>(g_seq[t]);
                     dst.h += static_cast<double>(h_seq[t]);
