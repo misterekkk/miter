@@ -242,6 +242,10 @@ struct SymmetricWorkspace {
         // systematic sample of at most exp_obl::kEdgeSample of the level's valid projections
         // (every ceil(nv / kEdgeSample)-th in row order); histogram and gain stay on all rows.
         bool obledge = false;
+        // MITER_EXP_BRD=obltop (needs obl; brd-speed round 2): under UGAIN, rank the level's
+        // oblique candidates by a cheap screen (equal-width bins, plain gain) and run the exact
+        // path on the best 3 only; the candidate count m of A1 is unchanged.
+        bool obltop = false;
         // Piece 3, regression noise (needs MITER_EXP_UGAIN=pq; `regfaith` = all three):
         bool ksmyth = false; // kurtosis-adjusted log-scale Smyth EB of the leaves' phi
         bool welch = false;  // Bessel-corrected within-child Welch floor of a child's noise
@@ -249,7 +253,7 @@ struct SymmetricWorkspace {
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
-                   obledge || ksmyth || welch || pbox;
+                   obledge || obltop || ksmyth || welch || pbox;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth

@@ -1034,14 +1034,20 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
         const UgNoise pq_lv = ug_noise_of(sym);
         const UgNoise* pq = (pq_lv.phi != nullptr) ? &pq_lv : nullptr;
         std::vector<ObliqueSplitCandidate> cands(m);
-#ifdef _OPENMP
-#pragma omp parallel for schedule(dynamic, 1) num_threads(nt) if (nt > 1)
-#endif
-        for (std::ptrdiff_t js = 0; js < static_cast<std::ptrdiff_t>(m); ++js) {
-            const auto j = static_cast<std::size_t>(js);
+        // MITER_EXP_BRD=obltop (brd-speed round 2): every candidate is ranked by a cheap screen
+        // (equal-width bins, plain Newton gain); the exact path (hybrid edges, Q histogram, UGAIN
+        // scorer) runs on the kOblTop best only. The level's candidate count m (A1) is unchanged.
+        constexpr std::size_t kOblTop = 3U;
+        const bool top = sym.brd.obltop && m > kOblTop;
+        std::vector<double> screen_gain(top ? m : 0U, -std::numeric_limits<double>::infinity());
+        std::vector<double> ps_plain(top ? n_leaves : 0U, 0.0);
+        for (std::size_t l = 0; top && l < n_leaves; ++l) {
+            ps_plain[l] = (leaf_g[l] * leaf_g[l]) / (leaf_h[l] + lam);
+        }
+        const auto run_cand = [&](std::size_t j, bool screen) {
             const std::uint8_t k = scratch.cand_k[j];
             if (k < 2U) {
-                continue;
+                return;
             }
             const std::uint32_t* fn = scratch.cand_num_idx.data() + j * kObliqueMaxK;
             const std::uint32_t* fg = scratch.cand_feat.data() + j * kObliqueMaxK;
@@ -1105,11 +1111,39 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             }
             const std::int32_t c_nan_tot = static_cast<std::int32_t>(n_root) - vcnt;
             if (vcnt < 1 || (pmin >= pmax && c_nan_tot == 0)) {
-                continue;
+                return;
             }
             const std::int64_t range = pmax - pmin + 1;
             FastDiv64 div;
             div.prepare(static_cast<std::uint64_t>(range));
+            if (screen) {
+                // MITER_EXP_BRD=obltop screen: equal-width bins (the fast path's), g / h / c only,
+                // the plain Newton gain; only the ranking of the candidates is used.
+                HistBin* sh =
+                    sym.oblique_thread_hists.data() + tid * sym.max_level_leaves * kStride;
+                std::memset(static_cast<void*>(sh), 0, hist_elems * sizeof(HistBin));
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    const std::int64_t pv = proj[t];
+                    const std::uint8_t b =
+                        (pv == kMissing) ? kMissingBinSentinel
+                                         : static_cast<std::uint8_t>(
+                                               div.div(static_cast<std::uint64_t>(pv - pmin) *
+                                                       static_cast<std::uint64_t>(kObliqueBins)));
+                    HistBin& dst = sh[static_cast<std::size_t>(leaf_ids[t]) * kStride + b];
+                    dst.g += static_cast<double>(g_seq[t]);
+                    dst.h += static_cast<double>(h_seq[t]);
+                    dst.c += 1;
+                }
+                double sgain = -std::numeric_limits<double>::infinity();
+                std::int64_t sthr = 0;
+                bool snl = true;
+                bool sfound = false;
+                scan_sym_oblique_hist(sh, n_leaves, leaf_g, leaf_h, leaf_c, ps_plain.data(), lam,
+                                      min_h, min_c, -std::numeric_limits<double>::infinity(), pmin,
+                                      range, c_nan_tot > 0, sgain, sthr, snl, sfound);
+                screen_gain[j] = sfound ? sgain : -std::numeric_limits<double>::infinity();
+                return;
+            }
             // MITER_EXP_OBL_QBINS: equal-count edges of the valid projections (qb_buf scratch);
             // MITER_EXP_BRD=obl: the hybrid 32 + 8 edges (exp_obl::obl_hybrid_edges).
             const bool use_qe = sym.obl_qbins || sym.brd.obl;
@@ -1179,6 +1213,40 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                     cand.fill[q] = fq[q];
                 }
             }
+        };
+        std::vector<std::size_t> sel;
+        if (top) {
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 1) num_threads(nt) if (nt > 1)
+#endif
+            for (std::ptrdiff_t js = 0; js < static_cast<std::ptrdiff_t>(m); ++js) {
+                run_cand(static_cast<std::size_t>(js), true);
+            }
+            std::vector<std::size_t> order(m);
+            for (std::size_t j = 0; j < m; ++j) {
+                order[j] = j;
+            }
+            std::stable_sort(order.begin(), order.end(), [&](std::size_t x, std::size_t y) {
+                return screen_gain[x] > screen_gain[y];
+            });
+            for (std::size_t r = 0; r < kOblTop; ++r) {
+                if (screen_gain[order[r]] > -std::numeric_limits<double>::infinity()) {
+                    sel.push_back(order[r]);
+                }
+            }
+            std::sort(sel.begin(), sel.end());
+        } else {
+            sel.resize(m);
+            for (std::size_t j = 0; j < m; ++j) {
+                sel[j] = j;
+            }
+        }
+        const auto n_sel = static_cast<std::ptrdiff_t>(sel.size());
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 1) num_threads(nt) if (nt > 1)
+#endif
+        for (std::ptrdiff_t si = 0; si < n_sel; ++si) {
+            run_cand(sel[static_cast<std::size_t>(si)], false);
         }
         for (std::size_t j = 0; j < m; ++j) {
             if (cands[j].valid && cands[j].gain > best.gain) {
