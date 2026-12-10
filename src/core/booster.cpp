@@ -752,6 +752,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         sample_weight.empty() ? nullptr : sample_weight.data();
                     shared_ctx.target_id = static_cast<std::uint32_t>(ctr_k);
                     shared_ctx.is_unit_target = true;
+                    shared_ctx.sign_known = false; // MITER_EXP_BRD=ctrbrd: a sketch, no sign
                     // The target cycles over the classes every round and the permutation every
                     // K rounds, so each class's CTRs use every permutation in turn.
                     shared_ctx.perm_seq = static_cast<std::size_t>(t) / K;

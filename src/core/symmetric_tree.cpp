@@ -665,6 +665,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.step = true;
         } else if (tok == "catfix") {
             cfg.catfix = true;
+        } else if (tok == "ctrbrd") {
+            cfg.ctrbrd = true;
         } else if (tok == "paircat") {
             cfg.paircat = true;
         } else if (tok == "catanova") {
@@ -680,7 +682,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
                 "phi, sparsebin, stop, mccal, catsc, obl, wy, ebdq, bp, "
                 "core, step, ebdqw, oblkne, oblraw, obldual0, oblnan0, "
                 "oblfine, pair, obledge, obltop, oblfaith, ksmyth, welch, pbox, regfaith, catfix, "
-                "catanova, paircat, "
+                "catanova, paircat, ctrbrd, "
                 "got " +
                 s);
         }
@@ -721,6 +723,9 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     }
     if (cfg.step && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: step needs wy (or core)");
+    }
+    if (cfg.ctrbrd && !cfg.wy) {
+        throw std::invalid_argument("MITER_EXP_BRD: ctrbrd needs wy (or core)");
     }
     if (cfg.catanova && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: catanova needs wy (or core)");
@@ -2442,17 +2447,36 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
 
         // 4. Online ordered CTR splits (singles & dynamic category/numeric combinations).
-        if (allow_ctr && n_cat_act > 0U) {
+        // MITER_EXP_BRD=ctrbrd: not in the shadows (a TargetMean CTR is built from the unpermuted
+        // target; test_ctr_f7.py calibrates without CTR); in the fit the family's winner is
+        // charged ln J (Sidak) in the Storey list.
+        const bool ctrbrd = sym.brd.ctrbrd && wy;
+        // ln J by the portable log1p (the same bits on every platform).
+        const auto ctr_ln_j = [&sym]() {
+            return exp_noise::log1p_det(std::max(static_cast<double>(sym.ctr_brd_j), 1.0) - 1.0);
+        };
+        if (allow_ctr && n_cat_act > 0U && !(ctrbrd && in_cal)) {
             choice.ctr = find_sym_ctr_split(
                 ds, active_cat, used_projs, leaf_ids, rows, n_root, is_contiguous, n_leaves, g_seq,
                 h_seq, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h, min_c, min_gain, params,
                 tree_index, d, depth_limit, n_small,
                 (d >= 1U && sym.use_axis_sub) ? small_bit : nullptr, n_threads, sym, *ctr_ctx);
-            const double ctr_score =
-                choice.ctr.valid
-                    ? choice.ctr.gain - fam_pen_ordered(static_cast<double>(params.ctr_max_borders),
-                                                        choice.ctr.gain, 5U)
-                    : 0.0;
+            double ctr_score = 0.0;
+            if (choice.ctr.valid && ctrbrd) {
+                const double lnj = ctr_ln_j();
+                const std::size_t n_lp = sym.brd_lps.size();
+                ctr_score =
+                    choice.ctr.gain -
+                    fam_pen_ordered(static_cast<double>(sym.ctr_brd_k), choice.ctr.gain, 5U) -
+                    2.0 * lnj * a1_nu;
+                if (sym.brd_lps.size() == n_lp + 1U) {
+                    sym.brd_lps.back() = exp_a1::log_sidak(sym.brd_lps.back(), lnj);
+                }
+            } else if (choice.ctr.valid) {
+                ctr_score =
+                    choice.ctr.gain - fam_pen_ordered(static_cast<double>(params.ctr_max_borders),
+                                                      choice.ctr.gain, 5U);
+            }
             if (choice.ctr.valid && (!choice.valid || ctr_score > best_score)) {
                 choice.kind = NodeKind::Ctr;
                 choice.gain = choice.ctr.gain;
@@ -2504,7 +2528,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     sym.brd_lps[i] = exp_a1::log_sidak(sym.brd_lps[i], lt_ob);
                 }
             }
-            const double m_bar = exp_brd::storey_mbar(sym.brd_lps, cal.meff);
+            // MITER_EXP_BRD=ctrbrd: the charged CTR family is one more test than the shadows saw.
+            const double meff_ctr =
+                (ctrbrd && allow_ctr && n_cat_act > 0U) ? cal.meff + 1.0 : cal.meff;
+            const double m_bar = exp_brd::storey_mbar(sym.brd_lps, meff_ctr);
             const double null_bar = cal.c_null * exp_brd::harmonic_H(m_bar);
             const auto lp_of = [&](exp_a1::Family fam, double k, double gain) {
                 if (!(a1_nu > 0.0)) {
@@ -2576,7 +2603,15 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     lp_of(exp_a1::Family::Scan, obl_k(choice.oblique), choice.oblique.gain), lt_ob);
                 consider(NodeKind::Oblique, lp, choice.oblique.gain, false, 2.0 * lt_ob * a1_nu);
             }
-            if (choice.ctr.valid) {
+            if (choice.ctr.valid && ctrbrd) {
+                const double lnj = ctr_ln_j();
+                consider(
+                    NodeKind::Ctr,
+                    exp_a1::log_sidak(lp_of(exp_a1::Family::Scan,
+                                            static_cast<double>(sym.ctr_brd_k), choice.ctr.gain),
+                                      lnj),
+                    choice.ctr.gain, false, 2.0 * lnj * a1_nu);
+            } else if (choice.ctr.valid) {
                 consider(NodeKind::Ctr,
                          lp_of(exp_a1::Family::Scan, static_cast<double>(params.ctr_max_borders),
                                choice.ctr.gain),
