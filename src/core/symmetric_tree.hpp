@@ -32,6 +32,9 @@ struct CtrGrowContext {
     const double* sample_weight = nullptr;
     std::uint32_t target_id = 0;
     bool is_unit_target = false;
+    /// MITER_EXP_BRD=ctrbrd: the gradient falls as the TargetMean CTR rises (g = score - y of
+    /// this target). False for the shared multiclass sketch (a random mix of the classes).
+    bool sign_known = true;
     /// Selects the CTR permutation: perm = perm_seq % ctr_n_permutations. Unset: the tree index
     /// (one tree per round). Multiclass rounds hold K trees, so the booster sets it per round
     /// (audit 2026-12-05, CTR#2: with tree_index = t*K (+k), K a multiple of 4 used one
@@ -262,10 +265,26 @@ struct SymmetricWorkspace {
         // shrunken signal). Off: 0.5 q^2 (gain + nu) for every categorical, so a dead binary
         // column with T ~ nu outranks a live numeric split.
         bool catfix = false;
+        // MITER_EXP_BRD=catanova (needs wy; sets catfix; piece 4b, notes/miter_v2/PORT_CAT.md): a
+        // column with >= 3 categories is scored by the prototype's two-level ANOVA-EB
+        // (exp_cat::cat_anova, fix A2): its ln p enters Storey's list and the -ln p currency, its
+        // partition is the best prefix of the EB (or SVD) order by the shrunk 2LL gain, and every
+        // such column competes in wy's pick on 0.5 q^2 T_shr. Binary columns keep the scan.
+        bool catanova = false;
+        // MITER_EXP_BRD=paircat (needs pair; notes/miter_v2/PORT_CAT.md): the pair screen's
+        // (num, cat) and (cat, cat) parts (exp_paircat.hpp); the bar counts all three kinds.
+        bool paircat = false;
+        // MITER_EXP_BRD=ctrbrd (needs wy; piece 4c, notes/miter_v2/PORT_CAT.md): CTR in wy's
+        // -ln p currency (ADDENDUM_CTR / test_ctr_f7.py): the family winner's lp is Sidak-charged
+        // for the J CTR jobs scanned, ranked with pen 2 ln J nu, adds one family to m_eff; CTR is
+        // left out of the shadows; a TargetMean job whose best cut has a pooled slope of the
+        // gradient on the CTR >= 0 (bounce-back) is no candidate. Cut scoring unchanged.
+        bool ctrbrd = false;
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
-                   obledge || obltop || ksmyth || welch || pbox || catfix;
+                   obledge || obltop || ksmyth || welch || pbox || catfix || catanova || paircat ||
+                   ctrbrd;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth
@@ -293,6 +312,9 @@ struct SymmetricWorkspace {
     // The current level's candidate log p-values (wy), and whether each is the oblique winner.
     std::vector<double> brd_lps;
     std::vector<char> brd_lp_obl;
+    // MITER_EXP_BRD=ctrbrd: the level's CTR jobs scanned (J) and the winner's border count.
+    std::size_t ctr_brd_j = 0U;
+    std::size_t ctr_brd_k = 0U;
     exp_pair::Columns pair_cols;  // MITER_EXP_BRD=pair: the screen's columns (per fit)
     std::vector<float> brd_gperm; // a shadow's permuted gradients
     std::vector<float> brd_hperm;
