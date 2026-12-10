@@ -2533,7 +2533,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 ds, active_cat, used_projs, leaf_ids, rows, n_root, is_contiguous, n_leaves, g_seq,
                 h_seq, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h, min_c, min_gain, params,
                 tree_index, d, depth_limit, n_small,
-                (d >= 1U && sym.use_axis_sub) ? small_bit.data() : nullptr, n_threads, sym, *ctr_ctx);
+                (d >= 1U && sym.use_axis_sub) ? small_bit.data() : nullptr, n_threads, sym,
+                *ctr_ctx);
             double ctr_score = 0.0;
             if (choice.ctr.valid && ctrbrd) {
                 const double lnj = ctr_ln_j();

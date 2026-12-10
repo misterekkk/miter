@@ -727,13 +727,14 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                 }
             }
             double gain = 0.0;
-            const bool ok = (qh != nullptr)
-                                ? eval_multi_leaf_gain_ug(
-                                      gl, hl, cl, ql, leaf_g, leaf_h, leaf_c, leaf_q, pscore,
-                                      n_leaves, lam, min_h, min_c, min_gain, gain, pq, 0.0, 0.0,
-                                      snd_bin ? snd_l.data() : nullptr, snd_bin ? snd_tot.data() : nullptr)
-                                : eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, pscore,
-                                                       n_leaves, lam, min_h, min_c, min_gain, gain);
+            const bool ok =
+                (qh != nullptr)
+                    ? eval_multi_leaf_gain_ug(gl, hl, cl, ql, leaf_g, leaf_h, leaf_c, leaf_q,
+                                              pscore, n_leaves, lam, min_h, min_c, min_gain, gain,
+                                              pq, 0.0, 0.0, snd_bin ? snd_l.data() : nullptr,
+                                              snd_bin ? snd_tot.data() : nullptr)
+                    : eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, pscore, n_leaves,
+                                           lam, min_h, min_c, min_gain, gain);
             if (ok && gain > cand.gain) {
                 cand.gain = gain;
                 best_b = static_cast<std::int32_t>(b);
