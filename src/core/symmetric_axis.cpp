@@ -731,7 +731,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                                 ? eval_multi_leaf_gain_ug(
                                       gl, hl, cl, ql, leaf_g, leaf_h, leaf_c, leaf_q, pscore,
                                       n_leaves, lam, min_h, min_c, min_gain, gain, pq, 0.0, 0.0,
-                                      snd_bin ? snd_l : nullptr, snd_bin ? snd_tot : nullptr)
+                                      snd_bin ? snd_l.data() : nullptr, snd_bin ? snd_tot.data() : nullptr)
                                 : eval_multi_leaf_gain(gl, hl, cl, leaf_g, leaf_h, leaf_c, pscore,
                                                        n_leaves, lam, min_h, min_c, min_gain, gain);
             if (ok && gain > cand.gain) {
@@ -785,7 +785,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
             }
         }
         eb_tau2 = ebcat_tau2(fh, n_leaves, nb, nb, leaf_c, ebcat_v, eb_m,
-                             (pq != nullptr || qh != nullptr) ? eb_v : nullptr, sh_r, sh_hc,
+                             (pq != nullptr || qh != nullptr) ? eb_v.data() : nullptr, sh_r, sh_hc,
                              pq != nullptr && pq->sc_q);
         if (!(eb_tau2 > 0.0)) {
             return cand;
@@ -810,8 +810,8 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
             }
         }
     }
-    const double* lg_use = eb ? eb_leaf_g : leaf_g;
-    const double* lq_use = eb_post ? eb_negv : leaf_q;
+    const double* lg_use = eb ? eb_leaf_g.data() : leaf_g;
+    const double* lq_use = eb_post ? eb_negv.data() : leaf_q;
     const UgNoise* pq_use = eb_post ? nullptr : pq;
     const auto bin_g = [&](std::size_t l, std::size_t b) {
         const HistBin& hb = fh[l * nb + b];
