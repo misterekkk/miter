@@ -566,6 +566,7 @@ _EXP_SYMMETRIC_SWITCHES = (
     "MITER_EXP_OBL_QBINS",
     "MITER_EXP_SMALLH",
     "MITER_EXP_BRD",
+    "MITER_EXP_MC",
 )
 
 
@@ -590,6 +591,49 @@ def _warn_exp_switches_leafwise() -> None:
         )
 
 
+def _shared_multiclass(objective: Any, n_classes: int, params: Any) -> bool:
+    """Whether a fit grows one shared symmetric structure per round (the core's use_shared_multiclass)."""
+    mode = params.multiclass_trees
+    return bool(
+        objective == _core.Objective.Multiclass
+        and params.grow_policy == _core.GrowPolicy.Symmetric
+        and params.bagging_fraction >= 1.0
+        and n_classes <= 64
+        and (
+            mode == _core.MulticlassTrees.Shared
+            or (mode == _core.MulticlassTrees.Auto and n_classes >= 4)
+        )
+    )
+
+
+def _mc_exact(objective: Any, n_classes: int, params: Any, n_rows: int) -> bool:
+    """MITER_EXP_MC=shex (core/exp_mc.hpp): whether this fit's shared trees are scored exactly, on K
+    stacked class copies of the rows; that needs K * 2^depth <= 256 (8-bit leaf ids)."""
+    if os.environ.get("MITER_EXP_MC", "") != "shex" or not _shared_multiclass(objective, n_classes, params):
+        return False
+    depth = params.max_depth if params.max_depth > 0 else (5 if n_rows < 5000 else (6 if n_rows < 20000 else 8))
+    depth = min(max(depth, 1), 8)
+    return n_classes * 2**depth <= 256
+
+
+def _warn_mc_noops(objective: Any, n_classes: int, params: Any, n_rows: int) -> None:
+    """MITER_EXP_MC=shex (research switch): one warning when it does not act on this fit."""
+    if os.environ.get("MITER_EXP_MC", "") != "shex":
+        return  # unset/"0"; any other value is rejected by the core at fit
+    if objective != _core.Objective.Multiclass:
+        return
+    if not _shared_multiclass(objective, n_classes, params):
+        why = "per-class trees (multiclass_trees='per_class', or 'auto' below 4 classes)"
+    elif not _mc_exact(objective, n_classes, params, n_rows):
+        why = (
+            f"{n_classes} classes x 2^max_depth leaves exceed the 256 (class, leaf) cells of the exact "
+            "scorer; this fit grows the shared trees on the random-projection sketch"
+        )
+    else:
+        return
+    warnings.warn(f"MITER_EXP_MC=shex has no effect on this fit: {why}", RuntimeWarning, stacklevel=4)
+
+
 def _warn_brd_noops(
     objective: Any,
     n_classes: int,
@@ -597,6 +641,7 @@ def _warn_brd_noops(
     weighted: bool,
     has_eval: bool,
     has_cats: bool,
+    n_rows: int = 0,
 ) -> None:
     """MITER_EXP_BRD (research switch): one warning per fit naming the tokens that do nothing for this
     fit (their scope, notes/miter_v2/PORT_W1.md). The value itself is validated by the core."""
@@ -608,22 +653,14 @@ def _warn_brd_noops(
         toks = {"units", "phi", "sparsebin", "stop", "mccal", "catsc", "obl"}
     reg = objective == _core.Objective.Regression
     mc = objective == _core.Objective.Multiclass
-    mode = params.multiclass_trees
-    shared = (
-        mc
-        and params.grow_policy == _core.GrowPolicy.Symmetric
-        and params.bagging_fraction >= 1.0
-        and n_classes <= 64
-        and (
-            mode == _core.MulticlassTrees.Shared
-            or (mode == _core.MulticlassTrees.Auto and n_classes >= 4)
-        )
-    )
+    shared = _shared_multiclass(objective, n_classes, params)
+    # MITER_EXP_MC=shex: the shared structure sees the classes' own g and h (phi, catsc act).
+    sketch = shared and not _mc_exact(objective, n_classes, params, n_rows)
     why: list[str] = []
     if "units" in toks and reg and not weighted:
         why.append("units (squared loss, unit weights: lambda is already in one row's units)")
-    if "phi" in toks and (reg or weighted or shared):
-        why.append("phi (classification without sample weights, per-class trees only)")
+    if "phi" in toks and (reg or weighted or sketch):
+        why.append("phi (classification without sample weights, not sketch-scored shared trees)")
     if "sparsebin" in toks and not has_cats:
         why.append("sparsebin (no categorical columns)")
     if "stop" in toks and (has_eval or shared):
@@ -631,8 +668,8 @@ def _warn_brd_noops(
     smallh = os.environ.get("MITER_EXP_SMALLH", "") not in ("", "0")
     if "mccal" in toks and (not mc or shared or smallh):
         why.append("mccal (per-class multiclass trees without SMALLH, whose streams are per class already)")
-    if "catsc" in toks and (reg or shared or not has_cats):
-        why.append("catsc (classification with categorical columns, not shared multiclass trees)")
+    if "catsc" in toks and (reg or sketch or not has_cats):
+        why.append("catsc (classification with categorical columns, not sketch-scored shared trees)")
     if ("bp" in toks or "core" in toks) and shared:
         why.append("bp (shared multiclass trees keep the booster's K Newton leaf vectors)")
     if "obl" in toks and params.m_mult == 0:
@@ -1021,15 +1058,19 @@ class _BaseMiterEstimator(_SklearnBase):
 
         if self.grow_policy == "leafwise" and _lr_scale == 1.0:  # once per fit, not again for a refit
             _warn_exp_switches_leafwise()
-        elif _lr_scale == 1.0 and os.environ.get("MITER_EXP_BRD", "") not in ("", "0"):
-            _warn_brd_noops(
-                self._objective,
-                len(getattr(self, "classes_", ())),
-                params,
-                sw_arr is not None,
-                bool(eval_set),
-                any(ds.is_categorical),
-            )
+        elif _lr_scale == 1.0:
+            n_cls = len(getattr(self, "classes_", ()))
+            if os.environ.get("MITER_EXP_BRD", "") not in ("", "0"):
+                _warn_brd_noops(
+                    self._objective,
+                    n_cls,
+                    params,
+                    sw_arr is not None,
+                    bool(eval_set),
+                    any(ds.is_categorical),
+                    n_rows,
+                )
+            _warn_mc_noops(self._objective, n_cls, params, n_rows)
         result = _core.fit_booster(
             ds._inner,
             self._objective,
