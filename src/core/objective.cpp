@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "core/det_math.hpp"
@@ -541,6 +543,103 @@ double compute_multiclass_loss(const double* scores_class_major, std::size_t n,
         total_w += chunk_w[c];
     }
     return total_loss / total_w;
+}
+
+namespace {
+
+// The median of a (reordered in place): the order statistic(s), so the value does not depend on the
+// standard library's nth_element.
+double median_inplace(std::vector<double>& a) {
+    const std::size_t n = a.size();
+    const std::size_t mid = n / 2U;
+    std::nth_element(a.begin(), a.begin() + static_cast<std::ptrdiff_t>(mid), a.end());
+    const double hi = a[mid];
+    if (n % 2U == 1U) {
+        return hi;
+    }
+    const double lo = *std::max_element(a.begin(), a.begin() + static_cast<std::ptrdiff_t>(mid));
+    return 0.5 * (lo + hi);
+}
+
+} // namespace
+
+RobustReg robust_reg_from_env() {
+    const char* v = std::getenv("MITER_EXP_HUBER"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
+        return RobustReg::Off;
+    }
+    const std::string s(v);
+    if (s == "hub") {
+        return RobustReg::Huber;
+    }
+    if (s == "phub") {
+        return RobustReg::PseudoHuber;
+    }
+    throw std::invalid_argument("MITER_EXP_HUBER must be unset, 0, hub or phub; got '" + s + "'");
+}
+
+double robust_residual_scale(std::span<const double> scores, std::span<const double> y,
+                             std::vector<double>& buf) {
+    const std::size_t n = y.size();
+    if (n == 0U) {
+        return 0.0;
+    }
+    buf.resize(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        buf[i] = y[i] - scores[i];
+    }
+    const double med = median_inplace(buf);
+    for (std::size_t i = 0; i < n; ++i) {
+        buf[i] = std::abs(buf[i] - med);
+    }
+    // 1.4826 = 1 / Phi^-1(3/4): MAD -> sigma under normal noise.
+    double mean_abs = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        mean_abs += buf[i];
+    }
+    mean_abs /= static_cast<double>(n);
+    const double mad = median_inplace(buf);
+    if (mad > 0.0) {
+        return 1.4826 * mad;
+    }
+    // sqrt(pi / 2): E|X - mu| = sigma sqrt(2 / pi) under normal noise.
+    return 1.2533141373155003 * mean_abs;
+}
+
+double apply_robust_regression(RobustReg mode, std::span<const double> scores,
+                               std::span<const double> y, std::span<const double> sample_weight,
+                               float* g, float* h, std::vector<double>& buf) {
+    if (mode == RobustReg::Off) {
+        return 0.0;
+    }
+    // 1.345: Huber's tuning constant, 95 % asymptotic efficiency at the normal.
+    const double delta = 1.345 * robust_residual_scale(scores, y, buf);
+    if (!(delta > 0.0) || !std::isfinite(delta)) {
+        return 0.0;
+    }
+    const bool has_w = !sample_weight.empty();
+    const std::size_t n = y.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        const double d = scores[i] - y[i]; // = -residual; psi is odd
+        const double w = has_w ? sample_weight[i] : 1.0;
+        double psi = d;
+        double wt = 1.0; // psi(d) / d, the IRLS weight
+        if (mode == RobustReg::Huber) {
+            const double ad = std::abs(d);
+            if (ad > delta) {
+                psi = (d > 0.0) ? delta : -delta;
+                wt = delta / ad;
+            }
+        } else {
+            const double q = d / delta;
+            const double s = std::sqrt(1.0 + q * q); // correctly rounded: portable
+            psi = d / s;
+            wt = 1.0 / s;
+        }
+        g[i] = static_cast<float>(w * psi);
+        h[i] = static_cast<float>(w * wt);
+    }
+    return delta;
 }
 
 } // namespace miter

@@ -1138,6 +1138,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     std::vector<double> valid_scores(has_valid ? valid_ds->n_rows : 0U, model.init_score);
     std::vector<float> g(n);
     std::vector<float> h(n);
+    // MITER_EXP_HUBER (research switch, off by default): robust regression gradients.
+    const RobustReg robust =
+        (objective == Objective::Regression) ? robust_reg_from_env() : RobustReg::Off;
+    std::vector<double> robust_buf;
 
     TreeWorkspace ws;
     ws.prepare(ds, params);
@@ -1249,6 +1253,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
 
         compute_gradients(objective, scores, y, sample_weight, g.data(), h.data(), params.n_jobs);
+        if (robust != RobustReg::Off) {
+            (void)apply_robust_regression(robust, scores, y, sample_weight, g.data(), h.data(),
+                                          robust_buf);
+        }
         Tree tree = grow_tree(ds, g.data(), h.data(), rp, static_cast<std::size_t>(t), ws,
                               scores.data(), ctr_active ? &ctr_ctx : nullptr);
         const double round_sig = step_stats ? ws.sym.step_sig : 0.0;
