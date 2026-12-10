@@ -250,10 +250,17 @@ struct SymmetricWorkspace {
         bool ksmyth = false; // kurtosis-adjusted log-scale Smyth EB of the leaves' phi
         bool welch = false;  // Bessel-corrected within-child Welch floor of a child's noise
         bool pbox = false;   // Pitman-Box kurtosis factor on categorical p-values
+        // MITER_EXP_BRD=catfix (needs wy; notes/gemfix/README.md, Gemini 2026-12-10 A1): wy's
+        // risk ranking scores a categorical on its signal, not on signal + noise: a one-hot
+        // categorical (<= max_cat_to_onehot categories, binaries included) as an ordered family,
+        // 0.5 q^2 (gain)^2 / (gain + nu), a grouped one by 0.5 q^2 gain (its gain is already the
+        // shrunken signal). Off: 0.5 q^2 (gain + nu) for every categorical, so a dead binary
+        // column with T ~ nu outranks a live numeric split.
+        bool catfix = false;
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
-                   obledge || obltop || ksmyth || welch || pbox;
+                   obledge || obltop || ksmyth || welch || pbox || catfix;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth

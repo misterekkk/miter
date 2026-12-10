@@ -310,3 +310,43 @@ def test_obl_nan_route_train_equals_predict(kind: str) -> None:
     else:
         loss = float(np.mean((m.predict(df) - y) ** 2))
     assert m.train_loss_[-1] == pytest.approx(loss, rel=1e-6)
+
+
+def test_catfix_needs_wy() -> None:
+    with pytest.raises(ValueError, match="catfix needs wy"):
+        _fit("bin", "catfix", n_estimators=2)
+
+
+def _dead_binary_data(seed: int) -> tuple[pd.DataFrame, np.ndarray]:
+    rng = np.random.default_rng(seed)
+    n = 2000
+    x = rng.normal(size=(n, 2))
+    c0 = rng.integers(0, 5, n)
+    b = rng.integers(0, 2, (n, 4))
+    f = 0.8 * x[:, 0] + 0.6 * np.isin(c0, [0, 1])
+    y = (rng.random(n) < 1.0 / (1.0 + np.exp(-f))).astype(int)
+    df = pd.DataFrame({"x0": x[:, 0], "x1": x[:, 1], "c0": pd.Categorical(c0)})
+    for j in range(4):
+        df[f"b{j}"] = pd.Categorical(b[:, j])
+    return df, y
+
+
+def test_catfix_dead_binaries_lose_rank() -> None:
+    """catfix (Gemini 2026-12-10 A1): wy ranks a one-hot categorical on its signal, not signal + noise, so pure-noise
+    binary columns stop outranking live splits (seed 2 of notes/gemfix/a1_synth.py: 78 -> 15 splits at 300 rounds)."""
+    dead = {}
+    for brd in ("core", "core,catfix"):
+        data = _dead_binary_data(2)
+        m = _fit("bin", brd, data=data, n_estimators=150, learning_rate=0.05)
+        imp = dict(zip(data[0].columns, m.feature_importances_, strict=True))
+        dead[brd] = sum(int(imp[f"b{j}"]) for j in range(4))
+        assert np.all(np.isfinite(m.predict_proba(data[0])))
+    assert dead["core,catfix"] < dead["core"]
+
+
+@pytest.mark.parametrize("kind", ["bin", "mc3", "reg"])
+def test_catfix_thread_count_independent(kind: str) -> None:
+    X, _ = _data(kind)
+    a = _pred(_fit(kind, "core,catfix", n_jobs=1), X)
+    b = _pred(_fit(kind, "core,catfix", n_jobs=4), X)
+    np.testing.assert_array_equal(a, b)

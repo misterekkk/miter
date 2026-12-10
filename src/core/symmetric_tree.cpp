@@ -661,6 +661,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.ksmyth = cfg.welch = cfg.pbox = true;
         } else if (tok == "step") {
             cfg.step = true;
+        } else if (tok == "catfix") {
+            cfg.catfix = true;
         } else if (tok == "core") {
             cfg.wy = cfg.ebdq = cfg.bp = true;
         } else if (tok == "all") {
@@ -670,7 +672,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
                 "MITER_EXP_BRD: expected 0, all or a comma list of units, "
                 "phi, sparsebin, stop, mccal, catsc, obl, wy, ebdq, bp, "
                 "core, step, ebdqw, oblkne, oblraw, obldual0, oblnan0, "
-                "oblfine, pair, obledge, obltop, oblfaith, ksmyth, welch, pbox, regfaith, got " +
+                "oblfine, pair, obledge, obltop, oblfaith, ksmyth, welch, pbox, regfaith, catfix, "
+                "got " +
                 s);
         }
         pos = end + 1U;
@@ -707,6 +710,9 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     }
     if (cfg.step && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: step needs wy (or core)");
+    }
+    if (cfg.catfix && !cfg.wy) {
+        throw std::invalid_argument("MITER_EXP_BRD: catfix needs wy (or core)");
     }
     if ((cfg.oblraw || cfg.obldual0 || cfg.oblnan0 || cfg.oblfine || cfg.obledge || cfg.obltop) &&
         !cfg.obl) {
@@ -2406,7 +2412,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 const double q = exp_brd::sbb_q(u, m_bar);
                 const double t = gain + nu_tot;
                 double risk = 0.0;
-                if (is_cat) {
+                if (is_cat && sym.brd.catfix) {
+                    // MITER_EXP_BRD=catfix: a grouped categorical's (shrunken) signal; one-hot
+                    // categoricals come here as ordered families (is_cat = false).
+                    risk = 0.5 * q * q * std::max(gain, 0.0);
+                } else if (is_cat) {
                     risk = 0.5 * q * q * std::max(t, 0.0);
                 } else {
                     const double sr = std::max(std::max(gain, 0.0) - pen, 0.0);
@@ -2432,7 +2442,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         ? lp_of(exp_a1::Family::Scan, ebcat_cuts(n_cats), choice.cat.gain)
                         : lp_of(oh ? exp_a1::Family::OneHot : exp_a1::Family::Grouped, n_cats,
                                 choice.cat.gain);
-                consider(NodeKind::Categorical, lp, choice.cat.gain, true, 0.0);
+                consider(NodeKind::Categorical, lp, choice.cat.gain, !(sym.brd.catfix && oh),
+                         0.0);
                 pb_va = 1.0;
             }
             if (choice.oblique.valid) {
