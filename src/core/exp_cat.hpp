@@ -77,6 +77,9 @@ struct AnovaIn {
     bool use_svd = true;
     double kappa4 = 0.0;
     int lim = 32; // prefix length cap (the prototype's 32, the engine's max_cat_threshold)
+    // MITER_EXP_BRD=catdf: the main-effect test on the EB-weighted statistic sum_b B_b q_b with
+    // Satterthwaite's effective degrees of freedom (sum B)^2 / sum B^2 (see cat_anova).
+    bool eff_df = false;
 };
 
 struct AnovaOut {
@@ -190,6 +193,7 @@ inline AnovaOut cat_anova(const AnovaIn& in) {
     out.c_eff = c_eff;
     const double mu_a = sum_g / sum_w;
     double q_a = 0.0;
+    std::vector<double> q_bin(nb, 0.0); // catdf: each bin's share of Q_a
     if (R > 0.0) {
         // Fix A2: each bin's exact self-concordant 2LL about the weighted mean.
         for (std::size_t b = 0; b < nb; ++b) {
@@ -208,13 +212,15 @@ inline AnovaOut cat_anova(const AnovaIn& in) {
                 hw += in.hh[i] * inv_v[l];
             }
             const double iv = (hs > 1e-18) ? hw / std::max(hs, 1e-30) : 0.0;
-            q_a += sc2(gs, hs, ls, R) * iv;
+            q_bin[b] = sc2(gs, hs, ls, R) * iv;
+            q_a += q_bin[b];
         }
     } else {
         for (std::size_t b = 0; b < nb; ++b) {
             if (act[b] != 0U) {
                 const double y = g_cat[b] / w_cat[b];
-                q_a += w_cat[b] * (y - mu_a) * (y - mu_a);
+                q_bin[b] = w_cat[b] * (y - mu_a) * (y - mu_a);
+                q_a += q_bin[b];
             }
         }
     }
@@ -279,9 +285,36 @@ inline AnovaOut cat_anova(const AnovaIn& in) {
             }
         }
     }
-    const double df_a = static_cast<double>(c_eff) - 1.0;
+    // catdf: rare levels carry little information, and their EB weight B_b says how much. The
+    // main-effect statistic sum_b B_b q_b (each q_b ~ chi2_1-like under the null) is referred to
+    // Satterthwaite's scaled chi-square: scale sum B^2 / sum B, degrees of freedom (sum B)^2 /
+    // sum B^2 (C - 1 when every B_b is equal, fewer when rare levels are shrunk away). No main
+    // effect (tau_a^2 = 0, every B_b = 0): statistic and degrees of freedom 0.
+    double df_a = static_cast<double>(c_eff) - 1.0;
+    double q_a_t = q_a;
+    if (in.eff_df) {
+        double sb = 0.0;
+        double sb2 = 0.0;
+        double qw = 0.0;
+        for (std::size_t b = 0; b < nb; ++b) {
+            if (act[b] == 0U) {
+                continue;
+            }
+            const double ba = (tau_a2 * w_cat[b]) / std::max(tau_a2 * w_cat[b] + 1.0, 1e-30);
+            sb += ba;
+            sb2 += ba * ba;
+            qw += ba * q_bin[b];
+        }
+        if (sb2 > 0.0) {
+            df_a = std::min(sb * sb / sb2, static_cast<double>(c_eff) - 1.0);
+            q_a_t = qw / (sb2 / sb);
+        } else {
+            df_a = 0.0;
+            q_a_t = 0.0;
+        }
+    }
     const double df_tot = df_a + df_g;
-    const double q_tot = q_a + ((df_g >= 1.0) ? q_g : 0.0);
+    const double q_tot = q_a_t + ((df_g >= 1.0) ? q_g : 0.0);
     double lp = 0.0;
     if (in.kappa4 > 0.0) {
         // Pitman-Box: Var_H0(Q) = 2 df + kappa4 (sum 1 / n_c - (2 C - 1) / N).
@@ -307,7 +340,7 @@ inline AnovaOut cat_anova(const AnovaIn& in) {
         n_tot = std::max(n_tot, 1.0);
         inv_na -= (2.0 * c_eff - 1.0) / n_tot;
         const double va = 1.0 + in.kappa4 * std::max(inv_na, 0.0) / std::max(2.0 * df_a, 1e-12);
-        const double lp_main = exp_a1::log_chi2_sf(df_a / va, q_a / va);
+        const double lp_main = (df_a > 0.0) ? exp_a1::log_chi2_sf(df_a / va, q_a_t / va) : 0.0;
         if (df_g >= 1.0) {
             double inv_nt = 0.0;
             double sub = 0.0;
@@ -337,7 +370,7 @@ inline AnovaOut cat_anova(const AnovaIn& in) {
             lp = lp_main;
         }
     } else {
-        const double lp_main = exp_a1::log_chi2_sf(df_a, q_a);
+        const double lp_main = (df_a > 0.0) ? exp_a1::log_chi2_sf(df_a, q_a_t) : 0.0;
         if (df_g >= 1.0) {
             const double lp_all = exp_a1::log_chi2_sf(df_tot, q_tot);
             lp = std::min(0.0, std::min(lp_main, lp_all) + kLn2);

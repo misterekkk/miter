@@ -12,6 +12,7 @@
 
 #include "core/ctr.hpp"
 #include "core/exp_brd.hpp"
+#include "core/exp_deff.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_obl.hpp"
 #include "core/exp_pair.hpp"
@@ -280,11 +281,33 @@ struct SymmetricWorkspace {
         // left out of the shadows; a TargetMean job whose best cut has a pooled slope of the
         // gradient on the CTR >= 0 (bounce-back) is no candidate. Cut scoring unchanged.
         bool ctrbrd = false;
+        // MITER_EXP_BRD=ctrnoj (sets ctrbrd; notes/port_fix): ctrbrd without the J charge (the CTR
+        // winner's lp is not Sidak-charged and its pick has no 2 ln J nu penalty); the sign gate,
+        // the shadow exclusion and m_eff + 1 stay (PORT_CAT.md open question 1, option b).
+        bool ctrnoj = false;
+        // MITER_EXP_BRD=catdf (needs catanova; notes/port_fix): the ANOVA's main-effect test on
+        // the EB-weighted statistic sum_b B_b q_b with Satterthwaite's effective degrees of
+        // freedom (sum B)^2 / sum B^2: rare levels that the EB shrinks away stop counting as full
+        // degrees of freedom (exp_cat::AnovaIn::eff_df).
+        bool catdf = false;
+        // MITER_EXP_BRD=sbtau (needs wy; notes/port_fix, Gemini fix A3): a level's tau^2 of its
+        // main effect and interactions from the smooth Strawderman-Berger shrinkage
+        // (exp_sb::sb_tau2) instead of q_d (c - df)_+ nu / W.
+        bool sbtau = false;
+        // MITER_EXP_BRD=shexbp (needs bp; acts under MITER_EXP_MC=shex only): the shared exact
+        // multiclass tree gets BRD posterior leaves per class, each class with its own tau^2 from
+        // its own (class, leaf) cells (Gemini's per-channel A3) and its own softmax MAP leaves,
+        // instead of the booster's K Newton leaf vectors.
+        bool shexbp = false;
+        // MITER_EXP_BRD=deff (needs wy; notes/port_fix, Gemini Entry 3 / A2): a target-free
+        // tight-X-cluster partition (exp_deff.hpp) and, at levels d >= 1, the design effect
+        // D_eff = 1 + (m - 1) rho_excess of the level's leaf residuals multiplies the level's phi.
+        bool deff = false;
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
                    obledge || obltop || ksmyth || welch || pbox || catfix || catanova || paircat ||
-                   ctrbrd;
+                   ctrbrd || ctrnoj || catdf || sbtau || shexbp || deff;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth
@@ -313,10 +336,14 @@ struct SymmetricWorkspace {
     std::vector<double> brd_lps;
     std::vector<char> brd_lp_obl;
     // MITER_EXP_BRD=ctrbrd: the level's CTR jobs scanned (J) and the winner's border count.
+    // MITER_EXP_BRD=shexbp: the last shex tree's posterior leaf values per (class, leaf) cell
+    // (class k's leaf l at k 2^depth + l; empty when shexbp did not act).
+    std::vector<double> bp_cell_vals;
     std::size_t ctr_brd_j = 0U;
     std::size_t ctr_brd_k = 0U;
-    exp_pair::Columns pair_cols;  // MITER_EXP_BRD=pair: the screen's columns (per fit)
-    std::vector<float> brd_gperm; // a shadow's permuted gradients
+    exp_pair::Columns pair_cols;   // MITER_EXP_BRD=pair: the screen's columns (per fit)
+    exp_deff::Partition deff_part; // MITER_EXP_BRD=deff: the tight-X-cluster partition (per fit)
+    std::vector<float> brd_gperm;  // a shadow's permuted gradients
     std::vector<float> brd_hperm;
     // Set by the booster for MITER_EXP_BRD=bp: the objective of the tree's leaves (0 = Gaussian
     // posterior mean, also the shared multiclass sketch; 1 = Bernoulli MAP; 2 = softmax MAP of
