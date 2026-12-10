@@ -2690,8 +2690,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     pcr = exp_paircat::screen(pc, cc, bins_base, n, rows, is_contiguous, n_root,
                                               leaf_ids, n_leaves, g_seq, h_seq, sym.ug_phi.data(),
                                               leaf_c, min_c, u_nn);
-                    const double n_pairs = static_cast<double>(
-                        p_nn * (p_nn >= 2U ? p_nn - 1U : 0U) / 2U + pcr.n_pairs);
+                    const std::size_t nn_pairs = p_nn * (p_nn >= 2U ? p_nn - 1U : 0U) / 2U;
+                    const double n_pairs = static_cast<double>(nn_pairs + pcr.n_pairs);
                     const double bar = exp_brd::harmonic_H(std::max(n_pairs, 1.0));
                     const double u_best = std::max(u_nn, pcr.u);
                     seed.found = n_pairs > 0.0 && u_best > bar;
