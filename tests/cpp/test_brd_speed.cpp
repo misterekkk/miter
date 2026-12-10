@@ -17,7 +17,11 @@ using miter::HistBin;
 using miter::sym_detail::UgNoise;
 
 // The scorer as of 9f6ce6c (every bin evaluated, A always evaluated, sec_h inside ug_child_q and
-// ug_den separately): the reference.
+// ug_den separately): the reference. 9f6ce6c wrote put(eval_state(..., term), term, ...): the
+// order in which a call's arguments are evaluated is unspecified, so `term` was copied before
+// eval_state set it where the compiler goes right to left (GCC on x86-64, MSVC: the previous bin's
+// term was added), after it with Clang (macOS: the current term). The reference evaluates the
+// state first, the Clang order: the one every NEW / NEW2 result so far was computed with (macOS).
 void ugain_ref(const HistBin* hp, const HistBin* qp, std::size_t T, bool check_nan,
                std::size_t nan_bin, double lg, double lh, std::int32_t lc, double lq, double ps,
                double lam, double min_h, std::int32_t min_c, double* totB, std::uint8_t* badB,
@@ -77,9 +81,11 @@ void ugain_ref(const HistBin* hp, const HistBin* qp, std::size_t T, bool check_n
         if (lc - c <= 0) {
             return;
         }
-        put(eval_state(g, h, c, q, term), term, totB, badB, anyB, b);
+        std::uint8_t st = eval_state(g, h, c, q, term);
+        put(st, term, totB, badB, anyB, b);
         if (check_nan) {
-            put(eval_state(g + nb.g, h + nb.h, c + nb.c, q + nq, term), term, totA, badA, anyA, b);
+            st = eval_state(g + nb.g, h + nb.h, c + nb.c, q + nq, term);
+            put(st, term, totA, badA, anyA, b);
         }
     }
     if (check_nan) {
@@ -90,7 +96,8 @@ void ugain_ref(const HistBin* hp, const HistBin* qp, std::size_t T, bool check_n
         if (lc - c <= 0) {
             return;
         }
-        put(eval_state(g, h, c, q, term), term, totB, badB, anyB, T);
+        const std::uint8_t st = eval_state(g, h, c, q, term);
+        put(st, term, totB, badB, anyB, T);
     }
 }
 
