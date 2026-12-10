@@ -273,7 +273,7 @@ struct SymmetricWorkspace {
         // -ln p currency (ADDENDUM_CTR / test_ctr_f7.py): the family winner's lp is Sidak-charged
         // for the J CTR jobs scanned, ranked with pen 2 ln J nu, adds one family to m_eff; CTR is
         // left out of the shadows; a TargetMean job whose best cut has a pooled slope of the
-        // gradient on the CTR >= 0 (bounce-back) is no candidate; plain (no EBCAT) scoring.
+        // gradient on the CTR >= 0 (bounce-back) is no candidate. Cut scoring unchanged.
         bool ctrbrd = false;
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
@@ -307,11 +307,9 @@ struct SymmetricWorkspace {
     // The current level's candidate log p-values (wy), and whether each is the oblique winner.
     std::vector<double> brd_lps;
     std::vector<char> brd_lp_obl;
-    // MITER_EXP_BRD=ctrbrd: the level's CTR jobs scanned (J), the winner's border count, and the
-    // TargetMean jobs refused for a non-negative slope (fit total, diagnostic).
+    // MITER_EXP_BRD=ctrbrd: the level's CTR jobs scanned (J) and the winner's border count.
     std::size_t ctr_brd_j = 0U;
     std::size_t ctr_brd_k = 0U;
-    std::size_t ctr_brd_bounced = 0U;
     exp_pair::Columns pair_cols;  // MITER_EXP_BRD=pair: the screen's columns (per fit)
     std::vector<float> brd_gperm; // a shadow's permuted gradients
     std::vector<float> brd_hperm;

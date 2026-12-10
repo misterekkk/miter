@@ -652,7 +652,6 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
     }
 
     std::vector<CtrSplitCandidate> job_results(jobs.size());
-    std::vector<char> bounced(jobs.size(), 0); // MITER_EXP_BRD=ctrbrd
     auto score_group = [&](std::size_t gi, std::size_t tid) {
         const bool sub = gi >= n_groups_full;
         const std::size_t j0 = sub ? n_live_full + (gi - n_groups_full) * group : gi * group;
@@ -711,9 +710,39 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
         const UgNoise* pq = (pq_lv.phi != nullptr) ? &pq_lv : nullptr;
         const double sh_r = (pq != nullptr) ? pq->sh_r : 0.0;
         const double sh_hc = (pq != nullptr) ? pq->sh_hcap : 0.0; // MITER_EXP_SMALLH
-        // MITER_EXP_BRD=ctrbrd: plain (UGAIN) cut scores, no EBCAT shrinkage or trend.
-        const bool ctrbrd = sym.brd.ctrbrd;
-        const bool eb_ctr = sym.ebcat.ctr && sym.ebcat_v_cur >= 0.0 && !ctrbrd;
+        const bool eb_ctr = sym.ebcat.ctr && sym.ebcat_v_cur >= 0.0;
+        // MITER_EXP_BRD=ctrbrd (test_ctr_f7.py eval_ctr_candidate_brd): rows with a higher
+        // TargetMean CTR expect a higher target, so a real effect left in g = score - y makes the
+        // right (higher-CTR) side's mean gradient lower. The pooled contrast
+        // sum_l w_l (mu_R - mu_L) / sum_l w_l, w_l = H_L H_R / (H_L + H_R), of the raw sums at the
+        // job's chosen cut, over the leaves that can split (>= 2 min_c rows), must be negative;
+        // >= 0 is the ordered CTR's bounce-back after earlier rounds fitted the target, not signal.
+        // Whatever scored the cut (plain, UGAIN or EBCAT ctr / trend).
+        const bool sign_gate = sym.brd.ctrbrd && ctr_ctx.sign_known;
+        const auto bounced = [&](const CtrSplitCandidate& c, const HistBin* hist_f,
+                                 std::size_t stride) {
+            double sw = 0.0;
+            double swd = 0.0;
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                if (leaf_c[l] < 2 * std::max(min_c, 1)) {
+                    continue;
+                }
+                double gl = 0.0;
+                double hl = 0.0;
+                for (std::size_t b = 0; b <= c.bin_idx; ++b) {
+                    gl += hist_f[l * stride + b].g;
+                    hl += hist_f[l * stride + b].h;
+                }
+                const double hr = leaf_h[l] - hl;
+                if (!(hl > 1e-12) || !(hr > 1e-12)) {
+                    continue;
+                }
+                const double w = hl * hr / (hl + hr);
+                sw += w;
+                swd += w * ((leaf_g[l] - gl) / hr - gl / hl);
+            }
+            return !(sw > 0.0) || swd / sw >= 0.0;
+        };
         double eb_v[kSymMaxLeaves];
         if (eb_ctr) {
             for (std::size_t l = 0; l < n_leaves; ++l) {
@@ -756,8 +785,6 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             double hl_arr[kSymMaxLeaves] = {};
             double ql_arr[kSymMaxLeaves] = {};
             std::int32_t cl_arr[kSymMaxLeaves] = {};
-            double gl_best[kSymMaxLeaves] = {}; // ctrbrd: the best cut's left sums
-            double hl_best[kSymMaxLeaves] = {};
             CtrSplitCandidate cand;
             // MITER_EXP_EBCAT=ctr: the CTR column's bins get the partition search's empirical-Bayes
             // shrinkage (the same tau2 / shrunken sums / posterior-variance Q, with the same noise
@@ -768,6 +795,10 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                 job_results[ji] = score_ctr_job_trend(hist_f, stride, nb, col.borders.data(),
                                                       n_leaves, leaf_h, leaf_c, eb_v, ug, lam,
                                                       min_h, min_c, min_gain, denom, job, proj);
+                if (sign_gate && job.kind == CtrKind::TargetMean && job_results[ji].valid &&
+                    bounced(job_results[ji], hist_f, stride)) {
+                    job_results[ji] = CtrSplitCandidate{};
+                }
                 continue;
             }
             double eb_tau2 = 0.0;
@@ -866,36 +897,12 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                         cand.prior_value = job.prior_value;
                         cand.bin_idx = static_cast<std::uint8_t>(b);
                         cand.threshold = col.borders[b];
-                        if (ctrbrd) {
-                            std::copy_n(gl_arr, n_leaves, gl_best);
-                            std::copy_n(hl_arr, n_leaves, hl_best);
-                        }
                     }
                 }
             }
-            if (cand.valid && ctrbrd && job.kind == CtrKind::TargetMean && ctr_ctx.sign_known) {
-                // MITER_EXP_BRD=ctrbrd (test_ctr_f7.py eval_ctr_candidate_brd): rows with a higher
-                // TargetMean CTR expect a higher target, so a real effect left in g = score - y
-                // makes the right (higher-CTR) side's mean gradient lower. The pooled contrast
-                // sum_l w_l (mu_R - mu_L) / sum_l w_l, w_l = H_L H_R / (H_L + H_R), over the
-                // leaves that can split (>= 2 min_c rows) must be negative; >= 0 is the ordered
-                // CTR's bounce-back after earlier rounds fitted the target, not signal.
-                double sw = 0.0;
-                double swd = 0.0;
-                for (std::size_t l = 0; l < n_leaves; ++l) {
-                    const double hl = hl_best[l];
-                    const double hr = leaf_h[l] - hl;
-                    if (leaf_c[l] < 2 * std::max(min_c, 1) || !(hl > 1e-12) || !(hr > 1e-12)) {
-                        continue;
-                    }
-                    const double w = hl * hr / (hl + hr);
-                    sw += w;
-                    swd += w * ((leaf_g[l] - gl_best[l]) / hr - gl_best[l] / hl);
-                }
-                if (!(sw > 0.0) || swd / sw >= 0.0) {
-                    cand = CtrSplitCandidate{};
-                    bounced[ji] = 1;
-                }
+            if (sign_gate && job.kind == CtrKind::TargetMean && cand.valid &&
+                bounced(cand, hist_f, stride)) {
+                cand = CtrSplitCandidate{};
             }
             if (cand.valid) {
                 cand.proj = proj;
@@ -953,9 +960,6 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
     // the winner's cut count k = its column's borders.
     sym.ctr_brd_j = live.size();
     sym.ctr_brd_k = best.valid ? jobs[win_job].col->borders.size() : 0U;
-    for (const char bj : bounced) {
-        sym.ctr_brd_bounced += static_cast<std::size_t>(bj);
-    }
     if (best.valid) {
         const CtrCachedCol& win_col = *jobs[win_job].col;
         state.win_ctr_bins.assign(win_col.bins.begin(), win_col.bins.end());
