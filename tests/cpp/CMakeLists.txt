@@ -29,6 +29,7 @@ add_executable(miter_tests
     test_brd_speed.cpp
     test_exp_regfaith.cpp
     test_exp_cat.cpp
+    test_exp_paircat.cpp
 )
 
 target_include_directories(miter_tests PRIVATE

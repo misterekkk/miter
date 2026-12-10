@@ -1,0 +1,501 @@
+#pragma once
+
+// MITER_EXP_BRD=paircat (research switch, off by default; needs pair; notes/miter_v2/PORT_CAT.md):
+// the (num, cat) and (cat, cat) parts of the prototype's within-leaf 2-way interaction screen
+// (notes/gemini_brd_v2/sim_brd_v2.py walsh_pair_screen; the (num, num) part is exp_pair.hpp).
+// Same leaves (>= max(4 min_c, 8) rows, phi_l > 0), same centred gradients g~ and centred median
+// signs m~, same sandwich floor V = max(phi_l sum u (.)^2, sum g~^2 (.)^2), one -ln p currency:
+// - (num j, cat c): per leaf the ANOVA of the contrasts S_cb = sum_{rows of category b} m~_j g~
+//   over the active categories (V_cb > 1e-18): q_l = sum S^2 / V - (sum S)^2 / sum V on
+//   df_l = active - 1; Q_tot, df_tot sum the leaves with df_l >= 1; the pooled Q_m, df_m from the
+//   leaves' summed S and V. Candidates: the column of the largest standardized pooled and of the
+//   largest standardized total statistic. A winner seeds its numeric column at the median bin.
+// - (cat a, cat b) (both <= 16 categories): per leaf the two-way additive-model residual
+//   G - V (row mean + column mean - grand mean) of the cells' g~ sums, q_l = sum res^2 / V on
+//   cells - rows - cols + 1 df (leaves with >= 4 active cells); pooled the same on the leaves'
+//   sums. A winner seeds a categorical split of a: the categories whose entry of the leading left
+//   singular vector of the pooled standardized residuals is <= its median (5 power steps).
+// U = the smaller p-value of the two statistics times 2 (or the one defined); the screen's bar is
+// H(number of pairs of all three kinds), so with paircat the (num, num) part shares it.
+// Columns: categorical columns with 3..32 categories (the first 16), (cat, cat) those with <= 16
+// (the first 12). All sums run in row order within a leaf, leaves in order: thread-count and
+// platform independent (sqrt is the only math function).
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <vector>
+
+#include "core/exp_lookelsewhere.hpp"
+#include "core/exp_pair.hpp"
+
+namespace miter::exp_paircat {
+
+inline constexpr double kLn2 = 0.69314718055994530942;
+
+struct CatCols {
+    std::vector<std::uint32_t> feature; // dataset feature index
+    std::vector<std::uint32_t> nb;      // bins of the column (code range)
+    std::vector<std::uint32_t> n_cats;  // categories holding training rows (the type test)
+};
+
+struct Result {
+    double u = -1.0; // best U over the (num, cat) and (cat, cat) pairs (-1: none)
+    bool is_cat = false;
+    std::uint32_t feature = 0U;     // numeric seed: column + median bin; categorical: column
+    std::uint8_t bin = 0U;          // numeric seed's median bin
+    std::vector<std::uint8_t> mask; // categorical seed: 1 = the bin goes left
+    std::size_t n_pairs = 0U;       // (num, cat) + (cat, cat) pairs screened
+};
+
+inline double u_of(double df_m, double q_m, double df_t, double q_t) {
+    if (df_t > df_m && df_m >= 1.0) {
+        return -std::min(
+            0.0, std::min(exp_a1::log_chi2_sf(df_m, q_m), exp_a1::log_chi2_sf(df_t, q_t)) + kLn2);
+    }
+    if (df_m >= 1.0) {
+        return -exp_a1::log_chi2_sf(df_m, q_m);
+    }
+    return -exp_a1::log_chi2_sf(df_t, q_t);
+}
+
+/// Median as numpy (the mean of the two middle values for an even count).
+inline double median_of(std::vector<double> v) {
+    std::sort(v.begin(), v.end());
+    const std::size_t m = v.size();
+    return ((m % 2U) == 1U) ? v[m / 2U] : 0.5 * (v[m / 2U - 1U] + v[m / 2U]);
+}
+
+/// cats: the categorical columns in feature order (3..32 categories, the first 16 are screened).
+/// best_u: the (num, num) screen's best U (exp_pair::screen's Seed::u), which a (num, cat) or
+/// (cat, cat) pair must beat strictly (the prototype's order).
+inline Result screen(const exp_pair::Columns& num, const CatCols& cats, const std::uint8_t* bins,
+                     std::size_t n, const std::uint32_t* rows, bool is_contiguous,
+                     std::size_t n_root, const std::uint8_t* leaf_ids, std::size_t n_leaves,
+                     const float* g, const float* u, const double* phi, const std::int32_t* leaf_c,
+                     std::int32_t min_c, double best_u) {
+    Result out;
+    const std::size_t p = num.feature.size();
+    std::vector<std::size_t> cc; // (num, cat) columns: <= 32 categories, first 16
+    std::vector<std::size_t> cs; // (cat, cat) columns: <= 16 categories, first 12
+    for (std::size_t k = 0; k < cats.feature.size(); ++k) {
+        if (cats.n_cats[k] >= 3U && cats.n_cats[k] <= 32U && cc.size() < 16U) {
+            cc.push_back(k);
+        }
+    }
+    for (const std::size_t k : cc) {
+        if (cats.n_cats[k] <= 16U && cs.size() < 12U) {
+            cs.push_back(k);
+        }
+    }
+    const std::size_t n_nc = p * cc.size();
+    const std::size_t n_cc = (cs.size() >= 2U) ? cs.size() * (cs.size() - 1U) / 2U : 0U;
+    out.n_pairs = n_nc + n_cc;
+    if (out.n_pairs == 0U) {
+        return out;
+    }
+    const std::int32_t c_min = std::max<std::int32_t>(4 * min_c, 8);
+    std::vector<std::vector<std::uint32_t>> lr(n_leaves);
+    bool any = false;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        any = any || (leaf_c[l] >= c_min && phi[l] > 0.0);
+    }
+    if (!any) {
+        return out;
+    }
+    for (std::size_t t = 0; t < n_root; ++t) {
+        const std::size_t l = leaf_ids[t];
+        if (leaf_c[l] >= c_min && phi[l] > 0.0 && (g[t] != 0.0F || u[t] != 0.0F)) {
+            lr[l].push_back(static_cast<std::uint32_t>(t));
+        }
+    }
+    const auto code = [&](std::uint32_t f, std::uint32_t t) {
+        return bins[static_cast<std::size_t>(f) * n + (is_contiguous ? t : rows[t])];
+    };
+    double bu = best_u;
+    // Per leaf: centred g and centred median signs (row-major, m x p).
+    std::vector<std::vector<double>> gl(n_leaves);
+    std::vector<std::vector<double>> ml(n_leaves);
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        const auto& rl = lr[l];
+        if (rl.empty()) {
+            continue;
+        }
+        const std::size_t m = rl.size();
+        double gm = 0.0;
+        for (const std::uint32_t t : rl) {
+            gm += static_cast<double>(g[t]);
+        }
+        gm /= static_cast<double>(m);
+        gl[l].resize(m);
+        for (std::size_t r = 0; r < m; ++r) {
+            gl[l][r] = static_cast<double>(g[rl[r]]) - gm;
+        }
+        if (n_nc == 0U) {
+            continue;
+        }
+        ml[l].resize(m * p);
+        for (std::size_t j = 0; j < p; ++j) {
+            const std::uint8_t med = num.med[j];
+            const std::uint8_t nanb = num.nan_bin[j];
+            std::int64_t ssum = 0;
+            for (std::size_t r = 0; r < m; ++r) {
+                const std::uint8_t b = code(num.feature[j], rl[r]);
+                const int sv = (b > med && b != nanb) ? 1 : -1;
+                ml[l][r * p + j] = sv;
+                ssum += sv;
+            }
+            const double mean = static_cast<double>(ssum) / static_cast<double>(m);
+            for (std::size_t r = 0; r < m; ++r) {
+                ml[l][r * p + j] -= mean;
+            }
+        }
+    }
+    // (num, cat)
+    for (const std::size_t k : cc) {
+        if (p == 0U) {
+            break;
+        }
+        const std::uint32_t fc = cats.feature[k];
+        const std::size_t nbc = cats.nb[k];
+        std::vector<double> s_sum(nbc * p, 0.0);
+        std::vector<double> v_sum(nbc * p, 0.0);
+        std::vector<double> q_tot(p, 0.0);
+        std::vector<double> df_tot(p, 0.0);
+        std::vector<double> sl(nbc * p);
+        std::vector<double> vm(nbc * p);
+        std::vector<double> vs(nbc * p);
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            const auto& rl = lr[l];
+            if (rl.empty()) {
+                continue;
+            }
+            std::fill(sl.begin(), sl.end(), 0.0);
+            std::fill(vm.begin(), vm.end(), 0.0);
+            std::fill(vs.begin(), vs.end(), 0.0);
+            for (std::size_t r = 0; r < rl.size(); ++r) {
+                const std::size_t b = code(fc, rl[r]);
+                const double gv = gl[l][r];
+                const double uv = static_cast<double>(u[rl[r]]);
+                const double gg = gv * gv;
+                const double* mr = ml[l].data() + r * p;
+                double* sp = sl.data() + b * p;
+                double* vmp = vm.data() + b * p;
+                double* vsp = vs.data() + b * p;
+                for (std::size_t j = 0; j < p; ++j) {
+                    const double m2 = mr[j] * mr[j];
+                    sp[j] += mr[j] * gv;
+                    vmp[j] += m2 * uv;
+                    vsp[j] += m2 * gg;
+                }
+            }
+            for (std::size_t j = 0; j < p; ++j) {
+                double s_col = 0.0;
+                double v_col = 0.0;
+                double q = 0.0;
+                int na = 0;
+                for (std::size_t b = 0; b < nbc; ++b) {
+                    const std::size_t i = b * p + j;
+                    const double v = std::max(phi[l] * vm[i], vs[i]);
+                    if (v > 1e-18) {
+                        ++na;
+                        s_col += sl[i];
+                        v_col += v;
+                        q += sl[i] * sl[i] / std::max(v, 1e-30);
+                        s_sum[i] += sl[i];
+                        v_sum[i] += v;
+                    }
+                }
+                q -= s_col * s_col / std::max(v_col, 1e-30);
+                if (na - 1 >= 1) {
+                    q_tot[j] += std::max(q, 0.0);
+                    df_tot[j] += static_cast<double>(na - 1);
+                }
+            }
+        }
+        std::vector<double> q_m(p, 0.0);
+        std::vector<double> df_m(p, 0.0);
+        std::size_t i_m = 0U;
+        std::size_t i_t = 0U;
+        double best_zm = -std::numeric_limits<double>::infinity();
+        double best_zt = -std::numeric_limits<double>::infinity();
+        for (std::size_t j = 0; j < p; ++j) {
+            double s = 0.0;
+            double v = 0.0;
+            double q = 0.0;
+            int na = 0;
+            for (std::size_t b = 0; b < nbc; ++b) {
+                const std::size_t i = b * p + j;
+                if (v_sum[i] > 1e-18) {
+                    ++na;
+                    s += s_sum[i];
+                    v += v_sum[i];
+                    q += s_sum[i] * s_sum[i] / std::max(v_sum[i], 1e-30);
+                }
+            }
+            df_m[j] = static_cast<double>(na - 1);
+            q_m[j] = std::max(q - s * s / std::max(v, 1e-30), 0.0);
+            const double zm = (df_m[j] >= 1.0)
+                                  ? (q_m[j] - df_m[j]) / std::sqrt(std::max(2.0 * df_m[j], 1.0))
+                                  : -1e9;
+            const double zt = (df_tot[j] >= 1.0) ? (q_tot[j] - df_tot[j]) /
+                                                       std::sqrt(std::max(2.0 * df_tot[j], 1.0))
+                                                 : -1e9;
+            if (zm > best_zm) {
+                best_zm = zm;
+                i_m = j;
+            }
+            if (zt > best_zt) {
+                best_zt = zt;
+                i_t = j;
+            }
+        }
+        const std::size_t cand[2] = {std::min(i_m, i_t), std::max(i_m, i_t)};
+        for (std::size_t ci = 0; ci < ((i_m == i_t) ? 1U : 2U); ++ci) {
+            const std::size_t j = cand[ci];
+            if (!(df_tot[j] >= 1.0 || df_m[j] >= 1.0)) {
+                continue;
+            }
+            const double up = u_of(df_m[j], q_m[j], df_tot[j], q_tot[j]);
+            if (up > bu) {
+                bu = up;
+                out.u = up;
+                out.is_cat = false;
+                out.feature = num.feature[j];
+                out.bin = num.med[j];
+                out.mask.clear();
+            }
+        }
+    }
+    // (cat, cat)
+    for (std::size_t ai = 0; ai < cs.size(); ++ai) {
+        const std::uint32_t f1 = cats.feature[cs[ai]];
+        const std::size_t nb1 = cats.nb[cs[ai]];
+        for (std::size_t bi = ai + 1U; bi < cs.size(); ++bi) {
+            const std::uint32_t f2 = cats.feature[cs[bi]];
+            const std::size_t nb2 = cats.nb[cs[bi]];
+            const std::size_t nc2 = nb1 * nb2;
+            double q_tot = 0.0;
+            double df_tot = 0.0;
+            std::vector<double> g_pool(nc2, 0.0);
+            std::vector<double> v_pool(nc2, 0.0);
+            std::vector<double> ga(nc2);
+            std::vector<double> vmo(nc2);
+            std::vector<double> vsn(nc2);
+            std::vector<double> va(nc2);
+            std::vector<double> rv(nb1);
+            std::vector<double> cv(nb2);
+            std::vector<double> rg(nb1);
+            std::vector<double> cg(nb2);
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                const auto& rl = lr[l];
+                if (rl.empty()) {
+                    continue;
+                }
+                std::fill(ga.begin(), ga.end(), 0.0);
+                std::fill(vmo.begin(), vmo.end(), 0.0);
+                std::fill(vsn.begin(), vsn.end(), 0.0);
+                for (std::size_t r = 0; r < rl.size(); ++r) {
+                    const std::size_t i =
+                        static_cast<std::size_t>(code(f1, rl[r])) * nb2 + code(f2, rl[r]);
+                    const double gv = gl[l][r];
+                    ga[i] += gv;
+                    vmo[i] += static_cast<double>(u[rl[r]]);
+                    vsn[i] += gv * gv;
+                }
+                int n_act = 0;
+                for (std::size_t i = 0; i < nc2; ++i) {
+                    va[i] = std::max(phi[l] * vmo[i], vsn[i]);
+                    g_pool[i] += ga[i];
+                    v_pool[i] += va[i];
+                    n_act += (va[i] > 1e-18) ? 1 : 0;
+                }
+                if (n_act < 4) {
+                    continue;
+                }
+                std::fill(rv.begin(), rv.end(), 0.0);
+                std::fill(cv.begin(), cv.end(), 0.0);
+                std::fill(rg.begin(), rg.end(), 0.0);
+                std::fill(cg.begin(), cg.end(), 0.0);
+                double tv = 0.0;
+                double tg = 0.0;
+                for (std::size_t a = 0; a < nb1; ++a) {
+                    for (std::size_t b = 0; b < nb2; ++b) {
+                        const std::size_t i = a * nb2 + b;
+                        rv[a] += va[i];
+                        cv[b] += va[i];
+                        rg[a] += ga[i];
+                        cg[b] += ga[i];
+                        tv += va[i];
+                        tg += ga[i];
+                    }
+                }
+                if (tv <= 1e-18) {
+                    continue;
+                }
+                const double gm = tg / tv;
+                double q = 0.0;
+                int r_eff = 0;
+                int c_eff = 0;
+                for (std::size_t a = 0; a < nb1; ++a) {
+                    r_eff += (rv[a] > 1e-18) ? 1 : 0;
+                }
+                for (std::size_t b = 0; b < nb2; ++b) {
+                    c_eff += (cv[b] > 1e-18) ? 1 : 0;
+                }
+                for (std::size_t a = 0; a < nb1; ++a) {
+                    const double rm = (rv[a] > 1e-18) ? rg[a] / std::max(rv[a], 1e-30) : 0.0;
+                    for (std::size_t b = 0; b < nb2; ++b) {
+                        const std::size_t i = a * nb2 + b;
+                        if (va[i] > 1e-18) {
+                            const double cm =
+                                (cv[b] > 1e-18) ? cg[b] / std::max(cv[b], 1e-30) : 0.0;
+                            const double res = ga[i] - va[i] * (rm + cm - gm);
+                            q += res * res / std::max(va[i], 1e-30);
+                        }
+                    }
+                }
+                const int df_l = std::max(n_act - r_eff - c_eff + 1, 0);
+                if (df_l >= 1) {
+                    q_tot += q;
+                    df_tot += static_cast<double>(df_l);
+                }
+            }
+            // Pooled over the leaves.
+            std::fill(rv.begin(), rv.end(), 0.0);
+            std::fill(cv.begin(), cv.end(), 0.0);
+            std::fill(rg.begin(), rg.end(), 0.0);
+            std::fill(cg.begin(), cg.end(), 0.0);
+            double tvp = 0.0;
+            double tgp = 0.0;
+            int n_actp = 0;
+            for (std::size_t a = 0; a < nb1; ++a) {
+                for (std::size_t b = 0; b < nb2; ++b) {
+                    const std::size_t i = a * nb2 + b;
+                    rv[a] += v_pool[i];
+                    cv[b] += v_pool[i];
+                    rg[a] += g_pool[i];
+                    cg[b] += g_pool[i];
+                    tvp += v_pool[i];
+                    tgp += g_pool[i];
+                    n_actp += (v_pool[i] > 1e-18) ? 1 : 0;
+                }
+            }
+            int r_effp = 0;
+            int c_effp = 0;
+            for (std::size_t a = 0; a < nb1; ++a) {
+                r_effp += (rv[a] > 1e-18) ? 1 : 0;
+            }
+            for (std::size_t b = 0; b < nb2; ++b) {
+                c_effp += (cv[b] > 1e-18) ? 1 : 0;
+            }
+            const double df_m = (tvp > 1e-18)
+                                    ? static_cast<double>(std::max(n_actp - r_effp - c_effp + 1, 0))
+                                    : 0.0;
+            double q_m = 0.0;
+            std::vector<double> res_p;
+            if (df_m >= 1.0) {
+                res_p.assign(nc2, 0.0);
+                const double gmp = tgp / tvp;
+                for (std::size_t a = 0; a < nb1; ++a) {
+                    const double rm = (rv[a] > 1e-18) ? rg[a] / std::max(rv[a], 1e-30) : 0.0;
+                    for (std::size_t b = 0; b < nb2; ++b) {
+                        const std::size_t i = a * nb2 + b;
+                        if (v_pool[i] > 1e-18) {
+                            const double cm =
+                                (cv[b] > 1e-18) ? cg[b] / std::max(cv[b], 1e-30) : 0.0;
+                            res_p[i] = g_pool[i] - v_pool[i] * (rm + cm - gmp);
+                            q_m += res_p[i] * res_p[i] / std::max(v_pool[i], 1e-30);
+                        }
+                    }
+                }
+            }
+            if (df_tot < 1.0 && df_m < 1.0) {
+                continue;
+            }
+            const double up = u_of(df_m, q_m, df_tot, q_tot);
+            if (!(up > bu) || res_p.empty()) {
+                continue;
+            }
+            // Leading left singular vector of the standardized pooled residuals.
+            std::vector<double> rs(nc2, 0.0);
+            std::vector<double> rn(nb1, 0.0);
+            for (std::size_t a = 0; a < nb1; ++a) {
+                for (std::size_t b = 0; b < nb2; ++b) {
+                    const std::size_t i = a * nb2 + b;
+                    rs[i] = (v_pool[i] > 1e-18) ? res_p[i] / std::sqrt(std::max(v_pool[i], 1e-30))
+                                                : 0.0;
+                    rn[a] += rs[i] * rs[i];
+                }
+            }
+            std::size_t a0 = 0U;
+            for (std::size_t a = 1; a < nb1; ++a) {
+                if (rn[a] > rn[a0]) {
+                    a0 = a;
+                }
+            }
+            std::vector<double> vl(nb1, 0.0);
+            std::vector<double> vr(nb2);
+            std::vector<double> vl2(nb1);
+            vl[a0] = 1.0;
+            for (int it = 0; it < 5; ++it) {
+                double nr = 0.0;
+                for (std::size_t b = 0; b < nb2; ++b) {
+                    double s = 0.0;
+                    for (std::size_t a = 0; a < nb1; ++a) {
+                        s += rs[a * nb2 + b] * vl[a];
+                    }
+                    vr[b] = s;
+                    nr += s * s;
+                }
+                nr = std::sqrt(nr);
+                if (nr <= 1e-15) {
+                    break;
+                }
+                double nl = 0.0;
+                for (std::size_t a = 0; a < nb1; ++a) {
+                    double s = 0.0;
+                    for (std::size_t b = 0; b < nb2; ++b) {
+                        s += rs[a * nb2 + b] * (vr[b] / nr);
+                    }
+                    vl2[a] = s;
+                    nl += s * s;
+                }
+                nl = std::sqrt(nl);
+                if (nl <= 1e-15) {
+                    break;
+                }
+                for (std::size_t a = 0; a < nb1; ++a) {
+                    vl[a] = vl2[a] / nl;
+                }
+            }
+            std::vector<double> used_v;
+            for (std::size_t a = 0; a < nb1; ++a) {
+                if (rv[a] > 1e-18) {
+                    used_v.push_back(vl[a]);
+                }
+            }
+            const double med = median_of(used_v);
+            std::vector<std::uint8_t> mask(nb1, 0U);
+            std::size_t n_in = 0U;
+            for (std::size_t a = 0; a < nb1; ++a) {
+                if (rv[a] > 1e-18 && vl[a] <= med) {
+                    mask[a] = 1U;
+                    ++n_in;
+                }
+            }
+            if (n_in > 0U && n_in < used_v.size()) {
+                bu = up;
+                out.u = up;
+                out.is_cat = true;
+                out.feature = f1;
+                out.mask = std::move(mask);
+            }
+        }
+    }
+    return out;
+}
+
+} // namespace miter::exp_paircat

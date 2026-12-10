@@ -263,10 +263,13 @@ struct SymmetricWorkspace {
         // partition is the best prefix of the EB (or SVD) order by the shrunk 2LL gain, and every
         // such column competes in wy's pick on 0.5 q^2 T_shr. Binary columns keep the scan.
         bool catanova = false;
+        // MITER_EXP_BRD=paircat (needs pair; notes/miter_v2/PORT_CAT.md): the pair screen's
+        // (num, cat) and (cat, cat) parts (exp_paircat.hpp); the bar counts all three kinds.
+        bool paircat = false;
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
-                   obledge || obltop || ksmyth || welch || pbox || catfix || catanova;
+                   obledge || obltop || ksmyth || welch || pbox || catfix || catanova || paircat;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth

@@ -24,6 +24,7 @@
 #include "core/exp_cat.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_noise.hpp"
+#include "core/exp_paircat.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_internal.hpp"
 #include "core/tree_learner.hpp"
@@ -664,6 +665,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.step = true;
         } else if (tok == "catfix") {
             cfg.catfix = true;
+        } else if (tok == "paircat") {
+            cfg.paircat = true;
         } else if (tok == "catanova") {
             cfg.catanova = true;
             cfg.catfix = true; // the prototype's ranking: ordered binaries, 0.5 q^2 T_shr for ANOVA
@@ -677,7 +680,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
                 "phi, sparsebin, stop, mccal, catsc, obl, wy, ebdq, bp, "
                 "core, step, ebdqw, oblkne, oblraw, obldual0, oblnan0, "
                 "oblfine, pair, obledge, obltop, oblfaith, ksmyth, welch, pbox, regfaith, catfix, "
-                "catanova, "
+                "catanova, paircat, "
                 "got " +
                 s);
         }
@@ -712,6 +715,9 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     }
     if (cfg.pair && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: pair needs wy (or core)");
+    }
+    if (cfg.paircat && !cfg.pair) {
+        throw std::invalid_argument("MITER_EXP_BRD: paircat needs pair");
     }
     if (cfg.step && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: step needs wy (or core)");
@@ -2590,7 +2596,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             wy_devd = best_u - null_bar;
             wy_mbar = m_bar;
             wy_nullbar = null_bar;
-            if (sym.brd.pair && d + 2U <= depth_limit && d <= 2U && wy_devd <= 0.0 && p_num >= 2U) {
+            const bool pair_cat = sym.brd.paircat && ds.n_cat_features() > 0U;
+            if (sym.brd.pair && d + 2U <= depth_limit && d <= 2U && wy_devd <= 0.0 &&
+                (p_num >= 2U || pair_cat)) {
                 // MITER_EXP_BRD=pair: no net evidence at depth <= 2; a significant 2-way
                 // interaction inside the leaves seeds the level with its first column at the
                 // median bin and keeps the lookahead from stopping (sim_brd_v21.py:1315-1341).
@@ -2627,10 +2635,79 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         pc.nan_bin.push_back(bnr.nan_bin());
                     }
                 }
-                const exp_pair::Seed seed =
+                exp_pair::Seed seed =
                     exp_pair::screen(pc, bins_base, n, rows, is_contiguous, n_root, leaf_ids,
                                      n_leaves, g_seq, h_seq, sym.ug_phi.data(), leaf_c, min_c);
-                if (seed.found) {
+                // MITER_EXP_BRD=paircat: the (num, cat) and (cat, cat) pairs after the (num, num)
+                // ones (a later kind must beat the best so far strictly), one bar H(all pairs).
+                exp_paircat::Result pcr;
+                if (pair_cat) {
+                    exp_paircat::CatCols cc;
+                    for (const std::size_t f : ds.cat_feature_indices()) {
+                        cc.feature.push_back(static_cast<std::uint32_t>(f));
+                        cc.nb.push_back(ws.layout.num_regular_bins[f]);
+                        cc.n_cats.push_back((f < sym.a1_codes.size())
+                                                ? static_cast<std::uint32_t>(sym.a1_codes[f])
+                                                : 0U);
+                    }
+                    const std::size_t p_nn = pc.feature.size();
+                    const double u_nn = (p_nn >= 2U) ? seed.u : -1.0;
+                    pcr = exp_paircat::screen(pc, cc, bins_base, n, rows, is_contiguous, n_root,
+                                              leaf_ids, n_leaves, g_seq, h_seq, sym.ug_phi.data(),
+                                              leaf_c, min_c, u_nn);
+                    const double n_pairs = static_cast<double>(
+                        p_nn * (p_nn >= 2U ? p_nn - 1U : 0U) / 2U + pcr.n_pairs);
+                    const double bar = exp_brd::harmonic_H(std::max(n_pairs, 1.0));
+                    const double u_best = std::max(u_nn, pcr.u);
+                    seed.found = n_pairs > 0.0 && u_best > bar;
+                    if (pcr.u > u_nn && !pcr.is_cat) {
+                        seed.feature = pcr.feature;
+                        seed.bin = pcr.bin;
+                    }
+                    if (!(pcr.u > u_nn)) {
+                        pcr.is_cat = false;
+                    }
+                }
+                if (seed.found && pcr.is_cat) {
+                    // A (cat, cat) winner: its first column split by the singular-vector median.
+                    double gl[kSymMaxLeaves] = {};
+                    double hl[kSymMaxLeaves] = {};
+                    double ga[kSymMaxLeaves] = {};
+                    double ha[kSymMaxLeaves] = {};
+                    const std::uint8_t* col = bins_base + static_cast<std::size_t>(pcr.feature) * n;
+                    for (std::size_t t = 0; t < n_root; ++t) {
+                        const std::uint8_t b = col[is_contiguous ? t : rows[t]];
+                        const std::size_t l = leaf_ids[t];
+                        ga[l] += static_cast<double>(g_seq[t]);
+                        ha[l] += static_cast<double>(h_seq[t]);
+                        if (b < pcr.mask.size() && pcr.mask[b] != 0U) {
+                            gl[l] += static_cast<double>(g_seq[t]);
+                            hl[l] += static_cast<double>(h_seq[t]);
+                        }
+                    }
+                    const double lam2 = params.lambda_l2;
+                    double pg = 0.0;
+                    for (std::size_t l = 0; l < n_leaves; ++l) {
+                        const double gr = ga[l] - gl[l];
+                        const double hr = ha[l] - hl[l];
+                        pg += gl[l] * gl[l] / (hl[l] + lam2) + gr * gr / (hr + lam2) -
+                              ga[l] * ga[l] / (ha[l] + lam2);
+                    }
+                    CatSplitCandidate cs;
+                    cs.feature = pcr.feature;
+                    cs.gain = pg;
+                    cs.default_go_left = false;
+                    for (std::size_t b = 0; b < pcr.mask.size(); ++b) {
+                        if (pcr.mask[b] != 0U) {
+                            cat_bitset_set(cs.left_bitset, static_cast<std::uint8_t>(b));
+                        }
+                    }
+                    cs.valid = true;
+                    choice.cat = cs;
+                    choice.kind = NodeKind::Categorical;
+                    choice.gain = pg;
+                    pair_seeded = true;
+                } else if (seed.found) {
                     double gl[kSymMaxLeaves] = {};
                     double hl[kSymMaxLeaves] = {};
                     double ga[kSymMaxLeaves] = {};
