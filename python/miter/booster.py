@@ -608,12 +608,12 @@ def _shared_multiclass(objective: Any, n_classes: int, params: Any) -> bool:
 
 def _mc_exact(objective: Any, n_classes: int, params: Any, n_rows: int) -> bool:
     """MITER_EXP_MC=shex (core/exp_mc.hpp): whether this fit's shared trees are scored exactly, on K
-    stacked class copies of the rows; that needs K * 2^depth <= 256 (8-bit leaf ids)."""
+    stacked class copies of the rows; that needs K * 2^depth <= 65536 (16-bit leaf ids; every shared fit, K <= 64)."""
     if os.environ.get("MITER_EXP_MC", "") != "shex" or not _shared_multiclass(objective, n_classes, params):
         return False
     depth = params.max_depth if params.max_depth > 0 else (5 if n_rows < 5000 else (6 if n_rows < 20000 else 8))
     depth = min(max(depth, 1), 8)
-    return n_classes * 2**depth <= 256
+    return n_classes * 2**depth <= 65536
 
 
 def _warn_mc_noops(objective: Any, n_classes: int, params: Any, n_rows: int) -> None:
@@ -626,7 +626,7 @@ def _warn_mc_noops(objective: Any, n_classes: int, params: Any, n_rows: int) -> 
         why = "per-class trees (multiclass_trees='per_class', or 'auto' below 4 classes)"
     elif not _mc_exact(objective, n_classes, params, n_rows):
         why = (
-            f"{n_classes} classes x 2^max_depth leaves exceed the 256 (class, leaf) cells of the exact "
+            f"{n_classes} classes x 2^max_depth leaves exceed the 65536 (class, leaf) cells of the exact "
             "scorer; this fit grows the shared trees on the random-projection sketch"
         )
     else:

@@ -403,8 +403,8 @@ void sym_oblique_pass2_cand(const std::int16_t* codes, std::size_t n_rows,
                             const std::uint32_t* leaf_rows, std::size_t n_root, bool is_contiguous,
                             std::size_t r0, std::size_t r1, const ObliqueCandMeta& cm,
                             std::int32_t pmin, FastDiv64 div, bool store_proj,
-                            const std::int32_t* p_col, const std::uint8_t* leaf_ids,
-                            const float* g_seq, const float* h_seq, HistBin* hist_out) noexcept {
+                            const std::int32_t* p_col, const LeafId* leaf_ids, const float* g_seq,
+                            const float* h_seq, HistBin* hist_out) noexcept {
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
     ObliqueFastBin bdiv;
     bdiv.init(div);
@@ -457,7 +457,7 @@ void sym_oblique_pass2_multi(const std::int16_t* codes, std::size_t n_rows,
                              const std::uint32_t* leaf_rows, std::size_t n_root, bool is_contiguous,
                              const ObliqueCandMeta* const* cms, const std::int32_t* pmins,
                              const FastDiv64* divs, bool store_proj,
-                             const std::int32_t* const* p_cols, const std::uint8_t* leaf_ids,
+                             const std::int32_t* const* p_cols, const LeafId* leaf_ids,
                              const float* g_seq, const float* h_seq,
                              HistBin* const* hists) noexcept {
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
@@ -510,7 +510,7 @@ void sym_oblique_pass2_multi_n(std::size_t n, bool unit_h, const std::int16_t* c
                                std::size_t n_root, bool is_contiguous,
                                const ObliqueCandMeta* const* cms, const std::int32_t* pmins,
                                const FastDiv64* divs, bool store_proj,
-                               const std::int32_t* const* p_cols, const std::uint8_t* leaf_ids,
+                               const std::int32_t* const* p_cols, const LeafId* leaf_ids,
                                const float* g_seq, const float* h_seq, HistBin* const* hists,
                                std::size_t n_leaves, const std::int32_t* leaf_c) noexcept {
 #define MITER_P2(GG, U)                                                                            \
@@ -560,7 +560,7 @@ void qsym_oblique_pass2_multi(const std::int16_t* codes, std::size_t n_rows,
                               const std::uint32_t* leaf_rows, std::size_t n_root,
                               bool is_contiguous, const ObliqueCandMeta* const* cms,
                               const std::int32_t* pmins, const FastDiv64* divs, bool store_proj,
-                              const std::int32_t* const* p_cols, const std::uint8_t* leaf_ids,
+                              const std::int32_t* const* p_cols, const LeafId* leaf_ids,
                               const std::uint64_t* qw, QBin* const* hists) noexcept {
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
     ObliqueFastBin bdivs[G];
@@ -591,7 +591,7 @@ void qsym_oblique_pass2_group(std::size_t G, const std::int16_t* codes, std::siz
                               const std::uint32_t* leaf_rows, std::size_t n_root,
                               bool is_contiguous, const ObliqueCandMeta* const* cms,
                               const std::int32_t* pmins, const FastDiv64* divs, bool store_proj,
-                              const std::int32_t* const* p_cols, const std::uint8_t* leaf_ids,
+                              const std::int32_t* const* p_cols, const LeafId* leaf_ids,
                               const SymmetricWorkspace& sym, const std::uint64_t* qw,
                               std::size_t n_leaves, const std::int32_t* leaf_c, QBin* const* qhists,
                               HistBin* const* hists) noexcept {
@@ -735,7 +735,7 @@ inline std::size_t sample_row_index(std::size_t t, std::size_t stride, std::size
 
 ObliqueSplitCandidate
 find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::size_t n_root,
-                       bool is_contiguous, const std::uint8_t* leaf_ids, std::size_t n_leaves,
+                       bool is_contiguous, const LeafId* leaf_ids, std::size_t n_leaves,
                        const float* g_seq, const float* h_seq, const double* leaf_g,
                        const double* leaf_h, const std::int32_t* leaf_c, const double* parent_score,
                        std::size_t tree_index, int level, const Params& params,
@@ -1927,7 +1927,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
 // would. Sequential sums in row order keep the result independent of the thread count.
 ObliqueSplitCandidate find_sym_oblique_split_sampled(
     const Dataset& ds, const std::uint32_t* rows, std::size_t n_root, bool is_contiguous,
-    const std::uint8_t* leaf_ids, std::size_t n_leaves, const float* g_seq, const float* h_seq,
+    const LeafId* leaf_ids, std::size_t n_leaves, const float* g_seq, const float* h_seq,
     const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c,
     const double* parent_score, std::size_t tree_index, int level, const Params& params,
     ObliqueScratch& scratch, SymmetricWorkspace& sym) {
@@ -1941,10 +1941,10 @@ ObliqueSplitCandidate find_sym_oblique_split_sampled(
     if (sym.q_int) {
         sym.samp_qw.resize(n_s);
     }
-    double sg[kSymMaxLeaves] = {};
-    double sh[kSymMaxLeaves] = {};
-    std::int32_t sc[kSymMaxLeaves] = {};
-    double sps[kSymMaxLeaves] = {};
+    LeafBuf<double> sg(leaf_buf_n(n_leaves));
+    LeafBuf<double> sh(leaf_buf_n(n_leaves));
+    LeafBuf<std::int32_t> sc(leaf_buf_n(n_leaves));
+    LeafBuf<double> sps(leaf_buf_n(n_leaves));
     for (std::size_t t = 0; t < n_s; ++t) {
         const std::size_t i = sample_row_index(t, stride, n_root);
         sym.samp_rows[t] = is_contiguous ? static_cast<std::uint32_t>(i) : rows[i];

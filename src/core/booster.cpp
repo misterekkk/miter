@@ -573,8 +573,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         std::vector<float> h(K * n);
 
         // MITER_EXP_MC=shex (core/exp_mc.hpp): a shared round's structure is scored exactly, on K
-        // stacked class copies of the rows; beyond K * 2^depth = 256 cells, the sketch (Python
-        // warns).
+        // stacked class copies of the rows; beyond K * 2^depth = 65536 cells (never for shared
+        // trees: K <= 64), the sketch (Python warns).
         const bool mc_exact = [&] {
             if (exp_mc::mc_mode_from_env() != exp_mc::McMode::Exact ||
                 !use_shared_multiclass(params, K)) {
@@ -800,7 +800,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                                                 model, ctr_state.scratch);
                 }
                 const std::size_t L = shape.n_leaves;
-                const std::uint8_t* leaf_of = ws.sym.leaf_ids.data();
+                const LeafId* leaf_of = ws.sym.leaf_ids.data();
                 // One vector tree per round: the shared structure, K leaf values per leaf (in
                 // the oblivious form they replace the sketch's single values). Each class's sums
                 // run over the rows in order, so the classes can run in parallel exactly.

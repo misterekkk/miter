@@ -1,7 +1,7 @@
 """MITER_EXP_MC=shex (research switch, off by default; notes/miter_v2/PORT_MC.md): shared multiclass trees
 scored by the exact joint Newton gain sum_k [G_kL^2/(H_kL+lam) + G_kR^2/(H_kR+lam) - G_k^2/(H_k+lam)] instead of
 the random-projection sketch. The gain against a numpy brute force, K = 2 against the binary gain, weights and
-NaN, no-op scopes, the fallback beyond 256 (class, leaf) cells, determinism and the BRD switches."""
+NaN, no-op scopes, exactness beyond 256 (class, leaf) cells, determinism and the BRD switches."""
 
 from __future__ import annotations
 
@@ -200,19 +200,18 @@ def test_bad_value_raises() -> None:
         _fit(X, y)
 
 
-def test_beyond_cells_falls_back_to_sketch() -> None:
-    # 9 classes x 2^5 leaves = 288 > 256 cells: the sketch, with a warning; 2^4 fits (exact).
+def test_beyond_256_cells_is_exact() -> None:
+    # 9 classes x 2^5 leaves = 288 cells: with 8-bit leaf ids this was the sketch with a warning; with 16-bit ids
+    # (notes/v3clean) every shared fit is exact: no warning, and not the sketch's model.
     X, y = _mc_data(n=900, K=9, seed=2)
     with _env({}):
         p_sketch = _fit(X, y, max_depth=5).predict_proba(X)
-    with _env({"MITER_EXP_MC": "shex"}):
-        with pytest.warns(RuntimeWarning, match="exceed the 256"):
-            p_fb = _fit(X, y, max_depth=5).predict_proba(X)
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", RuntimeWarning)
-            p4 = _fit(X, y, max_depth=4).predict_proba(X)
-    assert np.array_equal(p_fb, p_sketch)
-    assert np.all(np.isfinite(p4))
+    with _env({"MITER_EXP_MC": "shex"}), warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        p5 = _fit(X, y, max_depth=5).predict_proba(X)
+        p4 = _fit(X, y, max_depth=4).predict_proba(X)
+    assert not np.array_equal(p5, p_sketch)
+    assert np.all(np.isfinite(p5)) and np.all(np.isfinite(p4))
 
 
 @pytest.mark.parametrize("env", [{}, _NEW2])

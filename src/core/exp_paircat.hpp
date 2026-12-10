@@ -30,6 +30,7 @@
 
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_pair.hpp"
+#include "core/leaf_id.hpp"
 
 namespace miter::exp_paircat {
 
@@ -73,7 +74,7 @@ inline double median_of(std::vector<double> v) {
 /// (cat, cat) pair must beat strictly (the prototype's order).
 inline Result screen(const exp_pair::Columns& num, const CatCols& cats, const std::uint8_t* bins,
                      std::size_t n, const std::uint32_t* rows, bool is_contiguous,
-                     std::size_t n_root, const std::uint8_t* leaf_ids, std::size_t n_leaves,
+                     std::size_t n_root, const LeafId* leaf_ids, std::size_t n_leaves,
                      const float* g, const float* u, const double* phi, const std::int32_t* leaf_c,
                      std::int32_t min_c, double best_u) {
     Result out;

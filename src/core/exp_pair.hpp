@@ -20,6 +20,7 @@
 #include "core/det_math.hpp"
 #include "core/exp_brd.hpp"
 #include "core/exp_lookelsewhere.hpp"
+#include "core/leaf_id.hpp"
 
 namespace miter::exp_pair {
 
@@ -73,9 +74,8 @@ inline std::uint8_t median_bin(std::vector<std::uint32_t>& counts, std::size_t n
 /// (the hessian), row index rows[t] (or t when contiguous) into the column-major bins.
 inline Seed screen(const Columns& cols, const std::uint8_t* bins, std::size_t n,
                    const std::uint32_t* rows, bool is_contiguous, std::size_t n_root,
-                   const std::uint8_t* leaf_ids, std::size_t n_leaves, const float* g,
-                   const float* u, const double* phi, const std::int32_t* leaf_c,
-                   std::int32_t min_c) {
+                   const LeafId* leaf_ids, std::size_t n_leaves, const float* g, const float* u,
+                   const double* phi, const std::int32_t* leaf_c, std::int32_t min_c) {
     Seed out;
     const std::size_t p = cols.feature.size();
     if (p < 2U) {
@@ -239,6 +239,114 @@ inline Seed screen(const Columns& cols, const std::uint8_t* bins, std::size_t n,
     }
     out.u = best_u;
     out.found = best_u > out.bar;
+    return out;
+}
+
+/// MITER_EXP_BRD=pairall: the work budget of one screen, in (row, pair) cells of its inner loop
+/// (PERF only: it decides how many columns are screened, never the bar).
+inline constexpr double kPairWork = 33554432.0; // 2^25
+/// pairall never screens fewer columns than the old first-64 cap did.
+inline constexpr std::size_t kPairMinCols = 64U;
+
+/// MITER_EXP_BRD=pairall: the columns of the screen. Every column when the level's eligible rows
+/// times the pairs fit kPairWork; else the M columns (M = the most that fit, at least
+/// kPairMinCols) whose leaf-pooled main effect has the smallest p-value: per column, over the
+/// screen's leaves, C_l = sum g~ m~ and V_l = max(phi_l sum u m~^2, sum g~^2 m~^2) (the pair
+/// statistic's sandwich with one sign column), p = P(chi2_s > sum C_l^2 / V_l). Under the null of
+/// no signal a column's main-effect contrast and its pairs' interaction contrasts are uncorrelated
+/// (centred signs), so ranking by it is an independent filter (Bourgon, Gentleman & Huber 2010,
+/// PNAS 107:9546): the bar H(pairs screened) of `screen` keeps its level. Effect heredity
+/// (interactions mostly involve columns with a main effect) is why it keeps power; the old cap
+/// took the first 64 columns in column order instead. Ties keep the lower column; the selected
+/// columns stay in column order. Thread-count independent (one thread, row order).
+inline Columns select_columns(const Columns& cols, const std::uint8_t* bins, std::size_t n,
+                              const std::uint32_t* rows, bool is_contiguous, std::size_t n_root,
+                              const LeafId* leaf_ids, std::size_t n_leaves, const float* g,
+                              const float* u, const double* phi, const std::int32_t* leaf_c,
+                              std::int32_t min_c, std::size_t* n_pairs_all = nullptr) {
+    const std::size_t p = cols.feature.size();
+    if (n_pairs_all != nullptr) {
+        *n_pairs_all = (p >= 2U) ? p * (p - 1U) / 2U : 0U;
+    }
+    const std::int32_t c_min = std::max<std::int32_t>(4 * min_c, 8);
+    std::vector<std::vector<std::uint32_t>> lr(n_leaves);
+    std::size_t n_used = 0U;
+    for (std::size_t t = 0; t < n_root; ++t) {
+        const std::size_t l = leaf_ids[t];
+        if (leaf_c[l] >= c_min && phi[l] > 0.0 && (g[t] != 0.0F || u[t] != 0.0F)) {
+            lr[l].push_back(static_cast<std::uint32_t>(t));
+            ++n_used;
+        }
+    }
+    const double rows_d = static_cast<double>(std::max<std::size_t>(n_used, 1U));
+    // The most columns M with rows * M (M - 1) / 2 <= kPairWork.
+    const double m_fit = 0.5 + std::sqrt(0.25 + 2.0 * kPairWork / rows_d);
+    const std::size_t m_max = std::max(kPairMinCols, static_cast<std::size_t>(m_fit));
+    if (p <= m_max || n_used == 0U) {
+        return cols;
+    }
+    std::vector<double> lp_col(p, 0.0);
+    std::vector<double> zsum(p, 0.0);
+    std::vector<std::int32_t> scnt(p, 0);
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        const auto& rl = lr[l];
+        if (rl.empty()) {
+            continue;
+        }
+        const auto nl = static_cast<double>(rl.size());
+        double gm = 0.0;
+        for (const std::uint32_t t : rl) {
+            gm += static_cast<double>(g[t]);
+        }
+        gm /= nl;
+        for (std::size_t j = 0; j < p; ++j) {
+            const std::uint8_t* col = bins + static_cast<std::size_t>(cols.feature[j]) * n;
+            const std::uint8_t med = cols.med[j];
+            const std::uint8_t nanb = cols.nan_bin[j];
+            std::int64_t ssum = 0;
+            for (const std::uint32_t t : rl) {
+                const std::uint8_t b = col[is_contiguous ? t : rows[t]];
+                ssum += (b > med && b != nanb) ? 1 : -1;
+            }
+            const double mean = static_cast<double>(ssum) / nl;
+            double c = 0.0;
+            double vm = 0.0;
+            double vs = 0.0;
+            for (const std::uint32_t t : rl) {
+                const std::uint8_t b = col[is_contiguous ? t : rows[t]];
+                const double m = ((b > med && b != nanb) ? 1.0 : -1.0) - mean;
+                const double gl = static_cast<double>(g[t]) - gm;
+                c += gl * m;
+                vm += static_cast<double>(u[t]) * m * m;
+                vs += gl * gl * m * m;
+            }
+            const double v = std::max(phi[l] * vm, vs);
+            if (v > 1e-18) {
+                zsum[j] += c * c / std::max(v, 1e-30);
+                ++scnt[j];
+            }
+        }
+    }
+    for (std::size_t j = 0; j < p; ++j) {
+        lp_col[j] =
+            (scnt[j] > 0) ? exp_a1::log_chi2_sf(static_cast<double>(scnt[j]), zsum[j]) : 0.0;
+    }
+    std::vector<std::uint32_t> order(p);
+    for (std::size_t j = 0; j < p; ++j) {
+        order[j] = static_cast<std::uint32_t>(j);
+    }
+    std::stable_sort(order.begin(), order.end(),
+                     [&](std::uint32_t a, std::uint32_t b) { return lp_col[a] < lp_col[b]; });
+    order.resize(m_max);
+    std::sort(order.begin(), order.end());
+    Columns out;
+    out.key = cols.key;
+    out.key_n = cols.key_n;
+    for (const std::uint32_t j : order) {
+        out.feature.push_back(cols.feature[j]);
+        out.med.push_back(cols.med[j]);
+        out.nan_bin.push_back(cols.nan_bin[j]);
+    }
     return out;
 }
 

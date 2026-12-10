@@ -20,6 +20,7 @@
 #include <limits>
 
 #include "core/det_math.hpp"
+#include "core/leaf_id.hpp"
 
 namespace miter::exp_noise {
 
@@ -168,27 +169,27 @@ inline double sc_2ll(double G, double H, double R, double L = 0.0) noexcept {
 // softmax (hessian 2p(1-p), Var(g) = p(1-p)). Unweighted rows only (the "+ 1" is the prototype's
 // w_scale^4 at unit weights). skip[t] != 0: the row is left out (nullptr: none). Two passes over
 // the rows, in row order: thread-count independent.
-inline double eb_var_phi(std::size_t n_rows, const float* g, const float* h,
-                         const std::uint8_t* leaf_ids, const std::uint8_t* skip, std::size_t n_lv,
-                         double u_ratio, double kappa) noexcept {
-    double cnt[256] = {};
-    double G[256] = {};
-    double H[256] = {};
-    double H2[256] = {};
-    const std::size_t m = (n_lv < 256U) ? n_lv : 256U;
+inline double eb_var_phi(std::size_t n_rows, const float* g, const float* h, const LeafId* leaf_ids,
+                         const std::uint8_t* skip, std::size_t n_lv, double u_ratio,
+                         double kappa) noexcept {
+    const std::size_t m = n_lv;
+    LeafBuf<double> cnt(m);
+    LeafBuf<double> G(m);
+    LeafBuf<double> H(m);
+    LeafBuf<double> H2(m);
     for (std::size_t t = 0; t < n_rows; ++t) {
         if (skip != nullptr && skip[t] != 0U) {
             continue;
         }
-        const std::uint8_t l = leaf_ids[t];
+        const LeafId l = leaf_ids[t];
         const auto hv = static_cast<double>(h[t]);
         cnt[l] += 1.0;
         G[l] += static_cast<double>(g[t]);
         H[l] += hv;
         H2[l] += hv * hv;
     }
-    double mu[256] = {};
-    bool good[256] = {};
+    LeafBuf<double> mu(m);
+    LeafBuf<bool> good(m);
     double U = 0.0;
     for (std::size_t l = 0; l < m; ++l) {
         if (cnt[l] >= 2.0 && H[l] > 0.0) {
@@ -241,8 +242,8 @@ inline NoiseFit smyth_fit(std::size_t n, const double* s2, const double* d) noex
     double e_sum = 0.0;
     double tri_sum = 0.0;
     std::size_t k = 0U;
-    double e_val[256];
-    for (std::size_t j = 0; j < n && k < 256U; ++j) {
+    LeafBuf<double> e_val(n);
+    for (std::size_t j = 0; j < n; ++j) {
         if (d[j] > 0.0 && s2[j] > 0.0 && std::isfinite(s2[j])) {
             const double hd = 0.5 * d[j];
             const double e = detm::log_det(s2[j]) - digamma(hd) + detm::log_det(hd);
@@ -307,9 +308,9 @@ inline double moderate(const NoiseFit& fit, double s2, double d) noexcept {
 inline NoiseFit fit_level(std::size_t n_lv, const double* cnt, const double* G, const double* H,
                           const double* Q, double* phi_out, double R = 0.0,
                           double hcap = 0.0) noexcept {
-    double s2[256] = {}; // zeroed: GCC's -Wmaybe-uninitialized cannot see m <= n_lv
-    double d[256] = {};
-    const std::size_t m = (n_lv < 256U) ? n_lv : 256U;
+    const std::size_t m = n_lv;
+    LeafBuf<double> s2(m);
+    LeafBuf<double> d(m);
     for (std::size_t l = 0; l < m; ++l) {
         node_var(cnt[l], G[l], H[l], Q[l], s2[l], d[l], R, hcap);
     }

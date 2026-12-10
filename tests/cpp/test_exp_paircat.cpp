@@ -71,7 +71,7 @@ Out run(const CaseDef& c) {
     }
     std::vector<float> g(kN);
     std::vector<float> u(kN);
-    std::vector<std::uint8_t> leaf(kN);
+    std::vector<miter::LeafId> leaf(kN);
     std::int32_t leaf_c[2] = {0, 0};
     for (std::size_t i = 0; i < kN; ++i) {
         const double noise = 2.0 * r.unif() - 1.0;
@@ -179,7 +179,7 @@ TEST(ExpPairCat, PairCountsAllKinds) {
     cats.n_cats = {5, 40, 2}; // 40 categories: no pairs; a binary column: none either
     std::vector<std::uint8_t> bins(6U * 8U, 0U);
     std::vector<float> g(8U, 0.0F);
-    std::vector<std::uint8_t> leaf(8U, 0U);
+    std::vector<miter::LeafId> leaf(8U, 0U);
     const double phi = 1.0;
     const std::int32_t lc = 8;
     const auto r =

@@ -12,20 +12,25 @@
 //                per-leaf statistic of the engine (gain, UGAIN's noise, A1, BRD's wy, ...) is the
 //                per-(class, leaf) one, and summing over leaves sums over classes too.
 //
-// Exact while K * 2^max_depth <= 256 (leaf ids are 8 bits); the booster falls back to the sketch
-// beyond (Python warns). Cost: K row passes per histogram (K histograms), where the sketch has one.
+// Exact while K * 2^max_depth <= 65536 (16-bit leaf ids, core/leaf_id.hpp): every shared fit
+// (K <= 64, depth <= 8: at most 16384 cells), so the sketch fallback (Python warns) is a hard
+// limit that shared trees never reach (it was K * 2^depth <= 256 with 8-bit ids, notes/v3clean).
+// Cost: K row passes per histogram (K histograms), where the sketch has one; the level's
+// histogram buffers hold K x 2^(depth-1) cells (memory grows with K, see notes/v3clean).
 
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
 
+#include "core/leaf_id.hpp"
+
 namespace miter::exp_mc {
 
 enum class McMode { Sketch = 0, Exact = 1 };
 
-/// Largest number of (class, leaf) cells of a stacked level: the 8-bit leaf ids.
-inline constexpr std::size_t kMaxStackedLeaves = 256U;
+/// Largest number of (class, leaf) cells of a stacked tree: the 16-bit leaf ids.
+inline constexpr std::size_t kMaxStackedLeaves = kMaxLeafCells;
 
 inline McMode mc_mode_from_env() {
     const char* raw = std::getenv("MITER_EXP_MC"); // NOLINT(concurrency-mt-unsafe)
@@ -39,7 +44,7 @@ inline McMode mc_mode_from_env() {
                                 "' (expected 'shex' or unset)");
 }
 
-/// Whether K classes fit the stacked grower at this depth: K * 2^depth <= 256.
+/// Whether K classes fit the stacked grower at this depth: K * 2^depth <= 65536.
 inline bool exact_fits(std::size_t k_classes, std::size_t depth) noexcept {
     return depth <= 8U && (k_classes << depth) <= kMaxStackedLeaves;
 }

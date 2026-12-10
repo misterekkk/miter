@@ -37,6 +37,7 @@
 #include "core/det_math.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_noise.hpp"
+#include "core/leaf_id.hpp"
 
 namespace miter::exp_brd {
 
@@ -46,7 +47,6 @@ inline constexpr double kGumbelMeanMinusMedian = 0.2107027443198685;
 inline constexpr int kLookahead = 2;
 inline constexpr int kNPerm = 8;
 inline constexpr std::size_t kMaxK = 8U;
-inline constexpr std::size_t kMaxL = 256U;
 
 // H(m) = digamma(m + 1) + gamma: the expected maximum of m independent Exp(1) (the -ln p of the
 // best of m null tests), continued to real m >= 1.
@@ -756,11 +756,11 @@ inline double pooled_kurtosis(std::size_t L, const KsLeaf* lv, const double* v,
 /// invariant (phi scales as c^2 / c).
 inline double ksmyth_fit(std::size_t L, const KsLeaf* lv, double* phi,
                          double* kappa4_out = nullptr) noexcept {
-    double s2[256];
-    double dst[256];
-    double ueff[256];
-    bool act[256];
-    const std::size_t m = std::min<std::size_t>(L, 256U);
+    const std::size_t m = L;
+    LeafBuf<double> s2(m);
+    LeafBuf<double> dst(m);
+    LeafBuf<double> ueff(m);
+    LeafBuf<bool> act(m);
     double s_tot = 0.0;
     double u_tot = 0.0;
     std::size_t n_good = 0U;
@@ -799,7 +799,7 @@ inline double ksmyth_fit(std::size_t L, const KsLeaf* lv, double* phi,
     if (n_act < 2U) {
         return flat();
     }
-    double v[256];
+    LeafBuf<double> v(m);
     for (std::size_t l = 0; l < m; ++l) {
         v[l] = act[l] ? s2[l] : 0.0;
     }
@@ -807,8 +807,8 @@ inline double ksmyth_fit(std::size_t L, const KsLeaf* lv, double* phi,
     if (kappa4_out != nullptr) {
         *kappa4_out = k4;
     }
-    double s2l[256];
-    double dfit[256];
+    LeafBuf<double> s2l(m);
+    LeafBuf<double> dfit(m);
     for (std::size_t l = 0; l < m; ++l) {
         dst[l] = act[l] ? dst[l] / (1.0 + 0.5 * k4) : 0.0;
         s2l[l] = act[l] ? std::max(s2[l], 1e-4 * phi_bar) : 0.0;

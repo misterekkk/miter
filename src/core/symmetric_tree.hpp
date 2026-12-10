@@ -16,6 +16,7 @@
 #include "core/exp_obl.hpp"
 #include "core/exp_pair.hpp"
 #include "core/histogram.hpp"
+#include "core/leaf_id.hpp"
 #include "core/oblique.hpp"
 #include "data/dataset.hpp"
 #include "util/aligned_buffer.hpp"
@@ -67,7 +68,7 @@ struct SymmetricWorkspace {
     std::size_t max_threads = 1;
     std::size_t max_chunks = 0;
 
-    AlignedBuffer<std::uint8_t> leaf_ids;
+    AlignedBuffer<LeafId> leaf_ids;
     std::vector<HistBin> ctr_group_hists; // CTR jobs' histograms, built kGroup at a time
     // CTR histograms of the previous level, one per scored job, for histogram subtraction. Valid
     // only for (ctr_prev_tree, ctr_prev_depth); an empty hist means the job's was not kept.
@@ -101,7 +102,7 @@ struct SymmetricWorkspace {
     std::vector<std::size_t> prev_axis_offsets;
     AlignedBuffer<HistBin> prev_axis_hists;
     AlignedBuffer<std::uint32_t> small_rows;
-    AlignedBuffer<std::uint8_t> small_pairs;
+    AlignedBuffer<LeafId> small_pairs;
     AlignedBuffer<float> small_g;
     AlignedBuffer<float> small_h;
     std::vector<std::size_t> chunk_small_counts;
@@ -114,7 +115,7 @@ struct SymmetricWorkspace {
     std::vector<std::uint32_t> samp_rows;
     std::vector<float> samp_g;
     std::vector<float> samp_h;
-    std::vector<std::uint8_t> samp_leaf;
+    std::vector<LeafId> samp_leaf;
     std::vector<std::uint64_t> samp_qw; // MITER_EXP_QHIST packed words of the sample
     std::vector<HistBin> samp_hist;
     std::vector<std::int64_t> samp_proj;
@@ -190,15 +191,16 @@ struct SymmetricWorkspace {
     const double* ug_leaf_q = nullptr; // Q per leaf of the current level (during the search)
     // Storage of the current level's Q per leaf (ug_leaf_q points here, never at the stack: GCC
     // -Wdangling-pointer). SFLIP shadow growths finish before the real tree's levels use it.
-    std::array<double, 256> ug_leaf_q_buf{};
+    std::vector<double> ug_leaf_q_buf =
+        std::vector<double>(256U, 0.0); // >= mc_k << max_depth (prepare)
     // MITER_EXP_UGAIN=pq: the current level's noise model (core/exp_noise.hpp), set per level
     // during the search: ug_phi[l] = leaf l's posterior noise per unit hessian, ug_d0 the level's
     // prior degrees of freedom. ug_pq_active is false outside a pq search.
     bool ug_pq_active = false;
     double ug_d0 = 0.0;
-    std::array<double, 256> ug_phi{};
+    std::vector<double> ug_phi = std::vector<double>(256U, 0.0); // >= mc_k << max_depth (prepare)
     // MITER_EXP_BRD=welch: the level's leaf means G / H (the one-row Welch floor's parent mean).
-    std::array<double, 256> ug_mu{};
+    std::vector<double> ug_mu = std::vector<double>(256U, 0.0); // >= mc_k << max_depth (prepare)
     // MITER_EXP_BRD=regfaith: set by the booster for squared-loss fits (ksmyth / welch / pbox act
     // on regression only); the level's pooled within-leaf excess kurtosis at the posterior phi
     // (pbox).
@@ -246,6 +248,11 @@ struct SymmetricWorkspace {
         // MITER_EXP_BRD=pair (needs wy; piece 4): the within-leaf 2-way interaction screen at
         // depth <= 2 when the level has no net evidence (exp_pair.hpp).
         bool pair = false;
+        // MITER_EXP_BRD=pairall (needs pair; notes/v3clean): the screen sees every numeric column
+        // (not the first 64 in column order); beyond its work budget, the columns with the best
+        // leaf-pooled main effect (exp_pair::select_columns), and the bar counts the pairs
+        // screened.
+        bool pairall = false;
         // MITER_EXP_BRD=obledge (needs obl; brd-speed fix 2): a candidate's hybrid edges from a
         // systematic sample of at most exp_obl::kEdgeSample of the level's valid projections
         // (every ceil(nv / kEdgeSample)-th in row order); histogram and gain stay on all rows.

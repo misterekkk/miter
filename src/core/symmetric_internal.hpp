@@ -20,6 +20,7 @@
 #include "core/exp_brd.hpp"
 #include "core/exp_noise.hpp"
 #include "core/histogram.hpp"
+#include "core/leaf_id.hpp"
 #include "core/oblique.hpp"
 #include "core/symmetric_tree.hpp"
 #include "core/tree_learner.hpp"
@@ -229,10 +230,10 @@ inline constexpr std::size_t kSndMaxBins = 4U;
 // no-split model), into qh[l * stride + bin].h (the Q histogram's free field; .g and .c are left
 // alone). Rows in increasing t: thread-count independent.
 inline void snd_build_qhist(const std::uint8_t* col, const std::uint32_t* rows, std::size_t n_root,
-                            bool is_contiguous, const std::uint8_t* leaf_ids, const float* g,
+                            bool is_contiguous, const LeafId* leaf_ids, const float* g,
                             const float* h, const double* leaf_g, const double* leaf_h,
                             std::size_t n_leaves, std::size_t stride, HistBin* qh) noexcept {
-    double mu[kSymMaxLeaves];
+    LeafBuf<double> mu(n_leaves);
     for (std::size_t l = 0; l < n_leaves; ++l) {
         mu[l] = (leaf_h[l] > 0.0) ? leaf_g[l] / leaf_h[l] : 0.0;
         for (std::size_t b = 0; b < stride; ++b) {
@@ -332,7 +333,7 @@ inline void ugain_parent_scores(const double* leaf_g, const double* leaf_h,
 // MITER_EXP_UGAIN: Q histogram of one feature column (.g = sum of g^2 per leaf and bin; h and c
 // are left 0). Rows in increasing t.
 inline void ugain_build_qhist(const std::uint8_t* col, const std::uint32_t* rows,
-                              std::size_t n_root, bool is_contiguous, const std::uint8_t* leaf_ids,
+                              std::size_t n_root, bool is_contiguous, const LeafId* leaf_ids,
                               const float* g2, std::size_t n_leaves, std::size_t stride,
                               HistBin* qh) noexcept {
     std::memset(static_cast<void*>(qh), 0, n_leaves * stride * sizeof(HistBin));
@@ -348,7 +349,7 @@ inline void ugain_build_qhist(const std::uint8_t* col, const std::uint32_t* rows
 // holds for that row. reconstruct_sym_hist_from_small then places them and sets each large child =
 // parent - small.
 inline void ugain_build_qhist_small(const std::uint8_t* col, const std::uint32_t* small_rows,
-                                    const std::uint8_t* small_pairs, const float* small_g,
+                                    const LeafId* small_pairs, const float* small_g,
                                     std::size_t n_small, std::size_t n_pairs, std::size_t stride,
                                     HistBin* qh) noexcept {
     std::memset(static_cast<void*>(qh), 0, n_pairs * stride * sizeof(HistBin));
@@ -860,7 +861,7 @@ void add_unique_ctr_proj(std::vector<CtrProjection>& used, const CtrProjection& 
 
 CtrSplitCandidate
 find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_cat,
-                   const std::vector<CtrProjection>& used_projs, const std::uint8_t* leaf_ids,
+                   const std::vector<CtrProjection>& used_projs, const LeafId* leaf_ids,
                    const std::uint32_t* rows, std::size_t n_root, bool is_contiguous,
                    std::size_t n_leaves, const float* g_seq, const float* h_seq,
                    const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c,
@@ -918,14 +919,14 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                                        double ebcat_v = -1.0, const UgNoise* pq = nullptr,
                                        bool eb_own_prior = false, std::size_t mc_k = 1U) noexcept;
 
-std::size_t collect_small_pair_rows(const std::uint8_t* leaf_ids, const std::uint32_t* rows,
+std::size_t collect_small_pair_rows(const LeafId* leaf_ids, const std::uint32_t* rows,
                                     std::size_t n_root, bool is_contiguous, const float* g_seq,
                                     const float* h_seq, const std::int32_t* leaf_c,
                                     std::size_t n_leaves, int n_threads, SymmetricWorkspace& sym,
                                     std::uint8_t* small_bit_out) noexcept;
 
 void build_sym_feature_hist(const std::uint8_t* col, const std::uint32_t* rows, std::size_t n_root,
-                            bool is_contiguous, const std::uint8_t* leaf_ids, const float* g_seq,
+                            bool is_contiguous, const LeafId* leaf_ids, const float* g_seq,
                             const float* h_seq, std::size_t d, std::size_t depth_limit,
                             std::size_t n_leaves, std::size_t stride, bool allow_wave,
                             int n_threads, std::size_t n_small, const std::uint8_t* small_bit,
@@ -934,7 +935,7 @@ void build_sym_feature_hist(const std::uint8_t* col, const std::uint32_t* rows, 
 
 ObliqueSplitCandidate find_sym_oblique_split(
     const Dataset& ds, const std::uint32_t* leaf_rows, std::size_t n_root, bool is_contiguous,
-    const std::uint8_t* leaf_ids, std::size_t n_leaves, const float* g_seq, const float* h_seq,
+    const LeafId* leaf_ids, std::size_t n_leaves, const float* g_seq, const float* h_seq,
     const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c,
     const double* parent_score, std::size_t tree_index, int level, const Params& params,
     ObliqueScratch& scratch, SymmetricWorkspace& sym, const std::int16_t* codes_override = nullptr,
@@ -942,7 +943,7 @@ ObliqueSplitCandidate find_sym_oblique_split(
 
 ObliqueSplitCandidate find_sym_oblique_split_sampled(
     const Dataset& ds, const std::uint32_t* rows, std::size_t n_root, bool is_contiguous,
-    const std::uint8_t* leaf_ids, std::size_t n_leaves, const float* g_seq, const float* h_seq,
+    const LeafId* leaf_ids, std::size_t n_leaves, const float* g_seq, const float* h_seq,
     const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c,
     const double* parent_score, std::size_t tree_index, int level, const Params& params,
     ObliqueScratch& scratch, SymmetricWorkspace& sym);
@@ -959,11 +960,11 @@ void expand_efb_member(const SymmetricWorkspace& sym, std::uint32_t f, std::size
 void build_sym_feature_hist_group(std::size_t n_feat, const std::uint8_t* const* cols,
                                   const std::size_t* strides, HistBin* const* hist_fs,
                                   HistBin* const* prev_fs, const std::uint32_t* rows,
-                                  std::size_t n_root, bool is_contiguous,
-                                  const std::uint8_t* leaf_ids, const float* g_seq,
-                                  const float* h_seq, std::size_t d, std::size_t depth_limit,
-                                  std::size_t n_leaves, std::size_t n_small,
-                                  const std::uint8_t* small_bit, SymmetricWorkspace& sym,
+                                  std::size_t n_root, bool is_contiguous, const LeafId* leaf_ids,
+                                  const float* g_seq, const float* h_seq, std::size_t d,
+                                  std::size_t depth_limit, std::size_t n_leaves,
+                                  std::size_t n_small, const std::uint8_t* small_bit,
+                                  SymmetricWorkspace& sym,
                                   const std::int32_t* leaf_c = nullptr) noexcept;
 
 // Histograms per task (4, 2 or 1) when n_tasks histograms are spread over nt threads: the largest

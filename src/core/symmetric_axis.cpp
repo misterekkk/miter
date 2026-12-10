@@ -39,7 +39,7 @@ struct CatGroup {
 };
 
 void build_axis_hist_feat(const std::uint8_t* col, const std::uint32_t* leaf_rows, std::size_t r0,
-                          std::size_t r1, bool is_contiguous, const std::uint8_t* leaf_ids,
+                          std::size_t r1, bool is_contiguous, const LeafId* leaf_ids,
                           std::size_t stride, const float* g_seq, const float* h_seq,
                           HistBin* hist_out) noexcept {
     if (is_contiguous) {
@@ -106,7 +106,7 @@ void build_axis_hist_feat(const std::uint8_t* col, const std::uint32_t* leaf_row
 }
 
 void build_axis_hist_small_pairs(const std::uint8_t* col, const std::uint32_t* small_rows,
-                                 const std::uint8_t* small_pairs, const float* small_g,
+                                 const LeafId* small_pairs, const float* small_g,
                                  const float* small_h, std::size_t s0, std::size_t s1,
                                  std::size_t stride, HistBin* small_hist_out) noexcept {
     std::size_t s = s0;
@@ -146,7 +146,7 @@ void build_axis_hist_small_pairs(const std::uint8_t* col, const std::uint32_t* s
 // are identical; the G independent read-modify-write chains overlap.
 template <std::size_t G, bool UnitH>
 void build_axis_hist_multi(const std::uint8_t* const* cols, const std::uint32_t* leaf_rows,
-                           std::size_t n_root, bool is_contiguous, const std::uint8_t* leaf_ids,
+                           std::size_t n_root, bool is_contiguous, const LeafId* leaf_ids,
                            const std::size_t* strides, const float* g_seq, const float* h_seq,
                            std::size_t n_leaves, HistBin* const* hists) noexcept {
     for (std::size_t t = 0; t < n_root; ++t) {
@@ -182,11 +182,10 @@ void build_axis_hist_multi(const std::uint8_t* const* cols, const std::uint32_t*
 
 template <std::size_t G, bool UnitH>
 void build_axis_hist_small_pairs_multi(const std::uint8_t* const* cols,
-                                       const std::uint32_t* small_rows,
-                                       const std::uint8_t* small_pairs, const float* small_g,
-                                       const float* small_h, std::size_t n_small,
-                                       std::size_t n_pairs, const std::size_t* strides,
-                                       HistBin* const* hists) noexcept {
+                                       const std::uint32_t* small_rows, const LeafId* small_pairs,
+                                       const float* small_g, const float* small_h,
+                                       std::size_t n_small, std::size_t n_pairs,
+                                       const std::size_t* strides, HistBin* const* hists) noexcept {
     for (std::size_t s = 0; s < n_small; ++s) {
         const std::size_t r = small_rows[s];
         const std::size_t pr = small_pairs[s];
@@ -223,7 +222,7 @@ void build_axis_hist_small_pairs_multi(const std::uint8_t* const* cols,
 // to one 64-bit bin.
 template <std::size_t G>
 void qbuild_axis_hist_multi(const std::uint8_t* const* cols, const std::uint32_t* leaf_rows,
-                            std::size_t n_root, bool is_contiguous, const std::uint8_t* leaf_ids,
+                            std::size_t n_root, bool is_contiguous, const LeafId* leaf_ids,
                             const std::size_t* strides, const std::uint64_t* qw,
                             QBin* const* hists) noexcept {
     for (std::size_t t = 0; t < n_root; ++t) {
@@ -240,10 +239,9 @@ void qbuild_axis_hist_multi(const std::uint8_t* const* cols, const std::uint32_t
 
 template <std::size_t G>
 void qbuild_axis_hist_small_pairs_multi(const std::uint8_t* const* cols,
-                                        const std::uint32_t* small_rows,
-                                        const std::uint8_t* small_pairs, const std::uint64_t* qw,
-                                        std::size_t n_small, const std::size_t* strides,
-                                        QBin* const* hists) noexcept {
+                                        const std::uint32_t* small_rows, const LeafId* small_pairs,
+                                        const std::uint64_t* qw, std::size_t n_small,
+                                        const std::size_t* strides, QBin* const* hists) noexcept {
     for (std::size_t s = 0; s < n_small; ++s) {
         const std::size_t r = small_rows[s];
         const std::size_t pr = small_pairs[s];
@@ -256,8 +254,8 @@ void qbuild_axis_hist_small_pairs_multi(const std::uint8_t* const* cols,
 
 void qbuild_group_dispatch(std::size_t n_feat, bool small, const std::uint8_t* const* cols,
                            const std::uint32_t* rows, std::size_t n, bool is_contiguous,
-                           const std::uint8_t* ids, const std::size_t* strides,
-                           const std::uint64_t* qw, QBin* const* hists) noexcept {
+                           const LeafId* ids, const std::size_t* strides, const std::uint64_t* qw,
+                           QBin* const* hists) noexcept {
     if (small) {
         switch (n_feat) {
         case 4U:
@@ -326,21 +324,21 @@ void qreconstruct_from_small(QBin* hist_f, const QBin* prev_f, const std::uint8_
 // Branch-free: every row is written at pos and pos advances only for the kept ones, so the next
 // row overwrites a rejected one. The loop stops once [pos, end) is full, so a chunk never writes
 // into the next chunk's range.
-void compact_small_chunk(const std::uint8_t* leaf_ids, const std::uint32_t* rows,
-                         bool is_contiguous, const float* g_seq, const float* h_seq,
-                         const std::uint8_t* small_bit, std::size_t r0, std::size_t r1,
-                         std::size_t pos, std::size_t end, SymmetricWorkspace& sym) noexcept {
+void compact_small_chunk(const LeafId* leaf_ids, const std::uint32_t* rows, bool is_contiguous,
+                         const float* g_seq, const float* h_seq, const std::uint8_t* small_bit,
+                         std::size_t r0, std::size_t r1, std::size_t pos, std::size_t end,
+                         SymmetricWorkspace& sym) noexcept {
     std::uint32_t* s_rows = sym.small_rows.data();
-    std::uint8_t* s_pairs = sym.small_pairs.data();
+    LeafId* s_pairs = sym.small_pairs.data();
     float* s_g = sym.small_g.data();
     float* s_h = sym.small_h.data();
     const bool q = sym.q_int;
     std::uint64_t* s_qw = q ? sym.small_qw.data() : nullptr;
     const std::uint64_t* qw = q ? sym.q_w.data() : nullptr;
     for (std::size_t t = r0; t < r1 && pos < end; ++t) {
-        const std::uint8_t l = leaf_ids[t];
+        const LeafId l = leaf_ids[t];
         s_rows[pos] = is_contiguous ? static_cast<std::uint32_t>(t) : rows[t];
-        s_pairs[pos] = static_cast<std::uint8_t>(l >> 1U);
+        s_pairs[pos] = static_cast<LeafId>(l >> 1U);
         s_g[pos] = g_seq[t];
         s_h[pos] = h_seq[t];
         if (q) {
@@ -684,8 +682,8 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
         // (the sandwich sums are in qh's .h field, snd_build_qhist).
         const bool snd_bin =
             pq != nullptr && pq->snd_bin && n_used == 2 && qh != nullptr && nb <= kSndMaxBins;
-        double snd_tot[kSymMaxLeaves] = {};
-        double snd_l[kSymMaxLeaves] = {};
+        LeafBuf<double> snd_tot(leaf_buf_n(n_leaves));
+        LeafBuf<double> snd_l(leaf_buf_n(n_leaves));
         if (snd_bin) {
             for (std::size_t l = 0; l < n_leaves; ++l) {
                 for (std::uint16_t b = 0; b < nb; ++b) {
@@ -693,7 +691,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                 }
             }
         }
-        double pscore[kSymMaxLeaves] = {};
+        LeafBuf<double> pscore(leaf_buf_n(n_leaves));
         if (qh != nullptr) {
             ugain_parent_scores(leaf_g, leaf_h, leaf_c, leaf_q, n_leaves, lam, pscore, pq);
         } else {
@@ -703,10 +701,10 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
                                 : 0.0;
             }
         }
-        double gl[kSymMaxLeaves];
-        double hl[kSymMaxLeaves];
-        double ql[kSymMaxLeaves];
-        std::int32_t cl[kSymMaxLeaves];
+        LeafBuf<double> gl(leaf_buf_n(n_leaves));
+        LeafBuf<double> hl(leaf_buf_n(n_leaves));
+        LeafBuf<double> ql(leaf_buf_n(n_leaves));
+        LeafBuf<std::int32_t> cl(leaf_buf_n(n_leaves));
         std::int32_t best_b = -1;
         double best_hl = 0.0;
         for (std::uint16_t b = 0; b < nb; ++b) {
@@ -771,10 +769,10 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     const double sh_r = (pq != nullptr) ? pq->sh_r : 0.0;
     const double sh_hc = (pq != nullptr) ? pq->sh_hcap : 0.0;
     double eb_tau2 = 0.0;
-    double eb_m[kSymMaxLeaves];
-    double eb_leaf_g[kSymMaxLeaves];
-    double eb_v[kSymMaxLeaves];
-    double eb_negv[kSymMaxLeaves]; // minus the leaf's posterior variance (its "Q")
+    LeafBuf<double> eb_m(leaf_buf_n(n_leaves));
+    LeafBuf<double> eb_leaf_g(leaf_buf_n(n_leaves));
+    LeafBuf<double> eb_v(leaf_buf_n(n_leaves));
+    LeafBuf<double> eb_negv(leaf_buf_n(n_leaves)); // minus the leaf's posterior variance (its "Q")
     if (eb) {
         for (std::size_t l = 0; l < n_leaves; ++l) {
             eb_v[l] = (pq != nullptr) ? pq->phi[l] : ebcat_v;
@@ -888,7 +886,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     });
 
     const double lam2 = lam + (own_prior ? 0.0 : params.cat_l2);
-    double pscore2[kSymMaxLeaves] = {};
+    LeafBuf<double> pscore2(leaf_buf_n(n_leaves));
     if (qh != nullptr) {
         ugain_parent_scores(lg_use, leaf_h, leaf_c, lq_use, n_leaves, lam2, pscore2, pq_use, sh_r,
                             sh_hc);
@@ -906,10 +904,10 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     double best_hl = 0.0;
 
     for (int dir = 0; dir < 2; ++dir) {
-        double gl[kSymMaxLeaves] = {};
-        double hl[kSymMaxLeaves] = {};
-        double ql[kSymMaxLeaves] = {};
-        std::int32_t cl[kSymMaxLeaves] = {};
+        LeafBuf<double> gl(leaf_buf_n(n_leaves));
+        LeafBuf<double> hl(leaf_buf_n(n_leaves));
+        LeafBuf<double> ql(leaf_buf_n(n_leaves));
+        LeafBuf<std::int32_t> cl(leaf_buf_n(n_leaves));
         double cum_hl = 0.0;
         for (int t = 1; t <= lim; ++t) {
             const int q = (dir == 0) ? (t - 1) : (n_groups - t);
@@ -996,7 +994,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
     return cand;
 }
 
-std::size_t collect_small_pair_rows(const std::uint8_t* leaf_ids, const std::uint32_t* rows,
+std::size_t collect_small_pair_rows(const LeafId* leaf_ids, const std::uint32_t* rows,
                                     std::size_t n_root, bool is_contiguous, const float* g_seq,
                                     const float* h_seq, const std::int32_t* leaf_c,
                                     std::size_t n_leaves, int n_threads, SymmetricWorkspace& sym,
@@ -1017,7 +1015,7 @@ std::size_t collect_small_pair_rows(const std::uint8_t* leaf_ids, const std::uin
             const std::size_t r1 = std::min(r0 + kDetChunkRows, n_root);
             std::size_t cnt = 0U;
             for (std::size_t t = r0; t < r1; ++t) {
-                const std::uint8_t l = leaf_ids[t];
+                const LeafId l = leaf_ids[t];
                 if ((l & 1U) == small_bit_out[l >> 1U]) {
                     ++cnt;
                 }
@@ -1030,7 +1028,7 @@ std::size_t collect_small_pair_rows(const std::uint8_t* leaf_ids, const std::uin
             const std::size_t r1 = std::min(r0 + kDetChunkRows, n_root);
             std::size_t cnt = 0U;
             for (std::size_t t = r0; t < r1; ++t) {
-                const std::uint8_t l = leaf_ids[t];
+                const LeafId l = leaf_ids[t];
                 if ((l & 1U) == small_bit_out[l >> 1U]) {
                     ++cnt;
                 }
@@ -1072,7 +1070,7 @@ std::size_t collect_small_pair_rows(const std::uint8_t* leaf_ids, const std::uin
 }
 
 void build_sym_feature_hist(const std::uint8_t* col, const std::uint32_t* rows, std::size_t n_root,
-                            bool is_contiguous, const std::uint8_t* leaf_ids, const float* g_seq,
+                            bool is_contiguous, const LeafId* leaf_ids, const float* g_seq,
                             const float* h_seq, std::size_t d, std::size_t depth_limit,
                             std::size_t n_leaves, std::size_t stride, bool allow_wave,
                             int n_threads, std::size_t n_small, const std::uint8_t* small_bit,
@@ -1154,7 +1152,7 @@ void build_sym_feature_hist(const std::uint8_t* col, const std::uint32_t* rows, 
             }
         }
         const std::uint32_t* s_rows = sym.small_rows.data();
-        const std::uint8_t* s_pairs = sym.small_pairs.data();
+        const LeafId* s_pairs = sym.small_pairs.data();
         const float* sg = sym.small_g.data();
         const float* sh = sym.small_h.data();
         const std::size_t n_small_chunks = (n_small + kDetChunkRows - 1U) / kDetChunkRows;
@@ -1250,12 +1248,14 @@ void build_sym_feature_hist(const std::uint8_t* col, const std::uint32_t* rows, 
     }
 }
 
-void build_sym_feature_hist_group(
-    std::size_t n_feat, const std::uint8_t* const* cols, const std::size_t* strides,
-    HistBin* const* hist_fs, HistBin* const* prev_fs, const std::uint32_t* rows, std::size_t n_root,
-    bool is_contiguous, const std::uint8_t* leaf_ids, const float* g_seq, const float* h_seq,
-    std::size_t d, std::size_t depth_limit, std::size_t n_leaves, std::size_t n_small,
-    const std::uint8_t* small_bit, SymmetricWorkspace& sym, const std::int32_t* leaf_c) noexcept {
+void build_sym_feature_hist_group(std::size_t n_feat, const std::uint8_t* const* cols,
+                                  const std::size_t* strides, HistBin* const* hist_fs,
+                                  HistBin* const* prev_fs, const std::uint32_t* rows,
+                                  std::size_t n_root, bool is_contiguous, const LeafId* leaf_ids,
+                                  const float* g_seq, const float* h_seq, std::size_t d,
+                                  std::size_t depth_limit, std::size_t n_leaves,
+                                  std::size_t n_small, const std::uint8_t* small_bit,
+                                  SymmetricWorkspace& sym, const std::int32_t* leaf_c) noexcept {
     const bool use_sub = sym.use_axis_sub && (d >= 1U);
     const std::size_t n_pairs = n_leaves / 2U;
     const bool empty_leaves = any_empty_leaf(leaf_c, n_leaves);
@@ -1286,7 +1286,7 @@ void build_sym_feature_hist_group(
         }
         const bool small = use_sub;
         const std::uint32_t* r = small ? sym.small_rows.data() : rows;
-        const std::uint8_t* ids = small ? sym.small_pairs.data() : leaf_ids;
+        const LeafId* ids = small ? sym.small_pairs.data() : leaf_ids;
         const std::size_t cnt = small ? n_small : n_root;
         const std::uint64_t* qw = small ? sym.small_qw.data() : sym.q_w.data();
         qbuild_group_dispatch(n_feat, small, cols, r, cnt, is_contiguous, ids, strides, qw, qh);
@@ -1364,7 +1364,7 @@ void build_sym_feature_hist_group(
         }
     } else {
         const std::uint32_t* s_rows = sym.small_rows.data();
-        const std::uint8_t* s_pairs = sym.small_pairs.data();
+        const LeafId* s_pairs = sym.small_pairs.data();
         const float* sg = sym.small_g.data();
         const float* sh = sym.small_h.data();
         if (sym.unit_h) {

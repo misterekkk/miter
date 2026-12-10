@@ -113,13 +113,13 @@ namespace {
 // Binary rows at score F with labels drawn at probability q (q = p: calibrated): g = p - y,
 // h = p (1 - p), in `n_lv` leaves.
 void bernoulli_rows(std::size_t n, std::size_t n_lv, double flip, std::vector<float>& g,
-                    std::vector<float>& h, std::vector<std::uint8_t>& leaf) {
+                    std::vector<float>& h, std::vector<miter::LeafId>& leaf) {
     miter::CounterRng rng(7U, 1U, 2U, 3U, 4U);
     g.resize(n);
     h.resize(n);
     leaf.resize(n);
     for (std::size_t i = 0; i < n; ++i) {
-        const auto l = static_cast<std::uint8_t>(i % n_lv);
+        const auto l = static_cast<miter::LeafId>(i % n_lv);
         const double p = 0.15 + 0.7 * static_cast<double>(l) / static_cast<double>(n_lv);
         // flip < 0: calibrated labels; else near-separable labels (y = [p > 0.5]) with the model at
         // p, wrong on a share `flip`.
@@ -147,7 +147,7 @@ void bernoulli_rows(std::size_t n, std::size_t n_lv, double flip, std::vector<fl
 TEST(ExpBrd, EbVarPhi) {
     std::vector<float> g;
     std::vector<float> h;
-    std::vector<std::uint8_t> leaf;
+    std::vector<miter::LeafId> leaf;
     bernoulli_rows(20000U, 4U, -1.0, g, h, leaf);
     const double phi_cal =
         en::eb_var_phi(g.size(), g.data(), h.data(), leaf.data(), nullptr, 4U, 1.0, 2.0);
@@ -166,7 +166,7 @@ TEST(ExpBrd, EbVarPhi) {
     std::vector<std::uint8_t> skip(g.size(), 0U);
     std::vector<float> g2;
     std::vector<float> h2;
-    std::vector<std::uint8_t> l2;
+    std::vector<miter::LeafId> l2;
     for (std::size_t i = 0; i < g.size(); ++i) {
         skip[i] = (i % 3 == 0) ? 1U : 0U;
         if (skip[i] == 0U) {
@@ -186,7 +186,7 @@ TEST(ExpBrd, EbVarPhi) {
 TEST(ExpBrd, EbVarPhiKappaExact) {
     const std::vector<float> g = {0.7F, -0.2F, 0.4F, -0.6F, 0.1F, 0.3F};
     const std::vector<float> h = {0.21F, 0.16F, 0.24F, 0.24F, 0.09F, 0.21F};
-    const std::vector<std::uint8_t> leaf = {0, 0, 0, 1, 1, 1};
+    const std::vector<miter::LeafId> leaf = {0, 0, 0, 1, 1, 1};
     double S = 0.0;
     double U = 0.0;
     double mu[2] = {};
@@ -233,7 +233,7 @@ TEST(ExpBrd, EbVarPhiKappaExact) {
 TEST(ExpBrd, SandwichHistExactAndFloorsOneRowSpike) {
     const std::vector<float> g = {0.996F, -0.3F, 0.2F, 0.5F, -0.4F, 0.1F};
     const std::vector<float> h = {0.004F, 0.21F, 0.16F, 0.25F, 0.24F, 0.09F};
-    const std::vector<std::uint8_t> leaf = {0, 0, 0, 1, 1, 1};
+    const std::vector<miter::LeafId> leaf = {0, 0, 0, 1, 1, 1};
     const std::vector<std::uint8_t> col = {1, 0, 0, 0, 1, 1};
     double lg[2] = {};
     double lh[2] = {};

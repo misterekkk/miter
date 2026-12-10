@@ -105,7 +105,8 @@ def _pred(m: Any, X: Any) -> np.ndarray:
     ("value", "env"),
     [
         ("core", {"MITER_EXP_UGAIN": None, "MITER_EXP_SMALLH": None}),
-        ("core", {"MITER_EXP_A1": None, "MITER_EXP_B2": None}),
+        # ("core" without MITER_EXP_A1 is valid since v3-clean: wy uses A1's p-values itself;
+        # tests/python/test_exp_v3clean.py)
         ("ebdq", {}),
         ("bp", {}),
         ("wy,bogus", {}),

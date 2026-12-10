@@ -83,10 +83,10 @@ CtrSplitCandidate score_ctr_job_trend(const HistBin* hist_f, std::size_t stride,
             xb[b] = 0.5 * (static_cast<double>(borders[b - 1U]) + static_cast<double>(borders[b]));
         }
     }
-    double m[kSymMaxLeaves];
-    double beta[kSymMaxLeaves];
-    double xbar[kSymMaxLeaves];
-    double sxx[kSymMaxLeaves];
+    LeafBuf<double> m(leaf_buf_n(n_leaves));
+    LeafBuf<double> beta(leaf_buf_n(n_leaves));
+    LeafBuf<double> xbar(leaf_buf_n(n_leaves));
+    LeafBuf<double> sxx(leaf_buf_n(n_leaves));
     const double tau2 = ebcat_tau2_trend(hist_f, n_leaves, stride, stride, leaf_c, xb.data(), eb_v,
                                          m, beta, xbar, sxx);
     // A leaf without a positive noise variance keeps its sums (no shrinkage, no charge).
@@ -96,9 +96,9 @@ CtrSplitCandidate score_ctr_job_trend(const HistBin* hist_f, std::size_t stride,
                    : hb.g;
     };
     // Parents: shrunken totals and (with UGAIN) minus their posterior variance.
-    double lg[kSymMaxLeaves];
-    double lq[kSymMaxLeaves];
-    double ps[kSymMaxLeaves];
+    LeafBuf<double> lg(leaf_buf_n(n_leaves));
+    LeafBuf<double> lq(leaf_buf_n(n_leaves));
+    LeafBuf<double> ps(leaf_buf_n(n_leaves));
     double ps_abs = 0.0;
     for (std::size_t l = 0; l < n_leaves; ++l) {
         lg[l] = 0.0;
@@ -121,11 +121,11 @@ CtrSplitCandidate score_ctr_job_trend(const HistBin* hist_f, std::size_t stride,
         }
         ps_abs += std::fabs(ps[l]);
     }
-    double gl[kSymMaxLeaves] = {};
-    double hl[kSymMaxLeaves] = {};
-    double ql[kSymMaxLeaves] = {};
-    double sl[kSymMaxLeaves] = {};
-    std::int32_t cl[kSymMaxLeaves] = {};
+    LeafBuf<double> gl(leaf_buf_n(n_leaves));
+    LeafBuf<double> hl(leaf_buf_n(n_leaves));
+    LeafBuf<double> ql(leaf_buf_n(n_leaves));
+    LeafBuf<double> sl(leaf_buf_n(n_leaves));
+    LeafBuf<std::int32_t> cl(leaf_buf_n(n_leaves));
     for (std::uint16_t b = 0U; b < nb; ++b) {
         for (std::size_t l = 0; l < n_leaves; ++l) {
             const HistBin& hb = hist_f[l * stride + b];
@@ -254,7 +254,7 @@ void add_unique_ctr_proj(std::vector<CtrProjection>& used, const CtrProjection& 
 /// in registers. Each bin adds its rows in increasing t, as one pass per histogram would.
 template <std::size_t NG>
 inline void fill_ctr_hists(std::size_t n_root, bool is_contiguous, const std::uint32_t* rows,
-                           const std::uint8_t* leaf_ids, const float* g_seq, const float* h_seq,
+                           const LeafId* leaf_ids, const float* g_seq, const float* h_seq,
                            const std::uint8_t* const* bins_in, const std::size_t* strides_in,
                            HistBin* const* hists_in) noexcept {
     const std::uint8_t* bins[NG];
@@ -283,7 +283,7 @@ inline void fill_ctr_hists(std::size_t n_root, bool is_contiguous, const std::ui
 /// the pair, not the leaf. NG = 0 takes the count at run time.
 template <std::size_t NG>
 inline void fill_ctr_hists_small(std::size_t n_small, const std::uint32_t* s_rows,
-                                 const std::uint8_t* s_pairs, const float* s_g, const float* s_h,
+                                 const LeafId* s_pairs, const float* s_g, const float* s_h,
                                  std::size_t ng_rt, const std::uint8_t* const* bins_in,
                                  const std::size_t* strides_in, HistBin* const* hists_in) noexcept {
     constexpr std::size_t kMax = (NG > 0U) ? NG : MITER_CTR_GROUP;
@@ -312,7 +312,7 @@ inline void fill_ctr_hists_small(std::size_t n_small, const std::uint32_t* s_row
 
 CtrSplitCandidate
 find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_cat,
-                   const std::vector<CtrProjection>& used_projs, const std::uint8_t* leaf_ids,
+                   const std::vector<CtrProjection>& used_projs, const LeafId* leaf_ids,
                    const std::uint32_t* rows, std::size_t n_root, bool is_contiguous,
                    std::size_t n_leaves, const float* g_seq, const float* h_seq,
                    const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c,
@@ -669,7 +669,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
         }
         if (sub) {
             const std::uint32_t* s_rows = sym.small_rows.data();
-            const std::uint8_t* s_pairs = sym.small_pairs.data();
+            const LeafId* s_pairs = sym.small_pairs.data();
             if (ng == kGroup) {
                 fill_ctr_hists_small<kGroup>(n_small, s_rows, s_pairs, sym.small_g.data(),
                                              sym.small_h.data(), ng, bins, strides, hists);
@@ -743,7 +743,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             }
             return !(sw > 0.0) || swd / sw >= 0.0;
         };
-        double eb_v[kSymMaxLeaves];
+        LeafBuf<double> eb_v(leaf_buf_n(n_leaves));
         if (eb_ctr) {
             for (std::size_t l = 0; l < n_leaves; ++l) {
                 eb_v[l] = (pq != nullptr) ? pq->phi[l] : sym.ebcat_v_cur;
@@ -781,10 +781,10 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                 }
             }
 
-            double gl_arr[kSymMaxLeaves] = {};
-            double hl_arr[kSymMaxLeaves] = {};
-            double ql_arr[kSymMaxLeaves] = {};
-            std::int32_t cl_arr[kSymMaxLeaves] = {};
+            LeafBuf<double> gl_arr(leaf_buf_n(n_leaves));
+            LeafBuf<double> hl_arr(leaf_buf_n(n_leaves));
+            LeafBuf<double> ql_arr(leaf_buf_n(n_leaves));
+            LeafBuf<std::int32_t> cl_arr(leaf_buf_n(n_leaves));
             CtrSplitCandidate cand;
             // MITER_EXP_EBCAT=ctr: the CTR column's bins get the partition search's empirical-Bayes
             // shrinkage (the same tau2 / shrunken sums / posterior-variance Q, with the same noise
@@ -802,10 +802,10 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                 continue;
             }
             double eb_tau2 = 0.0;
-            double eb_m[kSymMaxLeaves];
-            double eb_lg[kSymMaxLeaves];
-            double eb_negv[kSymMaxLeaves];
-            double eb_ps[kSymMaxLeaves];
+            LeafBuf<double> eb_m(leaf_buf_n(n_leaves));
+            LeafBuf<double> eb_lg(leaf_buf_n(n_leaves));
+            LeafBuf<double> eb_negv(leaf_buf_n(n_leaves));
+            LeafBuf<double> eb_ps(leaf_buf_n(n_leaves));
             if (eb) {
                 eb_tau2 = ebcat_tau2(hist_f, n_leaves, stride, stride, leaf_c, sym.ebcat_v_cur,
                                      eb_m, (pq != nullptr) ? eb_v : nullptr, sh_r, sh_hc,
