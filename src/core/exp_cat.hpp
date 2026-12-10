@@ -80,19 +80,19 @@ struct AnovaIn {
 };
 
 struct AnovaOut {
-    bool none = true;   // the prototype's None: fewer than 2 categories carry information
-    bool gated = true;  // no between-category variance (tau_a^2 = tau_g^2 = 0) or no partition
-    double lp = 0.0;    // ln p of the ANOVA (Storey's list and the -ln p currency)
-    double q_a = 0.0;   // main-effect statistic
-    double q_g = 0.0;   // leaf x category statistic
-    double df_g = 0.0;  // its degrees of freedom
-    int c_eff = 0;      // active categories
+    bool none = true;  // the prototype's None: fewer than 2 categories carry information
+    bool gated = true; // no between-category variance (tau_a^2 = tau_g^2 = 0) or no partition
+    double lp = 0.0;   // ln p of the ANOVA (Storey's list and the -ln p currency)
+    double q_a = 0.0;  // main-effect statistic
+    double q_g = 0.0;  // leaf x category statistic
+    double df_g = 0.0; // its degrees of freedom
+    int c_eff = 0;     // active categories
     double tau_a2 = 0.0;
     double tau_g2 = 0.0;
-    bool svd = false;                // the order came from the singular vector
+    bool svd = false;                 // the order came from the singular vector
     std::vector<std::uint16_t> order; // the bin order (ascending key)
-    std::vector<std::uint8_t> left;  // nb flags: 1 = the bin is in the chosen prefix
-    double T = 0.0;                  // shrunk 2LL gain of the partition (ranking statistic)
+    std::vector<std::uint8_t> left;   // nb flags: 1 = the bin is in the chosen prefix
+    double T = 0.0;                   // shrunk 2LL gain of the partition (ranking statistic)
     double T_raw = 0.0;
     double nu = 0.0;
     double W = 0.0;
@@ -154,9 +154,8 @@ inline AnovaOut cat_anova(const AnovaIn& in) {
             const std::size_t i = at(l, b);
             g_cent[i] = in.hg[i] - in.hh[i] * m_l[l];
             if (R > 0.0) {
-                hh_dl[i] = (in.hc[i] > 0 && in.hh[i] > 0.0)
-                               ? sech(g_cent[i], in.hh[i], in.hL[i], R)
-                               : 0.0;
+                hh_dl[i] =
+                    (in.hc[i] > 0 && in.hh[i] > 0.0) ? sech(g_cent[i], in.hh[i], in.hL[i], R) : 0.0;
             } else {
                 hh_dl[i] = in.hh[i];
             }
@@ -363,9 +362,8 @@ inline AnovaOut cat_anova(const AnovaIn& in) {
             const std::size_t i = at(l, b);
             const double base = in.hh[i] * (m_l[l] + alpha_hat[b]);
             const double th = tau_g2 * (hh_dl[i] * alpha_leaf[l]);
-            const double bg = (in.hc[i] > 0 && hh_dl[i] > 0.0)
-                                  ? th / std::max(th + in.phi[l], 1e-30)
-                                  : 0.0;
+            const double bg =
+                (in.hc[i] > 0 && hh_dl[i] > 0.0) ? th / std::max(th + in.phi[l], 1e-30) : 0.0;
             g_shr[i] = (in.hc[i] > 0 && in.hh[i] > 0.0) ? base + bg * (in.hg[i] - base) : 0.0;
             lg_shr[l] += g_shr[i];
         }
@@ -446,8 +444,8 @@ inline AnovaOut cat_anova(const AnovaIn& in) {
         out.order[k] = used[idx[k]];
     }
     // Prefix partitions from both ends.
-    const std::size_t lim = std::min<std::size_t>(
-        static_cast<std::size_t>(std::max(in.lim, 1)), c_act - 1U);
+    const std::size_t lim =
+        std::min<std::size_t>(static_cast<std::size_t>(std::max(in.lim, 1)), c_act - 1U);
     const std::int32_t min_c = in.min_c;
     bool found = false;
     int best_dir = 0;
@@ -482,8 +480,8 @@ inline AnovaOut cat_anova(const AnovaIn& in) {
                 const std::int64_t cr = in.leaf_c[l] - cl[l];
                 const double hr = in.leaf_h[l] - hl[l];
                 bad = bad || (cl[l] > 0 && cl[l] < min_c) || (cr > 0 && cr < min_c);
-                any_split = any_split ||
-                            (cl[l] >= min_c && cr >= min_c && hl[l] > 1e-12 && hr > 1e-12);
+                any_split =
+                    any_split || (cl[l] >= min_c && cr >= min_c && hl[l] > 1e-12 && hr > 1e-12);
             }
             if (bad || !any_split) {
                 continue;
@@ -541,9 +539,9 @@ inline AnovaOut cat_anova(const AnovaIn& in) {
                 w_sp += wb;
                 w_sp2 += wb * wb;
                 c_tot += tl / nb_;
-                const double sgn = (gr / std::max(hr, 1e-30) - gl_raw[l] / std::max(hl[l], 1e-30) >= 0.0)
-                                       ? 1.0
-                                       : -1.0;
+                const double sgn =
+                    (gr / std::max(hr, 1e-30) - gl_raw[l] / std::max(hl[l], 1e-30) >= 0.0) ? 1.0
+                                                                                           : -1.0;
                 const double om = wb / nb_;
                 so_z += std::sqrt(om) * sgn * std::sqrt(std::max(tl / nb_, 0.0));
                 s_om += om;
