@@ -830,13 +830,13 @@ inline double ksmyth_fit(std::size_t L, const KsLeaf* lv, double* phi,
 /// sum of squares for unit hessians); one row: (g - h mu_p)^2 = Q - 2 mu_p G H + mu_p^2 H^2 with
 /// mu_p the parent's mean. A child of one outlier row then scores G^2 - Q_floor ~ 0.
 inline double welch_floor_q(double G, double H, double c, double Q, double mu_p) noexcept {
-    if (!(H > 0.0)) {
-        return 0.0;
-    }
-    if (c >= 2.0) {
-        return c / (c - 1.0) * std::max(Q - G * G / H, 0.0);
-    }
-    return std::max(Q - 2.0 * mu_p * G * H + mu_p * mu_p * H * H, 0.0);
+    // Selects only (vectorizable in the UGAIN scorer).
+    const double Hs = (H > 0.0) ? H : 1.0;
+    const double cs = (c >= 2.0) ? c : 2.0;
+    const double many = cs / (cs - 1.0) * std::max(Q - G * G / Hs, 0.0);
+    const double one = std::max(Q - 2.0 * mu_p * G * H + mu_p * mu_p * H * H, 0.0);
+    const double r = (c >= 2.0) ? many : one;
+    return (H > 0.0) ? r : 0.0;
 }
 
 /// pbox: the Pitman-Box fourth-moment Satterthwaite factor of a categorical ANOVA over C >= 3

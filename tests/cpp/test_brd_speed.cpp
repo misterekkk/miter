@@ -1,13 +1,18 @@
 // brd-speed (notes/brd_speed/fix): the UGAIN scorer's shortcuts (skip empty bins, A = B when the
 // NaN bin is empty, one sec_h per side) give bit for bit the plain per-bin evaluation, and the
 // obledge edge sample keeps every ceil(nv / kEdgeSample)-th value.
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <gtest/gtest.h>
+#include <limits>
 #include <random>
 #include <vector>
 
+#include "core/exp_noise.hpp"
 #include "core/exp_obl.hpp"
 #include "core/symmetric_internal.hpp"
 
@@ -198,6 +203,35 @@ TEST(BrdSpeed, ObledgeSampleKeepsEveryStrideValue) {
     for (std::size_t i = 0; i < ns; ++i) {
         EXPECT_EQ(w[i], static_cast<std::int64_t>(nv - 3U * i));
     }
+}
+
+} // namespace
+
+namespace {
+
+TEST(BrdSpeed, Log1pDetMatchesLibm) {
+    namespace en = miter::exp_noise;
+    double worst = 0.0;
+    std::mt19937_64 rng(11);
+    std::uniform_real_distribution<double> U(-40.0, 40.0);
+    for (int i = 0; i < 200000; ++i) {
+        const double x = std::exp(U(rng)); // 4e-18 .. 2e17
+        const double a = en::log1p_det(x);
+        const double r = std::log1p(x);
+        worst = std::max(worst, std::fabs(a - r) / r);
+    }
+    for (const double x : {0.0, 1e-300, 5e-324, 1e-16, 0.5, 1.0, 0.41421356237309503, 3.0, 1e300,
+                           std::numeric_limits<double>::max()}) {
+        const double r = std::log1p(x);
+        const double a = en::log1p_det(x);
+        if (r == 0.0) {
+            EXPECT_EQ(a, 0.0);
+        } else {
+            worst = std::max(worst, std::fabs(a - r) / r);
+        }
+    }
+    EXPECT_LT(worst, 1e-14);
+    std::printf("log1p_det worst relative error %.3g\n", worst);
 }
 
 } // namespace
