@@ -257,10 +257,16 @@ struct SymmetricWorkspace {
         // shrunken signal). Off: 0.5 q^2 (gain + nu) for every categorical, so a dead binary
         // column with T ~ nu outranks a live numeric split.
         bool catfix = false;
+        // MITER_EXP_BRD=catanova (needs wy; sets catfix; piece 4b, notes/miter_v2/PORT_CAT.md): a
+        // column with >= 3 categories is scored by the prototype's two-level ANOVA-EB
+        // (exp_cat::cat_anova, fix A2): its ln p enters Storey's list and the -ln p currency, its
+        // partition is the best prefix of the EB (or SVD) order by the shrunk 2LL gain, and every
+        // such column competes in wy's pick on 0.5 q^2 T_shr. Binary columns keep the scan.
+        bool catanova = false;
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
-                   obledge || obltop || ksmyth || welch || pbox || catfix;
+                   obledge || obltop || ksmyth || welch || pbox || catfix || catanova;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth

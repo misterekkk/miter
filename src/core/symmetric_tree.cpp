@@ -21,6 +21,7 @@
 #endif
 
 #include "core/categorical.hpp"
+#include "core/exp_cat.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_noise.hpp"
 #include "core/rng.hpp"
@@ -663,6 +664,9 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.step = true;
         } else if (tok == "catfix") {
             cfg.catfix = true;
+        } else if (tok == "catanova") {
+            cfg.catanova = true;
+            cfg.catfix = true; // the prototype's ranking: ordered binaries, 0.5 q^2 T_shr for ANOVA
         } else if (tok == "core") {
             cfg.wy = cfg.ebdq = cfg.bp = true;
         } else if (tok == "all") {
@@ -673,6 +677,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
                 "phi, sparsebin, stop, mccal, catsc, obl, wy, ebdq, bp, "
                 "core, step, ebdqw, oblkne, oblraw, obldual0, oblnan0, "
                 "oblfine, pair, obledge, obltop, oblfaith, ksmyth, welch, pbox, regfaith, catfix, "
+                "catanova, "
                 "got " +
                 s);
         }
@@ -710,6 +715,9 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     }
     if (cfg.step && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: step needs wy (or core)");
+    }
+    if (cfg.catanova && !cfg.wy) {
+        throw std::invalid_argument("MITER_EXP_BRD: catanova needs wy (or core)");
     }
     if (cfg.catfix && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: catfix needs wy (or core)");
@@ -1741,6 +1749,14 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
 
         SymSplitChoice choice;
+        // MITER_EXP_BRD=catanova: the scan's best categorical (binary columns) and every ANOVA
+        // column's partition with its ln p, for wy's pick.
+        struct CatAv {
+            CatSplitCandidate cand;
+            double lp = 0.0;
+        };
+        CatSplitCandidate cat_plain;
+        std::vector<CatAv> cat_avs;
         // A1-SF: the largest gain of any family this level (min_gain_to_split's test, see above).
         double a1sf_level_gain = -std::numeric_limits<double>::infinity();
         // PSEL: families are ranked by gain - pen_nu * pen(family); 0 when off (rank = gain).
@@ -2184,6 +2200,69 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
 
         // 2. Categorical K1 splits.
+        // MITER_EXP_BRD=catanova: a column with >= 3 categories (sym.a1_codes: the categories that
+        // hold training rows; by column type, as the prototype's cat_multi_cols) gets the
+        // prototype's ANOVA-EB (exp_cat::cat_anova) on its level histogram instead of the scan.
+        // The engine's units: Var(g) = phi_l h (ug_phi), so u = h; the cap L = rows x sh_hcap.
+        const bool cat_av_on = sym.brd.catanova && wy && pqp != nullptr;
+        const auto cat_is_av = [&](std::uint32_t f) {
+            return cat_av_on && f < sym.a1_codes.size() && sym.a1_codes[f] >= 3.0;
+        };
+        const auto cat_av_eval = [&](std::uint32_t f, std::uint16_t nb, const HistBin* fh,
+                                     CatSplitCandidate& cand) {
+            const std::size_t m = n_leaves * nb;
+            std::vector<double> hg(m);
+            std::vector<double> hh(m);
+            std::vector<double> hl(m);
+            std::vector<std::int32_t> hc(m);
+            std::vector<std::int64_t> tc(nb, 0);
+            for (std::size_t i = 0; i < m; ++i) {
+                hg[i] = fh[i].g;
+                hh[i] = fh[i].h;
+                hc[i] = fh[i].c;
+                hl[i] = static_cast<double>(fh[i].c) * sh_hc;
+                tc[i % nb] += fh[i].c;
+            }
+            double ll[kSymMaxLeaves];
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                ll[l] = static_cast<double>(leaf_c[l]) * sh_hc;
+            }
+            exp_cat::AnovaIn in;
+            in.n_leaves = n_leaves;
+            in.nb = nb;
+            in.hg = hg.data();
+            in.hh = hh.data();
+            in.hu = hh.data();
+            in.hL = hl.data();
+            in.hc = hc.data();
+            in.leaf_g = leaf_g;
+            in.leaf_h = leaf_h;
+            in.leaf_u = leaf_h;
+            in.leaf_L = ll;
+            in.leaf_c = leaf_c;
+            in.phi = sym.ug_phi.data();
+            in.R = sh_r;
+            in.min_c = std::max<std::int32_t>(min_c, 1);
+            in.use_svd = !in_cal; // the prototype's shadows order by alpha only
+            in.kappa4 = (sym.brd.pbox && sym.brd_reg) ? sym.brd_k4cat : 0.0;
+            in.lim = params.max_cat_threshold;
+            exp_cat::AnovaOut o = exp_cat::cat_anova(in);
+            cand = CatSplitCandidate{};
+            if (!o.none && !o.gated) {
+                cand.feature = f;
+                cand.gain = o.T;
+                cand.default_go_left = (o.h_left >= (total_h - o.h_left));
+                for (std::size_t b = 0; b < nb; ++b) {
+                    if (o.left[b] != 0U || (tc[b] <= 0 && cand.default_go_left)) {
+                        cat_bitset_set(cand.left_bitset, static_cast<std::uint8_t>(b));
+                    }
+                }
+                cand.valid = true;
+            }
+            return o;
+        };
+        std::vector<exp_cat::AnovaOut> av_res(cat_av_on ? n_cat_act : 0U);
+        std::vector<CatSplitCandidate> av_cand(cat_av_on ? n_cat_act : 0U);
         if (n_cat_act > 0U) {
             double cat_score = choice.cat.gain;
             if (n_threads > 1 && n_cat_act >= 2U && n_root * n_cat_act >= 20000U) {
@@ -2211,6 +2290,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     build_sym_feature_hist(col, rows, n_root, is_contiguous, leaf_ids, g_seq, h_seq,
                                            d, depth_limit, n_leaves, nb, false, 1, n_small,
                                            small_bit, sym, hist_f, prev_f, leaf_c);
+                    if (cat_is_av(f)) {
+                        av_res[idx] = cat_av_eval(f, nb, hist_f, av_cand[idx]);
+                        continue;
+                    }
                     HistBin* qh_f = nullptr;
                     if (ug_mode > 0) {
                         qh_f = sym.ug_qhist.data() + tid * 4U * sym.max_level_leaves * 256U;
@@ -2233,7 +2316,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             } else {
                 HistBin* hist_f = sym.axis_multi_hists.data();
                 const bool allow_wave = (n_cat_act == 1U);
-                for (const std::uint32_t f : active_cat) {
+                for (std::size_t idx = 0; idx < n_cat_act; ++idx) {
+                    const std::uint32_t f = active_cat[idx];
                     const std::uint16_t nb = ws.layout.num_regular_bins[f];
                     HistBin* prev_f = sym.use_axis_sub
                                           ? (sym.prev_axis_hists.data() +
@@ -2243,6 +2327,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     build_sym_feature_hist(col, rows, n_root, is_contiguous, leaf_ids, g_seq, h_seq,
                                            d, depth_limit, n_leaves, nb, allow_wave, n_threads,
                                            n_small, small_bit, sym, hist_f, prev_f, leaf_c);
+                    if (cat_is_av(f)) {
+                        av_res[idx] = cat_av_eval(f, nb, hist_f, av_cand[idx]);
+                        continue;
+                    }
                     HistBin* qh_f = nullptr;
                     if (ug_mode > 0) {
                         qh_f = sym.ug_qhist.data();
@@ -2256,6 +2344,28 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         const double sc = c.gain - cat_pen(f, c.gain);
                         if (sc > cat_score) {
                             choice.cat = c;
+                            cat_score = sc;
+                        }
+                    }
+                }
+            }
+            if (cat_av_on) {
+                // Every ANOVA column's ln p goes to Storey's list (gated ones too, as the
+                // prototype's pvals); the family's winner for the shadows (and a non-wy reader) is
+                // the best by A1's score T - nu (-2 ln p); wy's pick ranks every column below.
+                cat_plain = choice.cat;
+                for (std::size_t idx = 0; idx < n_cat_act; ++idx) {
+                    const exp_cat::AnovaOut& o = av_res[idx];
+                    if (!cat_is_av(active_cat[idx]) || o.none) {
+                        continue;
+                    }
+                    sym.brd_lps.push_back(o.lp);
+                    sym.brd_lp_obl.push_back(0);
+                    if (av_cand[idx].valid) {
+                        cat_avs.push_back(CatAv{av_cand[idx], o.lp});
+                        const double sc = o.T + a1_nu * 2.0 * o.lp;
+                        if (sc > cat_score) {
+                            choice.cat = av_cand[idx];
                             cat_score = sc;
                         }
                     }
@@ -2405,6 +2515,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             double best_u = -std::numeric_limits<double>::infinity();
             double max_u = -std::numeric_limits<double>::infinity();
             NodeKind best_kind = choice.kind;
+            int cur_cat = -1;  // catanova: the ANOVA candidate being considered (-1: the scan's)
+            int best_cat = -1; // ... and the one that won
             const auto consider = [&](NodeKind kind, double lp, double gain, bool is_cat,
                                       double pen) {
                 const double u = -lp;
@@ -2426,6 +2538,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     best_risk = risk;
                     best_u = u;
                     best_kind = kind;
+                    best_cat = cur_cat;
                 }
             };
             if (choice.axis.valid) {
@@ -2433,18 +2546,25 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 consider(NodeKind::Axis, lp_of(exp_a1::Family::Scan, k, choice.axis.gain),
                          choice.axis.gain, false, 0.0);
             }
-            if (choice.cat.valid) {
-                const double n_cats = sym.a1_codes[choice.cat.feature];
+            const CatSplitCandidate& cat_sc = cat_av_on ? cat_plain : choice.cat;
+            if (cat_sc.valid) {
+                const double n_cats = sym.a1_codes[cat_sc.feature];
                 const bool oh = cat_onehot(n_cats);
-                pb_va = pbox_va_of(choice.cat.feature);
-                const double lp =
-                    (ebcat_pen && !oh)
-                        ? lp_of(exp_a1::Family::Scan, ebcat_cuts(n_cats), choice.cat.gain)
-                        : lp_of(oh ? exp_a1::Family::OneHot : exp_a1::Family::Grouped, n_cats,
-                                choice.cat.gain);
-                consider(NodeKind::Categorical, lp, choice.cat.gain, !(sym.brd.catfix && oh), 0.0);
+                pb_va = pbox_va_of(cat_sc.feature);
+                const double lp = (ebcat_pen && !oh)
+                                      ? lp_of(exp_a1::Family::Scan, ebcat_cuts(n_cats), cat_sc.gain)
+                                      : lp_of(oh ? exp_a1::Family::OneHot : exp_a1::Family::Grouped,
+                                              n_cats, cat_sc.gain);
+                consider(NodeKind::Categorical, lp, cat_sc.gain, !(sym.brd.catfix && oh), 0.0);
                 pb_va = 1.0;
             }
+            // catanova: every ANOVA column with a partition, on 0.5 q^2 T_shr (catfix's grouped
+            // risk; the prototype's cat branch of Pass 2).
+            for (std::size_t j = 0; j < cat_avs.size(); ++j) {
+                cur_cat = static_cast<int>(j);
+                consider(NodeKind::Categorical, cat_avs[j].lp, cat_avs[j].cand.gain, true, 0.0);
+            }
+            cur_cat = -1;
             if (choice.oblique.valid) {
                 const double lp = exp_a1::log_sidak(
                     lp_of(exp_a1::Family::Scan, obl_k(choice.oblique), choice.oblique.gain), lt_ob);
@@ -2457,6 +2577,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                          choice.ctr.gain, false, 0.0);
             }
             choice.kind = best_kind;
+            if (cat_av_on && best_kind == NodeKind::Categorical) {
+                choice.cat =
+                    (best_cat >= 0) ? cat_avs[static_cast<std::size_t>(best_cat)].cand : cat_plain;
+            }
             choice.gain = (best_kind == NodeKind::Axis)          ? choice.axis.gain
                           : (best_kind == NodeKind::Categorical) ? choice.cat.gain
                           : (best_kind == NodeKind::Oblique)     ? choice.oblique.gain
