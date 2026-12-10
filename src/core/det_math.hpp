@@ -238,4 +238,52 @@ inline double sigmoid_det(double z) noexcept {
     return 1.0 / (1.0 + exp_det(-z));
 }
 
+// sin(x) and cos(x) for |x| up to ~1e5 (the RNG's Box-Muller angles are in [0, 2 pi)): Cody-Waite
+// reduction by pi/2 in three parts (k * kPio2Hi and k * kPio2Mid exact for |k| < 2^20), then Taylor
+// series on |r| <= pi/4 to r^17 / r^18 (truncation < 1e-19), quadrant by k mod 4.
+inline void sincos_det(double x, double& s, double& c) noexcept {
+    if (!std::isfinite(x)) {
+        s = std::numeric_limits<double>::quiet_NaN();
+        c = s;
+        return;
+    }
+    constexpr double kTwoOverPi = 0.63661977236758134307553505349006;
+    constexpr double kPio2Hi = 1.57079632673412561417e+00;  // fdlibm pio2_1 (33 bits)
+    constexpr double kPio2Mid = 6.07710050650619224932e-11; // pio2_2 (33 bits)
+    constexpr double kPio2Lo = 2.02226624879595063154e-21;  // pio2_2t
+    const double k = std::floor(x * kTwoOverPi + 0.5);
+    const double r = ((x - k * kPio2Hi) - k * kPio2Mid) - k * kPio2Lo;
+    const double r2 = r * r;
+    const double r4 = r2 * r2;
+    const double r8 = r4 * r4;
+    // sin r = r (1 + r2 P(r2)), P's coefficients (-1)^j / (2j+1)!, j = 1..8, by Estrin.
+    const double sa0 = (-1.0 / 6.0) + r2 * (1.0 / 120.0);
+    const double sa1 = (-1.0 / 5040.0) + r2 * (1.0 / 362880.0);
+    const double sa2 = (-1.0 / 39916800.0) + r2 * (1.0 / 6227020800.0);
+    const double sa3 = (-1.0 / 1307674368000.0) + r2 * (1.0 / 355687428096000.0);
+    const double sp = (sa0 + r4 * sa1) + r8 * (sa2 + r4 * sa3);
+    const double sn = r + r * (r2 * sp);
+    // cos r = 1 - r2 / 2 + r4 Q(r2), Q's coefficients (-1)^j / (2j)!, j = 2..9.
+    const double ca0 = (1.0 / 24.0) + r2 * (-1.0 / 720.0);
+    const double ca1 = (1.0 / 40320.0) + r2 * (-1.0 / 3628800.0);
+    const double ca2 = (1.0 / 479001600.0) + r2 * (-1.0 / 87178291200.0);
+    const double ca3 = (1.0 / 20922789888000.0) + r2 * (-1.0 / 6402373705728000.0);
+    const double cq = (ca0 + r4 * ca1) + r8 * (ca2 + r4 * ca3);
+    const double cs = (1.0 - 0.5 * r2) + r4 * cq;
+    const double q = k - 4.0 * std::floor(k * 0.25); // k mod 4, exact
+    if (q == 0.0) {
+        s = sn;
+        c = cs;
+    } else if (q == 1.0) {
+        s = cs;
+        c = -sn;
+    } else if (q == 2.0) {
+        s = -sn;
+        c = -cs;
+    } else {
+        s = -cs;
+        c = sn;
+    }
+}
+
 } // namespace miter::detm

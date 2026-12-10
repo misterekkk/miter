@@ -2,6 +2,7 @@
 // (a reference only; bit-identity with it is not a goal), special values, and pinned bit patterns
 // that every platform must reproduce (the point of the functions).
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -121,6 +122,32 @@ TEST(DetMath, ErfcMatchesLibm) {
 
 // The bits every platform must produce (computed once; a change here means the functions changed,
 // which changes every BRD fit's hashes too).
+TEST(DetMath, SinCosMatchesLibm) {
+    double max_err = 0.0;
+    for (int i = -20000; i <= 20000; ++i) {
+        const double x = static_cast<double>(i) * 3.3e-4 * 3.0; // [-19.8, 19.8]
+        double s = 0.0;
+        double c = 0.0;
+        dm::sincos_det(x, s, c);
+        max_err = std::max(max_err, std::fabs(s - std::sin(x)));
+        max_err = std::max(max_err, std::fabs(c - std::cos(x)));
+    }
+    EXPECT_LT(max_err, 4e-16);
+    double s = 1.0;
+    double c = 1.0;
+    dm::sincos_det(0.0, s, c);
+    EXPECT_EQ(s, 0.0);
+    EXPECT_EQ(c, 1.0);
+    std::uint64_t h = 1469598103934665603ULL;
+    for (const double x : {0.1, 0.7, 1.3, 2.5, 3.9, 5.5, 6.2}) {
+        dm::sincos_det(x, s, c);
+        h = (h ^ std::bit_cast<std::uint64_t>(s)) * 1099511628211ULL;
+        h = (h ^ std::bit_cast<std::uint64_t>(c)) * 1099511628211ULL;
+    }
+    std::printf("sincos pinned hash %016llx\n", static_cast<unsigned long long>(h));
+    EXPECT_EQ(h, 0xa9a8cd92b2ec8582ULL) << "update the pin only when det_math changes on purpose";
+}
+
 TEST(DetMath, PinnedBits) {
     const auto bits = [](double v) { return std::bit_cast<std::uint64_t>(v); };
     const double xs[] = {0.1, 0.7, 1.3, 2.5, 10.0, 123.456, 1e-7, 1e10};
