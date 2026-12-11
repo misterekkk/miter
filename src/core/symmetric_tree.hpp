@@ -298,6 +298,12 @@ struct SymmetricWorkspace {
         // freedom (sum B)^2 / sum B^2: rare levels that the EB shrinks away stop counting as full
         // degrees of freedom (exp_cat::AnovaIn::eff_df).
         bool catdf = false;
+        // MITER_EXP_BRD=catpool (needs catanova; notes/catpool): the ANOVA's leaf x category test
+        // spends the main effect's degrees of freedom as the EB shrinks the levels (level b
+        // spends (2 B_b - B_b^2)(1 - W_b / sum W), not 1): the joint test is the shrunk main
+        // effect's share of Q_a plus the shrunk fit's residual on sum_l (cells_l - 1) degrees of
+        // freedom, and tau_g^2 uses the residual's df (exp_cat::AnovaIn::pool_df).
+        bool catpool = false;
         // MITER_EXP_BRD=sbtau (needs wy; notes/port_fix, Gemini fix A3): a level's tau^2 of its
         // main effect and interactions from the smooth Strawderman-Berger shrinkage
         // (exp_sb::sb_tau2) instead of q_d (c - df)_+ nu / W.
@@ -315,7 +321,7 @@ struct SymmetricWorkspace {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
                    obledge || obltop || ksmyth || welch || pbox || catfix || catanova || paircat ||
-                   ctrbrd || ctrnoj || catdf || sbtau || shexbp || deff;
+                   ctrbrd || ctrnoj || catdf || catpool || sbtau || shexbp || deff;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth

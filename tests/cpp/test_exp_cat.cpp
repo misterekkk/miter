@@ -429,4 +429,238 @@ TEST(ExpCat, EmptyLeafCellsReadAsZeros) {
     }
 }
 
+// MITER_EXP_BRD=catpool: the leaf x category test on the degrees of freedom the EB shrinkage
+// spends (exp_cat::AnovaIn::pool_df), against notes/catpool/cat_pool_ref.py: the same prototype
+// functions with the three catpool edits applied to their source. Cases: kCases plus three with
+// rare cells (1-3 rows per cell, regenerated from a second splitmix64 stream, seed + 1000).
+const CaseDef kRare[] = {
+    {21, 4, 16, 0.0, 1.0, 1.5, 1.0, 0.0, 1, 0.3},
+    {22, 8, 12, 1.0, 1.0, 2.0, 1.5, 0.0, 1, 0.4},
+    {23, 2, 20, 0.0, 1.0, 0.0, 2.0, 2.5, 1, 0.2},
+};
+
+Data make_rare(const CaseDef& c) {
+    Data d = make(c);
+    Rng r{c.seed + 1000U};
+    const double lconst = (c.R > 0.0) ? 0.25 : 1.0;
+    const std::size_t nl = c.nl;
+    const std::size_t nb = c.nb;
+    for (std::size_t i = 0; i < nl * nb; ++i) {
+        if (d.hc[i] > 0) {
+            const int cnt = 1 + static_cast<int>(r.unif() * 3.0);
+            const double f = static_cast<double>(cnt) / static_cast<double>(d.hc[i]);
+            d.hg[i] *= f;
+            d.hh[i] *= f;
+            d.hc[i] = cnt;
+        }
+    }
+    for (std::size_t l = 0; l < nl; ++l) {
+        d.lg[l] = d.lh[l] = d.lu[l] = d.lL[l] = 0.0;
+        d.lc[l] = 0;
+        for (std::size_t b = 0; b < nb; ++b) {
+            const std::size_t i = l * nb + b;
+            d.hu[i] = d.hh[i] / c.alpha;
+            d.hL[i] = d.hc[i] * lconst;
+            d.lg[l] += d.hg[i];
+            d.lh[l] += d.hh[i];
+            d.lu[l] += d.hu[i];
+            d.lL[l] += d.hL[i];
+            d.lc[l] += d.hc[i];
+        }
+    }
+    return d;
+}
+
+// python3 notes/catpool/cat_pool_ref.py
+const Expect kPoolExpect[] = {
+    // case 0
+    {false,
+     false,
+     -1.3712092606508759,
+     {0, 0, 1, 1, 0, 1},
+     0.21738313053382974,
+     1.3293603402577518,
+     1,
+     6.2673235610753597,
+     0,
+     4.4890824961747393,
+     4.4890824961747393},
+    // case 1
+    {false, true, -0.46712740872407532, {}, 0, 0, 0, 0, 0, 0, 0},
+    // case 2
+    {false,
+     false,
+     -2.5672778513236771,
+     {0, 1, 1, 1, 1, 0, 0, 1},
+     3.2746418840479334,
+     3.6580030644353658,
+     4,
+     15.347723386519361,
+     11.182703909946202,
+     16.501396316870789,
+     14.119584440181386},
+    // case 3
+    {false,
+     false,
+     -4.7022005612957027,
+     {1, 1, 1, 0, 1, 1, 0},
+     3.2747488389958108,
+     1.9075742229472634,
+     4,
+     16.29473411548058,
+     12.118327161654078,
+     24.174601119374824,
+     0.18671747291069363},
+    // case 4
+    {false,
+     false,
+     -11.146724023505554,
+     {0, 0, 0, 0, 1, 0, 0, 1, 1},
+     25.451441437390891,
+     2.6549281339058517,
+     2,
+     45.395737200615251,
+     21.621948150012589,
+     30.26532407284251,
+     30.070365458112331},
+    // case 5
+    {false, true, 0, {}, 0, 0, 0, 0, 0, 0, 0},
+    // case 6
+    {false,
+     false,
+     -0.82883028857907426,
+     {1, 1, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0},
+     0.27950345003047183,
+     5.0548078274228541,
+     8,
+     46.97708914664306,
+     40.940378287103357,
+     16.995268090309978,
+     10.549387402655395},
+    // rare case 0: seed 21
+    {false,
+     false,
+     -2.9880934586122421,
+     {0, 1, 1, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0, 0},
+     5.5521387479022728,
+     4.8689442460522132,
+     4,
+     20.598709048836927,
+     15.33033771639391,
+     25.249289218099982,
+     21.066093827484092},
+    // rare case 1: seed 22
+    {false,
+     false,
+     -3.0335281938057741,
+     {0, 1, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0},
+     3.0575888553400268,
+     8.5409470071388505,
+     8,
+     4.2554907289983728,
+     3.6493211330867541,
+     20.857086954049187,
+     16.273202840541192},
+    // rare case 2: seed 23
+    {false,
+     false,
+     -5.7226631018760141,
+     {1, 0, 1, 1, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1},
+     6.5139679023059056,
+     1.600204113734371,
+     2,
+     16.956081081081081,
+     8.4351464435146433,
+     17.655946523512576,
+     15.14252497458606},
+};
+
+void check(const miter::exp_cat::AnovaOut& o, const Expect& e, std::size_t ci) {
+    ASSERT_EQ(o.none, e.none) << ci;
+    ASSERT_EQ(o.gated, e.gated) << ci;
+    expect_near(o.lp, e.lp, "lp", ci);
+    if (e.gated) {
+        return;
+    }
+    ASSERT_EQ(o.left.size(), e.mask.size()) << ci;
+    bool same = true;
+    bool comp = true;
+    for (std::size_t b = 0; b < e.mask.size(); ++b) {
+        same = same && static_cast<int>(o.left[b]) == e.mask[b];
+        comp = comp && static_cast<int>(o.left[b]) == 1 - e.mask[b];
+    }
+    EXPECT_TRUE(same || comp) << "mask case " << ci;
+    expect_near(o.T, e.T, "T", ci);
+    expect_near(o.nu, e.nu, "nu", ci);
+    EXPECT_EQ(o.s, e.s) << ci;
+    expect_near(o.W, e.W, "W", ci);
+    expect_near(o.W_int, e.W_int, "W_int", ci);
+    expect_near(o.c_tot, e.c_tot, "c_tot", ci);
+    expect_near(o.c_main, e.c_main, "c_main", ci);
+}
+
+miter::exp_cat::AnovaOut run_pool(const CaseDef& c, const Data& d, bool pool) {
+    miter::exp_cat::AnovaIn in;
+    in.n_leaves = c.nl;
+    in.nb = c.nb;
+    in.hg = d.hg.data();
+    in.hh = d.hh.data();
+    in.hu = d.hu.data();
+    in.hL = d.hL.data();
+    in.hc = d.hc.data();
+    in.leaf_g = d.lg.data();
+    in.leaf_h = d.lh.data();
+    in.leaf_u = d.lu.data();
+    in.leaf_L = d.lL.data();
+    in.leaf_c = d.lc.data();
+    in.phi = d.phi.data();
+    in.R = c.R;
+    in.min_c = c.min_c;
+    in.use_svd = true;
+    in.kappa4 = c.k4;
+    in.lim = 32;
+    in.pool_df = pool;
+    return miter::exp_cat::cat_anova(in);
+}
+
+TEST(ExpCat, PoolDfMatchesReference) {
+    constexpr std::size_t n_main = sizeof(kCases) / sizeof(kCases[0]);
+    constexpr std::size_t n_rare = sizeof(kRare) / sizeof(kRare[0]);
+    static_assert(sizeof(kPoolExpect) / sizeof(kPoolExpect[0]) == n_main + n_rare);
+    for (std::size_t ci = 0; ci < n_main; ++ci) {
+        check(run_pool(kCases[ci], make(kCases[ci]), true), kPoolExpect[ci], ci);
+    }
+    for (std::size_t k = 0; k < n_rare; ++k) {
+        check(run_pool(kRare[k], make_rare(kRare[k]), true), kPoolExpect[n_main + k], n_main + k);
+    }
+}
+
+TEST(ExpCat, PoolDfChangesOnlyTheLeafCategoryTest) {
+    // One leaf: no leaf x category test, catpool is the identity. Several leaves with rare
+    // cells: the joint test's statistic no longer counts the shrunk-away main effect twice, so
+    // its ln p is not smaller than without catpool on these cases.
+    for (const CaseDef& c : {kCases[0], kCases[1]}) {
+        const Data d = make(c);
+        const auto a = run_pool(c, d, false);
+        const auto b = run_pool(c, d, true);
+        EXPECT_EQ(a.lp, b.lp);
+        EXPECT_EQ(a.T, b.T);
+        EXPECT_EQ(a.gated, b.gated);
+    }
+    int differ = 0;
+    const auto cmp = [&differ](const CaseDef& c, const Data& d) {
+        const auto a = run_pool(c, d, false);
+        const auto b = run_pool(c, d, true);
+        differ += (a.lp != b.lp) ? 1 : 0;
+        EXPECT_GE(b.lp, a.lp - 1e-12) << c.seed;
+    };
+    for (const std::size_t ci : {2U, 3U, 4U, 6U}) {
+        cmp(kCases[ci], make(kCases[ci]));
+    }
+    for (const CaseDef& c : kRare) {
+        cmp(c, make_rare(c));
+    }
+    EXPECT_GE(differ, 3);
+}
+
 } // namespace

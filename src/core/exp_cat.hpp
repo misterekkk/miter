@@ -80,6 +80,10 @@ struct AnovaIn {
     // MITER_EXP_BRD=catdf: the main-effect test on the EB-weighted statistic sum_b B_b q_b with
     // Satterthwaite's effective degrees of freedom (sum B)^2 / sum B^2 (see cat_anova).
     bool eff_df = false;
+    // MITER_EXP_BRD=catpool: the leaf x category test spends degrees of freedom the way the EB
+    // shrinks the levels (see cat_anova): a level pulled fully to the mean adds nothing to the
+    // removed main effect, so its cells stay in the residual's degrees of freedom.
+    bool pool_df = false;
 };
 
 struct AnovaOut {
@@ -283,6 +287,23 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
             alpha_hat[b] = ba * (g_cat[b] / std::max(w_cat[b], 1e-30) - mu_a);
         }
     }
+    // catpool: each level's share of the shrunk main effect's degrees of freedom,
+    // kappa_b = (2 B_b - B_b^2) (1 - W_b / sum W) (the trace of the EB fit's hat matrix about the
+    // weighted mean: C - 1 when every B_b = 1, 0 when every level is pulled to the mean), and the
+    // matching share of Q_a, sum_b (2 B_b - B_b^2) q_b (= Q_a - the residual of the shrunk fit).
+    double df_a_shr = 0.0;
+    double q_a_shr = 0.0;
+    if (in.pool_df) {
+        for (std::size_t b = 0; b < nb; ++b) {
+            if (act[b] == 0U) {
+                continue;
+            }
+            const double ba = (tau_a2 * w_cat[b]) / std::max(tau_a2 * w_cat[b] + 1.0, 1e-30);
+            const double k = 2.0 * ba - ba * ba;
+            df_a_shr += k * (1.0 - w_cat[b] / sum_w);
+            q_a_shr += k * q_bin[b];
+        }
+    }
     double tau_g2 = 0.0;
     double q_g = 0.0;
     double df_g = 0.0;
@@ -328,7 +349,9 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
                 w_g += (hl - hl2 / std::max(hl, 1e-30)) * inv_v[l];
                 dsum += static_cast<double>(u_cnt[l] - 1);
             }
-            df_g = std::max(dsum - (static_cast<double>(c_eff) - 1.0), 0.0);
+            // catpool: q_g is the residual of the SHRUNK main effect, so it keeps the degrees of
+            // freedom the shrinkage did not spend: sum_l (cells_l - 1) - sum_b kappa_b.
+            df_g = std::max(dsum - (in.pool_df ? df_a_shr : static_cast<double>(c_eff) - 1.0), 0.0);
             if (df_g >= 1.0 && w_g > 0.0) {
                 tau_g2 = std::max(0.0, (q_g - df_g) / w_g);
             }
@@ -362,8 +385,13 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
             q_a_t = 0.0;
         }
     }
-    const double df_tot = df_a + df_g;
-    const double q_tot = q_a_t + ((df_g >= 1.0) ? q_g : 0.0);
+    // The joint (main + leaf x category) test. catpool: the shrunk main effect's share plus the
+    // residual of the shrunk fit, on its df_a_shr + df_g degrees of freedom (= sum_l (cells_l - 1),
+    // the full within-leaf level test). Without it, the unshrunk Q_a (C - 1) plus the residual of
+    // the shrunk fit counts the shrunk-away part of the main effect twice (null p-values far too
+    // small at depth >= 1; notes/catpool/calib_null.txt).
+    const double df_tot = in.pool_df ? df_a_shr + df_g : df_a + df_g;
+    const double q_tot = in.pool_df ? q_a_shr + q_g : q_a_t + ((df_g >= 1.0) ? q_g : 0.0);
     double lp = 0.0;
     if (in.kappa4 > 0.0) {
         // Pitman-Box: Var_H0(Q) = 2 df + kappa4 (sum 1 / n_c - (2 C - 1) / N).

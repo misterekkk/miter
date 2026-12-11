@@ -676,6 +676,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.ctrbrd = true;
         } else if (tok == "catdf") {
             cfg.catdf = true;
+        } else if (tok == "catpool") {
+            cfg.catpool = true;
         } else if (tok == "sbtau") {
             cfg.sbtau = true;
         } else if (tok == "shexbp") {
@@ -694,14 +696,15 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
         } else if (tok == "all") {
             cfg.units = cfg.phi = cfg.sparsebin = cfg.stop = cfg.mccal = cfg.catsc = cfg.obl = true;
         } else {
-            throw std::invalid_argument("MITER_EXP_BRD: expected 0, all or a comma list of units, "
-                                        "phi, sparsebin, stop, stopv, mccal, catsc, obl, wy, ebdq, "
-                                        "bp, core, step, ebdqw, oblkne, oblraw, obldual0, oblnan0, "
-                                        "oblfine, pair, pairall, obledge, obltop, oblfaith, "
-                                        "ksmyth, welch, pbox, regfaith, catfix, "
-                                        "catanova, paircat, catdf, ctrbrd, ctrnoj, sbtau, shexbp, "
-                                        "deff, got " +
-                                        s);
+            throw std::invalid_argument(
+                "MITER_EXP_BRD: expected 0, all or a comma list of units, "
+                "phi, sparsebin, stop, stopv, mccal, catsc, obl, wy, ebdq, "
+                "bp, core, step, ebdqw, oblkne, oblraw, obldual0, oblnan0, "
+                "oblfine, pair, pairall, obledge, obltop, oblfaith, "
+                "ksmyth, welch, pbox, regfaith, catfix, "
+                "catanova, paircat, catdf, catpool, ctrbrd, ctrnoj, sbtau, shexbp, "
+                "deff, got " +
+                s);
         }
         pos = end + 1U;
     }
@@ -754,6 +757,9 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     }
     if (cfg.catdf && !cfg.catanova) {
         throw std::invalid_argument("MITER_EXP_BRD: catdf needs catanova");
+    }
+    if (cfg.catpool && !cfg.catanova) {
+        throw std::invalid_argument("MITER_EXP_BRD: catpool needs catanova");
     }
     if (cfg.sbtau && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: sbtau needs wy (or core)");
@@ -2454,6 +2460,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             in.use_svd = !in_cal; // the prototype's shadows order by alpha only
             in.kappa4 = (sym.brd.pbox && sym.brd_reg) ? sym.brd_k4cat : 0.0;
             in.eff_df = sym.brd.catdf;
+            in.pool_df = sym.brd.catpool;
             in.lim = params.max_cat_threshold;
             exp_cat::AnovaOut o = exp_cat::cat_anova(in);
             cand = CatSplitCandidate{};
