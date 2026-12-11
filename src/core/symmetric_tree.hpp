@@ -207,6 +207,8 @@ struct SymmetricWorkspace {
     // (pbox).
     bool brd_reg = false;
     double brd_k4cat = 0.0;
+    // MITER_EXP_BRD=catbin: the level's pooled within-leaf excess kurtosis, sign kept.
+    double brd_k4bin = 0.0;
     // MITER_EXP_SMALLH (research switch, off by default; needs MITER_EXP_UGAIN=pq): every
     // estimate that uses a unit's hessian sum H as its information uses the secant information
     // exp_noise::sec_h(G, H, sh_r) instead (leaf values, the debiased gains and their pooled Q,
@@ -304,6 +306,12 @@ struct SymmetricWorkspace {
         // effect's share of Q_a plus the shrunk fit's residual on sum_l (cells_l - 1) degrees of
         // freedom, and tau_g^2 uses the residual's df (exp_cat::AnovaIn::pool_df).
         bool catpool = false;
+        // MITER_EXP_BRD=catbin (needs catpool; notes/catbin): for a Bernoulli / softmax loss
+        // (R > 0) the ANOVA's test in the score form G^2 / H (exact null mean, unlike the sc_2ll
+        // form in 1-3-row cells), referred to the scaled chi-square with the level's pooled
+        // kurtosis (sign kept) and cell sizes in rows (exp_cat::AnovaIn::score; brd_k4bin).
+        // Squared loss: catpool unchanged.
+        bool catbin = false;
         // MITER_EXP_BRD=sbtau (needs wy; notes/port_fix, Gemini fix A3): a level's tau^2 of its
         // main effect and interactions from the smooth Strawderman-Berger shrinkage
         // (exp_sb::sb_tau2) instead of q_d (c - df)_+ nu / W.
@@ -321,7 +329,7 @@ struct SymmetricWorkspace {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
                    obledge || obltop || ksmyth || welch || pbox || catfix || catanova || paircat ||
-                   ctrbrd || ctrnoj || catdf || catpool || sbtau || shexbp || deff;
+                   ctrbrd || ctrnoj || catdf || catpool || catbin || sbtau || shexbp || deff;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth

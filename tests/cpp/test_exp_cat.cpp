@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 #include <vector>
 
+#include "core/exp_brd.hpp"
 #include "core/exp_cat.hpp"
 
 namespace {
@@ -661,6 +662,409 @@ TEST(ExpCat, PoolDfChangesOnlyTheLeafCategoryTest) {
         cmp(c, make_rare(c));
     }
     EXPECT_GE(differ, 3);
+}
+
+// MITER_EXP_BRD=catbin: the score form of the test (statistics and EB moments G^2 / H on the raw
+// hessian) on catpool's degrees of freedom, referred to the scaled chi-square with the given
+// kappa4 (sign kept) and cell sizes in rows. Reference: notes/catbin/cat_bin_ref.py (the
+// prototype's catpool-patched eval_cat_v21 at use_secant_dl=False with the Pitman-Box edits), on
+// every case at its own kappa4, at -1.3 and at +4.
+const Expect kBinExpect[] = {
+    // ---- kappa4 = own ----
+    // case 0
+    {false,
+     false,
+     -1.8286765520256181,
+     {0, 0, 1, 1, 0, 1},
+     0.77419785932510088,
+     1.3293603402577518,
+     1,
+     6.2673235610753597,
+     0,
+     4.4890824961747393,
+     4.4890824961747393},
+    // case 1
+    {false, true, -0.58220427551453857, {}, 0, 0, 0, 0, 0, 0, 0},
+    // case 2
+    {false,
+     false,
+     -4.895148766206411,
+     {0, 1, 1, 1, 1, 0, 0, 1},
+     5.7026327080097321,
+     3.6580030644353658,
+     4,
+     15.347723386519357,
+     11.182703909946198,
+     16.501396316870796,
+     14.119584440181391},
+    // case 3
+    {false,
+     false,
+     -6.5909595613084857,
+     {0, 0, 0, 1, 0, 0, 1},
+     3.8979575721370781,
+     1.9075742229472634,
+     4,
+     16.29473411548058,
+     12.118327161654078,
+     24.174601119374813,
+     0.1867174729106936},
+    // case 4
+    {false,
+     false,
+     -11.146724023505554,
+     {0, 0, 0, 0, 1, 0, 0, 1, 1},
+     25.451441437390891,
+     2.6549281339058517,
+     2,
+     45.395737200615251,
+     21.621948150012589,
+     30.26532407284251,
+     30.070365458112331},
+    // case 5
+    {false, true, 0, {}, 0, 0, 0, 0, 0, 0, 0},
+    // case 6
+    {false,
+     false,
+     -1.3716167865425275,
+     {0, 0, 1, 1, 1, 0, 1, 0, 0, 1, 1, 1},
+     1.4036959732386181,
+     5.0548078274228532,
+     8,
+     48.147735877570099,
+     41.993721700013651,
+     17.682222899762593,
+     9.9146055387588081},
+    // rare case 0: seed 21
+    {false,
+     false,
+     -2.9880934586122421,
+     {0, 1, 1, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0, 0},
+     5.5521387479022728,
+     4.8689442460522132,
+     4,
+     20.598709048836927,
+     15.33033771639391,
+     25.249289218099982,
+     21.066093827484092},
+    // rare case 1: seed 22
+    {false,
+     false,
+     -6.2787032009931742,
+     {1, 0, 1, 0, 1, 1, 1, 1, 0, 0, 1, 1},
+     7.4828729115196637,
+     8.5409470071388505,
+     8,
+     4.2554907289983728,
+     3.6493211330867541,
+     20.857086954049194,
+     16.273202840541192},
+    // rare case 2: seed 23
+    {false,
+     false,
+     -5.7226631018760141,
+     {1, 0, 1, 1, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1},
+     6.5139679023059056,
+     1.600204113734371,
+     2,
+     16.956081081081081,
+     8.4351464435146433,
+     17.655946523512576,
+     15.14252497458606},
+    // ---- kappa4 = -1.3 ----
+    // case 0
+    {false,
+     false,
+     -1.8431327532251585,
+     {0, 0, 1, 1, 0, 1},
+     0.77419785932510088,
+     1.3293603402577518,
+     1,
+     6.2673235610753597,
+     0,
+     4.4890824961747393,
+     4.4890824961747393},
+    // case 1
+    {false, true, -0.57082245226268113, {}, 0, 0, 0, 0, 0, 0, 0},
+    // case 2
+    {false,
+     false,
+     -5.1202861154835162,
+     {0, 1, 1, 1, 1, 0, 0, 1},
+     5.7026327080097321,
+     3.6580030644353658,
+     4,
+     15.347723386519357,
+     11.182703909946198,
+     16.501396316870796,
+     14.119584440181391},
+    // case 3
+    {false,
+     false,
+     -6.9625838720312991,
+     {0, 0, 0, 1, 0, 0, 1},
+     3.8979575721370781,
+     1.9075742229472634,
+     4,
+     16.29473411548058,
+     12.118327161654078,
+     24.174601119374813,
+     0.1867174729106936},
+    // case 4
+    {false,
+     false,
+     -11.581963686500236,
+     {0, 0, 0, 0, 1, 0, 0, 1, 1},
+     25.451441437390891,
+     2.6549281339058517,
+     2,
+     45.395737200615251,
+     21.621948150012589,
+     30.26532407284251,
+     30.070365458112331},
+    // case 5
+    {false, true, 0, {}, 0, 0, 0, 0, 0, 0, 0},
+    // case 6
+    {false,
+     false,
+     -1.4179354442185046,
+     {0, 0, 1, 1, 1, 0, 1, 0, 0, 1, 1, 1},
+     1.4036959732386181,
+     5.0548078274228532,
+     8,
+     48.147735877570099,
+     41.993721700013651,
+     17.682222899762593,
+     9.9146055387588081},
+    // rare case 0: seed 21
+    {false,
+     false,
+     -3.285867084386723,
+     {0, 1, 1, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0, 0},
+     5.5521387479022728,
+     4.8689442460522132,
+     4,
+     20.598709048836927,
+     15.33033771639391,
+     25.249289218099982,
+     21.066093827484092},
+    // rare case 1: seed 22
+    {false,
+     false,
+     -6.7762295388297078,
+     {1, 0, 1, 0, 1, 1, 1, 1, 0, 0, 1, 1},
+     7.4828729115196637,
+     8.5409470071388505,
+     8,
+     4.2554907289983728,
+     3.6493211330867541,
+     20.857086954049194,
+     16.273202840541192},
+    // rare case 2: seed 23
+    {false,
+     false,
+     -12.582282769340441,
+     {1, 0, 1, 1, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1},
+     6.5139679023059056,
+     1.600204113734371,
+     2,
+     16.956081081081081,
+     8.4351464435146433,
+     17.655946523512576,
+     15.14252497458606},
+    // ---- kappa4 = 4.0 ----
+    // case 0
+    {false,
+     false,
+     -1.7894992400671841,
+     {0, 0, 1, 1, 0, 1},
+     0.77419785932510088,
+     1.3293603402577518,
+     1,
+     6.2673235610753597,
+     0,
+     4.4890824961747393,
+     4.4890824961747393},
+    // case 1
+    {false, true, -0.61447886849349598, {}, 0, 0, 0, 0, 0, 0, 0},
+    // case 2
+    {false,
+     false,
+     -4.711449698560136,
+     {0, 1, 1, 1, 1, 0, 0, 1},
+     5.7026327080097321,
+     3.6580030644353658,
+     4,
+     15.347723386519357,
+     11.182703909946198,
+     16.501396316870796,
+     14.119584440181391},
+    // case 3
+    {false,
+     false,
+     -5.697186091549538,
+     {0, 0, 0, 1, 0, 0, 1},
+     3.8979575721370781,
+     1.9075742229472634,
+     4,
+     16.29473411548058,
+     12.118327161654078,
+     24.174601119374813,
+     0.1867174729106936},
+    // case 4
+    {false,
+     false,
+     -10.507142505691464,
+     {0, 0, 0, 0, 1, 0, 0, 1, 1},
+     25.451441437390891,
+     2.6549281339058517,
+     2,
+     45.395737200615251,
+     21.621948150012589,
+     30.26532407284251,
+     30.070365458112331},
+    // case 5
+    {false, true, 0, {}, 0, 0, 0, 0, 0, 0, 0},
+    // case 6
+    {false,
+     false,
+     -1.3013650929262748,
+     {0, 0, 1, 1, 1, 0, 1, 0, 0, 1, 1, 1},
+     1.4036959732386181,
+     5.0548078274228532,
+     8,
+     48.147735877570099,
+     41.993721700013651,
+     17.682222899762593,
+     9.9146055387588081},
+    // rare case 0: seed 21
+    {false,
+     false,
+     -2.4038675777688949,
+     {0, 1, 1, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0, 0},
+     5.5521387479022728,
+     4.8689442460522132,
+     4,
+     20.598709048836927,
+     15.33033771639391,
+     25.249289218099982,
+     21.066093827484092},
+    // rare case 1: seed 22
+    {false,
+     false,
+     -5.190255906829691,
+     {1, 0, 1, 0, 1, 1, 1, 1, 0, 0, 1, 1},
+     7.4828729115196637,
+     8.5409470071388505,
+     8,
+     4.2554907289983728,
+     3.6493211330867541,
+     20.857086954049194,
+     16.273202840541192},
+    // rare case 2: seed 23
+    {false,
+     false,
+     -4.8530213800928967,
+     {1, 0, 1, 1, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1},
+     6.5139679023059056,
+     1.600204113734371,
+     2,
+     16.956081081081081,
+     8.4351464435146433,
+     17.655946523512576,
+     15.14252497458606},
+};
+
+miter::exp_cat::AnovaOut run_bin(const CaseDef& c, const Data& d, double k4, bool score) {
+    miter::exp_cat::AnovaIn in;
+    in.n_leaves = c.nl;
+    in.nb = c.nb;
+    in.hg = d.hg.data();
+    in.hh = d.hh.data();
+    in.hu = d.hu.data();
+    in.hL = d.hL.data();
+    in.hc = d.hc.data();
+    in.leaf_g = d.lg.data();
+    in.leaf_h = d.lh.data();
+    in.leaf_u = d.lu.data();
+    in.leaf_L = d.lL.data();
+    in.leaf_c = d.lc.data();
+    in.phi = d.phi.data();
+    in.R = c.R;
+    in.min_c = c.min_c;
+    in.use_svd = true;
+    in.kappa4 = k4;
+    in.lim = 32;
+    in.pool_df = true;
+    in.score = score;
+    return miter::exp_cat::cat_anova(in);
+}
+
+TEST(ExpCat, ScoreMatchesReference) {
+    constexpr std::size_t n_main = sizeof(kCases) / sizeof(kCases[0]);
+    constexpr std::size_t n_rare = sizeof(kRare) / sizeof(kRare[0]);
+    constexpr std::size_t n_all = n_main + n_rare;
+    static_assert(sizeof(kBinExpect) / sizeof(kBinExpect[0]) == 3U * n_all);
+    for (std::size_t r = 0; r < 3U; ++r) {
+        for (std::size_t ci = 0; ci < n_all; ++ci) {
+            const CaseDef& c = (ci < n_main) ? kCases[ci] : kRare[ci - n_main];
+            const Data d = (ci < n_main) ? make(c) : make_rare(c);
+            const double k4 = (r == 0U) ? c.k4 : ((r == 1U) ? -1.3 : 4.0);
+            check(run_bin(c, d, k4, true), kBinExpect[r * n_all + ci], r * n_all + ci);
+        }
+    }
+}
+
+TEST(ExpCat, ScoreIsCatpoolForSquaredLoss) {
+    // Squared loss, unit hessians (cell size in rows = h^2 / u), kappa4 >= 0: catbin is catpool
+    // with pbox, bit for bit.
+    int n = 0;
+    for (const CaseDef& c : {kCases[4], kCases[5], kRare[0], kRare[2]}) {
+        ASSERT_EQ(c.R, 0.0);
+        const Data d = (c.seed >= 21U) ? make_rare(c) : make(c);
+        for (const double k4 : {0.0, c.k4, 4.0}) {
+            const auto a = run_bin(c, d, k4, false);
+            const auto b = run_bin(c, d, k4, true);
+            EXPECT_EQ(a.lp, b.lp) << c.seed << " " << k4;
+            EXPECT_EQ(a.T, b.T) << c.seed;
+            EXPECT_EQ(a.gated, b.gated) << c.seed;
+            EXPECT_EQ(a.tau_a2, b.tau_a2) << c.seed;
+            EXPECT_EQ(a.tau_g2, b.tau_g2) << c.seed;
+            EXPECT_EQ(a.left, b.left) << c.seed;
+            ++n;
+        }
+    }
+    EXPECT_EQ(n, 12);
+}
+
+TEST(ExpCat, SignedKurtosisOfBernoulliResiduals) {
+    // One leaf of balanced 0/1 labels at p = 1/2 (g = p - y, h = p (1 - p)): every z^2 = 1, so the
+    // excess kurtosis is exactly -2; pbox's floored version reads 0. Rare labels (p = 0.1, 2 of 20
+    // rows): the Bernoulli value 1 / (p (1 - p)) - 6 = 5.11..., both agree.
+    miter::exp_brd::KsLeaf lv{};
+    const auto add_row = [&lv](double g, double h, double mu) {
+        const double r = g - h * mu;
+        lv.cnt += 1.0;
+        lv.H += h;
+        lv.H2 += h * h;
+        lv.S += r * r;
+        lv.A2 += r * r / h;
+        lv.A4 += (r * r) * (r * r) / (h * h);
+    };
+    for (int i = 0; i < 10; ++i) {
+        add_row(0.5 - static_cast<double>(i % 2), 0.25, 0.0);
+    }
+    const double v = 1.0;
+    EXPECT_NEAR(miter::exp_brd::pooled_kurtosis_signed(1U, &lv, &v, 1e-18), -2.0, 1e-12);
+    EXPECT_EQ(miter::exp_brd::pooled_kurtosis(1U, &lv, &v, 1e-18), 0.0);
+    miter::exp_brd::KsLeaf rare{};
+    lv = rare;
+    for (int i = 0; i < 20; ++i) {
+        add_row(0.1 - ((i < 2) ? 1.0 : 0.0), 0.09, 0.0);
+    }
+    const double k = miter::exp_brd::pooled_kurtosis_signed(1U, &lv, &v, 1e-18);
+    EXPECT_NEAR(k, 1.0 / 0.09 - 6.0, 1e-9);
+    EXPECT_EQ(miter::exp_brd::pooled_kurtosis(1U, &lv, &v, 1e-18), k);
 }
 
 } // namespace

@@ -678,6 +678,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.catdf = true;
         } else if (tok == "catpool") {
             cfg.catpool = true;
+        } else if (tok == "catbin") {
+            cfg.catbin = true;
         } else if (tok == "sbtau") {
             cfg.sbtau = true;
         } else if (tok == "shexbp") {
@@ -702,7 +704,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
                 "bp, core, step, ebdqw, oblkne, oblraw, obldual0, oblnan0, "
                 "oblfine, pair, pairall, obledge, obltop, oblfaith, "
                 "ksmyth, welch, pbox, regfaith, catfix, "
-                "catanova, paircat, catdf, catpool, ctrbrd, ctrnoj, sbtau, shexbp, "
+                "catanova, paircat, catdf, catpool, catbin, ctrbrd, ctrnoj, sbtau, shexbp, "
                 "deff, got " +
                 s);
         }
@@ -760,6 +762,9 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     }
     if (cfg.catpool && !cfg.catanova) {
         throw std::invalid_argument("MITER_EXP_BRD: catpool needs catanova");
+    }
+    if (cfg.catbin && !cfg.catpool) {
+        throw std::invalid_argument("MITER_EXP_BRD: catbin needs catpool");
     }
     if (cfg.sbtau && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: sbtau needs wy (or core)");
@@ -998,6 +1003,7 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     brd_u_ratio = 0.0; // the booster sets it (BRD phi)
     brd_reg = false;   // the booster sets it (regfaith)
     brd_k4cat = 0.0;
+    brd_k4bin = 0.0;
     brd_dev = 0.0;
     brd_q = 0.0;
     sh_hcap = 0.0;
@@ -1917,6 +1923,15 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 ks_leaf_sums(n_leaves, n_root, g_seq, h_seq, leaf_ids, in_b, ks);
                 sym.brd_k4cat = exp_brd::pooled_kurtosis(n_leaves, ks, sym.ug_phi.data(), 1e-18);
             }
+            if (sym.brd.catbin && sh_r > 0.0) {
+                // catbin (Bernoulli / softmax losses): the level's pooled kurtosis of the
+                // standardized residuals, its sign kept (balanced labels are light-tailed:
+                // kappa4 = 1 / p(1-p) - 6 < 0 at p = 1/2).
+                LeafBuf<exp_brd::KsLeaf> ks(leaf_buf_n(n_leaves));
+                ks_leaf_sums(n_leaves, n_root, g_seq, h_seq, leaf_ids, in_b, ks);
+                sym.brd_k4bin =
+                    exp_brd::pooled_kurtosis_signed(n_leaves, ks, sym.ug_phi.data(), 1e-18);
+            }
             if (sym.brd.deff && wy && d >= 1U) {
                 // MITER_EXP_BRD=deff: the level's phi times its design effect (levels d >= 1
                 // only: not the root, not the root prior).
@@ -2458,7 +2473,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             in.R = sh_r;
             in.min_c = std::max<std::int32_t>(min_c, 1);
             in.use_svd = !in_cal; // the prototype's shadows order by alpha only
-            in.kappa4 = (sym.brd.pbox && sym.brd_reg) ? sym.brd_k4cat : 0.0;
+            // catbin: the score test for the Bernoulli / softmax family (R > 0); squared loss keeps
+            // catpool as is (its test is already the score form).
+            in.score = sym.brd.catbin && sh_r > 0.0;
+            in.kappa4 =
+                in.score ? sym.brd_k4bin : ((sym.brd.pbox && sym.brd_reg) ? sym.brd_k4cat : 0.0);
             in.eff_df = sym.brd.catdf;
             in.pool_df = sym.brd.catpool;
             in.lim = params.max_cat_threshold;

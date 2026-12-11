@@ -726,10 +726,11 @@ struct KsLeaf {
     double A4 = 0.0;
 };
 
-/// Pooled within-leaf standardized excess kurtosis max(0, m4 / m2^2 - 3) of z = r / sqrt(v_l h)
-/// over the leaves with cnt >= 4 and v_l > vmin (v_l the leaf's variance per unit hessian).
-inline double pooled_kurtosis(std::size_t L, const KsLeaf* lv, const double* v,
-                              double vmin) noexcept {
+/// Pooled within-leaf standardized excess kurtosis m4 / m2^2 - 3 of z = r / sqrt(v_l h) over the
+/// leaves with cnt >= 4 and v_l > vmin (v_l the leaf's variance per unit hessian), its sign kept
+/// (>= -2 by Jensen; 0 without such leaves). MITER_EXP_BRD=catbin reads it as is.
+inline double pooled_kurtosis_signed(std::size_t L, const KsLeaf* lv, const double* v,
+                                     double vmin) noexcept {
     double n = 0.0;
     double m2 = 0.0;
     double m4 = 0.0;
@@ -745,7 +746,13 @@ inline double pooled_kurtosis(std::size_t L, const KsLeaf* lv, const double* v,
     }
     m2 /= n;
     m4 /= n;
-    return (m2 > 1e-18) ? std::max(0.0, m4 / (m2 * m2) - 3.0) : 0.0;
+    return (m2 > 1e-18) ? m4 / (m2 * m2) - 3.0 : 0.0;
+}
+
+/// pooled_kurtosis_signed floored at 0 (pbox: heavy tails only).
+inline double pooled_kurtosis(std::size_t L, const KsLeaf* lv, const double* v,
+                              double vmin) noexcept {
+    return std::max(0.0, pooled_kurtosis_signed(L, lv, v, vmin));
 }
 
 /// ksmyth: kurtosis-adjusted log-scale Smyth empirical Bayes of the leaves' phi (regression).

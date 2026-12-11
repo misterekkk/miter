@@ -56,6 +56,9 @@
 namespace miter::exp_cat {
 
 inline constexpr double kLn2 = 0.69314718055994530942;
+// catbin: floor of the Pitman-Box variance factor (kappa4 < 0 shrinks it; the exact variance is
+// >= 0, the floor only guards the pooled-kappa4 approximation).
+inline constexpr double kVaMin = 1e-12;
 
 /// Inputs: per (leaf, bin) arrays of n_leaves * nb in leaf-major order ([l * nb + b]).
 struct AnovaIn {
@@ -84,6 +87,14 @@ struct AnovaIn {
     // shrinks the levels (see cat_anova): a level pulled fully to the mean adds nothing to the
     // removed main effect, so its cells stay in the residual's degrees of freedom.
     bool pool_df = false;
+    // MITER_EXP_BRD=catbin (needs catpool): the score form of the test for every loss (the
+    // statistics and the EB moments G^2 / H on the raw hessian, as at R = 0; the partition gain
+    // keeps the loss's R), referred to the scaled chi-square with its first two null moments:
+    // E Q = df, Var Q = 2 df + kappa4 (sum 1 / n_c - (2 C - 1) / N) with n_c in rows and kappa4 the
+    // level's pooled standardized excess kurtosis, its sign kept (the caller passes it; < 0 for
+    // light-tailed residuals such as balanced binary labels). For squared loss with kappa4 >= 0
+    // this is catpool with pbox. notes/catbin/REPORT.md.
+    bool score = false;
 };
 
 struct AnovaOut {
@@ -175,6 +186,9 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
     const std::size_t nl = in.n_leaves;
     const std::size_t nb = in.nb;
     const double R = in.R;
+    // catbin: the ANOVA's statistics and EB moments in the score (quadratic) form G^2 / H on the
+    // raw hessian, i.e. at R = 0 (for R = 0 nothing changes); the partition gain keeps R.
+    const double Ra = in.score ? 0.0 : R;
     const auto at = [nb](std::size_t l, std::size_t b) { return l * nb + b; };
     std::vector<std::int64_t> tot_c(nb, 0);
     for (std::size_t l = 0; l < nl; ++l) {
@@ -209,7 +223,7 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
         for (std::size_t b = 0; b < nb; ++b) {
             const std::size_t i = at(l, b);
             g_cent[i] = in.hg[i] - in.hh[i] * m_l[l];
-            if (R > 0.0) {
+            if (Ra > 0.0) {
                 hh_dl[i] =
                     (in.hc[i] > 0 && in.hh[i] > 0.0) ? sech(g_cent[i], in.hh[i], in.hL[i], R) : 0.0;
             } else {
@@ -247,7 +261,7 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
     const double mu_a = sum_g / sum_w;
     double q_a = 0.0;
     std::vector<double> q_bin(nb, 0.0); // catdf: each bin's share of Q_a
-    if (R > 0.0) {
+    if (Ra > 0.0) {
         // Fix A2: each bin's exact self-concordant 2LL about the weighted mean.
         for (std::size_t b = 0; b < nb; ++b) {
             if (act[b] == 0U) {
@@ -336,7 +350,7 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
                     if (valid[i] == 0U) {
                         continue;
                     }
-                    if (R > 0.0) {
+                    if (Ra > 0.0) {
                         ql += sc2(g_cent[i] - in.hh[i] * alpha_hat[b], in.hh[i], in.hL[i], R);
                     } else {
                         const double r = g_cent[i] / std::max(hh_dl[i], 1e-30) - alpha_hat[b];
@@ -393,14 +407,16 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
     const double df_tot = in.pool_df ? df_a_shr + df_g : df_a + df_g;
     const double q_tot = in.pool_df ? q_a_shr + q_g : q_a_t + ((df_g >= 1.0) ? q_g : 0.0);
     double lp = 0.0;
-    if (in.kappa4 > 0.0) {
+    if (in.kappa4 > 0.0 || in.score) {
         // Pitman-Box: Var_H0(Q) = 2 df + kappa4 (sum 1 / n_c - (2 C - 1) / N).
         std::vector<double> n_cell(nc);
         std::vector<double> n_cat(nb, 0.0);
         for (std::size_t l = 0; l < nl; ++l) {
             for (std::size_t b = 0; b < nb; ++b) {
                 const std::size_t i = at(l, b);
-                n_cell[i] = (in.hc[i] > 0 && in.hu[i] > 0.0)
+                // catbin: cell sizes in rows (the Pitman-Box term kappa4 / n_c is a cell's
+                // fourth cumulant over its variance squared for rows of equal variance).
+                n_cell[i] = (!in.score && in.hc[i] > 0 && in.hu[i] > 0.0)
                                 ? in.hh[i] * in.hh[i] / std::max(in.hu[i], 1e-30)
                                 : static_cast<double>(in.hc[i]);
                 n_cat[b] += n_cell[i];
@@ -416,7 +432,8 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
         }
         n_tot = std::max(n_tot, 1.0);
         inv_na -= (2.0 * c_eff - 1.0) / n_tot;
-        const double va = 1.0 + in.kappa4 * std::max(inv_na, 0.0) / std::max(2.0 * df_a, 1e-12);
+        const double va =
+            std::max(1.0 + in.kappa4 * std::max(inv_na, 0.0) / std::max(2.0 * df_a, 1e-12), kVaMin);
         const double lp_main = (df_a > 0.0) ? exp_a1::log_chi2_sf(df_a / va, q_a_t / va) : 0.0;
         if (df_g >= 1.0) {
             double inv_nt = 0.0;
@@ -439,8 +456,8 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
                 }
             }
             inv_nt -= sub;
-            const double vt =
-                1.0 + in.kappa4 * std::max(inv_nt, 0.0) / std::max(2.0 * df_tot, 1e-12);
+            const double vt = std::max(
+                1.0 + in.kappa4 * std::max(inv_nt, 0.0) / std::max(2.0 * df_tot, 1e-12), kVaMin);
             const double lp_all = exp_a1::log_chi2_sf(df_tot / vt, q_tot / vt);
             lp = std::min(0.0, std::min(lp_main, lp_all) + kLn2);
         } else {
