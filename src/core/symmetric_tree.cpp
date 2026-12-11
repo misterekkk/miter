@@ -670,6 +670,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.catfix = true;
         } else if (tok == "ctrbrd") {
             cfg.ctrbrd = true;
+        } else if (tok == "umax") {
+            cfg.umax = true;
         } else if (tok == "paircat") {
             cfg.paircat = true;
         } else if (tok == "catanova") {
@@ -685,7 +687,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
                                         "core, step, ebdqw, oblkne, oblraw, obldual0, oblnan0, "
                                         "oblfine, pair, pairall, obledge, obltop, oblfaith, "
                                         "ksmyth, welch, pbox, regfaith, catfix, "
-                                        "catanova, paircat, ctrbrd, "
+                                        "catanova, paircat, ctrbrd, umax, "
                                         "got " +
                                         s);
         }
@@ -737,6 +739,9 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     }
     if (cfg.catanova && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: catanova needs wy (or core)");
+    }
+    if (cfg.umax && !cfg.wy) {
+        throw std::invalid_argument("MITER_EXP_BRD: umax needs wy (or core)");
     }
     if (cfg.catfix && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: catfix needs wy (or core)");
@@ -2571,6 +2576,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         double wy_devd = 0.0;
         double wy_mbar = 0.0;    // MITER_EXP_BRD=pair: the level's m_bar and null bar, for a
         double wy_nullbar = 0.0; // seeded split's own U after the partition
+        double wy_umax = -std::numeric_limits<double>::infinity(); // umax: the level's best U
         bool pair_seeded = false;
         if (wy && in_cal) {
             double bac = 0.0;
@@ -2703,6 +2709,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             wy_u = best_u;
             wy_qd = exp_brd::sbb_q(best_u, m_bar);
             wy_devd = best_u - null_bar;
+            wy_umax = exp_brd::level_umax(sym.brd_lps);
+            if (sym.brd.umax && std::isfinite(wy_umax)) {
+                // MITER_EXP_BRD=umax: the level's evidence from the best U over the families the
+                // bar was calibrated on (q_d and the chosen split stay the chosen split's).
+                wy_devd = wy_umax - null_bar;
+            }
             wy_mbar = m_bar;
             wy_nullbar = null_bar;
             const bool pair_cat = sym.brd.paircat && ds.n_cat_features() > 0U;
@@ -3283,6 +3295,25 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
             wy_dev[d] = wy_devd;
             wy_q[d] = wy_qd;
+            const char* ll =
+                std::getenv("MITER_EXP_BRD_LEVEL_LOG"); // NOLINT(concurrency-mt-unsafe)
+            if (ll != nullptr && *ll != '\0') {
+                // One line per fit level: the level's Storey list (charged ln p), its bar, the
+                // chosen split's U, U_max and the dev the keep rule reads (umax tests).
+                std::FILE* fh = std::fopen(ll, "a"); // NOLINT(cppcoreguidelines-owning-memory)
+                if (fh != nullptr) {
+                    (void)std::fprintf(fh,
+                                       "brd_level stream=%zu tree=%zu d=%zu pair=%d mbar=%.17g "
+                                       "nullbar=%.17g u=%.17g umax=%.17g dev=%.17g lps=",
+                                       sym.maxt_stream, tree_index, d, pair_seeded ? 1 : 0, wy_mbar,
+                                       wy_nullbar, wy_u, wy_umax, wy_devd);
+                    for (std::size_t i = 0; i < sym.brd_lps.size(); ++i) {
+                        (void)std::fprintf(fh, "%s%.17g", (i == 0U) ? "" : ",", sym.brd_lps[i]);
+                    }
+                    (void)std::fprintf(fh, "\n");
+                    (void)std::fclose(fh); // NOLINT(cppcoreguidelines-owning-memory)
+                }
+            }
             wy_cum += wy_devd;
             if (d == 0U || wy_cum > wy_best_cum) {
                 wy_best_cum = wy_cum;

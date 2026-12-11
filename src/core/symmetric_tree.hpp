@@ -287,11 +287,17 @@ struct SymmetricWorkspace {
         // left out of the shadows; a TargetMean job whose best cut has a pooled slope of the
         // gradient on the CTR >= 0 (bounce-back) is no candidate. Cut scoring unchanged.
         bool ctrbrd = false;
+        // MITER_EXP_BRD=umax (needs wy; notes/bardrift/REPORT.md): a level's net evidence is
+        // dev_d = U_max - null_bar, U_max = the largest -ln p in the level's (charged) Storey list,
+        // i.e. over the same candidate families the WY shadows maximise over (whose null mean the
+        // bar is), not the U of the risk-ranked chosen split. Bar, chosen split, q_d and leaves are
+        // unchanged; the keep rule, lookahead stop, pair-screen trigger and EBDQ read the new dev.
+        bool umax = false;
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
                    obledge || obltop || ksmyth || welch || pbox || catfix || catanova || paircat ||
-                   ctrbrd;
+                   ctrbrd || umax;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth

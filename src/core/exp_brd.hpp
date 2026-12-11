@@ -177,6 +177,19 @@ inline double sbb_q(double u, double m_bar) noexcept {
     return 1.0 / (1.0 + detm::exp_det(-lq));
 }
 
+// MITER_EXP_BRD=umax (notes/bardrift/REPORT.md): the level's U_max = max_i -lp_i over its Storey
+// list of candidate-family ln p values, the oblique winner already Sidak-charged by m_obl_eff (and
+// a ctrbrd CTR winner by ln J): the statistic whose permutation mean the WY bar is (wy_calibrate's
+// joint = max(ac, -log_sidak(-ob, ln m_obl_eff)); Sidak is monotone, so charging the oblique winner
+// before or after the max is the same). -inf for an empty list.
+inline double level_umax(const std::vector<double>& lp) noexcept {
+    double u = -std::numeric_limits<double>::infinity();
+    for (const double l : lp) {
+        u = std::max(u, -l);
+    }
+    return u;
+}
+
 // V21's kept prefix: k in [1, grown] maximising sum_{d < k} dev_d (the first on ties); 0 if
 // nothing grew. best_ev gets the maximum.
 inline std::size_t keep_prefix(const double* dev, std::size_t grown, double& best_ev) noexcept {

@@ -1,6 +1,7 @@
 // MITER_EXP_BRD=core (research switch, off by default): the BRD v2.1 statistical core
 // (src/core/exp_brd.hpp) against the prototype's own functions (notes/gemini_brd_v21/
 // sim_brd_v21.py, sim_brd_v2.py, sim_audit_checks.py; reference values printed by them).
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <gtest/gtest.h>
@@ -8,6 +9,7 @@
 #include <vector>
 
 #include "core/exp_brd.hpp"
+#include "core/exp_lookelsewhere.hpp"
 
 namespace eb = miter::exp_brd;
 
@@ -258,4 +260,32 @@ TEST(ExpBrdCore, EbdqwMatchesPrototype) {
     double mixed[7] = {5.618767, 2.442439, 1.42997, 1.718882, 0.435818, 0.573321, 0.858554};
     EXPECT_EQ(eb::ebdqw_khat(mixed, 10U, eb::kWcntAlphaBar, false), 8U);
     EXPECT_EQ(eb::ebdqw_khat(mixed, 10U, eb::kWcntAlphaStrict, true), 1U);
+}
+
+TEST(ExpBrdCore, UmaxIsTheShadowsJointMax) {
+    // MITER_EXP_BRD=umax: U_max over a level's Storey list (axis scans, binary / multi-level
+    // categoricals incl. gated ones, the Sidak-charged oblique winner) is the statistic the WY
+    // shadows record: joint = max(max_ac U, -log_sidak(-max_ob U, ln m_obl_eff)).
+    EXPECT_EQ(eb::level_umax({}), -std::numeric_limits<double>::infinity());
+    const std::vector<double> ac = {-0.4, -3.2, -1.1, -2.7, -0.05}; // ln p of the non-oblique ones
+    const double lp_ob_raw = -5.0;                                  // the oblique winner, uncharged
+    for (const double m_obl : {1.0, 3.0, 40.0, 1e4}) {
+        const double lt = std::log(m_obl);
+        std::vector<double> lps = ac;
+        lps.insert(lps.begin() + 2, miter::exp_a1::log_sidak(lp_ob_raw, lt)); // charged in place
+        const double bac = 3.2;
+        const double joint = std::max(bac, -miter::exp_a1::log_sidak(-(-lp_ob_raw), lt));
+        EXPECT_NEAR(eb::level_umax(lps), joint, 1e-12) << m_obl;
+        // The penalty decides the family: uncharged the oblique (U 5) wins; at m_obl = 1e4 the
+        // charged oblique (U ~ 5 - ln 1e4 < 3.2) loses to the axis U 3.2.
+        if (m_obl == 1.0) {
+            EXPECT_DOUBLE_EQ(eb::level_umax(lps), 5.0);
+        }
+        if (m_obl == 1e4) {
+            EXPECT_DOUBLE_EQ(eb::level_umax(lps), 3.2);
+        }
+    }
+    // The chosen split need not be the max: a list whose best U is 4 gives dev = 4 - bar whatever
+    // the risk ranking picked.
+    EXPECT_DOUBLE_EQ(eb::level_umax({-0.7, -4.0, -0.0}) - 2.5, 1.5);
 }
