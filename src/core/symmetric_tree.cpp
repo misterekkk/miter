@@ -24,10 +24,12 @@
 
 #include "core/categorical.hpp"
 #include "core/exp_cat.hpp"
+#include "core/exp_deff.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_mc.hpp"
 #include "core/exp_noise.hpp"
 #include "core/exp_paircat.hpp"
+#include "core/exp_sb.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_internal.hpp"
 #include "core/tree_learner.hpp"
@@ -670,6 +672,16 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.catfix = true;
         } else if (tok == "ctrbrd") {
             cfg.ctrbrd = true;
+        } else if (tok == "catdf") {
+            cfg.catdf = true;
+        } else if (tok == "sbtau") {
+            cfg.sbtau = true;
+        } else if (tok == "shexbp") {
+            cfg.shexbp = true;
+        } else if (tok == "deff") {
+            cfg.deff = true;
+        } else if (tok == "ctrnoj") {
+            cfg.ctrbrd = cfg.ctrnoj = true; // ctrbrd without the J (Sidak) charge
         } else if (tok == "paircat") {
             cfg.paircat = true;
         } else if (tok == "catanova") {
@@ -685,8 +697,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
                                         "core, step, ebdqw, oblkne, oblraw, obldual0, oblnan0, "
                                         "oblfine, pair, pairall, obledge, obltop, oblfaith, "
                                         "ksmyth, welch, pbox, regfaith, catfix, "
-                                        "catanova, paircat, ctrbrd, "
-                                        "got " +
+                                        "catanova, paircat, catdf, ctrbrd, ctrnoj, sbtau, shexbp, "
+                                        "deff, got " +
                                         s);
         }
         pos = end + 1U;
@@ -737,6 +749,18 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     }
     if (cfg.catanova && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: catanova needs wy (or core)");
+    }
+    if (cfg.catdf && !cfg.catanova) {
+        throw std::invalid_argument("MITER_EXP_BRD: catdf needs catanova");
+    }
+    if (cfg.sbtau && !cfg.wy) {
+        throw std::invalid_argument("MITER_EXP_BRD: sbtau needs wy (or core)");
+    }
+    if (cfg.shexbp && !cfg.bp) {
+        throw std::invalid_argument("MITER_EXP_BRD: shexbp needs bp (or core)");
+    }
+    if (cfg.deff && !cfg.wy) {
+        throw std::invalid_argument("MITER_EXP_BRD: deff needs wy (or core)");
     }
     if (cfg.catfix && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: catfix needs wy (or core)");
@@ -1000,6 +1024,76 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
 }
 
 namespace {
+
+/// MITER_EXP_BRD=deff: the fit's tight-X-cluster partition (built once per dataset, from the raw
+/// input numeric columns, MITER_EXP_BRD=oblraw's copy, and the categorical columns' bins; without
+/// raw values only the categorical columns count) and the design effect of a level's residuals
+/// over its positions t (class t / n_per under shex; rows with in_b[t] != 0 left out).
+double deff_of_level(const Dataset& ds, exp_deff::Partition& part, std::size_t n_root,
+                     std::size_t mck, const std::uint32_t* rows, bool is_contiguous, const float* g,
+                     const float* h, const LeafId* leaf_ids, const std::uint8_t* in_b,
+                     std::size_t n_lv) {
+    const std::size_t n = ds.n_rows();
+    if (!part.built || part.key != static_cast<const void*>(&ds) || part.key_n != n) {
+        std::vector<std::vector<double>> zc;
+        for (std::size_t j = 0; j < ds.n_num_features(); ++j) {
+            const double* x = ds.raw_num_col(j);
+            if (x == nullptr) {
+                break;
+            }
+            zc.push_back(exp_deff::standardize(x, n));
+        }
+        const std::size_t pn = zc.size();
+        std::vector<double> zrm(n * pn);
+        for (std::size_t i = 0; i < n; ++i) {
+            for (std::size_t c = 0; c < pn; ++c) {
+                zrm[i * pn + c] = zc[c][i];
+            }
+        }
+        const auto& cats = ds.cat_feature_indices();
+        const std::size_t pc = cats.size();
+        std::vector<std::uint32_t> crm(n * pc);
+        const std::uint8_t* bins = ds.bins_col_major().data();
+        for (std::size_t c = 0; c < pc; ++c) {
+            const std::uint8_t* col = bins + cats[c] * n;
+            for (std::size_t i = 0; i < n; ++i) {
+                crm[i * pc + c] = col[i];
+            }
+        }
+        part = exp_deff::build(n, pn, zrm, pc, crm);
+        part.key = static_cast<const void*>(&ds);
+        part.key_n = n;
+    }
+    if (!(part.m_bar > 1.05)) {
+        return 1.0;
+    }
+    std::vector<double> G(n_lv, 0.0);
+    std::vector<double> H(n_lv, 0.0);
+    for (std::size_t t = 0; t < n_root; ++t) {
+        if (in_b != nullptr && in_b[t] != 0U) {
+            continue;
+        }
+        G[leaf_ids[t]] += static_cast<double>(g[t]);
+        H[leaf_ids[t]] += static_cast<double>(h[t]);
+    }
+    std::vector<double> mu(n_lv, 0.0);
+    for (std::size_t l = 0; l < n_lv; ++l) {
+        mu[l] = (H[l] > 0.0) ? G[l] / H[l] : 0.0;
+    }
+    std::vector<double> zr(mck * n, std::numeric_limits<double>::quiet_NaN());
+    const std::size_t n_per = n_root / mck;
+    for (std::size_t t = 0; t < n_root; ++t) {
+        if (in_b != nullptr && in_b[t] != 0U) {
+            continue;
+        }
+        const std::size_t r = is_contiguous ? t : rows[t];
+        const std::size_t k = t / n_per;
+        const auto hv = static_cast<double>(h[t]);
+        const double res = static_cast<double>(g[t]) - hv * mu[leaf_ids[t]];
+        zr[k * n + r] = res / std::sqrt(std::max(hv, 1e-12));
+    }
+    return exp_deff::excess_deff(part, n, mck, zr);
+}
 
 /// MITER_EXP_BRD=ksmyth: the per-leaf sums of exp_brd::KsLeaf over the level's rows t (rows with
 /// in_b[t] != 0 left out), r = g - h G / H of the row's leaf.
@@ -1736,6 +1830,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     std::array<double, 8> wy_tm2{};
     std::array<double, 8> wy_ti2{};
     double wy_tau_root2 = 0.0;
+    // MITER_EXP_BRD=shexbp (MITER_EXP_MC=shex, bp): each class's own variances and root variance,
+    // and the posterior leaves of every (class, leaf) cell.
+    const bool shexbp_fit = wy_fit && sym.brd.bp && sym.brd.shexbp && mck > 1U;
+    std::vector<std::array<double, 8>> wy_tm2_k(shexbp_fit ? mck : 0U);
+    std::vector<std::array<double, 8>> wy_ti2_k(shexbp_fit ? mck : 0U);
+    std::vector<double> wy_tau_root2_k(shexbp_fit ? mck : 0U, 0.0);
     double wy_cum = 0.0;
     double wy_best_cum = -std::numeric_limits<double>::infinity();
     int wy_streak = 0;
@@ -1809,6 +1909,15 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 ks_leaf_sums(n_leaves, n_root, g_seq, h_seq, leaf_ids, in_b, ks);
                 sym.brd_k4cat = exp_brd::pooled_kurtosis(n_leaves, ks, sym.ug_phi.data(), 1e-18);
             }
+            if (sym.brd.deff && wy && d >= 1U) {
+                // MITER_EXP_BRD=deff: the level's phi times its design effect (levels d >= 1
+                // only: not the root, not the root prior).
+                const double de = deff_of_level(ds, sym.deff_part, n_root, mck, rows, is_contiguous,
+                                                g_seq, h_seq, leaf_ids, in_b, n_leaves);
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    sym.ug_phi[l] *= de;
+                }
+            }
             if (sym.brd.welch) {
                 for (std::size_t l = 0; l < n_leaves; ++l) {
                     sym.ug_mu[l] = (leaf_h[l] > 0.0) ? leaf_g[l] / leaf_h[l] : 0.0;
@@ -1823,6 +1932,13 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 const double t0 = exp_noise::sc_2ll(leaf_g[0], leaf_h[0], sh_r, cap0);
                 const double h0 = exp_noise::sec_h(leaf_g[0], leaf_h[0], sh_r, cap0);
                 wy_tau_root2 = std::max(0.0, t0 - sym.ug_phi[0]) / std::max(h0, 1e-12);
+                for (std::size_t k = 0; k < wy_tau_root2_k.size(); ++k) {
+                    // shexbp: class k's root cell k.
+                    const double capk = static_cast<double>(leaf_c[k]) * sh_hc;
+                    const double tk = exp_noise::sc_2ll(leaf_g[k], leaf_h[k], sh_r, capk);
+                    const double hk = exp_noise::sec_h(leaf_g[k], leaf_h[k], sh_r, capk);
+                    wy_tau_root2_k[k] = std::max(0.0, tk - sym.ug_phi[k]) / std::max(hk, 1e-12);
+                }
             }
         }
         if (ug_mode > 0) {
@@ -2329,6 +2445,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             in.min_c = std::max<std::int32_t>(min_c, 1);
             in.use_svd = !in_cal; // the prototype's shadows order by alpha only
             in.kappa4 = (sym.brd.pbox && sym.brd_reg) ? sym.brd_k4cat : 0.0;
+            in.eff_df = sym.brd.catdf;
             in.lim = params.max_cat_threshold;
             exp_cat::AnovaOut o = exp_cat::cat_anova(in);
             cand = CatSplitCandidate{};
@@ -2525,7 +2642,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         // charged ln J (Sidak) in the Storey list.
         const bool ctrbrd = sym.brd.ctrbrd && wy;
         // ln J by the portable log1p (the same bits on every platform).
+        // MITER_EXP_BRD=ctrnoj: no J charge (ln J = 0: no Sidak, no pen); the sign gate, the
+        // shadow exclusion and m_eff + 1 stay.
         const auto ctr_ln_j = [&sym]() {
+            if (sym.brd.ctrnoj) {
+                return 0.0;
+            }
             return exp_noise::log1p_det(std::max(static_cast<double>(sym.ctr_brd_j), 1.0) - 1.0);
         };
         if (allow_ctr && n_cat_act > 0U && !(ctrbrd && in_cal)) {
@@ -3218,68 +3340,102 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             // 2LL gain, nu_l = the level's phi_l: Var(g) / h), its pooled 1-df part c_main and the
             // variances of the level's main effect and of the interactions below it (the
             // prototype's coupled allocation: q_d x excess evidence / information).
-            double c_tot = 0.0;
-            double so_z = 0.0;
-            double s_om = 0.0;
-            double w_sum = 0.0;
-            double w2_sum = 0.0;
-            double nu_sum = 0.0;
-            std::size_t s_sp = 0U;
-            const std::int32_t mc1 = std::max<std::int32_t>(min_c, 1);
-            for (std::size_t pl = 0; pl < n_leaves; ++pl) {
-                const std::size_t cl = 2U * pl;
-                const std::size_t cr = cl + 1U;
-                if (leaf_c[cl] < mc1 || leaf_c[cr] < mc1 || !(leaf_h[cl] > 1e-12) ||
-                    !(leaf_h[cr] > 1e-12)) {
-                    continue;
+            // A cell range [p0, p1) of parent cells (all of them; MITER_EXP_BRD=shexbp: one class's
+            // block under MITER_EXP_MC=shex).
+            struct LvStat {
+                double c_tot = 0.0;
+                double c_main = 0.0;
+                double c_int = 0.0;
+                double w_sum = 0.0;
+                double w_int = 0.0;
+                double nu_leaf = 0.0;
+                std::size_t s_sp = 0U;
+            };
+            const auto lv_stat = [&](std::size_t p0, std::size_t p1) {
+                LvStat st;
+                double so_z = 0.0;
+                double s_om = 0.0;
+                double w2_sum = 0.0;
+                double nu_sum = 0.0;
+                const std::int32_t mc1 = std::max<std::int32_t>(min_c, 1);
+                for (std::size_t pl = p0; pl < p1; ++pl) {
+                    const std::size_t cl = 2U * pl;
+                    const std::size_t cr = cl + 1U;
+                    if (leaf_c[cl] < mc1 || leaf_c[cr] < mc1 || !(leaf_h[cl] > 1e-12) ||
+                        !(leaf_h[cr] > 1e-12)) {
+                        continue;
+                    }
+                    const double capl = static_cast<double>(leaf_c[cl]) * sh_hc;
+                    const double capr = static_cast<double>(leaf_c[cr]) * sh_hc;
+                    const double capp = static_cast<double>(honest_pc[pl]) * sh_hc;
+                    const double t =
+                        std::max(exp_noise::sc_2ll(leaf_g[cl], leaf_h[cl], sh_r, capl) +
+                                     exp_noise::sc_2ll(leaf_g[cr], leaf_h[cr], sh_r, capr) -
+                                     exp_noise::sc_2ll(honest_pg[pl], honest_ph[pl], sh_r, capp),
+                                 0.0);
+                    const double nul = std::max(sym.ug_phi[pl], 1e-30);
+                    const double hle = exp_noise::sec_h(leaf_g[cl], leaf_h[cl], sh_r, capl);
+                    const double hre = exp_noise::sec_h(leaf_g[cr], leaf_h[cr], sh_r, capr);
+                    const double wl = hle * hre / std::max(hle + hre, 1e-30);
+                    const double sgn =
+                        (leaf_g[cr] / leaf_h[cr] - leaf_g[cl] / leaf_h[cl] >= 0.0) ? 1.0 : -1.0;
+                    const double om = wl / nul;
+                    st.c_tot += t / nul;
+                    so_z += std::sqrt(om) * sgn * std::sqrt(t / nul);
+                    s_om += om;
+                    st.w_sum += wl;
+                    w2_sum += wl * wl;
+                    nu_sum += nul;
+                    ++st.s_sp;
                 }
-                const double capl = static_cast<double>(leaf_c[cl]) * sh_hc;
-                const double capr = static_cast<double>(leaf_c[cr]) * sh_hc;
-                const double capp = static_cast<double>(honest_pc[pl]) * sh_hc;
-                const double t =
-                    std::max(exp_noise::sc_2ll(leaf_g[cl], leaf_h[cl], sh_r, capl) +
-                                 exp_noise::sc_2ll(leaf_g[cr], leaf_h[cr], sh_r, capr) -
-                                 exp_noise::sc_2ll(honest_pg[pl], honest_ph[pl], sh_r, capp),
-                             0.0);
-                const double nul = std::max(sym.ug_phi[pl], 1e-30);
-                const double hle = exp_noise::sec_h(leaf_g[cl], leaf_h[cl], sh_r, capl);
-                const double hre = exp_noise::sec_h(leaf_g[cr], leaf_h[cr], sh_r, capr);
-                const double wl = hle * hre / std::max(hle + hre, 1e-30);
-                const double sgn =
-                    (leaf_g[cr] / leaf_h[cr] - leaf_g[cl] / leaf_h[cl] >= 0.0) ? 1.0 : -1.0;
-                const double om = wl / nul;
-                c_tot += t / nul;
-                so_z += std::sqrt(om) * sgn * std::sqrt(t / nul);
-                s_om += om;
-                w_sum += wl;
-                w2_sum += wl * wl;
-                nu_sum += nul;
-                ++s_sp;
-            }
-            const double c_main = (s_sp > 1U) ? (so_z * so_z) / std::max(s_om, 1e-30) : c_tot;
-            const double w_int =
-                (s_sp > 1U) ? std::max(w_sum - w2_sum / std::max(w_sum, 1e-30), 0.0) : 0.0;
-            const double nu_leaf = nu_sum / static_cast<double>(std::max<std::size_t>(s_sp, 1U));
-            const double e_main = std::max(c_main - 1.0, 0.0) * nu_leaf;
-            const double c_int = std::max(c_tot - c_main, 0.0);
-            const double e_int =
-                (s_sp > 1U) ? std::max(c_int - static_cast<double>(s_sp - 1U), 0.0) * nu_leaf : 0.0;
-            wy_tm2[d] = wy_qd * e_main / std::max(w_sum, 1e-12);
-            wy_ti2[d] =
-                (s_sp > 1U && w_int > 1e-12) ? wy_qd * e_int / std::max(2.0 * w_int, 1e-12) : 0.0;
+                st.c_main = (st.s_sp > 1U) ? (so_z * so_z) / std::max(s_om, 1e-30) : st.c_tot;
+                st.w_int = (st.s_sp > 1U)
+                               ? std::max(st.w_sum - w2_sum / std::max(st.w_sum, 1e-30), 0.0)
+                               : 0.0;
+                st.nu_leaf = nu_sum / static_cast<double>(std::max<std::size_t>(st.s_sp, 1U));
+                st.c_int = std::max(st.c_tot - st.c_main, 0.0);
+                return st;
+            };
+            // The level's tau^2 of its main effect and of the interactions below it: the
+            // prototype's q_d x excess evidence / information, or MITER_EXP_BRD=sbtau's smooth
+            // Strawderman-Berger form (exp_sb::sb_tau2, Gemini fix A3).
+            const auto lv_tau = [&](const LvStat& st, double q, double& tm2, double& ti2) {
+                const bool has_int = st.s_sp > 1U && st.w_int > 1e-12;
+                if (sym.brd.sbtau) {
+                    tm2 = exp_sb::sb_tau2(st.c_main, 1.0, q, st.nu_leaf, st.w_sum);
+                    ti2 = has_int ? exp_sb::sb_tau2(st.c_int, static_cast<double>(st.s_sp - 1U), q,
+                                                    st.nu_leaf, 2.0 * st.w_int)
+                                  : 0.0;
+                    return;
+                }
+                const double e_main = std::max(st.c_main - 1.0, 0.0) * st.nu_leaf;
+                const double e_int =
+                    (st.s_sp > 1U)
+                        ? std::max(st.c_int - static_cast<double>(st.s_sp - 1U), 0.0) * st.nu_leaf
+                        : 0.0;
+                tm2 = q * e_main / std::max(st.w_sum, 1e-12);
+                ti2 = has_int ? q * e_int / std::max(2.0 * st.w_int, 1e-12) : 0.0;
+            };
+            const LvStat lst = lv_stat(0U, n_leaves);
             if (pair_seeded) {
                 // The seeded split's own U from its per-leaf evidence (the prototype's lp_fam_p).
-                const double lp_all = exp_a1::log_chi2_sf(static_cast<double>(s_sp), c_tot);
+                const double lp_all = exp_a1::log_chi2_sf(static_cast<double>(lst.s_sp), lst.c_tot);
                 const double lp_fam =
-                    (s_sp > 1U) ? std::min(0.0, std::min(exp_a1::log_chi2_sf(1.0, c_main), lp_all) +
-                                                    detm::log_det(2.0))
-                                : lp_all;
+                    (lst.s_sp > 1U)
+                        ? std::min(0.0, std::min(exp_a1::log_chi2_sf(1.0, lst.c_main), lp_all) +
+                                            detm::log_det(2.0))
+                        : lp_all;
                 wy_qd = exp_brd::sbb_q(-lp_fam, wy_mbar);
                 wy_devd = -lp_fam - wy_nullbar;
-                wy_tm2[d] = wy_qd * e_main / std::max(w_sum, 1e-12);
-                wy_ti2[d] = (s_sp > 1U && w_int > 1e-12)
-                                ? wy_qd * e_int / std::max(2.0 * w_int, 1e-12)
-                                : 0.0;
+            }
+            lv_tau(lst, wy_qd, wy_tm2[d], wy_ti2[d]);
+            if (shexbp_fit) {
+                // MITER_EXP_BRD=shexbp: each class's own tau^2 from its own cells (Gemini's
+                // per-channel A3; the level's q_d is shared, its evidence and information not).
+                const std::size_t per = n_leaves / mck;
+                for (std::size_t k = 0; k < mck; ++k) {
+                    lv_tau(lv_stat(k * per, (k + 1U) * per), wy_qd, wy_tm2_k[k][d], wy_ti2_k[k][d]);
+                }
             }
             wy_dev[d] = wy_devd;
             wy_q[d] = wy_qd;
@@ -3664,11 +3820,16 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // prior (binary: Bernoulli; class k of softmax: Bernoulli on F_k - logsumexp of the others,
     // in miter's hessian 2p(1-p): pm x 2 and pp phi / 2, the step / 2). Replaces lambda, A2 and
     // SMALLH's leaf (lambda stays in the split search).
-    const bool bp_fit = wy_fit && sym.brd.bp && mck == 1U; // shex: the booster's leaves
+    // MITER_EXP_BRD=shexbp: under shex the same posterior per class on its block of cells (class k:
+    // cells k 2^K .. (k + 1) 2^K - 1, its own tau^2), the softmax MAP of class k; the booster
+    // reads the cells' values (sym.bp_cell_vals). Without shexbp, shex keeps the booster's leaves.
+    const bool bp_fit = wy_fit && sym.brd.bp && mck == 1U;
     LeafBuf<double> bp_vals(leaf_buf_n(tree_cells));
-    if (bp_fit) {
+    sym.bp_cell_vals.clear();
+    if (bp_fit || shexbp_fit) {
         const std::size_t L = n_stat_leaves;
         const std::size_t K = actual_depth;
+        const std::size_t per = n_stat_leaves / mck; // 2^K cells per class (L when mck = 1)
         LeafBuf<double> cnt(leaf_buf_n(tree_cells));
         LeafBuf<double> qq(leaf_buf_n(tree_cells));
         LeafBuf<double> phi_f(leaf_buf_n(tree_cells));
@@ -3692,14 +3853,29 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         } else {
             (void)exp_noise::fit_level(L, cnt, leaf_g, leaf_h, qq, phi_f, sh_r, sh_hc);
         }
+        if (sym.brd.deff && K >= 1U) {
+            // MITER_EXP_BRD=deff: the final leaves' phi times their design effect (K >= 1).
+            const double de = deff_of_level(ds, sym.deff_part, n_root, mck, rows, is_contiguous,
+                                            g_exact, h_exact, leaf_ids, nullptr, L);
+            for (std::size_t l = 0; l < L; ++l) {
+                phi_f[l] *= de;
+            }
+        }
         LeafBuf<double> pm(leaf_buf_n(tree_cells));
         LeafBuf<double> pp(leaf_buf_n(tree_cells));
         LeafBuf<double> post(leaf_buf_n(tree_cells));
-        if (K == 0U && !(wy_tau_root2 > 0.0)) {
-            std::fill_n(pp.data(), L, std::numeric_limits<double>::infinity());
-        } else {
-            exp_brd::tree_posterior(K, leaf_g, leaf_h, heff, phi_f, cnt, sym.brd_lunit, 1.0,
-                                    wy_tau_root2, wy_tm2.data(), wy_ti2.data(), pm, pp, post);
+        for (std::size_t k = 0; k < mck; ++k) {
+            const std::size_t o = k * per;
+            const double r2 = shexbp_fit ? wy_tau_root2_k[k] : wy_tau_root2;
+            const double* tm = shexbp_fit ? wy_tm2_k[k].data() : wy_tm2.data();
+            const double* ti = shexbp_fit ? wy_ti2_k[k].data() : wy_ti2.data();
+            if (K == 0U && !(r2 > 0.0)) {
+                std::fill_n(pp.data() + o, per, std::numeric_limits<double>::infinity());
+            } else {
+                exp_brd::tree_posterior(K, leaf_g.data() + o, leaf_h.data() + o, heff.data() + o,
+                                        phi_f.data() + o, cnt.data() + o, sym.brd_lunit, 1.0, r2,
+                                        tm, ti, pm.data() + o, pp.data() + o, post.data() + o);
+            }
         }
         const int obj = (train_scores != nullptr || sym.brd_obj == 2) ? sym.brd_obj : 0;
         if (obj == 0) {
@@ -3721,10 +3897,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             LeafBuf<std::size_t> pos(leaf_buf_n(tree_cells));
             std::copy_n(&start[0], L, &pos[0]);
             const std::size_t nr = ds.n_rows();
-            const auto kk = sym.brd_k;
             for (std::size_t t = 0; t < n_root; ++t) {
-                const std::size_t r = bagging ? rows[t] : t;
+                const std::size_t r = is_contiguous ? t : rows[t];
                 const std::size_t o = pos[leaf_ids[t]]++;
+                // shexbp: the class of the position's cell block.
+                const std::size_t kk = shexbp_fit ? leaf_ids[t] / per : sym.brd_k;
                 if (obj == 1) {
                     fo[o] = train_scores[r];
                     yo[o] = sym.brd_y[r];
@@ -3770,6 +3947,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                                         alpha * pm[l], phi_f[l] * pp[l] / alpha);
                 bp_vals[l] = (lr / alpha_step) * v;
             }
+        }
+        if (shexbp_fit) {
+            sym.bp_cell_vals.assign(bp_vals.data(), bp_vals.data() + L);
         }
     }
     for (std::size_t l = 0; l < n_final_leaves; ++l) {

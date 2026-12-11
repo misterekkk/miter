@@ -691,13 +691,15 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         // and the scores at the round's start (brd_F0); the shared sketch's leaves are the
         // booster's K Newton vectors below (the grower's Gaussian leaf is discarded).
         std::vector<double> brd_F0;
+        // MITER_EXP_BRD=shexbp: the shex tree's per-class softmax MAP leaves read the same.
+        const bool shexbp = ws.sym.brd.bp && ws.sym.brd.shexbp && mc_exact;
         if (ws.sym.brd.bp) {
-            ws.sym.brd_obj = shared ? 0 : 2;
+            ws.sym.brd_obj = (shared && !shexbp) ? 0 : 2;
             ws.sym.brd_y = y.data();
             ws.sym.brd_w = sample_weight.empty() ? nullptr : sample_weight.data();
             ws.sym.brd_K = K;
-            ws.sym.brd_lunit = brd_unit_info(shared ? Objective::Regression : Objective::Multiclass,
-                                             sample_weight);
+            ws.sym.brd_lunit = brd_unit_info(
+                (shared && !shexbp) ? Objective::Regression : Objective::Multiclass, sample_weight);
         }
         exp_step::PairedWindow pw;
         pw.init(valid_sample_weight);
@@ -724,7 +726,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
 
             compute_multiclass_gradients(scores.data(), n, k_classes, y, sample_weight, g.data(),
                                          h.data(), params.n_jobs);
-            if (ws.sym.brd.bp && !shared) {
+            if (ws.sym.brd.bp && (!shared || shexbp)) {
                 brd_F0.assign(scores.begin(), scores.end());
                 ws.sym.brd_F = brd_F0.data();
             }
@@ -816,7 +818,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 double* sc = scores.data();
                 const double lam = rp.lambda_l2; // params' unless MITER_EXP_BRD=units
                 const double lr = rp.learning_rate;
-                const bool loo_f = ws.sym.loo_f;
+                // MITER_EXP_BRD=shexbp: the grower's per-class posterior leaves replace the Newton
+                // vectors (and, as for the class trees' bp leaves, LOO_F's per-row values).
+                const bool bp_cells = shexbp && ws.sym.bp_cell_vals.size() == L * K;
+                const bool loo_f = ws.sym.loo_f && !bp_cells;
                 const int a2 = ws.sym.a2;
                 const bool a2_pq = a2 > 0 && ws.sym.ucfg.mode == 3; // MITER_EXP_UGAIN=pq
                 const bool sh_eb = ws.sym.smallh_eb; // MITER_EXP_SMALLH=eb (needs UGAIN=pq)
@@ -894,6 +899,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                                      : 0.0;
                         if (a2 > 0 && val[l] != 0.0 && !sh_eb) {
                             val[l] = lr * ((-G[l] / denom) * a2_leaf_factor(a2, G[l], Q[l]));
+                        }
+                        if (bp_cells) {
+                            val[l] = ws.sym.bp_cell_vals[k * L + l];
                         }
                         lv[l * K + k] = val[l];
                     }

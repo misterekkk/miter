@@ -670,8 +670,12 @@ def _warn_brd_noops(
         why.append("mccal (per-class multiclass trees without SMALLH, whose streams are per class already)")
     if "catsc" in toks and (reg or sketch or not has_cats):
         why.append("catsc (classification with categorical columns, not sketch-scored shared trees)")
-    if ("bp" in toks or "core" in toks) and shared:
-        why.append("bp (shared multiclass trees keep the booster's K Newton leaf vectors)")
+    if ("bp" in toks or "core" in toks) and shared and ("shexbp" not in toks or sketch):
+        why.append("bp (shared multiclass trees keep the booster's K Newton leaf vectors; shexbp under MC=shex)")
+    if "shexbp" in toks and not (shared and not sketch):
+        why.append("shexbp (shared multiclass trees under MITER_EXP_MC=shex only)")
+    if "sbtau" in toks and shared and ("shexbp" not in toks or sketch):
+        why.append("sbtau (tau^2 feeds the bp leaves; shared trees have them only with shexbp under MC=shex)")
     if "obl" in toks and params.m_mult == 0:
         why.append("obl (m_mult=0: no oblique candidates)")
     if ("obldual0" in toks or "oblfaith" in toks) and os.environ.get("MITER_EXP_QB", "") in ("", "0"):
