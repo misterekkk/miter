@@ -149,9 +149,17 @@ def test_changes_website_not_noise_depth(tmp_path: Path) -> None:
 
 
 def test_thread_count_independent() -> None:
-    # Without catanova: its ANOVA reads stale histogram cells of empty leaves (thread-dependent; fixed apart).
-    brd = _BRD.replace("catanova,", "") + ",umax"
+    brd = _BRD + ",umax"  # catanova included: its ANOVA once read stale cells of empty leaves
     X, y = _website(2000, seed=4)
     a = _fit(brd, X, y, n_jobs=1).predict_proba(X)
     b = _fit(brd, X, y, n_jobs=4).predict_proba(X)
+    np.testing.assert_array_equal(a, b)
+
+
+def test_catanova_thread_count_independent() -> None:
+    """catanova without umax: an empty leaf's histogram cells (never written by the subtraction build) are zeros for
+    the ANOVA, not the buffer's stale thread-dependent contents."""
+    X, y = _website(2000, seed=4)
+    a = _fit(_BRD, X, y, n_jobs=1).predict_proba(X)
+    b = _fit(_BRD, X, y, n_jobs=4).predict_proba(X)
     np.testing.assert_array_equal(a, b)
