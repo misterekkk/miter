@@ -623,6 +623,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.sparsebin = true;
         } else if (tok == "stop") {
             cfg.stop = true;
+        } else if (tok == "stopv") {
+            cfg.stop = cfg.stopv = true; // stop also beside a validation set's early stopping
         } else if (tok == "mccal") {
             cfg.mccal = true;
         } else if (tok == "catsc") {
@@ -693,8 +695,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.units = cfg.phi = cfg.sparsebin = cfg.stop = cfg.mccal = cfg.catsc = cfg.obl = true;
         } else {
             throw std::invalid_argument("MITER_EXP_BRD: expected 0, all or a comma list of units, "
-                                        "phi, sparsebin, stop, mccal, catsc, obl, wy, ebdq, bp, "
-                                        "core, step, ebdqw, oblkne, oblraw, obldual0, oblnan0, "
+                                        "phi, sparsebin, stop, stopv, mccal, catsc, obl, wy, ebdq, "
+                                        "bp, core, step, ebdqw, oblkne, oblraw, obldual0, oblnan0, "
                                         "oblfine, pair, pairall, obledge, obltop, oblfaith, "
                                         "ksmyth, welch, pbox, regfaith, catfix, "
                                         "catanova, paircat, catdf, ctrbrd, ctrnoj, sbtau, shexbp, "

@@ -167,7 +167,9 @@ double brd_unit_info(Objective objective, std::span<const double> sample_weight)
 /// SymmetricWorkspace::brd_dev of its trees (-1 for a round with no candidate) and its q the
 /// largest brd_q. stop (incurr_noholdout; only without a validation set): stop when the rolling
 /// mean evidence over the last W = max(10, ceil(1 / learning_rate)) rounds stays <= 0 for W
-/// consecutive rounds; every round trained is kept (no rewind). step (incurr_step): once W rounds
+/// consecutive rounds; every round trained is kept (no rewind). stopv: the same stop also with a
+/// validation set, beside its early stopping (whichever comes first ends the fit; the fit then
+/// keeps the validation-best round as usual). step (incurr_step): once W rounds
 /// are in, the step follows lr_t+1 = 0.9 lr_t + 0.1 lr (1 + clip((mean q - 0.5) / 0.4, 0, 1)
 /// clip(mean ev / 3, 0, 1)), so it stays in [lr, 2 lr] and returns to lr as the evidence fades.
 class BrdStop {
@@ -682,8 +684,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         // settled counterpart there (open design item, notes/miter_v2/PORT_W1.md), so a shared
         // fit runs its n_estimators as without the switch.
         const bool brd_sym = !shared && params.grow_policy == GrowPolicy::Symmetric;
-        BrdStop brd_stop(ws.sym.brd.stop && !has_valid && brd_sym, ws.sym.brd.step && brd_sym,
-                         params.learning_rate);
+        BrdStop brd_stop(ws.sym.brd.stop && (!has_valid || ws.sym.brd.stopv) && brd_sym,
+                         ws.sym.brd.step && brd_sym, params.learning_rate);
         if (brd_stop.step_on() && step.active()) {
             throw std::invalid_argument("MITER_EXP_BRD=step and MITER_EXP_STEP both set the step");
         }
@@ -1222,8 +1224,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         round_params.lambda_l2 = params.lambda_l2 * brd_unit_info(objective, sample_weight);
     }
     const bool brd_sym = params.grow_policy == GrowPolicy::Symmetric;
-    BrdStop brd_stop(ws.sym.brd.stop && !has_valid && brd_sym, ws.sym.brd.step && brd_sym,
-                     params.learning_rate);
+    BrdStop brd_stop(ws.sym.brd.stop && (!has_valid || ws.sym.brd.stopv) && brd_sym,
+                     ws.sym.brd.step && brd_sym, params.learning_rate);
     if (brd_stop.step_on() && step.active()) {
         throw std::invalid_argument("MITER_EXP_BRD=step and MITER_EXP_STEP both set the step");
     }

@@ -665,6 +665,8 @@ def _warn_brd_noops(
         why.append("sparsebin (no categorical columns)")
     if "stop" in toks and (has_eval or shared):
         why.append("stop (no eval_set, no shared multiclass trees)")
+    if "stopv" in toks and shared:
+        why.append("stopv (no shared multiclass trees)")
     smallh = os.environ.get("MITER_EXP_SMALLH", "") not in ("", "0")
     if "mccal" in toks and (not mc or shared or smallh):
         why.append("mccal (per-class multiclass trees without SMALLH, whose streams are per class already)")

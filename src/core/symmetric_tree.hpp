@@ -228,6 +228,7 @@ struct SymmetricWorkspace {
         bool phi = false;       // F2b: one empirical-Bayes classification phi per level
         bool sparsebin = false; // F4a: sandwich floor of a binary categorical's child noise
         bool stop = false;      // F8: in-currency stop without a validation set (booster)
+        bool stopv = false;     // stopv: the F8 stop also beside early stopping (earlier wins)
         bool mccal = false;     // F5: per-class MAXT calibration streams (without SMALLH)
         bool catsc = false;     // F5 / §6.2: EBCAT's DerSimonian-Laird Q from sc_2ll (SMALLH)
         bool obl = false;       // v2.1 whitened oblique directions, exact projections (exp_obl)
