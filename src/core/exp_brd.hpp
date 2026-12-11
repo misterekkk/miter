@@ -286,6 +286,106 @@ inline std::size_t ebdqw_khat(const double* sum_y, std::size_t n, double alpha,
     return best;
 }
 
+// EBDQ_EMA (MITER_EXP_BRD=ebdqema; notes/ebdq_ema/README.md, reference ema_rule.py, same float
+// operations in the same order): a per-level boosting-memory depth prior that replaces EBDQ's and
+// EBDQ_WCNT_S's K_hat. Per tree level d, over the fit's real trees (all class streams pooled), the
+// level's net evidence dev = U - null_bar (zero mean under noise: no external null table) with
+// weights w = beta^(rounds since the observation), beta = 1 - lr: Sw, Sw2, Sx, Sxx and Sv0 (v0 =
+// (pi^2/6) c_null^2, the null variance bound of the level's U). LCB_d = m_d - z sqrt(v_d / n_d),
+// m_d = Sx / Sw, n_d = Sw^2 / Sw2 (Kish), v_d = max(reliability-weighted variance, Sv0 / Sw).
+// K_ema = 1 + first argmax_j sum_{d = 1..j} LCB_d (0 for j = 0; the walk stops at a level never
+// observed). A tree keeps max(its own keep, min(K_ema, grown)).
+inline constexpr double kEmaAlpha = 0.05;
+inline constexpr std::size_t kEmaLevels = 8U;
+
+// z of the LCB: isf(alpha / ((depth - 1) W)), W = max(1, rounds lr / (2 - lr)): Bonferroni over the
+// deep levels and the fit's effectively independent EMA windows ((2 - lr) / lr = the EMA's
+// integrated autocorrelation time in rounds).
+inline double ema_z(double lr, std::size_t rounds, std::size_t depth) noexcept {
+    const double w = std::max(1.0, static_cast<double>(rounds) * lr / (2.0 - lr));
+    const double lv = static_cast<double>(std::max<std::size_t>(depth, 2U) - 1U);
+    return norm_isf(kEmaAlpha / (lv * w));
+}
+
+struct EmaDepth {
+    std::size_t depth = kEmaLevels; // levels tracked (<= kEmaLevels)
+    double beta = 0.95;
+    double z = 0.0;
+    std::size_t last_round = static_cast<std::size_t>(-1);
+    std::array<double, kEmaLevels> sw{};
+    std::array<double, kEmaLevels> sw2{};
+    std::array<double, kEmaLevels> sx{};
+    std::array<double, kEmaLevels> sxx{};
+    std::array<double, kEmaLevels> sv0{};
+
+    void reset(std::size_t depth_in, double lr, std::size_t rounds) noexcept {
+        depth = std::min(std::max<std::size_t>(depth_in, 1U), kEmaLevels);
+        beta = 1.0 - lr;
+        z = ema_z(lr, rounds, depth);
+        last_round = static_cast<std::size_t>(-1);
+        sw.fill(0.0);
+        sw2.fill(0.0);
+        sx.fill(0.0);
+        sxx.fill(0.0);
+        sv0.fill(0.0);
+    }
+    // Ages every level to round r (w *= beta per elapsed round).
+    void advance(std::size_t r) noexcept {
+        if (last_round == static_cast<std::size_t>(-1)) {
+            last_round = r;
+            return;
+        }
+        const double b = beta;
+        while (last_round < r) {
+            for (std::size_t d = 0; d < depth; ++d) {
+                sw[d] *= b;
+                sw2[d] *= b * b;
+                sx[d] *= b;
+                sxx[d] *= b;
+                sv0[d] *= b;
+            }
+            ++last_round;
+        }
+    }
+    void observe(std::size_t d, double dev, double c_null) noexcept {
+        if (d >= depth) {
+            return;
+        }
+        sw[d] += 1.0;
+        sw2[d] += 1.0;
+        sx[d] += dev;
+        sxx[d] += dev * dev;
+        sv0[d] += (std::numbers::pi * std::numbers::pi / 6.0) * c_null * c_null;
+    }
+    [[nodiscard]] double lcb(std::size_t d) const noexcept {
+        const double s = sw[d];
+        if (!(s > 0.0)) {
+            return -std::numeric_limits<double>::infinity();
+        }
+        const double m = sx[d] / s;
+        const double n = s * s / sw2[d];
+        const double s2 = (n > 1.0 + 1e-12) ? (sxx[d] / s - m * m) * n / (n - 1.0) : 0.0;
+        const double v = std::max(s2, sv0[d] / s);
+        return m - z * std::sqrt(v / n);
+    }
+    [[nodiscard]] std::size_t khat() const noexcept {
+        double best = 0.0;
+        double cum = 0.0;
+        std::size_t k = 1U;
+        for (std::size_t d = 1U; d < depth; ++d) {
+            if (!(sw[d] > 0.0)) {
+                break;
+            }
+            cum += lcb(d);
+            if (cum > best) {
+                best = cum;
+                k = d + 1U;
+            }
+        }
+        return k;
+    }
+};
+
 // Solves A x = b (n <= 9) by Gaussian elimination with partial pivoting; A is overwritten.
 // Returns false when a pivot is 0 (the caller adds a tiny ridge).
 inline bool solve_small(double* A, double* b, std::size_t n) noexcept {

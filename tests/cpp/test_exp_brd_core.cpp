@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <limits>
 #include <vector>
 
@@ -258,4 +259,107 @@ TEST(ExpBrdCore, EbdqwMatchesPrototype) {
     double mixed[7] = {5.618767, 2.442439, 1.42997, 1.718882, 0.435818, 0.573321, 0.858554};
     EXPECT_EQ(eb::ebdqw_khat(mixed, 10U, eb::kWcntAlphaBar, false), 8U);
     EXPECT_EQ(eb::ebdqw_khat(mixed, 10U, eb::kWcntAlphaStrict, true), 1U);
+}
+
+// EBDQ_EMA (notes/ebdq_ema/README.md). References: ema_rule.py on the same sequence
+// (notes/ebdq_ema/gtest_ref.py). The sequence grows only 3 levels after round 30 whatever K_ema is
+// (the engine would grow K_ema levels): level 3 keeps its stale round-29 value, as an arithmetic
+// check of the aging (a stale level's mean does not decay, its weight does).
+TEST(ExpBrdCore, EbdqEmaMatchesPrototype) {
+    EXPECT_NEAR(eb::ema_z(0.05, 2000U, 8U), 3.6344526332252127, 1e-12);
+    EXPECT_NEAR(eb::ema_z(0.1, 100U, 6U), 2.894304053051429, 1e-12);
+    eb::EmaDepth e;
+    e.reset(6U, 0.1, 100U);
+    struct Ref {
+        std::size_t r;
+        std::size_t k;
+        double lcb[4];
+    };
+    const Ref refs[] = {
+        {1U,
+         4U,
+         {1.8447242040737803, 1.6591197454898849, 0.47351528690598998, -4.5120891716779052}},
+        {5U, 4U, {4.6232190642100264, 3.1446850973579128, 2.569157162104541, -1.5944345566950227}},
+        {29U,
+         4U,
+         {5.2384880918224219, 3.7881985799734714, 3.3442577622312157, -0.89233013705913056}},
+        {30U,
+         4U,
+         {5.2945567303791101, 3.7406410194131565, 3.3699365410036055, -0.80462553767257128}},
+        {40U,
+         4U,
+         {-0.12579079787690062, -0.43776408925228005, 3.3699365410036055, -0.80462553767257139}},
+        {60U,
+         4U,
+         {-0.94693270305086108, -1.0390293793980816, 3.3699365410036055, -0.80462553767257117}},
+        {79U,
+         4U,
+         {-0.88940412279153958, -1.2115321212171115, 3.3699365410036037, -0.80462553767257106}},
+    };
+    std::size_t ri = 0;
+    for (std::size_t r = 0; r < 80U; ++r) {
+        e.advance(r);
+        if (r == 0U) {
+            EXPECT_EQ(e.khat(), 1U);
+            EXPECT_TRUE(std::isinf(e.lcb(1)));
+        }
+        if (ri < std::size(refs) && refs[ri].r == r) {
+            EXPECT_EQ(e.khat(), refs[ri].k) << "round " << r;
+            for (std::size_t d = 0; d < 4U; ++d) {
+                EXPECT_NEAR(e.lcb(d + 1U), refs[ri].lcb[d], 1e-9)
+                    << "round " << r << " level " << d + 1U;
+            }
+            EXPECT_TRUE(std::isinf(e.lcb(5U)));
+            ++ri;
+        }
+        std::vector<double> devs;
+        if (r < 30U) {
+            devs = {10.0, 6.0 + 0.5 * (static_cast<double>((r * 7U) % 5U) - 2.0),
+                    5.0 - 0.3 * static_cast<double>((r * 3U) % 4U),
+                    4.0 + 0.2 * static_cast<double>(r % 3U),
+                    0.4 * (static_cast<double>(r % 5U) - 2.0)};
+        } else {
+            devs = {3.0, 0.3 * (static_cast<double>((r * 5U) % 7U) - 3.0) - 0.2,
+                    0.25 * (static_cast<double>((r * 3U) % 5U) - 2.0) - 0.5};
+        }
+        for (std::size_t d = 0; d < devs.size(); ++d) {
+            e.observe(d, devs[d], 0.8 + 0.05 * static_cast<double>(d));
+        }
+    }
+    EXPECT_EQ(ri, std::size(refs));
+}
+
+TEST(ExpBrdCore, EbdqEmaNoiseAndDecay) {
+    // Zero-mean level evidence (alternating +-1, c_null 1) on every level: K_ema stays 1.
+    eb::EmaDepth e;
+    e.reset(8U, 0.05, 2000U);
+    for (std::size_t r = 0; r < 400U; ++r) {
+        e.advance(r);
+        EXPECT_EQ(e.khat(), 1U);
+        for (std::size_t d = 0; d < 8U; ++d) {
+            e.observe(d, ((r + d) % 2U == 0U) ? 1.0 : -1.0, 1.0);
+        }
+    }
+    // A strong deep phase (levels 1..4 at +5) lifts K_ema to 5; when it ends (evidence back to
+    // zero mean on every grown level) K_ema returns to 1 within a few 1/lr = 20 rounds.
+    std::size_t lifted = 0U;
+    std::size_t back = 0U;
+    for (std::size_t r = 400U; r < 800U; ++r) {
+        e.advance(r);
+        const std::size_t k = e.khat();
+        if (r < 500U && k == 5U && lifted == 0U) {
+            lifted = r;
+        }
+        if (r >= 500U && k == 1U && back == 0U) {
+            back = r;
+        }
+        for (std::size_t d = 0; d < 8U; ++d) {
+            const double noise = ((r + d) % 2U == 0U) ? 1.0 : -1.0;
+            e.observe(d, (r < 500U && d >= 1U && d <= 4U) ? 5.0 + noise : noise, 1.0);
+        }
+    }
+    EXPECT_GT(lifted, 0U);
+    EXPECT_LT(lifted, 420U);
+    EXPECT_GT(back, 500U);
+    EXPECT_LT(back, 560U);
 }

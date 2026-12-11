@@ -231,11 +231,15 @@ struct SymmetricWorkspace {
         bool catsc = false;     // F5 / §6.2: EBCAT's DerSimonian-Laird Q from sc_2ll (SMALLH)
         bool obl = false;       // v2.1 whitened oblique directions, exact projections (exp_obl)
         // MITER_EXP_BRD=core (= wy,ebdq,bp; notes/miter_v2/PORT_CORE.md, core/exp_brd.hpp):
-        bool wy = false;     // stage 5: joint WY bar, Storey m_bar, SBB evidence, lookahead keep
-        bool ebdq = false;   // EBDQ depth for evidence-free trees (needs wy)
-        bool bp = false;     // stage 6: Gaussian tree posterior + exact 1-D MAP leaves (needs wy)
-        bool step = false;   // F8 incurr_step: posterior-coupled step in [lr, 2 lr] (needs wy)
-        bool ebdqw = false;  // EBDQ_WCNT_S: K_hat from the strict weighted count (replaces ebdq's)
+        bool wy = false;    // stage 5: joint WY bar, Storey m_bar, SBB evidence, lookahead keep
+        bool ebdq = false;  // EBDQ depth for evidence-free trees (needs wy)
+        bool bp = false;    // stage 6: Gaussian tree posterior + exact 1-D MAP leaves (needs wy)
+        bool step = false;  // F8 incurr_step: posterior-coupled step in [lr, 2 lr] (needs wy)
+        bool ebdqw = false; // EBDQ_WCNT_S: K_hat from the strict weighted count (replaces ebdq's)
+        // EBDQ_EMA (notes/ebdq_ema/README.md; needs wy, sets ebdq's machinery, not with ebdqw):
+        // K_ema from the per-level boosting-memory EMA of the levels' net evidence
+        // (exp_brd::EmaDepth); every tree keeps max(its own keep, min(K_ema, grown)).
+        bool ebdqema = false;
         bool oblkne = false; // AUDIT_W23 P-1: the oblique family's cut count = its distinct edges
         // Piece 6, oblique fidelity (needs obl; `oblfaith` = all three;
         // notes/miter_v2/PORT_CORE.md):
@@ -289,9 +293,9 @@ struct SymmetricWorkspace {
         bool ctrbrd = false;
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
-                   step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
-                   obledge || obltop || ksmyth || welch || pbox || catfix || catanova || paircat ||
-                   ctrbrd;
+                   step || ebdqw || ebdqema || oblkne || oblraw || obldual0 || oblnan0 || oblfine ||
+                   pair || obledge || obltop || ksmyth || welch || pbox || catfix || catanova ||
+                   paircat || ctrbrd;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth
@@ -309,6 +313,8 @@ struct SymmetricWorkspace {
     // k), and their number (fit-wide, as ebdq's votes).
     std::array<double, 7> brd_wsum{};
     std::size_t brd_wn = 0U;
+    // MITER_EXP_BRD=ebdqema: the fit-wide per-level EMA of the levels' net evidence.
+    exp_brd::EmaDepth brd_ema{};
     // A wy shadow (maxt_in_cal with wy): the largest U = -ln p_adj per depth 0..2 over the
     // axis / categorical / CTR families (ac) and over the oblique winner (ob), and the counts
     // of candidate features (m_ac) and oblique directions (m_ob) at the root.

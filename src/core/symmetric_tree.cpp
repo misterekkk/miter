@@ -637,6 +637,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.oblkne = true;
         } else if (tok == "ebdqw") {
             cfg.ebdqw = true;
+        } else if (tok == "ebdqema") {
+            cfg.ebdqema = true;
         } else if (tok == "oblraw") {
             cfg.oblraw = true;
         } else if (tok == "obldual0") {
@@ -680,14 +682,15 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
         } else if (tok == "all") {
             cfg.units = cfg.phi = cfg.sparsebin = cfg.stop = cfg.mccal = cfg.catsc = cfg.obl = true;
         } else {
-            throw std::invalid_argument("MITER_EXP_BRD: expected 0, all or a comma list of units, "
-                                        "phi, sparsebin, stop, mccal, catsc, obl, wy, ebdq, bp, "
-                                        "core, step, ebdqw, oblkne, oblraw, obldual0, oblnan0, "
-                                        "oblfine, pair, pairall, obledge, obltop, oblfaith, "
-                                        "ksmyth, welch, pbox, regfaith, catfix, "
-                                        "catanova, paircat, ctrbrd, "
-                                        "got " +
-                                        s);
+            throw std::invalid_argument(
+                "MITER_EXP_BRD: expected 0, all or a comma list of units, "
+                "phi, sparsebin, stop, mccal, catsc, obl, wy, ebdq, bp, "
+                "core, step, ebdqw, ebdqema, oblkne, oblraw, obldual0, oblnan0, "
+                "oblfine, pair, pairall, obledge, obltop, oblfaith, "
+                "ksmyth, welch, pbox, regfaith, catfix, "
+                "catanova, paircat, ctrbrd, "
+                "got " +
+                s);
         }
         pos = end + 1U;
     }
@@ -716,6 +719,15 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     }
     if (cfg.ebdqw && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: ebdqw needs wy (or core)");
+    }
+    if (cfg.ebdqema && !cfg.wy) {
+        throw std::invalid_argument("MITER_EXP_BRD: ebdqema needs wy (or core)");
+    }
+    if (cfg.ebdqema && cfg.ebdqw) {
+        throw std::invalid_argument("MITER_EXP_BRD: ebdqema and ebdqw exclude each other");
+    }
+    if (cfg.ebdqema) {
+        cfg.ebdq = true; // the EBDQ machinery (lookahead to K_ema); keep rule and K from the EMA
     }
     if (cfg.ebdqw) {
         cfg.ebdq = true; // the EBDQ machinery (lookahead to K_hat, keep K_hat); ebdqw's K_hat
@@ -978,6 +990,8 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     brd_votes.clear();
     brd_wsum.fill(0.0);
     brd_wn = 0U;
+    brd_ema.reset(max_depth, params.learning_rate,
+                  static_cast<std::size_t>(std::max(params.n_estimators, 1)));
     maxt_in_cal = false;
     maxt_calibrated = false;
     maxt_last_cal = 0U;
@@ -1739,12 +1753,17 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     double wy_cum = 0.0;
     double wy_best_cum = -std::numeric_limits<double>::infinity();
     int wy_streak = 0;
-    std::size_t wy_grown21 = 0U; // depth at which V21 alone would have stopped (0: not yet)
+    std::size_t wy_grown21 = 0U;      // depth at which V21 alone would have stopped (0: not yet)
+    std::array<double, 8> wy_cnull{}; // ebdqema: each level's c_null (its null variance bound)
+    if (wy_fit && sym.brd.ebdqema) {
+        sym.brd_ema.advance(sched); // the round (wy's schedule)
+    }
     const std::size_t wy_khat =
         (wy_fit && sym.brd.ebdq)
-            ? (sym.brd.ebdqw ? exp_brd::ebdqw_khat(sym.brd_wsum.data(), sym.brd_wn,
-                                                   exp_brd::kWcntAlphaStrict, true)
-                             : exp_brd::ebdq_khat(sym.brd_votes))
+            ? (sym.brd.ebdqema ? sym.brd_ema.khat()
+               : sym.brd.ebdqw ? exp_brd::ebdqw_khat(sym.brd_wsum.data(), sym.brd_wn,
+                                                     exp_brd::kWcntAlphaStrict, true)
+                               : exp_brd::ebdq_khat(sym.brd_votes))
             : 1U;
     for (std::size_t d = 0U; d < depth_limit; ++d) {
         if (n_root < 2U) {
@@ -2596,6 +2615,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
         } else if (wy_fit) {
             const auto& cal = sym.brd_streams[sym.maxt_stream].cal[d];
+            wy_cnull[d] = cal.c_null;
             const double lt_ob = detm::log_det(std::max(cal.m_obl_eff, 1.0));
             for (std::size_t i = 0; i < sym.brd_lps.size(); ++i) {
                 if (sym.brd_lp_obl[i] != 0) {
@@ -3359,7 +3379,13 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         const std::size_t g21 = (wy_grown21 > 0U) ? std::min(wy_grown21, grown) : grown;
         double best_ev = 0.0;
         std::size_t keep = exp_brd::keep_prefix(wy_dev.data(), g21, best_ev);
-        if (sym.brd.ebdq) {
+        const std::size_t keep21 = keep;
+        if (sym.brd.ebdqema) { // every tree: max(own keep, K_ema); all grown levels enter the EMA
+            keep = std::max(keep, std::min(wy_khat, grown));
+            for (std::size_t d = 0; d < grown; ++d) {
+                sym.brd_ema.observe(d, wy_dev[d], wy_cnull[d]);
+            }
+        } else if (sym.brd.ebdq) {
             if (best_ev > 0.0) {
                 double vote = 0.0;
                 for (std::size_t d = 0; d < keep; ++d) {
@@ -3407,6 +3433,13 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     sym.maxt_stream, tree_index, grown, g21, actual_depth, wy_khat, best_ev);
                 for (std::size_t d = 0; d < grown; ++d) {
                     (void)std::fprintf(fh, " %.3g/%.3g", wy_dev[d], wy_q[d]);
+                }
+                if (sym.brd.ebdqema) { // full precision, for the replay through ema_rule.py
+                    (void)std::fprintf(fh, " round=%zu keep21=%zu", sched, keep21);
+                    for (std::size_t d = 0; d < grown; ++d) {
+                        (void)std::fprintf(fh, " dev%zu=%.17g cn%zu=%.17g", d, wy_dev[d], d,
+                                           wy_cnull[d]);
+                    }
                 }
                 (void)std::fprintf(fh, "\n");
                 (void)std::fclose(fh); // NOLINT(cppcoreguidelines-owning-memory)

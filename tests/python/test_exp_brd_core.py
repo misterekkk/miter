@@ -5,9 +5,11 @@ scale invariance, thread-count independence, the calibration schedule and the st
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from statistics import NormalDist
 from typing import Any
 
 import numpy as np
@@ -290,6 +292,91 @@ def test_ebdqw_khat(kind: str, tmp_path: Any) -> None:
 def test_ebdqw_needs_wy() -> None:
     with pytest.raises(ValueError, match="ebdqw needs wy"):
         _fit("bin", "ebdqw", n_estimators=2)
+
+
+class _EmaRef:
+    """EBDQ_EMA's rule in plain Python (notes/ebdq_ema/ema_rule.py; same float operations as exp_brd::EmaDepth)."""
+
+    def __init__(self, depth: int, lr: float, rounds: int) -> None:
+        w = max(1.0, float(rounds) * lr / (2.0 - lr))
+        self.z = -NormalDist().inv_cdf(0.05 / (float(depth - 1) * w))
+        self.D, self.beta, self.last = depth, 1.0 - lr, -1
+        self.s = [[0.0] * depth for _ in range(5)]  # sw, sw2, sx, sxx, sv0
+
+    def advance(self, r: int) -> None:
+        if self.last < 0:
+            self.last = r
+            return
+        b = self.beta
+        while self.last < r:
+            for d in range(self.D):
+                for i, f in enumerate((b, b * b, b, b, b)):
+                    self.s[i][d] *= f
+            self.last += 1
+
+    def observe(self, d: int, dev: float, c_null: float) -> None:
+        for i, x in enumerate((1.0, 1.0, dev, dev * dev, math.pi * math.pi / 6.0 * c_null * c_null)):
+            self.s[i][d] += x
+
+    def khat(self) -> int:
+        sw, sw2, sx, sxx, sv0 = self.s
+        best, cum, k = 0.0, 0.0, 1
+        for d in range(1, self.D):
+            if not sw[d] > 0.0:
+                break
+            m = sx[d] / sw[d]
+            n = sw[d] * sw[d] / sw2[d]
+            s2 = (sxx[d] / sw[d] - m * m) * n / (n - 1.0) if n > 1.0 + 1e-12 else 0.0
+            cum += m - self.z * math.sqrt(max(s2, sv0[d] / sw[d]) / n)
+            if cum > best:
+                best, k = cum, d + 1
+        return k
+
+
+def test_ebdqema_tokens() -> None:
+    with pytest.raises(ValueError, match="ebdqema needs wy"):
+        _fit("bin", "ebdqema", n_estimators=2)
+    with pytest.raises(ValueError, match="exclude each other"):
+        _fit("bin", "core,ebdqema,ebdqw", n_estimators=2)
+
+
+@pytest.mark.parametrize("kind", ["noise", "regnoise", "reg", "mc3"])
+def test_ebdqema_replay_matches_rule(kind: str, tmp_path: Any) -> None:
+    """ebdqema (EBDQ_EMA): the engine's K_ema per tree equals the rule replayed on its logged level evidence (every
+    class stream pooled, aged per round), every tree keeps max(its own keep, min(K_ema, grown)); pure noise keeps
+    K_ema = 1."""
+    rows = _tree_log(kind, tmp_path / "t.log", brd="core,ebdqema", n_estimators=60)
+    ref = _EmaRef(6, 0.1, 60)
+    assert rows
+    for r in rows:
+        ref.advance(int(r["round"]))
+        assert ref.khat() == int(r["khat"])
+        grown = int(r["grown"])
+        assert int(r["kept"]) == max(int(r["keep21"]), min(int(r["khat"]), grown))
+        for d in range(grown):
+            ref.observe(d, r[f"dev{d}"], r[f"cn{d}"])
+    if kind in ("noise", "regnoise"):
+        assert max(r["khat"] for r in rows) <= 1.0
+    else:  # the signal's deep levels lift some trees above their own keep
+        assert any(r["kept"] > r["keep21"] for r in rows)
+
+
+def test_ebdqema_without_lift_is_wy(tmp_path: Any) -> None:
+    """While K_ema = 1 the rule changes nothing: on pure noise wy,bp,ebdqema = wy,bp bit for bit."""
+    rows = _tree_log("noise", tmp_path / "t.log", brd="wy,bp,ebdqema", n_estimators=40)
+    assert max(r["khat"] for r in rows) <= 1.0
+    X, _ = _data("noise")
+    a = _pred(_fit("noise", "wy,bp", n_estimators=40), X)
+    b = _pred(_fit("noise", "wy,bp,ebdqema", n_estimators=40), X)
+    np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize("kind", ["bin", "mc3", "reg"])
+def test_ebdqema_thread_count_independent(kind: str) -> None:
+    data = _data(kind, n=3000, p=12, seed=8)
+    a = _pred(_fit(kind, "units,phi,obl,core,ebdqema", data=data, n_jobs=1, n_estimators=30), data[0])
+    b = _pred(_fit(kind, "units,phi,obl,core,ebdqema", data=data, n_jobs=4, n_estimators=30), data[0])
+    np.testing.assert_array_equal(a, b)
 
 
 @pytest.mark.parametrize("kind", ["bin", "reg"])
