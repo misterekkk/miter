@@ -2419,6 +2419,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             std::vector<std::int32_t> hc(m);
             std::vector<std::int64_t> tc(nb, 0);
             for (std::size_t i = 0; i < m; ++i) {
+                // An empty leaf's cells are never written by the histogram build (subtraction
+                // and zeroing skip leaves without rows), so they hold whatever the buffer held
+                // before (thread-count dependent); the ANOVA reads every leaf: zeros there.
+                if (leaf_c[i / nb] <= 0) {
+                    continue;
+                }
                 hg[i] = fh[i].g;
                 hh[i] = fh[i].h;
                 hc[i] = fh[i].c;

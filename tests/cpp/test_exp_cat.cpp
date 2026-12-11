@@ -313,4 +313,120 @@ TEST(ExpCat, FixA2DoesNotHalfTheStatistic) {
     EXPECT_GT(o.q_a, 1.25 * secant);
 }
 
+// Issue #36: the engine's histogram build never writes an empty leaf's cells, so they hold stale
+// (thread-count dependent) values. cat_anova reads an empty leaf's (leaf_c <= 0) cells as zeros.
+// Cases 2, 3, 4, 6 with an empty leaf inserted at position 1 whose cells hold garbage; reference:
+// python3 notes/catfair/cat_ref_empty.py (the prototype on the same leaf with zero cells).
+Data with_garbage_leaf(const Data& d, std::size_t nb) {
+    Data e = d;
+    const auto ins = [nb](auto& v, auto fill) {
+        v.insert(v.begin() + static_cast<std::ptrdiff_t>(nb), nb, fill);
+    };
+    ins(e.hg, 0.0);
+    ins(e.hh, 0.0);
+    ins(e.hu, 0.0);
+    ins(e.hL, 0.0);
+    ins(e.hc, 0);
+    for (std::size_t b = 0; b < nb; ++b) {
+        const std::size_t i = nb + b; // leaf 1
+        e.hg[i] = -37.5 + 3.0 * static_cast<double>(b);
+        e.hh[i] = 11.0 + static_cast<double>(b);
+        e.hu[i] = e.hh[i];
+        e.hL[i] = 9.0;
+        e.hc[i] = 17 + static_cast<std::int32_t>(b);
+    }
+    e.lg.insert(e.lg.begin() + 1, 0.0);
+    e.lh.insert(e.lh.begin() + 1, 0.0);
+    e.lu.insert(e.lu.begin() + 1, 0.0);
+    e.lL.insert(e.lL.begin() + 1, 0.0);
+    e.lc.insert(e.lc.begin() + 1, 0);
+    e.phi.insert(e.phi.begin() + 1, 1.0);
+    return e;
+}
+
+TEST(ExpCat, EmptyLeafCellsReadAsZeros) {
+    const std::size_t pick[] = {2U, 3U, 4U, 6U};
+    const Expect want[] = {
+        {false,
+         false,
+         -3.1382977183207683,
+         {0, 1, 1, 1, 1, 0, 0, 1},
+         3.6168702578530429,
+         3.6580030644353658,
+         4,
+         15.347723386519361,
+         11.182703909946202,
+         16.501396316870789,
+         14.119584440181386},
+        {false,
+         false,
+         -5.6866362277070115,
+         {0, 0, 0, 1, 0, 0, 1},
+         4.0327223642176229,
+         1.9075742229472634,
+         4,
+         16.29473411548058,
+         12.118327161654078,
+         24.174601119374813,
+         0.1867174729106936},
+        {false,
+         false,
+         -11.146724023505554,
+         {0, 0, 0, 0, 1, 0, 0, 1, 1},
+         25.451441437390891,
+         2.6549281339058517,
+         2,
+         45.395737200615251,
+         21.621948150012589,
+         30.26532407284251,
+         30.070365458112331},
+        {false,
+         false,
+         -1.031122622137175,
+         {0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1, 1},
+         0.71396083075330685,
+         5.0548078274228532,
+         8,
+         46.97708914664306,
+         40.940378287103357,
+         16.995268090309978,
+         10.549387402655396},
+    };
+    for (std::size_t k = 0; k < 4U; ++k) {
+        CaseDef c = kCases[pick[k]];
+        const Data e = with_garbage_leaf(make(c), c.nb);
+        c.nl += 1U;
+        const auto o = run(c, e);
+        const Expect& w = want[k];
+        const std::size_t ci = pick[k];
+        ASSERT_EQ(o.none, w.none) << ci;
+        ASSERT_EQ(o.gated, w.gated) << ci;
+        expect_near(o.lp, w.lp, "lp", ci);
+        ASSERT_EQ(o.left.size(), w.mask.size()) << ci;
+        bool same = true;
+        bool comp = true;
+        for (std::size_t b = 0; b < w.mask.size(); ++b) {
+            same = same && static_cast<int>(o.left[b]) == w.mask[b];
+            comp = comp && static_cast<int>(o.left[b]) == 1 - w.mask[b];
+        }
+        EXPECT_TRUE(same || comp) << "mask case " << ci;
+        expect_near(o.T, w.T, "T", ci);
+        expect_near(o.nu, w.nu, "nu", ci);
+        EXPECT_EQ(o.s, w.s) << ci;
+        expect_near(o.W, w.W, "W", ci);
+        expect_near(o.W_int, w.W_int, "W_int", ci);
+        expect_near(o.c_tot, w.c_tot, "c_tot", ci);
+        expect_near(o.c_main, w.c_main, "c_main", ci);
+        // The same garbage leaf but zero cells gives the identical result (bit for bit).
+        Data z = e;
+        for (std::size_t b = 0; b < c.nb; ++b) {
+            z.hg[c.nb + b] = z.hh[c.nb + b] = z.hu[c.nb + b] = z.hL[c.nb + b] = 0.0;
+            z.hc[c.nb + b] = 0;
+        }
+        const auto oz = run(c, z);
+        EXPECT_EQ(oz.T, o.T) << ci;
+        EXPECT_EQ(oz.lp, o.lp) << ci;
+    }
+}
+
 } // namespace

@@ -686,6 +686,9 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
         LeafBuf<double> snd_l(leaf_buf_n(n_leaves));
         if (snd_bin) {
             for (std::size_t l = 0; l < n_leaves; ++l) {
+                if (leaf_c[l] <= 0) {
+                    continue; // never written for an empty leaf (stale); unused there (issue #26)
+                }
                 for (std::uint16_t b = 0; b < nb; ++b) {
                     snd_tot[l] += qh[l * nb + b].h;
                 }

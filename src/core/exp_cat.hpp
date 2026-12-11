@@ -117,7 +117,56 @@ inline double sech(double G, double H, double L, double R) noexcept {
     return exp_noise::sec_h(G, std::max(H, 1e-30), R, L);
 }
 
+inline AnovaOut cat_anova_impl(const AnovaIn& in);
+
+/// The ANOVA over the leaves' cells. A leaf without rows (leaf_c <= 0) carries nothing: its cells
+/// are read as zeros whatever the caller's buffer holds there (the engine's histogram build never
+/// writes an empty leaf's cells, so they hold stale, thread-count dependent values; issue #36).
 inline AnovaOut cat_anova(const AnovaIn& in) {
+    const std::size_t nl = in.n_leaves;
+    const std::size_t nb = in.nb;
+    bool dirty = false;
+    for (std::size_t l = 0; l < nl && !dirty; ++l) {
+        if (in.leaf_c[l] > 0) {
+            continue;
+        }
+        for (std::size_t b = 0; b < nb; ++b) {
+            const std::size_t i = l * nb + b;
+            if (in.hc[i] != 0 || in.hg[i] != 0.0 || in.hh[i] != 0.0 || in.hu[i] != 0.0 ||
+                in.hL[i] != 0.0) {
+                dirty = true;
+                break;
+            }
+        }
+    }
+    if (!dirty) {
+        return cat_anova_impl(in);
+    }
+    std::vector<double> hg(in.hg, in.hg + nl * nb);
+    std::vector<double> hh(in.hh, in.hh + nl * nb);
+    std::vector<double> hu(in.hu, in.hu + nl * nb);
+    std::vector<double> hL(in.hL, in.hL + nl * nb);
+    std::vector<std::int32_t> hc(in.hc, in.hc + nl * nb);
+    for (std::size_t l = 0; l < nl; ++l) {
+        if (in.leaf_c[l] > 0) {
+            continue;
+        }
+        for (std::size_t b = 0; b < nb; ++b) {
+            const std::size_t i = l * nb + b;
+            hg[i] = hh[i] = hu[i] = hL[i] = 0.0;
+            hc[i] = 0;
+        }
+    }
+    AnovaIn clean = in;
+    clean.hg = hg.data();
+    clean.hh = hh.data();
+    clean.hu = hu.data();
+    clean.hL = hL.data();
+    clean.hc = hc.data();
+    return cat_anova_impl(clean);
+}
+
+inline AnovaOut cat_anova_impl(const AnovaIn& in) {
     AnovaOut out;
     const std::size_t nl = in.n_leaves;
     const std::size_t nb = in.nb;
