@@ -26,7 +26,8 @@
 //   tau_g^2 = max(0, (q_g - df_g) / w_g);
 //   lp = ln p of the ANOVA: chi2_{C-1}(Q_a), or with df_g >= 1 min(0, min(lp_main, lp_all) + ln 2)
 //   with lp_all = chi2_{C-1+df_g}(Q_a + q_g); kappa4 > 0 (MITER_EXP_BRD=pbox) divides both by the
-//   Pitman-Box factors (exact Gaussian identity at kappa4 = 0).
+//   Pitman-Box factors (exact Gaussian identity at kappa4 = 0). catcomb: ln 2 -> ln(2 - r), the
+//   exact null of the minimum of the two nested tests (combine_lp).
 // tau_a^2 = tau_g^2 = 0: gated (the column enters Storey's list with lp, but has no partition).
 // Otherwise the cells are shrunk, g_shr = h (m_l + alpha_b) + B_lb (g - h (m_l + alpha_b)) with
 // B_lb = tau_g^2 h~ alpha_l / (tau_g^2 h~ alpha_l + phi_l); the bins are ordered by alpha_b, or,
@@ -40,8 +41,9 @@
 // child of any leaf has 1 .. min_c - 1 rows.
 //
 // Every sum runs in (leaf, bin) order; the only functions are exp_noise::sec_h / sc_2ll,
-// exp_a1::log_chi2_sf and sqrt (no new libm calls). Sorting is stable with the bin index as tie
-// break, so the result is the same on every platform and thread count.
+// exp_a1::log_chi2_sf and sqrt (no new libm calls; catcomb adds detm's exp / log / expm1 / lgamma).
+// Sorting is stable with the bin index as tie break, so the result is the same on every platform
+// and thread count.
 
 #include <algorithm>
 #include <cmath>
@@ -95,6 +97,10 @@ struct AnovaIn {
     // light-tailed residuals such as balanced binary labels). For squared loss with kappa4 >= 0
     // this is catpool with pbox. notes/catbin/REPORT.md.
     bool score = false;
+    // MITER_EXP_BRD=catcomb (needs catanova): the main and the joint test combined by the exact
+    // null of their minimum p-value under the nested model T = X + Y (combine_lp) instead of the
+    // Bonferroni min + ln 2. notes/catcomb/REPORT.md.
+    bool comb = false;
 };
 
 struct AnovaOut {
@@ -130,6 +136,156 @@ inline double sc2(double G, double H, double L, double R) noexcept {
 
 inline double sech(double G, double H, double L, double R) noexcept {
     return exp_noise::sec_h(G, std::max(H, 1e-30), R, L);
+}
+
+// MITER_EXP_BRD=catcomb (needs catanova; notes/catcomb): the main-effect test and the joint test
+// combined by the exact null of their minimum p-value. The joint statistic T contains the main one
+// X: T = X + Y, Y the leaf x category increment, independent of X under the null (exact for a
+// Gaussian projection). X / va ~ chi2_{df_a / va} and T / vt ~ chi2_{df_t / vt} (the tests' scaled
+// chi-squares); Y gets the difference of their moments: E Y = df_y = df_t - df_a,
+// Var Y = 2 (df_t vt - df_a va) = 2 df_y vy. With p_m = min(p_main, p_all) and the critical values
+// a = va chi2^-1(p_m), b = vt chi2^-1(p_m) (one of them the observed statistic):
+//   P(min <= p_m) = p_m (2 - r), r = P(X >= a, X + Y >= b) / p_m
+//                 = [P(X >= max(a, b)) + int_a^b f_X(x) P(Y >= b - x) dx] / p_m,
+// so the Bonferroni ln 2 becomes ln(2 - r), r in [0, 1] the null chance that the joint test also
+// rejects when the main test does. df_y <= 0 (levels nested in the leaves) or vy <= 0: no nesting,
+// the Bonferroni ln 2 stays. notes/catcomb/comb.py is the numpy reference (same steps).
+inline constexpr int kCombNgl = 32;
+// Gauss-Legendre nodes and weights on [0, 1] (numpy leggauss(32), mapped).
+inline constexpr double kCombGlU[kCombNgl] = {
+    0.001368069075259215, 0.007194244227365865, 0.017618872206246805, 0.03254696203113017,
+    0.051839422116973954, 0.07531619313371501,  0.10275810201602881,  0.13390894062985514,
+    0.16847786653489238,  0.20614212137961885,  0.24655004553388532,  0.28932436193468236,
+    0.33406569885893617,  0.38035631887393145,  0.42776401920860174,  0.4758461671561308,
+    0.5241538328438692,   0.5722359807913983,   0.6196436811260685,   0.6659343011410639,
+    0.7106756380653176,   0.7534499544661146,   0.7938578786203812,   0.8315221334651076,
+    0.8660910593701449,   0.8972418979839711,   0.924683806866285,    0.948160577883026,
+    0.9674530379688698,   0.9823811277937532,   0.9928057557726342,   0.9986319309247408};
+inline constexpr double kCombGlW[kCombNgl] = {
+    0.003509305004735181, 0.008137197365453243, 0.012696032654631364, 0.017136931456510816,
+    0.021417949011113463, 0.02549902963118798,  0.02934204673926773,  0.0329111113881808,
+    0.0361728970544241,   0.03909694789353506,  0.04165596211347331,  0.04382604650220184,
+    0.045586939347881855, 0.04692219954040219,  0.0478193600396373,   0.04827004425736379,
+    0.04827004425736379,  0.0478193600396373,   0.04692219954040219,  0.045586939347881855,
+    0.04382604650220184,  0.04165596211347331,  0.03909694789353506,  0.0361728970544241,
+    0.0329111113881808,   0.02934204673926773,  0.02549902963118798,  0.021417949011113463,
+    0.017136931456510816, 0.012696032654631364, 0.008137197365453243, 0.003509305004735181};
+// The quadrature's bulk / tail split: mode + 4 sd of the main chi-square (numerics, not a test
+// threshold; |r - adaptive quadrature| <= 5e-5 on 300 random configurations, notes/catcomb).
+inline constexpr double kCombKsd = 4.0;
+
+inline double log_chi2_pdf(double dof, double c) noexcept {
+    const double a = 0.5 * dof;
+    return -0.5 * c + (a - 1.0) * detm::log_det(c) - a * kLn2 - detm::lgamma_det(a);
+}
+
+/// c with ln P(chi2_dof > c) = lp (lp < 0): bracket by doubling, then Newton on ln sf kept inside
+/// the bracket (bisection when a step leaves it).
+inline double chi2_isf_log(double dof, double lp) noexcept {
+    double lo = 0.0;
+    double hi = std::max(dof, 1.0);
+    for (int i = 0; i < 2000; ++i) {
+        if (exp_a1::log_chi2_sf(dof, hi) <= lp) {
+            break;
+        }
+        lo = hi;
+        hi *= 2.0;
+    }
+    double c = 0.5 * (lo + hi);
+    for (int i = 0; i < 200; ++i) {
+        const double ls = exp_a1::log_chi2_sf(dof, c);
+        const double g = ls - lp;
+        if (g > 0.0) {
+            lo = c;
+        } else {
+            hi = c;
+        }
+        const double dg = -detm::exp_det(log_chi2_pdf(dof, c) - ls);
+        double cn = (dg < 0.0) ? c - g / dg : 0.5 * (lo + hi);
+        if (!(lo < cn && cn < hi)) {
+            cn = 0.5 * (lo + hi);
+        }
+        if (std::fabs(cn - c) <= 1e-14 * c || hi - lo <= 1e-14 * hi) {
+            return cn;
+        }
+        c = cn;
+    }
+    return c;
+}
+
+/// r of the nested model (see above); a negative value: the model does not apply.
+inline double comb_r(double df_a, double va, double qa, double lp1, double df_t, double vt,
+                     double qt, double lp2) noexcept {
+    const double lm = std::min(lp1, lp2);
+    const double df_y = df_t - df_a;
+    if (!(df_y > 0.0)) {
+        return -1.0;
+    }
+    const double vy = (df_t * vt - df_a * va) / df_y;
+    if (!(vy > 0.0)) {
+        return -1.0;
+    }
+    const double ka = df_a / va;
+    const double kt = df_t / vt;
+    const double ky = df_y / vy;
+    const double a = (lp1 <= lp2) ? qa : va * chi2_isf_log(ka, lm);
+    const double b = (lp1 <= lp2) ? vt * chi2_isf_log(kt, lm) : qt;
+    if (a >= b) {
+        return 1.0;
+    }
+    const double a1 = a / va;
+    const double b1 = b / va;
+    double r = detm::exp_det(exp_a1::log_chi2_sf(ka, b1) - lm);
+    // int_{a1}^{b1} f_ka(x) P(Y >= b - va x) dx / p_m in the main test's chi-square units: the bulk
+    // [a1, c] on plain Gauss-Legendre, the tail [c, b1] after x = c - ln(1 - u E) / lam (takes out
+    // the density's exponential decay at its log-slope lam at c, the slowest rate beyond c).
+    const auto g = [&](double x) {
+        return detm::exp_det(log_chi2_pdf(ka, x) - lm + exp_a1::log_chi2_sf(ky, (b - va * x) / vy));
+    };
+    const double mode = std::max(ka - 2.0, 0.0);
+    const double c = std::min(b1, std::max(a1, mode + kCombKsd * std::sqrt(2.0 * ka)));
+    if (c > a1) {
+        double s = 0.0;
+        for (int i = 0; i < kCombNgl; ++i) {
+            s += kCombGlW[i] * g(a1 + (c - a1) * kCombGlU[i]);
+        }
+        r += s * (c - a1);
+    }
+    if (b1 > c) {
+        const double lam = (ka > 2.0) ? 0.5 - (0.5 * ka - 1.0) / c : 0.5;
+        const double e = -detm::expm1_det(-lam * (b1 - c));
+        double s = 0.0;
+        for (int i = 0; i < kCombNgl; ++i) {
+            const double q = 1.0 - kCombGlU[i] * e;
+            const double x = c - detm::log_det(q) / lam;
+            s += kCombGlW[i] * g(x) * (e / (q * lam));
+        }
+        r += s;
+    }
+    return std::min(std::max(r, 0.0), 1.0);
+}
+
+/// catanova's lp from the main test (df_a, va, qa) and the joint test (df_t, vt, qt), the joint
+/// test present. comb = false: today's Bonferroni min(0, min(lp_main, lp_all) + ln 2).
+inline double combine_lp(double df_a, double va, double qa, double df_t, double vt, double qt,
+                         bool comb) noexcept {
+    const double lp1 = (df_a > 0.0) ? exp_a1::log_chi2_sf(df_a / va, qa / va) : 0.0;
+    const double lp2 = exp_a1::log_chi2_sf(df_t / vt, qt / vt);
+    const double lm = std::min(lp1, lp2);
+    if (!comb) {
+        return std::min(0.0, lm + kLn2);
+    }
+    if (!(df_a > 0.0)) {
+        return std::min(0.0, lm);
+    }
+    if (!(lm < 0.0)) {
+        return std::min(0.0, lm + kLn2);
+    }
+    const double r = comb_r(df_a, va, qa, lp1, df_t, vt, qt, lp2);
+    if (r < 0.0) {
+        return std::min(0.0, lm + kLn2);
+    }
+    return std::min(0.0, lm + detm::log_det(2.0 - r));
 }
 
 inline AnovaOut cat_anova_impl(const AnovaIn& in);
@@ -459,7 +615,8 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
             const double vt = std::max(
                 1.0 + in.kappa4 * std::max(inv_nt, 0.0) / std::max(2.0 * df_tot, 1e-12), kVaMin);
             const double lp_all = exp_a1::log_chi2_sf(df_tot / vt, q_tot / vt);
-            lp = std::min(0.0, std::min(lp_main, lp_all) + kLn2);
+            lp = in.comb ? combine_lp(df_a, va, q_a_t, df_tot, vt, q_tot, true)
+                         : std::min(0.0, std::min(lp_main, lp_all) + kLn2);
         } else {
             lp = lp_main;
         }
@@ -467,7 +624,8 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
         const double lp_main = (df_a > 0.0) ? exp_a1::log_chi2_sf(df_a, q_a_t) : 0.0;
         if (df_g >= 1.0) {
             const double lp_all = exp_a1::log_chi2_sf(df_tot, q_tot);
-            lp = std::min(0.0, std::min(lp_main, lp_all) + kLn2);
+            lp = in.comb ? combine_lp(df_a, 1.0, q_a_t, df_tot, 1.0, q_tot, true)
+                         : std::min(0.0, std::min(lp_main, lp_all) + kLn2);
         } else {
             lp = lp_main;
         }

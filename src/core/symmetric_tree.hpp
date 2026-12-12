@@ -312,6 +312,10 @@ struct SymmetricWorkspace {
         // kurtosis (sign kept) and cell sizes in rows (exp_cat::AnovaIn::score; brd_k4bin).
         // Squared loss: catpool unchanged.
         bool catbin = false;
+        // MITER_EXP_BRD=catcomb (needs catanova; notes/catcomb): the ANOVA's main and joint tests
+        // combined by the exact null of their minimum p-value (the joint statistic contains the
+        // main one) instead of Bonferroni's min + ln 2 (exp_cat::AnovaIn::comb).
+        bool catcomb = false;
         // MITER_EXP_BRD=sbtau (needs wy; notes/port_fix, Gemini fix A3): a level's tau^2 of its
         // main effect and interactions from the smooth Strawderman-Berger shrinkage
         // (exp_sb::sb_tau2) instead of q_d (c - df)_+ nu / W.
@@ -329,7 +333,8 @@ struct SymmetricWorkspace {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
                    obledge || obltop || ksmyth || welch || pbox || catfix || catanova || paircat ||
-                   ctrbrd || ctrnoj || catdf || catpool || catbin || sbtau || shexbp || deff;
+                   ctrbrd || ctrnoj || catdf || catpool || catbin || catcomb || sbtau || shexbp ||
+                   deff;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth

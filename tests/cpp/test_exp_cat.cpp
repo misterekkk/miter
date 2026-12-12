@@ -1067,4 +1067,190 @@ TEST(ExpCat, SignedKurtosisOfBernoulliResiduals) {
     EXPECT_EQ(miter::exp_brd::pooled_kurtosis(1U, &lv, &v, 1e-18), k);
 }
 
+// MITER_EXP_BRD=catcomb: the main and the joint test combined by the exact null of their minimum
+// p-value under the nested model T = X + Y (exp_cat::combine_lp). Reference: notes/catcomb/comb.py
+// and notes/catcomb/cat_comb_ref.py (same steps in numpy; the ANOVA cases through the prototype's
+// eval_cat_v21 with the catpool / catbin patches and the combination swapped in).
+struct CombCase {
+    double df_a, va, qa, df_t, vt, qt, lp;
+};
+
+const CombCase kComb[] = {
+    {2, 1, 2.4079456086518718, 10, 1, 8.29547176094108, -0.79659514822277311},
+    {2, 1, 27.631021115928547, 10, 1, 29.588298445074422, -13.14121993098693},
+    {2, 0.80000000000000004, 5.9207265084744041, 10, 0.90000000000000002, 13.286709586281225,
+     -2.6414844122056622},
+    {2, 1.6000000000000001, 2.2681332182168386, 10, 1.1000000000000001, 8.1864104262098518,
+     -0.82053011800084363},
+    {2, 1.6000000000000001, 39.937605859055139, 10, 1.1000000000000001, 30.837766157634498,
+     -13.455742083327483},
+    {23, 1, 36.131062571633066, 60, 1, 68.972068739171078, -2.7070613224224487},
+    {23, 0.80000000000000004, 25.754970253289343, 60, 0.90000000000000002, 56.821940403738026,
+     -0.84645757193085813},
+    {23, 0.80000000000000004, 64.025870498341746, 60, 0.90000000000000002, 97.292914248449662,
+     -13.133347212376286},
+    {23, 1.6000000000000001, 39.977389178671508, 60, 1.1000000000000001, 69.394512633552139,
+     -2.8132955493822989},
+    {1, 1, 1.074194170857586, 3, 1, 1.869168403388715, -0.83856146605030557},
+    {1, 1, 23.928126976934827, 3, 1, 16.266236196238129, -13.196945520172903},
+    {1, 0.80000000000000004, 3.8635758433165073, 3, 0.90000000000000002, 4.5873952385502959,
+     -2.6932679072053487},
+    {1, 1.6000000000000001, 0.87705249249025108, 3, 1.1000000000000001, 1.7965441777662663,
+     -0.85584792070794169},
+    {1, 1.6000000000000001, 35.374749688184863, 3, 1.1000000000000001, 17.191937829231641,
+     -13.815510557964272},
+    {7, 1, 14.703046671875491, 7.5, 1, 10.418712096953826, -3.0747886932160302},
+    {7, 0.80000000000000004, 8.299324179757452, 7.5, 0.90000000000000002, 6.0602471929220565,
+     -1.0781815871064389},
+    {7, 0.80000000000000004, 35.431393060750196, 7.5, 0.90000000000000002, 24.042409885400001,
+     -13.230973095561788},
+    {7, 1.6000000000000001, 17.026771886119175, 7.5, 1.1000000000000001, 10.536176676095199,
+     -2.5257286443082552},
+    {5, 1, 6.0644299841549056, 140, 1, 135.14904332692618, -0.722447940902464},
+    {5, 1, 35.888186879672872, 140, 1, 197.45076968960871, -13.122606187351487},
+    {5, 0.80000000000000004, 10.862518286929424, 140, 0.90000000000000002, 153.15555722325658,
+     -2.5743887009223805},
+    {5, 1.6000000000000001, 6.1096020056504541, 140, 1.1000000000000001, 134.88165166053932,
+     -0.73337614375273397},
+    {5, 1.6000000000000001, 49.628757548976864, 140, 1.1000000000000001, 200.55045011099287,
+     -13.124041644207296},
+    {39, 1, 55.747696744280596, 251.80000000000001, 1, 270.46636349700674, -2.6201196829647184},
+    {39, 0.80000000000000004, 42.725090328823946, 251.80000000000001, 0.90000000000000002,
+     245.85257318460978, -0.77372352122560095},
+    {39, 0.80000000000000004, 88.61369732754747, 251.80000000000001, 0.90000000000000002,
+     322.74740731716577, -13.123327797527955},
+    {39, 1.6000000000000001, 60.575048212377851, 251.80000000000001, 1.1000000000000001,
+     271.3647719818785, -2.6542917806639981},
+    {3, 1, 2.5, 30, 1, 80, -12.445321375838176},
+    {3, 1, 600, 30, 1, 600, -296.332516824587},
+    {10, 1, 40, 11, 1, 41, -10.685276457687962},
+    {10, 1, 30, 8, 1, 25, -6.3693442036729593},
+    {10, 2, 30, 12, 1, 35, -6.9732351271858359},
+    {4, 0.29999999999999999, 12, 9, 0.5, 20, -7.9997840840386756},
+};
+
+TEST(ExpCat, CombineMatchesReference) {
+    std::size_t ci = 0;
+    for (const CombCase& c : kComb) {
+        const double lp = miter::exp_cat::combine_lp(c.df_a, c.va, c.qa, c.df_t, c.vt, c.qt, true);
+        expect_near(lp, c.lp, "lp", ci);
+        // Between the plain minimum (the tests are the same test) and Bonferroni (disjoint).
+        const double lp1 = miter::exp_a1::log_chi2_sf(c.df_a / c.va, c.qa / c.va);
+        const double lp2 = miter::exp_a1::log_chi2_sf(c.df_t / c.vt, c.qt / c.vt);
+        const double lm = std::min(lp1, lp2);
+        EXPECT_GE(lp, std::min(0.0, lm) - 1e-12) << ci;
+        EXPECT_LE(lp, std::min(0.0, lm + miter::exp_cat::kLn2) + 1e-12) << ci;
+        EXPECT_EQ(miter::exp_cat::combine_lp(c.df_a, c.va, c.qa, c.df_t, c.vt, c.qt, false),
+                  std::min(0.0, lm + miter::exp_cat::kLn2))
+            << ci;
+        ++ci;
+    }
+}
+
+TEST(ExpCat, CombineIsTheExactNullOfTheMinimum) {
+    // Monte Carlo is in notes/catcomb; here the closed cases. a >= b (the main test's critical
+    // value is past the joint one's): the main test's rejection implies the joint one's, so r = 1
+    // and the combined p is the minimum itself. df_y <= 0 / vy <= 0: no nesting, Bonferroni.
+    const double lm = miter::exp_a1::log_chi2_sf(10.0 / 1.5, 60.0 / 1.5);
+    EXPECT_LT(lm, miter::exp_a1::log_chi2_sf(20.0 / 0.8, 50.0 / 0.8));
+    EXPECT_EQ(miter::exp_cat::combine_lp(10.0, 1.5, 60.0, 20.0, 0.8, 50.0, true), lm);
+    EXPECT_EQ(miter::exp_cat::combine_lp(10.0, 1.0, 30.0, 8.0, 1.0, 25.0, true),
+              miter::exp_cat::combine_lp(10.0, 1.0, 30.0, 8.0, 1.0, 25.0, false));
+    EXPECT_EQ(miter::exp_cat::combine_lp(10.0, 2.0, 30.0, 12.0, 1.0, 35.0, true),
+              miter::exp_cat::combine_lp(10.0, 2.0, 30.0, 12.0, 1.0, 35.0, false));
+    // The inverse chi-square: ln sf at the returned value is the target.
+    for (const double k : {0.4, 1.0, 2.0, 7.3, 60.0, 400.0}) {
+        for (const double lp : {-0.01, -0.7, -3.0, -40.0, -600.0}) {
+            const double c = miter::exp_cat::chi2_isf_log(k, lp);
+            EXPECT_NEAR(miter::exp_a1::log_chi2_sf(k, c), lp, 1e-9 * std::max(1.0, -lp)) << k;
+        }
+    }
+}
+
+const double kCombBinLp[] = {
+    -1.8286765520256181, -0.58220427551453857, -4.9798021126319272, -6.6401227107901821,
+    -11.241757248654954, -0.10934177191301017, -1.5531602510097116, -3.1564681943933177,
+    -6.3245405367639602, -5.8408213490077241,  -1.8431327532251585, -0.57082245226268113,
+    -5.2087197857072152, -7.0159350982669384,  -11.709906496103605, -0.10402984080081087,
+    -1.5998067816119284, -3.5319005638588061,  -6.8805918628287834, -12.79978470313972,
+    -1.7894992400671841, -0.61447886849349598, -4.7816130026100199, -5.7401279379537939,
+    -10.573475718834359, -0.12453958780831553, -1.4783893689163448, -2.5321740056611279,
+    -5.2152578177300581, -4.9788298001747187,
+};
+
+const double kCombPoolLp[] = {
+    -11.399223692613365,
+    -0.10934177191301017,
+    -3.1564681943933177,
+    -8.8002134229279942,
+};
+
+TEST(ExpCat, CombAnovaMatchesReference) {
+    constexpr std::size_t n_main = sizeof(kCases) / sizeof(kCases[0]);
+    constexpr std::size_t n_rare = sizeof(kRare) / sizeof(kRare[0]);
+    constexpr std::size_t n_all = n_main + n_rare;
+    static_assert(sizeof(kCombBinLp) / sizeof(kCombBinLp[0]) == 3U * n_all);
+    const auto with = [](miter::exp_cat::AnovaIn in, bool comb) {
+        in.comb = comb;
+        return miter::exp_cat::cat_anova(in);
+    };
+    const auto input = [](const CaseDef& c, const Data& d, double k4, bool score) {
+        miter::exp_cat::AnovaIn in;
+        in.n_leaves = c.nl;
+        in.nb = c.nb;
+        in.hg = d.hg.data();
+        in.hh = d.hh.data();
+        in.hu = d.hu.data();
+        in.hL = d.hL.data();
+        in.hc = d.hc.data();
+        in.leaf_g = d.lg.data();
+        in.leaf_h = d.lh.data();
+        in.leaf_u = d.lu.data();
+        in.leaf_L = d.lL.data();
+        in.leaf_c = d.lc.data();
+        in.phi = d.phi.data();
+        in.R = c.R;
+        in.min_c = c.min_c;
+        in.use_svd = true;
+        in.kappa4 = k4;
+        in.lim = 32;
+        in.pool_df = true;
+        in.score = score;
+        return in;
+    };
+    // catcomb changes the lp only: the partition, its statistics and the gate are the same.
+    const auto same_rest = [](const miter::exp_cat::AnovaOut& a, const miter::exp_cat::AnovaOut& b,
+                              std::size_t ci) {
+        EXPECT_EQ(a.gated, b.gated) << ci;
+        EXPECT_EQ(a.none, b.none) << ci;
+        EXPECT_EQ(a.T, b.T) << ci;
+        EXPECT_EQ(a.left, b.left) << ci;
+        EXPECT_EQ(a.tau_a2, b.tau_a2) << ci;
+        EXPECT_EQ(a.tau_g2, b.tau_g2) << ci;
+        EXPECT_LE(b.lp, a.lp + 1e-12) << ci; // never more conservative than Bonferroni
+    };
+    for (std::size_t r = 0; r < 3U; ++r) {
+        for (std::size_t ci = 0; ci < n_all; ++ci) {
+            const CaseDef& c = (ci < n_main) ? kCases[ci] : kRare[ci - n_main];
+            const Data d = (ci < n_main) ? make(c) : make_rare(c);
+            const double k4 = (r == 0U) ? c.k4 : ((r == 1U) ? -1.3 : 4.0);
+            const auto in = input(c, d, k4, true);
+            const auto off = with(in, false);
+            const auto on = with(in, true);
+            expect_near(on.lp, kCombBinLp[r * n_all + ci], "lp", r * n_all + ci);
+            same_rest(off, on, r * n_all + ci);
+        }
+    }
+    std::size_t k = 0;
+    for (const CaseDef& c : {kCases[4], kCases[5], kRare[0], kRare[2]}) {
+        const Data d = (c.seed >= 21U) ? make_rare(c) : make(c);
+        const auto in = input(c, d, 0.0, false);
+        const auto off = with(in, false);
+        const auto on = with(in, true);
+        expect_near(on.lp, kCombPoolLp[k], "lp pool", k);
+        same_rest(off, on, k);
+        ++k;
+    }
+}
+
 } // namespace
