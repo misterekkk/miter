@@ -670,6 +670,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.catfix = true;
         } else if (tok == "ctrbrd") {
             cfg.ctrbrd = true;
+        } else if (tok == "noprune") {
+            cfg.noprune = true;
         } else if (tok == "paircat") {
             cfg.paircat = true;
         } else if (tok == "catanova") {
@@ -685,7 +687,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
                                         "core, step, ebdqw, oblkne, oblraw, obldual0, oblnan0, "
                                         "oblfine, pair, pairall, obledge, obltop, oblfaith, "
                                         "ksmyth, welch, pbox, regfaith, catfix, "
-                                        "catanova, paircat, ctrbrd, "
+                                        "catanova, paircat, ctrbrd, noprune, "
                                         "got " +
                                         s);
         }
@@ -719,6 +721,9 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     }
     if (cfg.ebdqw) {
         cfg.ebdq = true; // the EBDQ machinery (lookahead to K_hat, keep K_hat); ebdqw's K_hat
+    }
+    if (cfg.noprune && !cfg.wy) {
+        throw std::invalid_argument("MITER_EXP_BRD: noprune needs wy (or core)");
     }
     if (cfg.pair && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: pair needs wy (or core)");
@@ -3290,7 +3295,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             } else {
                 ++wy_streak;
             }
-            if (wy_streak >= exp_brd::kLookahead && !pair_seeded) {
+            if (wy_streak >= exp_brd::kLookahead && !pair_seeded && !sym.brd.noprune) {
                 if (wy_grown21 == 0U) {
                     wy_grown21 = d + 1U;
                 }
@@ -3375,6 +3380,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             } else {
                 keep = std::max<std::size_t>(1U, std::min(wy_khat, grown));
             }
+        }
+        if (sym.brd.noprune) {
+            keep = grown; // MITER_EXP_BRD=noprune: the evidence never cuts levels (notes/d6)
         }
         if (keep < grown) {
             const std::size_t shift = grown - keep;

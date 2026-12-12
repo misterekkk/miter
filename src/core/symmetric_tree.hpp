@@ -287,11 +287,17 @@ struct SymmetricWorkspace {
         // left out of the shadows; a TargetMean job whose best cut has a pooled slope of the
         // gradient on the CTR >= 0 (bounce-back) is no candidate. Cut scoring unchanged.
         bool ctrbrd = false;
+        // MITER_EXP_BRD=noprune (needs wy; notes/d6): wy's per-level evidence no longer prunes the
+        // tree: no lookahead stop while growing and no kept-prefix cut afterwards, so every tree
+        // keeps all the levels it grew (max_depth unless no valid split / too few rows). The
+        // evidence (q_d, dev_d) is still computed for bp's posterior leaves. With ebdq / ebdqw
+        // their K_hat no longer changes a tree's depth (it only would have forced levels).
+        bool noprune = false;
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
                    obledge || obltop || ksmyth || welch || pbox || catfix || catanova || paircat ||
-                   ctrbrd;
+                   ctrbrd || noprune;
         }
     } brd;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth
