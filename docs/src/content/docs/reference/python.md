@@ -49,6 +49,7 @@ miter.MiterRegressor(
     early_stopping_rounds: int | str | None = 50,
     early_stopping_rate: float = 0.0,
     early_stopping_offset: int = 0,
+    validation_fraction: float | int | None = None,
     time_limit: float | None = None,
     record_train_loss: bool = False,
     n_jobs: int = -1,
@@ -71,7 +72,7 @@ MiterRegressor.fit(
 ) -> MiterRegressor
 ```
 
-Train the model. `eval_set=[(X_val, y_val)]` enables early stopping (`early_stopping_rounds`); without it all `n_estimators` trees are built. `categorical_feature` takes indices or column names; `"auto"` uses pandas `category` columns.
+Train the model. `eval_set=[(X_val, y_val)]` enables early stopping (`early_stopping_rounds`); without it, `validation_fraction` (off by default) holds out part of `X` for the same purpose, and with neither all `n_estimators` trees are built. `categorical_feature` takes indices or column names; `"auto"` uses pandas `category` columns, `"infer"` also every text column.
 
 ### `MiterRegressor.predict`
 
@@ -177,6 +178,7 @@ miter.MiterClassifier(
     early_stopping_rounds: int | str | None = 50,
     early_stopping_rate: float = 0.0,
     early_stopping_offset: int = 0,
+    validation_fraction: float | int | None = None,
     time_limit: float | None = None,
     record_train_loss: bool = False,
     n_jobs: int = -1,
@@ -199,7 +201,7 @@ MiterClassifier.fit(
 ) -> MiterClassifier
 ```
 
-Train the model. `eval_set=[(X_val, y_val)]` enables early stopping (`early_stopping_rounds`); without it all `n_estimators` trees are built. `categorical_feature` takes indices or column names; `"auto"` uses pandas `category` columns.
+Train the model. `eval_set=[(X_val, y_val)]` enables early stopping (`early_stopping_rounds`); without it, `validation_fraction` (off by default) holds out part of `X` for the same purpose, and with neither all `n_estimators` trees are built. `categorical_feature` takes indices or column names; `"auto"` uses pandas `category` columns, `"infer"` also every text column.
 
 ### `MiterClassifier.predict`
 

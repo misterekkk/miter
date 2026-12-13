@@ -8,6 +8,17 @@ All notable changes to miter. The format follows
 
 ### Added
 
+- **`validation_fraction` (default `None`): no model changes.** Early stopping without an
+  `eval_set`, for scikit-learn `Pipeline` / `cross_val_score` / `GridSearchCV` (which cannot pass
+  one): a fraction in (0, 1) or a number of rows is held out of the training rows before binning,
+  stratified by class for classifiers and drawn with `random_state`, and used as the validation set
+  (weighted with `sample_weight`). A given `eval_set` takes precedence. New fitted attribute
+  `n_validation_rows_`. Stored in model files only when set.
+
+- **`categorical_feature="infer"` in `fit`: no model changes.** Pandas `category` columns plus
+  every text column (pandas string dtype, or object / numpy string values that cannot be read as
+  numbers). `"auto"` (the default) is unchanged.
+
 - **Tuning space v14 (`miter.tuning_space`, `miter.tabarena.config_generator_v14`): no model
   changes.** A numpy-only random-configuration generator (deterministic in the seed, prefix-stable,
   1/5 leaf-wise) that leaves out regions known to be broken or to undo current defaults: symmetric
