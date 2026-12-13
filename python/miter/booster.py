@@ -1483,7 +1483,7 @@ _FIT_DOC = """Fit the model.
         X : array-like or pandas DataFrame of shape (n_samples, n_features)
             Numeric columns (NaN = missing; nullable and datetime columns are read as numbers) and
             categorical columns. A string column must be marked as categorical
-            (``categorical_feature`` or ``astype("category")``).
+            (``categorical_feature``, ``categorical_feature="infer"`` or ``astype("category")``).
         y : array-like of shape (n_samples,)
             {target}
         sample_weight : array-like of shape (n_samples,), optional
@@ -1495,9 +1495,11 @@ _FIT_DOC = """Fit the model.
             neither, every one of ``n_estimators`` rounds is built, and ``fit`` warns if
             ``early_stopping_rounds`` is set. A given ``eval_set`` takes precedence over
             ``validation_fraction``.
-        categorical_feature : "auto", list of int or str, or None
-            "auto": pandas ``category`` columns; a list: those columns (by index or name); None:
-            no categorical feature.
+        categorical_feature : "auto", "infer", list of int or str, or None
+            "auto": pandas ``category`` columns; "infer": those and every text column (pandas
+            string dtype, or str / object values that cannot be read as numbers; numeric strings,
+            booleans and dates stay numeric); a list: those columns (by index or name); None: no
+            categorical feature.
 
         Returns
         -------

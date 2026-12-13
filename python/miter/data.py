@@ -203,13 +203,41 @@ def _match_legacy_categories(
     return out_vocab, np.ascontiguousarray(out_codes)
 
 
+def _is_text_column(col: Any, *, is_pandas: bool) -> bool:
+    """Whether categorical_feature="infer" takes this column as categorical: a column of text
+    (pandas string dtype, or a plain numpy/object column of str / bytes / mixed values) that cannot
+    be read as numbers. Columns the default "auto" reads as numbers (numbers, numeric strings,
+    booleans, dates) stay numeric, and extension dtypes such as periods keep their error."""
+    if is_pandas:
+        import pandas as pd
+
+        dtype = col.dtype
+        if isinstance(dtype, pd.CategoricalDtype):
+            return False
+        if not isinstance(dtype, (pd.StringDtype, np.dtype)) or dtype.kind not in "OUS":
+            return False
+        try:
+            col.to_numpy(dtype=np.float64, na_value=np.nan)
+        except (TypeError, ValueError):
+            return True
+        return False
+    arr = np.asarray(col)
+    if arr.dtype.kind not in "OUS":
+        return False
+    try:
+        np.asarray(arr, dtype=np.float64)
+    except (TypeError, ValueError):
+        return True
+    return False
+
+
 def _resolve_categorical_indices(
     n_features: int,
     feature_names: list[str],
     categorical_feature: str | Sequence[int | str] | None,
     auto_indices: list[int],
 ) -> list[int]:
-    if categorical_feature == "auto":
+    if categorical_feature in ("auto", "infer"):  # auto_indices are the columns of that mode
         return sorted(set(auto_indices))
     if categorical_feature is None:
         return []
@@ -246,15 +274,19 @@ def _not_numeric_error(name: str, dtype: Any, exc: BaseException, *, index: int 
     if index is None:
         fix = (
             f"pass categorical_feature=[{name!r}] or convert the column with "
-            f"X[{name!r}].astype('category')"
+            f"X[{name!r}].astype('category'), or pass categorical_feature='infer' to take every "
+            "text column as categorical"
         )
     else:
-        fix = f"pass categorical_feature=[{index}] (its column index)"
+        fix = (
+            f"pass categorical_feature=[{index}] (its column index), or categorical_feature='infer' "
+            "to take every text column as categorical"
+        )
     cls = TypeError if isinstance(exc, TypeError) else ValueError
     return cls(
         f"Column {name!r} (dtype {dtype}) is not numeric and cannot be converted to float "
         f"({type(exc).__name__}: {exc}). Only pandas 'category' columns are treated as categorical "
-        f"automatically: for a categorical feature, {fix}; otherwise encode it as numbers."
+        f"by default: for a categorical feature, {fix}; otherwise encode it as numbers."
     )
 
 
@@ -421,6 +453,8 @@ class Dataset:
             if len(resolved_names) != n_features:
                 raise ValueError("feature_names length must match X.shape[1]")
             auto_cats = [j for j in range(n_features) if str(X.dtypes.iloc[j]) == "category"]
+            if categorical_feature == "infer":
+                auto_cats += [j for j in range(n_features) if _is_text_column(X.iloc[:, j], is_pandas=True)]
             cat_idx = _resolve_categorical_indices(
                 n_features, resolved_names, categorical_feature, auto_cats
             )
@@ -487,7 +521,12 @@ class Dataset:
         if len(resolved_names) != n_features:
             raise ValueError("feature_names length must match X.shape[1]")
 
-        cat_idx = _resolve_categorical_indices(n_features, resolved_names, categorical_feature, [])
+        text_cats = (
+            [j for j in range(n_features) if _is_text_column(arr[:, j], is_pandas=False)]
+            if categorical_feature == "infer"
+            else []
+        )
+        cat_idx = _resolve_categorical_indices(n_features, resolved_names, categorical_feature, text_cats)
         if not cat_idx:
             if arr.dtype == np.float64 and (n_rows <= 1 or arr.strides[0] > 0) and (n_features <= 1 or arr.strides[1] > 0):
                 self._inner = _core.fit_numeric_f64(arr, max_bin, resolved_names, self._n_jobs, qmode)
