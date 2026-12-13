@@ -156,7 +156,13 @@ _V1_MISSING_TEXTS = frozenset({"nan", "<NA>", "NaT"})
 
 
 def _match_legacy_categories(
-    values: Any, vocab: list[str], codes: NDArray[np.int32], known: list[str], *, is_pandas: bool
+    values: Any,
+    vocab: list[str],
+    codes: NDArray[np.int32],
+    known: list[str],
+    *,
+    is_pandas: bool,
+    legacy_factorize: Any = None,
 ) -> tuple[list[str], NDArray[np.int32]]:
     """Predict rows of a model fitted with the old category text keep their categories.
 
@@ -186,7 +192,10 @@ def _match_legacy_categories(
         v2_unknown = np.fromiter((k not in known_set for k in vocab), dtype=bool, count=len(vocab))
         if not v2_unknown.any() and not (has_missing and known_set & _V1_MISSING_TEXTS):
             return vocab, codes
-    v1_vocab, v1_codes = _factorize_categorical_values(values, is_pandas=is_pandas, legacy=True)
+    if legacy_factorize is not None:  # Arrow input: the old text of its column
+        v1_vocab, v1_codes = legacy_factorize()
+    else:
+        v1_vocab, v1_codes = _factorize_categorical_values(values, is_pandas=is_pandas, legacy=True)
     v1_known = np.fromiter((k in known_set for k in v1_vocab), dtype=bool, count=len(v1_vocab))
     take = np.append(v2_unknown, True)[codes] & np.append(v1_known, False)[v1_codes]
     if not take.any():
@@ -345,6 +354,278 @@ def _prepare_numeric_1d(
         raise _not_numeric_error(label, arr.dtype, exc, index=None if is_pandas else index) from exc
 
 
+# ---- Arrow input (pyarrow Table / RecordBatch / RecordBatchReader, Polars, DuckDB, ...) ----------
+# Any object with the Arrow PyCapsule interface (__arrow_c_stream__ / __arrow_c_array__) is read
+# through pyarrow, imported only then (an optional dependency, as for LightGBM). The columns go to
+# the same entry points as a pandas DataFrame's, with the same values: an Arrow table gives the
+# same model and predictions as its table.to_pandas(). Numeric columns without nulls in one chunk
+# are passed as views of the Arrow buffers (no copy); dictionary (categorical) columns map their
+# dictionary once to miter's category text and their indices to codes.
+
+
+class _ArrowFrame:
+    """A pyarrow Table seen as named columns: what fit / predict / Dataset read from Arrow input.
+
+    `iloc[rows]` selects rows (boolean mask or indices), as the pandas paths do for rows with
+    sample weight 0 and held-out validation rows."""
+
+    __slots__ = ("table", "columns", "shape")
+
+    def __init__(self, table: Any) -> None:
+        self.table = table
+        self.columns = [str(c) for c in table.column_names]
+        self.shape = (int(table.num_rows), int(table.num_columns))
+
+    @property
+    def iloc(self) -> _ArrowRows:
+        return _ArrowRows(self)
+
+    def is_dictionary(self, j: int) -> bool:
+        import pyarrow as pa
+
+        return bool(pa.types.is_dictionary(self.table.schema.field(j).type))
+
+    def numeric(self, j: int, name: str) -> NDArray[np.float64] | NDArray[np.float32]:
+        return _arrow_numeric_column(self.table.column(j), name)
+
+    def categorical(self, j: int, *, legacy: bool = False) -> tuple[list[str], NDArray[np.int32]]:
+        return _arrow_categorical_column(self.table.column(j), legacy=legacy)
+
+
+class _ArrowRows:
+    __slots__ = ("_frame",)
+
+    def __init__(self, frame: _ArrowFrame) -> None:
+        self._frame = frame
+
+    def __getitem__(self, rows: Any) -> _ArrowFrame:
+        import pyarrow as pa
+
+        idx = np.asarray(rows)
+        if idx.dtype == np.bool_:
+            return _ArrowFrame(self._frame.table.filter(pa.array(idx)))
+        return _ArrowFrame(self._frame.table.take(pa.array(idx.astype(np.int64, copy=False))))
+
+
+def _import_pyarrow() -> Any:
+    try:
+        import pyarrow as pa
+    except ImportError as exc:  # pragma: no cover - depends on the environment
+        raise ImportError(
+            "Arrow input (pyarrow, Polars, DuckDB or another object with __arrow_c_stream__) needs "
+            "pyarrow: pip install 'miter[arrow]' (or pip install pyarrow)"
+        ) from exc
+    return pa
+
+
+def _is_arrow_like(obj: Any) -> bool:
+    """Whether obj is Arrow data miter reads through pyarrow (not pandas, which has
+    __arrow_c_stream__ since 2.2 but keeps its own path, nor numpy)."""
+    if isinstance(obj, (_ArrowFrame, np.ndarray)) or _is_pandas_dataframe(obj):
+        return False
+    cls = type(obj)
+    if cls.__module__.split(".")[0] == "pandas":
+        return False
+    if hasattr(cls, "__arrow_c_stream__") or hasattr(cls, "__arrow_c_array__"):
+        return True
+    pa = sys.modules.get("pyarrow")  # pyarrow < 14 has no PyCapsule methods
+    return pa is not None and isinstance(obj, (pa.Table, pa.RecordBatch, pa.RecordBatchReader))
+
+
+def _as_arrow_frame(X: Any) -> Any:
+    """X as an _ArrowFrame when it is Arrow data (read once: a stream can be consumed only once),
+    otherwise X itself."""
+    if isinstance(X, _ArrowFrame) or not _is_arrow_like(X):
+        return X
+    pa = _import_pyarrow()
+    if isinstance(X, pa.Table):
+        table = X
+    elif isinstance(X, pa.RecordBatch):
+        table = pa.Table.from_batches([X])
+    elif isinstance(X, pa.RecordBatchReader):
+        table = X.read_all()
+    elif hasattr(X, "__arrow_c_stream__"):
+        if not hasattr(pa.RecordBatchReader, "from_stream"):
+            raise ImportError(
+                f"Reading {type(X).__name__} through the Arrow PyCapsule interface needs pyarrow >= 15 "
+                f"(found {pa.__version__}); pass a pyarrow Table instead"
+            )
+        table = pa.RecordBatchReader.from_stream(X).read_all()
+    else:
+        batch = pa.record_batch(X)
+        table = pa.Table.from_batches([batch])
+    if not isinstance(table, pa.Table):  # pragma: no cover - defensive
+        raise TypeError(f"Expected tabular Arrow data, got {type(X).__name__}")
+    return _ArrowFrame(table)
+
+
+def _is_named_frame(X: Any) -> bool:
+    """Input with column names (pandas DataFrame or Arrow table): names are kept and checked."""
+    return isinstance(X, _ArrowFrame) or _is_pandas_dataframe(X)
+
+
+def _arrow_numeric_column(col: Any, name: str) -> NDArray[np.float64] | NDArray[np.float32]:
+    """A numeric Arrow column as the array the pandas path gives for its to_pandas() column:
+    float64 / float32 as they are (a view without nulls in one chunk; nulls become NaN),
+    integers, booleans, decimals and nulls as float64 (null = NaN), timestamps (as UTC),
+    dates and durations as float64 nanoseconds."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    typ = col.type
+    if pa.types.is_dictionary(typ):  # a categorical column read as numbers
+        col = col.cast(typ.value_type)
+        typ = typ.value_type
+    if pa.types.is_float64(typ) or pa.types.is_float32(typ):
+        if col.num_chunks == 1 and col.null_count == 0:
+            return cast(NDArray[np.float64], col.chunk(0).to_numpy(zero_copy_only=True))
+        out = col.to_numpy()
+        if out.dtype != np.float64 and out.dtype != np.float32:  # pragma: no cover - defensive
+            out = out.astype(np.float64)
+        return cast(NDArray[np.float64], np.ascontiguousarray(out))
+    if pa.types.is_timestamp(typ) or pa.types.is_date(typ) or pa.types.is_duration(typ):
+        return _datetime_to_float(col.to_numpy())
+    if (
+        pa.types.is_integer(typ)
+        or pa.types.is_boolean(typ)
+        or pa.types.is_floating(typ)
+        or pa.types.is_decimal(typ)
+        or pa.types.is_null(typ)
+    ):
+        return np.ascontiguousarray(pc.cast(col, pa.float64(), safe=False).to_numpy(), dtype=np.float64)
+    exc = TypeError(f"Arrow type {typ} cannot be converted to float")
+    if pa.types.is_string(typ) or pa.types.is_large_string(typ) or str(typ) == "string_view":
+        exc = ValueError(f"could not convert {typ} to float")
+    raise _not_numeric_error(name, typ, exc, index=None)
+
+
+def _arrow_values_as_python(values: Any) -> list[Any]:
+    """Arrow values as the Python objects pandas gives for them (categories.tolist() of the
+    column of table.to_pandas()), so that their category text is the same."""
+    import pyarrow as pa
+
+    typ = values.type
+    if (
+        pa.types.is_string(typ)
+        or pa.types.is_large_string(typ)
+        or str(typ) == "string_view"
+        or pa.types.is_integer(typ)
+        or pa.types.is_boolean(typ)
+        or pa.types.is_float64(typ)
+        or pa.types.is_float32(typ)
+        or pa.types.is_null(typ)
+    ):
+        return cast(list[Any], values.to_pylist())
+    if sys.modules.get("pandas") is not None:
+        return cast(list[Any], values.to_pandas().tolist())
+    return list(values.to_numpy(zero_copy_only=False))
+
+
+def _arrow_categorical_column(col: Any, *, legacy: bool = False) -> tuple[list[str], NDArray[np.int32]]:
+    """(distinct categories as text, codes into them; -1 = missing) of an Arrow column, as
+    _factorize_categorical_values gives them for the column of table.to_pandas(): a dictionary
+    column by its dictionary (each chunk's dictionary is read once), any other column after
+    dictionary_encode (categories in order of first appearance, as pd.factorize). Nulls, NaN and
+    null dictionary values are missing."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    text = _canonical_cat_str_v1 if legacy else _canonical_cat_str
+    if not pa.types.is_dictionary(col.type):
+        col = pc.dictionary_encode(col)
+    vocab: list[str] = []
+    seen: dict[str, int] = {}
+    codes = np.empty(len(col), dtype=np.int32)
+    prev_dict: Any = None
+    remap = np.full(1, -1, dtype=np.int32)  # remap[-1] = -1: a null index stays missing
+    pos = 0
+    for chunk in col.chunks:
+        n = len(chunk)
+        if n == 0:
+            continue
+        dictionary = chunk.dictionary
+        if prev_dict is None or not dictionary.equals(prev_dict):
+            # Chunks often share one dictionary (dictionary_encode, Polars) or extend the one
+            # before (streams): only new values get their text.
+            start = 0
+            if (
+                prev_dict is not None
+                and len(dictionary) >= len(prev_dict)
+                and dictionary.slice(0, len(prev_dict)).equals(prev_dict)
+            ):
+                start = len(prev_dict)
+            new = np.empty(len(dictionary) + 1, dtype=np.int32)
+            new[:start] = remap[:start]
+            for k, v in enumerate(_arrow_values_as_python(dictionary.slice(start)), start=start):
+                if _is_missing_obj(v):
+                    new[k] = -1
+                    continue
+                key = text(v)
+                idx = seen.get(key)
+                if idx is None:
+                    idx = len(vocab)
+                    seen[key] = idx
+                    vocab.append(key)
+                new[k] = idx
+            new[-1] = -1
+            remap, prev_dict = new, dictionary
+        indices = chunk.indices
+        if indices.null_count:
+            ind = pc.fill_null(indices.cast(pa.int64()), -1).to_numpy()
+        else:
+            ind = indices.to_numpy(zero_copy_only=False)
+            if ind.dtype.kind == "u":
+                ind = ind.astype(np.int64)
+        codes[pos : pos + n] = remap[ind]
+        pos += n
+    return vocab, codes
+
+
+def _arrow_columns(
+    frame: _ArrowFrame, is_cat: Sequence[bool], names: Sequence[str]
+) -> tuple[list[NDArray[np.float64] | NDArray[np.float32]], list[list[str]], list[NDArray[np.int32]]]:
+    """Numeric columns, category texts and codes of an Arrow frame, for fit_mixed /
+    transform_mixed."""
+    num_cols: list[NDArray[np.float64] | NDArray[np.float32]] = []
+    cat_vocabs: list[list[str]] = []
+    cat_indices: list[NDArray[np.int32]] = []
+    for j in range(frame.shape[1]):
+        if is_cat[j]:
+            vocab, codes = frame.categorical(j)
+            cat_vocabs.append(vocab)
+            cat_indices.append(codes)
+        else:
+            num_cols.append(frame.numeric(j, names[j]))
+    return num_cols, cat_vocabs, cat_indices
+
+
+def _arrow_predict_inputs(
+    frame: _ArrowFrame, model: Any, *, fitted_on_dataframe: bool
+) -> tuple[int, list[Any], list[list[str]], list[NDArray[np.int32]]]:
+    """The columns of an Arrow frame for predict_raw_mixed (also for a model without categorical
+    features: one view per column, no 2D copy). Categories of a model fitted with the old
+    category text are matched as for pandas input (_match_legacy_categories)."""
+    n_rows, n_features = frame.shape
+    if n_features != model.n_features:
+        raise ValueError(
+            f"X has {n_features} features, but the model is expecting {model.n_features} features as input."
+        )
+    names = model.feature_names
+    if fitted_on_dataframe and frame.columns != names:
+        raise ValueError(f"Feature names mismatch: expected {names}, got {frame.columns}")
+    is_cat = model.is_categorical
+    num_cols, cat_vocabs, cat_indices = _arrow_columns(frame, is_cat, names)
+    k = 0
+    for j in range(n_features):
+        if is_cat[j]:
+            cat_vocabs[k], cat_indices[k] = _match_legacy_categories(
+                None, cat_vocabs[k], cat_indices[k], model.cat_feature_categories(j),
+                is_pandas=False, legacy_factorize=lambda j=j: frame.categorical(j, legacy=True),
+            )
+            k += 1
+    return n_rows, num_cols, cat_vocabs, cat_indices
+
+
 def _parse_quantizer_mode(mode: str | _core.QuantizerMode) -> _core.QuantizerMode:
     if isinstance(mode, _core.QuantizerMode):
         return mode
@@ -406,10 +687,17 @@ class Dataset:
         n_jobs: int = 1,
         quantizer_mode: str | _core.QuantizerMode = "linear",
     ) -> None:
-        is_df = _is_pandas_dataframe(X)
+        X = _as_arrow_frame(X)
+        is_df = _is_named_frame(X)
         self._fitted_on_dataframe = is_df
         self._n_jobs = int(n_jobs)
         qmode = _parse_quantizer_mode(quantizer_mode)
+
+        if isinstance(X, _ArrowFrame):
+            self._init_arrow(
+                X, categorical_feature, max_bin, min_data_per_group, max_categories, feature_names, qmode
+            )
+            return
 
         if is_df:
             n_rows, n_features = X.shape
@@ -525,6 +813,40 @@ class Dataset:
             qmode,
         )
 
+    def _init_arrow(
+        self,
+        X: _ArrowFrame,
+        categorical_feature: str | Sequence[int | str] | None,
+        max_bin: int,
+        min_data_per_group: int,
+        max_categories: int,
+        feature_names: Sequence[str] | None,
+        qmode: _core.QuantizerMode,
+    ) -> None:
+        """Dataset of Arrow input: dictionary columns are categorical with "auto" (as pandas
+        'category' columns), columns go to fit_mixed one by one (numeric ones as views)."""
+        n_rows, n_features = X.shape
+        names = [str(n) for n in feature_names] if feature_names is not None else list(X.columns)
+        if len(names) != n_features:
+            raise ValueError("feature_names length must match X.shape[1]")
+        auto_cats = [j for j in range(n_features) if X.is_dictionary(j)]
+        cat_set = set(_resolve_categorical_indices(n_features, names, categorical_feature, auto_cats))
+        is_cat = [j in cat_set for j in range(n_features)]
+        num_cols, cat_vocabs, cat_indices = _arrow_columns(X, is_cat, names)
+        self._inner = _core.fit_mixed(
+            n_rows, is_cat, names, num_cols, cat_vocabs, cat_indices, max_bin,
+            min_data_per_group, max_categories, self._n_jobs, qmode,
+        )
+
+    def _transform_arrow(self, X: _ArrowFrame) -> TransformedData:
+        n_rows, n_features = X.shape
+        if n_features != self.n_features:
+            raise ValueError(f"Expected {self.n_features} features, got {n_features}")
+        if self._fitted_on_dataframe and X.columns != self.feature_names:
+            raise ValueError(f"Feature names mismatch: expected {self.feature_names}, got {X.columns}")
+        num_cols, cat_vocabs, cat_indices = _arrow_columns(X, self.is_categorical, self.feature_names)
+        return TransformedData(self._inner.transform_mixed(n_rows, num_cols, cat_vocabs, cat_indices, self._n_jobs))
+
     @property
     def n_rows(self) -> int:
         return self._inner.n_rows
@@ -579,6 +901,9 @@ class Dataset:
         return self._inner.cat_missing_code(feature_idx)
 
     def transform(self, X: Any) -> TransformedData:
+        X = _as_arrow_frame(X)
+        if isinstance(X, _ArrowFrame):
+            return self._transform_arrow(X)
         is_df = _is_pandas_dataframe(X)
         if is_df:
             n_rows, n_features = X.shape
