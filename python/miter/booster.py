@@ -1380,9 +1380,11 @@ _FIT_DOC = """Fit the model.
 
         Parameters
         ----------
-        X : array-like or pandas DataFrame of shape (n_samples, n_features)
+        X : array-like, pandas DataFrame or Arrow data of shape (n_samples, n_features)
             Numeric columns (NaN = missing; nullable and datetime columns are read as numbers) and
-            categorical columns. A string column must be marked as categorical
+            categorical columns. Arrow data (pyarrow Table / RecordBatch / RecordBatchReader,
+            Polars DataFrame, DuckDB relation, any ``__arrow_c_stream__`` object; needs pyarrow)
+            is read without a pandas copy, its dictionary columns as categorical. A string column must be marked as categorical
             (``categorical_feature`` or ``astype("category")``).
         y : array-like of shape (n_samples,)
             {target}

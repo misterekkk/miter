@@ -41,7 +41,11 @@ and iteration).
 
 ## Input
 
-- `X` is a NumPy array (float32 or float64, C or Fortran order) or a pandas DataFrame.
+- `X` is a NumPy array (float32 or float64, C or Fortran order), a pandas DataFrame, or Arrow data:
+  a pyarrow `Table` / `RecordBatch` / `RecordBatchReader`, a Polars DataFrame, a DuckDB relation or
+  any object with `__arrow_c_stream__` (needs `pip install pyarrow`). Arrow input is read without a
+  pandas copy and gives the same model as `table.to_pandas()`; dictionary columns (Polars
+  `Categorical` / `Enum`, DuckDB `ENUM`) are categorical like pandas `category` columns.
 - NaN is a missing value; every split learns where missing values go.
 - pandas `category` columns are categorical automatically, or pass
   `categorical_feature=[...]` (indices or names) to `fit`. See [Categorical features](../categorical/).

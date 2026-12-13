@@ -493,10 +493,39 @@ def _arrow_numeric_column(col: Any, name: str) -> NDArray[np.float64] | NDArray[
         or pa.types.is_null(typ)
     ):
         return np.ascontiguousarray(pc.cast(col, pa.float64(), safe=False).to_numpy(), dtype=np.float64)
-    exc = TypeError(f"Arrow type {typ} cannot be converted to float")
-    if pa.types.is_string(typ) or pa.types.is_large_string(typ) or str(typ) == "string_view":
-        exc = ValueError(f"could not convert {typ} to float")
+    exc: Exception = TypeError(f"Arrow type {typ} cannot be converted to float")
+    if _arrow_is_string_type(typ):
+        # Text columns of numbers are read as numbers, with Python's float() as for pandas
+        # string columns.
+        try:
+            return _arrow_text_to_float(col)
+        except (TypeError, ValueError) as parse_exc:
+            exc = parse_exc
     raise _not_numeric_error(name, typ, exc, index=None)
+
+
+def _arrow_is_string_type(typ: Any) -> bool:
+    import pyarrow as pa
+
+    return bool(pa.types.is_string(typ) or pa.types.is_large_string(typ) or str(typ) == "string_view")
+
+
+def _arrow_text_to_float(col: Any) -> NDArray[np.float64]:
+    values = col.to_numpy(zero_copy_only=False)  # object array, None for nulls
+    values[np.equal(values, None)] = np.nan
+    return np.ascontiguousarray(values, dtype=np.float64)
+
+
+def _arrow_is_text_column(col: Any) -> bool:
+    """Whether categorical_feature="infer" takes an Arrow column as categorical: a text column
+    that cannot be read as numbers (as for a pandas string column)."""
+    if not _arrow_is_string_type(col.type):
+        return False
+    try:
+        _arrow_text_to_float(col)
+    except (TypeError, ValueError):
+        return True
+    return False
 
 
 def _arrow_values_as_python(values: Any) -> list[Any]:
@@ -830,6 +859,10 @@ class Dataset:
         if len(names) != n_features:
             raise ValueError("feature_names length must match X.shape[1]")
         auto_cats = [j for j in range(n_features) if X.is_dictionary(j)]
+        if isinstance(categorical_feature, str) and categorical_feature == "infer":
+            # "infer" (feat/fit-ux): dictionary columns and text columns that are not numbers
+            auto_cats += [j for j in range(n_features) if _arrow_is_text_column(X.table.column(j))]
+            categorical_feature = "auto"
         cat_set = set(_resolve_categorical_indices(n_features, names, categorical_feature, auto_cats))
         is_cat = [j in cat_set for j in range(n_features)]
         num_cols, cat_vocabs, cat_indices = _arrow_columns(X, is_cat, names)
