@@ -49,8 +49,112 @@ inline bool es_pick_auc_from_env() {
     if (std::string(v) == "auc") {
         return true;
     }
-    throw std::invalid_argument("MITER_EXP_ESPICK: expected 0 or auc, got " + std::string(v));
+    if (std::string(v) == "mcs") {
+        return false;
+    }
+    throw std::invalid_argument("MITER_EXP_ESPICK: expected 0, auc or mcs, got " + std::string(v));
 }
+
+/// MITER_EXP_ESPICK=mcs (R6 port, notes/es_small/PREREG.md rule ES_MCS): the kept round is chosen
+/// among the rounds evaluated before the active stop ended the fit.
+inline bool es_pick_mcs_from_env() {
+    const char* v = std::getenv("MITER_EXP_ESPICK"); // NOLINT(concurrency-mt-unsafe)
+    (void)es_pick_auc_from_env();                    // validates the value
+    return v != nullptr && std::string(v) == "mcs";
+}
+
+/// MITER_EXP_ESPICK=mcs: ES_MCS (notes/es_small/run.py). Per-row validation losses are kept at
+/// checkpoint rounds (every `stride` rounds, stride 5 as the screen's grid) and at the best round
+/// so far. At the end, a checkpoint j <= the last round is "not worse" than the best round b when
+/// the paired per-row excess D_i = L_ji - L_bi has mean <= SE (sample SD / sqrt(n)) + 1e-15; the
+/// kept round is the not-worse round nearest to the median of the not-worse rounds (the earlier on
+/// ties; the best round itself is always not worse). Memory: at most kMcsCells floats; beyond, every
+/// other checkpoint is dropped and the stride doubles (the kept checkpoints stay exact). Losses
+/// are stored as float (their differences in double). Unweighted (validation weights ignored).
+class McsPick {
+public:
+    static constexpr std::size_t kMcsCells = std::size_t{1} << 24U; // 64 MB of floats
+
+    explicit McsPick(std::size_t n_rows) : n_(n_rows) {}
+
+    [[nodiscard]] bool due(std::size_t round) const noexcept {
+        return n_ > 0U && round % stride_ == 0U;
+    }
+    void add(std::size_t round, const std::vector<float>& loss) {
+        rounds_.push_back(round);
+        cells_.insert(cells_.end(), loss.begin(), loss.end());
+        while (cells_.size() > kMcsCells && rounds_.size() > 1U) {
+            std::vector<std::size_t> r2;
+            std::vector<float> c2;
+            for (std::size_t j = 0; j < rounds_.size(); ++j) {
+                if (rounds_[j] % (2U * stride_) == 0U) {
+                    r2.push_back(rounds_[j]);
+                    c2.insert(c2.end(), cells_.begin() + static_cast<std::ptrdiff_t>(j * n_),
+                              cells_.begin() + static_cast<std::ptrdiff_t>((j + 1U) * n_));
+                }
+            }
+            rounds_ = std::move(r2);
+            cells_ = std::move(c2);
+            stride_ *= 2U;
+        }
+    }
+    void set_best(std::size_t round, const std::vector<float>& loss) {
+        best_round_ = round;
+        best_ = loss;
+    }
+    /// The kept round (0: nothing recorded).
+    [[nodiscard]] std::size_t pick(std::size_t last_round) const {
+        if (best_round_ == 0U || n_ == 0U) {
+            return best_round_;
+        }
+        std::vector<std::size_t> ok{best_round_};
+        const auto nd = static_cast<double>(n_);
+        for (std::size_t j = 0; j < rounds_.size(); ++j) {
+            if (rounds_[j] > last_round || rounds_[j] == best_round_) {
+                continue;
+            }
+            const float* lj = cells_.data() + j * n_;
+            double s = 0.0;
+            for (std::size_t i = 0; i < n_; ++i) {
+                s += static_cast<double>(lj[i]) - static_cast<double>(best_[i]);
+            }
+            const double mean = s / nd;
+            double ss = 0.0;
+            for (std::size_t i = 0; i < n_; ++i) {
+                const double d = static_cast<double>(lj[i]) - static_cast<double>(best_[i]) - mean;
+                ss += d * d;
+            }
+            const double se = (n_ > 1U) ? std::sqrt(ss / (nd - 1.0)) / std::sqrt(nd) : 0.0;
+            if (mean <= se + 1e-15) {
+                ok.push_back(rounds_[j]);
+            }
+        }
+        std::sort(ok.begin(), ok.end());
+        const std::size_t m = ok.size();
+        const double med = (m % 2U == 1U) ? static_cast<double>(ok[m / 2U])
+                                          : 0.5 * (static_cast<double>(ok[m / 2U - 1U]) +
+                                                   static_cast<double>(ok[m / 2U]));
+        std::size_t best = ok[0];
+        double bd = std::fabs(static_cast<double>(ok[0]) - med);
+        for (const std::size_t r : ok) {
+            const double dd = std::fabs(static_cast<double>(r) - med);
+            if (dd < bd) {
+                bd = dd;
+                best = r;
+            }
+        }
+        return best;
+    }
+    [[nodiscard]] std::size_t stride() const noexcept { return stride_; }
+
+private:
+    std::size_t n_ = 0U;
+    std::size_t stride_ = 5U;
+    std::vector<std::size_t> rounds_;
+    std::vector<float> cells_;
+    std::vector<float> best_;
+    std::size_t best_round_ = 0U;
+};
 
 /// Exact (weighted) ROC AUC of scores against binary labels y (> 0.5 = positive): the weighted
 /// Mann-Whitney statistic, tied scores counting one half. Rows sorted by (score, row index), so the

@@ -663,6 +663,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         const bool es_pz0 =
             exp_step::es_pz0_from_env() && has_valid && params.early_stopping_rounds > 0;
         static_cast<void>(exp_step::es_pick_auc_from_env()); // binary only; validated here too
+        // MITER_EXP_ESPICK=mcs: ES_MCS's round choice (every task).
+        const bool pick_mcs =
+            exp_step::es_pick_mcs_from_env() && has_valid && params.early_stopping_rounds > 0;
+        exp_step::McsPick mcs(pick_mcs ? valid_ds->n_rows : 0U);
+        std::vector<float> mcs_loss;
         // STEP=refit needs the round-limit signal (the Python estimator refits), not the stop.
         const bool pz_track = (es_pz0 || step_mode == exp_step::StepMode::Refit) && has_valid &&
                               params.early_stopping_rounds > 0;
@@ -1038,6 +1043,19 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     step.after_round(model.n_rounds(), round_sig, round_tot, vloss);
                 }
 
+                if (pick_mcs) {
+                    const bool better = vloss < best_val - 1e-12;
+                    if (better || mcs.due(model.n_rounds())) {
+                        exp_step::row_losses(Objective::Multiclass, valid_scores.data(),
+                                             valid_ds->n_rows, k_classes, y_valid, mcs_loss);
+                        if (better) {
+                            mcs.set_best(model.n_rounds(), mcs_loss);
+                        }
+                        if (mcs.due(model.n_rounds())) {
+                            mcs.add(model.n_rounds(), mcs_loss);
+                        }
+                    }
+                }
                 if (vloss < best_val - 1e-12) {
                     best_val = vloss;
                     best_iter = model.n_rounds();
@@ -1073,6 +1091,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
 
         if (has_valid && params.early_stopping_rounds > 0 && best_iter > 0U) {
             result.best_iteration_metric = "logloss";
+            if (pick_mcs && mcs.pick(model.n_rounds()) > 0U) {
+                best_iter = mcs.pick(model.n_rounds());
+                result.best_iteration_metric = "mcs";
+            }
             model.best_iteration = best_iter;
             model.trees.resize(best_iter * model.trees_per_round());
         } else {
@@ -1206,6 +1228,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                           has_valid && params.early_stopping_rounds > 0;
     exp_step::AucPick auc_pick(pick_auc ? valid_ds->n_rows : 0U);
     std::vector<std::pair<double, std::uint32_t>> auc_buf;
+    // MITER_EXP_ESPICK=mcs: ES_MCS's round choice on top of whichever stop ends the fit.
+    const bool pick_mcs =
+        exp_step::es_pick_mcs_from_env() && has_valid && params.early_stopping_rounds > 0;
+    exp_step::McsPick mcs(pick_mcs ? valid_ds->n_rows : 0U);
+    std::vector<float> mcs_loss;
     if (pick_auc) {
         result.valid_auc.reserve(static_cast<std::size_t>(params.n_estimators));
     }
@@ -1311,6 +1338,19 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 result.valid_auc.push_back(auc);
             }
 
+            if (pick_mcs) {
+                const bool better = vloss < best_val - 1e-12;
+                if (better || mcs.due(model.trees.size())) {
+                    exp_step::row_losses(objective, valid_scores.data(), valid_ds->n_rows, 0U,
+                                         y_valid, mcs_loss);
+                    if (better) {
+                        mcs.set_best(model.trees.size(), mcs_loss);
+                    }
+                    if (mcs.due(model.trees.size())) {
+                        mcs.add(model.trees.size(), mcs_loss);
+                    }
+                }
+            }
             if (vloss < best_val - 1e-12) {
                 best_val = vloss;
                 best_iter = model.trees.size();
@@ -1350,6 +1390,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         if (pick_auc && auc_pick.best_round() > 0U) {
             keep = auc_pick.best_round();
             result.best_iteration_metric = "auc";
+        }
+        if (pick_mcs && mcs.pick(model.trees.size()) > 0U) {
+            keep = mcs.pick(model.trees.size());
+            result.best_iteration_metric = "mcs";
         }
         model.best_iteration = keep;
         model.trees.resize(keep);
