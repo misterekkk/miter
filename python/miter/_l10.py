@@ -143,7 +143,9 @@ class KernelPrior:
         self.p = max(1, len(self.num_act) + len(self.cat_act))
         self.U = self._coords(xn)
         self.V = xc[:, self.cat_act].astype(np.float64) if len(self.cat_act) else np.zeros((n, 0))
-        K = self._gram(self.U, self.V)
+        K = np.empty((n, n))
+        for s, e in self._blocks(n, self.U.shape[1] + self.V.shape[1]):
+            K[s:e] = self._gram(self.U[s:e], self.V[s:e])
         self.row = K.mean(axis=0)
         self.avg = float(self.row.mean())
         div = 1.0 - self.avg
@@ -177,6 +179,14 @@ class KernelPrior:
             out[:, k] = (np.searchsorted(v, xn[:, j]) + np.searchsorted(v, xn[:, j], side="right")) / (2.0 * self.n)
         return out
 
+    def _blocks(self, m: int, p: int) -> list[tuple[int, int]]:
+        # Row blocks of the m x n x p distance temporaries, ~2.5e5 elements (2 MB) each. Each row's
+        # sum over the p columns is the same reduction whatever the block: bit-identical to one
+        # block. Issue #56: one block took n^2 p x 8 bytes per temporary (318 x 318 x 177: 143 MB,
+        # several alive at once; 1000 rows: 1.4 GB).
+        step = max(1, 250_000 // max(self.n, 1) // max(p, 1))
+        return [(s, min(s + step, m)) for s in range(0, m, step)]
+
     def _gram(self, U: np.ndarray, V: np.ndarray) -> np.ndarray:
         dist = np.abs(U[:, None, :] - self.U[None, :, :]).sum(axis=2) if U.shape[1] else np.zeros((len(U), self.n))
         if V.shape[1]:
@@ -191,11 +201,10 @@ class KernelPrior:
         U = self._coords(xn)
         V = xc[:, self.cat_act].astype(np.float64) if len(self.cat_act) else np.zeros((m, 0))
         out = np.empty(m)
-        step = max(1, 2_000_000 // max(self.n, 1) // max(U.shape[1] + V.shape[1], 1))
-        for s in range(0, m, step):
-            G = self._gram(U[s : s + step], V[s : s + step])
+        for s, e in self._blocks(m, U.shape[1] + V.shape[1]):
+            G = self._gram(U[s:e], V[s:e])
             G = G - G.mean(axis=1, keepdims=True) - self.row[None, :] + self.avg
-            out[s : s + step] = self.c + self.a * (G @ self.v)
+            out[s:e] = self.c + self.a * (G @ self.v)
         return out
 
 

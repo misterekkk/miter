@@ -259,3 +259,33 @@ def test_espick_mcs_replays_rule(task: str) -> None:
     oka = np.sort(ok)
     med = np.median(oka)
     assert m.best_iteration_ == int(oka[np.argmin(np.abs(oka - med))])
+
+
+def test_l10_kernel_memory_is_blocked() -> None:
+    """Issue #56: the L10 kernel's fit Gram built n x n x p temporaries in one block (318 rows x
+    177 columns: 143 MB each, ~500 MB per fit). It is now built in row blocks of ~2 MB, bit for bit
+    the same matrix as one block."""
+    import tracemalloc
+
+    from miter import _l10
+
+    rng = np.random.default_rng(3)
+    n, pn, pc = 400, 120, 10
+    xn = rng.normal(size=(n, pn))
+    xc = rng.integers(0, 4, size=(n, pc)).astype(float)
+    y = (xn[:, 0] + rng.normal(size=n) > 0).astype(float)
+    tracemalloc.start()
+    try:
+        km = _l10.KernelPrior(xn, xc, y, "bin", True)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 40 * 2**20, f"kernel fit peak {peak / 2**20:.0f} MB (one block: ~300 MB)"
+    blocks = km._blocks(n, km.U.shape[1] + km.V.shape[1])
+    assert len(blocks) > 1
+    K = km._gram(km.U, km.V)  # one block
+    Kb = np.empty_like(K)
+    for s, e in blocks:
+        Kb[s:e] = km._gram(km.U[s:e], km.V[s:e])
+    np.testing.assert_array_equal(K, Kb)
+    np.testing.assert_array_equal(km.row, K.mean(axis=0))
