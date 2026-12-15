@@ -68,8 +68,9 @@ def _frame(extra, n: int = 120):
 def test_string_column_error_names_the_column_and_the_fix(dtype) -> None:
     df, y = _frame(pd.Series(["a", "b", "c"] * 40, dtype=dtype))
     with pytest.raises(ValueError, match=r"Column 'extra' \(dtype .*categorical_feature=\['extra'\].*astype\('category'\)"):
-        MiterRegressor(n_estimators=3, n_jobs=1).fit(df, y)
-    # The suggested fix works.
+        MiterRegressor(n_estimators=3, n_jobs=1).fit(df, y, categorical_feature="auto")
+    # The suggested fix works (and "infer", the default since 2026-12-13, reads the column as one).
+    MiterRegressor(n_estimators=3, n_jobs=1).fit(df, y).predict(df)
     MiterRegressor(n_estimators=3, n_jobs=1).fit(df, y, categorical_feature=["extra"]).predict(df)
     df2 = df.copy()
     df2["extra"] = df2["extra"].astype("category")
@@ -85,7 +86,7 @@ def test_string_column_error_for_arrays_gives_the_index() -> None:
     rng = np.random.default_rng(0)
     X = np.c_[rng.normal(size=60), rng.choice(["a", "b"], 60)].astype(object)
     with pytest.raises(ValueError, match=r"Column 'f1' .*categorical_feature=\[1\]"):
-        MiterRegressor(n_estimators=3, n_jobs=1).fit(X, rng.normal(size=60))
+        MiterRegressor(n_estimators=3, n_jobs=1).fit(X, rng.normal(size=60), categorical_feature="auto")
     MiterRegressor(n_estimators=3, n_jobs=1).fit(X, rng.normal(size=60), categorical_feature=[1])
 
 

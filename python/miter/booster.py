@@ -1436,10 +1436,13 @@ class _BaseMiterEstimator(_SklearnBase):
     def __sklearn_tags__(self) -> Any:
         tags = super().__sklearn_tags__()  # type: ignore[misc]
         tags.input_tags.allow_nan = True
+        # categorical_feature="infer" (the default) reads text columns as categorical.
+        tags.input_tags.string = True
+        tags.input_tags.categorical = True
         return tags
 
     def _more_tags(self) -> dict[str, Any]:  # scikit-learn < 1.6
-        return {"allow_nan": True}
+        return {"allow_nan": True, "X_types": ["2darray", "string", "categorical"]}
 
     def save_model(self, path: str, format_version: int | None = None) -> None:
         """Save the fitted model as JSON.
@@ -1668,7 +1671,7 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
         return tags
 
     def _more_tags(self) -> dict[str, Any]:  # scikit-learn < 1.6
-        return {"allow_nan": True}
+        return {"allow_nan": True, "X_types": ["2darray", "string", "categorical"]}
 
     _objective = _core.Objective.Binary
 
