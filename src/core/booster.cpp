@@ -1616,6 +1616,14 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     const double pz_scale = pz_track ? pz0_loss_scale(objective, y, y_valid) : 1.0;
     // MITER_EXP_FABLE bb / gn: binary fits of the BRD phi engine without sample weights only.
     double fable_qbar = -1.0; // MITER_EXP_FABLE bbq
+    int fable_type = 0;        // 1: the tree grown this round is a replicate tree
+    double fable_w = 0.5;      // bbv: probability that the next tree is a replicate tree
+    double fable_vprev = std::numeric_limits<double>::quiet_NaN();
+    double fable_base = 0.0;   // bbv: running mean (rate = learning_rate) of the per-round gain
+    bool fable_base_set = false;
+    double fable_n[2] = {0.0, 0.0}; // bbv: per tree type, count / sum / sum of squares of the
+    double fable_s[2] = {0.0, 0.0}; //      detrended validation gains
+    double fable_ss[2] = {0.0, 0.0};
     const double fable_u0 = (objective == Objective::Binary && sample_weight.empty() &&
                              params.grow_policy == GrowPolicy::Symmetric)
                                 ? ws.sym.brd_u_ratio
@@ -1635,46 +1643,76 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
 
         compute_gradients(objective, scores, y, sample_weight, g.data(), h.data(), params.n_jobs);
-        // MITER_EXP_FABLE bb / gn (research hook): this tree's split search reads one posterior
-        // replicate of the data (serial draws keyed by (random_state, tree): the same at any
-        // thread count). The first tree stays as is (RELAY RAW picks the fit's depth there).
-        if (const auto& fb = exp_fable::cfg();
-            (fb.bb > 0 || fb.gn > 0.0 || fb.bbq) && fable_u0 > 0.0) {
-            if (t > 0) {
-                CounterRng frng(params.random_state, static_cast<std::uint64_t>(t), 0U, 0U, 77U);
-                if (fb.bbq) {
-                    // evidence dose: a = 1 - q_bar (the last trees' mean level evidence)
-                    const double qt = std::clamp(ws.sym.fable_q < 0.0 ? 1.0 : ws.sym.fable_q, 0.0, 1.0);
-                    fable_qbar = (fable_qbar < 0.0)
-                                     ? qt
-                                     : (1.0 - params.learning_rate) * fable_qbar +
-                                           params.learning_rate * qt;
-                    const double a = 1.0 - fable_qbar;
-                    for (std::size_t i = 0; i < n; ++i) {
-                        const double w = 1.0 + a * (-std::log(frng.next_uniform01()) - 1.0);
-                        g[i] = static_cast<float>(static_cast<double>(g[i]) * w);
-                        h[i] = static_cast<float>(static_cast<double>(h[i]) * w);
-                    }
-                    ws.sym.brd_u_ratio = fable_u0 * (1.0 + a * a);
-                } else if (fb.bb > 0) {
-                    for (std::size_t i = 0; i < n; ++i) {
-                        double w = 0.0;
-                        for (int k = 0; k < fb.bb; ++k) {
-                            w -= std::log(frng.next_uniform01());
-                        }
-                        w /= static_cast<double>(fb.bb);
-                        g[i] = static_cast<float>(static_cast<double>(g[i]) * w);
-                        h[i] = static_cast<float>(static_cast<double>(h[i]) * w);
-                    }
-                    ws.sym.brd_u_ratio = fable_u0 * (1.0 + 1.0 / static_cast<double>(fb.bb));
-                } else {
-                    for (std::size_t i = 0; i < n; ++i) {
-                        g[i] += static_cast<float>(
-                            fb.gn * frng.next_normal() *
-                            std::sqrt(std::max(static_cast<double>(h[i]), 0.0)));
-                    }
-                    ws.sym.brd_u_ratio = fable_u0 * (1.0 + fb.gn * fb.gn);
+        // MITER_EXP_FABLE (research hooks): this tree's split search reads one posterior replicate
+        // of the data (serial draws keyed by (random_state, tree): the same at any thread count).
+        // The first tree stays as is (RELAY RAW picks the fit's depth there). a = the dose in
+        // [0, 1] of the Bayesian bootstrap weights w_i = 1 + a (e_i - 1), e_i ~ Exp(1).
+        fable_type = 0;
+        if (const auto& fb = exp_fable::cfg(); fb.any() && fable_u0 > 0.0 && t > 0) {
+            CounterRng frng(params.random_state, static_cast<std::uint64_t>(t), 0U, 0U, 77U);
+            // model-size decay of CatBoost's random_strength: sigmoid(ln n - t lr)
+            const double st = 1.0 / (1.0 + std::exp(static_cast<double>(t) * params.learning_rate -
+                                                    std::log(static_cast<double>(n))));
+            const double qt = std::clamp(ws.sym.fable_q < 0.0 ? 1.0 : ws.sym.fable_q, 0.0, 1.0);
+            fable_qbar = (fable_qbar < 0.0) ? qt
+                                            : (1.0 - params.learning_rate) * fable_qbar +
+                                                  params.learning_rate * qt;
+            double a = 0.0;
+            if (fb.bbq) {
+                a = 1.0 - fable_qbar; // evidence dose
+            } else if (fb.bbt) {
+                a = st;
+            } else if (fb.bbtq) {
+                a = st * (1.0 - fable_qbar);
+            } else if (fb.bbv) {
+                // held-out switch: this tree is a replicate tree with probability fable_w =
+                // P(replicate trees lower the validation loss more per round than observed trees)
+                a = (frng.next_uniform01() < fable_w) ? 1.0 : 0.0;
+            } else if (fb.bbvt) {
+                a = (frng.next_uniform01() < fable_w) ? st : 0.0;
+            }
+            if (a > 0.0) {
+                fable_type = 1;
+                for (std::size_t i = 0; i < n; ++i) {
+                    const double w = 1.0 + a * (-std::log(frng.next_uniform01()) - 1.0);
+                    g[i] = static_cast<float>(static_cast<double>(g[i]) * w);
+                    h[i] = static_cast<float>(static_cast<double>(h[i]) * w);
                 }
+                ws.sym.brd_u_ratio = fable_u0 * (1.0 + a * a);
+            } else if (fb.bb > 0) {
+                for (std::size_t i = 0; i < n; ++i) {
+                    double w = 0.0;
+                    for (int k = 0; k < fb.bb; ++k) {
+                        w -= std::log(frng.next_uniform01());
+                    }
+                    w /= static_cast<double>(fb.bb);
+                    g[i] = static_cast<float>(static_cast<double>(g[i]) * w);
+                    h[i] = static_cast<float>(static_cast<double>(h[i]) * w);
+                }
+                ws.sym.brd_u_ratio = fable_u0 * (1.0 + 1.0 / static_cast<double>(fb.bb));
+            } else if (fb.gn > 0.0) {
+                for (std::size_t i = 0; i < n; ++i) {
+                    g[i] += static_cast<float>(fb.gn * frng.next_normal() *
+                                               std::sqrt(std::max(static_cast<double>(h[i]), 0.0)));
+                }
+                ws.sym.brd_u_ratio = fable_u0 * (1.0 + fb.gn * fb.gn);
+            } else if (fb.gnt) {
+                // CatBoost's random_strength in joint-draw form: every row's gradient gets
+                // N(0, (st rms(g))^2), rms(g) = the current gradient size
+                double sg2 = 0.0;
+                double sh = 0.0;
+                for (std::size_t i = 0; i < n; ++i) {
+                    sg2 += static_cast<double>(g[i]) * static_cast<double>(g[i]);
+                    sh += static_cast<double>(h[i]);
+                }
+                const double sd = st * std::sqrt(sg2 / static_cast<double>(n));
+                for (std::size_t i = 0; i < n; ++i) {
+                    g[i] += static_cast<float>(sd * frng.next_normal());
+                }
+                ws.sym.brd_u_ratio =
+                    fable_u0 * (1.0 + (sh > 0.0 ? sd * sd * static_cast<double>(n) / sh : 0.0));
+            } else {
+                ws.sym.brd_u_ratio = fable_u0;
             }
         }
         Tree tree = grow_tree(ds, g.data(), h.data(), rp, static_cast<std::size_t>(t), ws,
@@ -1714,6 +1752,32 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 valid_ds->n_fine_cols);
             const double vloss =
                 compute_loss(objective, valid_scores, y_valid, valid_sample_weight, params.n_jobs);
+            if (exp_fable::cfg().bbv || exp_fable::cfg().bbvt) {
+                // detrended per-round validation gain by tree type; Welch z -> fable_w
+                if (std::isfinite(fable_vprev) && t > 0) {
+                    const double gain = fable_vprev - vloss;
+                    if (fable_base_set) {
+                        const double d = gain - fable_base;
+                        fable_n[fable_type] += 1.0;
+                        fable_s[fable_type] += d;
+                        fable_ss[fable_type] += d * d;
+                    }
+                    fable_base = fable_base_set ? (1.0 - params.learning_rate) * fable_base +
+                                                      params.learning_rate * gain
+                                                : gain;
+                    fable_base_set = true;
+                    if (fable_n[0] >= 2.0 && fable_n[1] >= 2.0) {
+                        const double m0 = fable_s[0] / fable_n[0];
+                        const double m1 = fable_s[1] / fable_n[1];
+                        const double v0 = std::max(fable_ss[0] / fable_n[0] - m0 * m0, 0.0);
+                        const double v1 = std::max(fable_ss[1] / fable_n[1] - m1 * m1, 0.0);
+                        const double se = std::sqrt(v0 / fable_n[0] + v1 / fable_n[1]);
+                        fable_w = (se > 0.0) ? 0.5 * std::erfc(-((m1 - m0) / se) / std::sqrt(2.0))
+                                             : 0.5;
+                    }
+                }
+                fable_vprev = vloss;
+            }
             result.valid_loss.push_back(vloss);
             if (step.wants_stats()) {
                 step.after_round(model.trees.size(), round_sig, round_tot, vloss);

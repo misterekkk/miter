@@ -33,6 +33,12 @@ struct Cfg {
     double qpow = 1.0;
     int bb = 0;
     bool bbq = false;
+    bool bbt = false;  // dose = sigmoid(ln n - t lr) (CatBoost's model-size decay)
+    bool bbtq = false; // dose = that decay x (1 - q_bar)
+    bool bbv = false;  // held-out switch: replicate tree with probability from validation gains
+    bool bbvt = false; // held-out switch with the decay dose
+    bool gnt = false;  // g_i += sigmoid(ln n - t lr) rms(g) xi_i (CatBoost's score noise, joint draw)
+    bool any() const noexcept { return bb > 0 || gn > 0.0 || bbq || bbt || bbtq || bbv || bbvt || gnt; }
     double gn = 0.0;
 };
 
@@ -68,6 +74,16 @@ inline Cfg parse() {
             c.bb = static_cast<int>(x);
         } else if (k == "bbq") {
             c.bbq = x != 0.0;
+        } else if (k == "bbt") {
+            c.bbt = x != 0.0;
+        } else if (k == "bbtq") {
+            c.bbtq = x != 0.0;
+        } else if (k == "bbv") {
+            c.bbv = x != 0.0;
+        } else if (k == "bbvt") {
+            c.bbvt = x != 0.0;
+        } else if (k == "gnt") {
+            c.gnt = x != 0.0;
         } else if (k == "gn") {
             c.gn = x;
         } else {
