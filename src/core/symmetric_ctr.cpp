@@ -207,7 +207,8 @@ void compute_ctr_miss_group(const Dataset& ds, const CtrProjection& proj,
                                                        : std::span<const double>(&reg_prior, 1U);
         const std::size_t n_uniq = compute_online_ctr_multi_prior(
             ts.proj_hashes.data(), n, perm, ctr_ctx.target_y, ctr_ctx.sample_weight, prior_span,
-            params.ctr_prior_weight, ts.scratch, ts.ctr_vals.data());
+            params.ctr_prior_weight, ts.scratch, ts.ctr_vals.data(), ctr_ctx.state->excl_group,
+            &ts.grp_scratch);
         mg.tm_cols.resize(prior_span.size());
         for (std::size_t p_idx = 0U; p_idx < prior_span.size(); ++p_idx) {
             CtrCachedCol& col = mg.tm_cols[p_idx];

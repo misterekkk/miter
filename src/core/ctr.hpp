@@ -87,6 +87,7 @@ struct CtrCachedCol {
 
 struct CtrThreadScratch {
     CtrScratch scratch;
+    CtrScratch grp_scratch; // fit(groups=): per-(key, group) sums (M2); empty otherwise
     std::vector<std::uint64_t> proj_hashes;
     std::vector<float> ctr_vals;
     std::vector<float> sample_vals;
@@ -100,6 +101,9 @@ public:
     std::size_t n_perms = 0;
     int effective_max_complexity = 0;
     std::vector<std::vector<std::uint32_t>> perms;
+    // fit(groups=) (M2): the row -> dense group id map whose own-group rows each statistic leaves
+    // out (the Dataset's, nullptr = none). Time ordering (M4) lives in perms.
+    const std::uint32_t* excl_group = nullptr;
     CtrScratch scratch;
     std::vector<CtrThreadScratch> thread_scratches;
     std::vector<std::size_t> cat_cardinalities;
@@ -156,7 +160,18 @@ std::size_t compute_online_ctr_multi_prior(const std::uint64_t* proj_hashes, std
                                            std::span<const std::uint32_t> perm, const double* y,
                                            const double* sample_weight,
                                            std::span<const double> priors, double prior_weight,
-                                           CtrScratch& scratch, float* out_vals_col_major) noexcept;
+                                           CtrScratch& scratch, float* out_vals_col_major,
+                                           const std::uint32_t* excl_group = nullptr,
+                                           CtrScratch* grp_scratch = nullptr) noexcept;
+
+// fit(groups=, time=) (M2 / M4, from exp/gtkey): the CTR permutations. Without keys: the random
+// row shuffle p. groups: the groups are shuffled with the same stream (dense ids by first
+// appearance, so singleton groups give the row shuffle back) and each group's rows form one block;
+// with excl_group in compute_online_ctr_multi_prior a row's statistic leaves out its own group.
+// time: stably sorted by time rank (equal times keep the random order). Writes n_rows entries.
+void build_structured_ctr_perm(std::size_t n_rows, std::uint64_t random_state, std::size_t p,
+                               const std::uint32_t* groups, std::uint32_t n_groups,
+                               const std::uint32_t* time_rank, std::vector<std::uint32_t>& out);
 
 // Compute normalized Counter CTRs into out_vals[0..n_rows). Returns unique key count.
 std::size_t compute_online_counter(const std::uint64_t* proj_hashes, std::size_t n_rows,

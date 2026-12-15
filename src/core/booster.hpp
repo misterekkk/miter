@@ -38,6 +38,10 @@ struct TrainResult {
     /// not chosen) and its selection log (one line).
     std::size_t raw_depth = 0U;
     std::string raw_info;
+    /// fit(groups=) / fit(time=) (keyed lever 2): one line "kind=group|time units=U support=0|1
+    /// mode=auto|iid raw_levels= raw_draws= wy_cals= wy_draws= block=" (the projected-null use);
+    /// empty without keys.
+    std::string keyed_info;
 };
 
 TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const double> y,

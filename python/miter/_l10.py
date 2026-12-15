@@ -314,6 +314,8 @@ def run(
 ) -> dict[str, Any] | None:
     """Cross-fitted blend for a fitted scalar estimator; returns the state stored as est._l10 (None:
     the lever did not run). Inner fits are clones of `est` (same parameters and random_state)."""
+    if getattr(est, "_fit_keyed", False):  # fit(groups= / time=): no row cross-fitting (SPEC)
+        return None
     n = len(y_arr)
     f5 = "f5" in toks
     if n > N_CAP:

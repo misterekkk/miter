@@ -1,15 +1,20 @@
-// MITER_EXP_KEYED (R6 keyed lever 2, src/core/exp_keyed.hpp): the scalar projected null. Checked: the
-// Politis-White block length matches the prototype (proto/r4/exp_c_lever2_wy.py politis_white_L), every
-// draw keeps each parent's gradient total (leaf-sum conservation), rows of one group share a sign, the
-// support rule and the env parsing.
+// MITER_EXP_KEYED (R6 keyed lever 2, src/core/exp_keyed.hpp): the scalar projected null. Checked:
+// the Politis-White block length matches the prototype (proto/r4/exp_c_lever2_wy.py
+// politis_white_L), every draw keeps each parent's gradient total (leaf-sum conservation), rows of
+// one group share a sign, the support rule and the env parsing (MITER_EXP_KEYED = auto | iid, the
+// keyed null's ablation).
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <gtest/gtest.h>
+#include <random>
+#include <set>
+#include <span>
 #include <stdexcept>
 #include <vector>
 
+#include "core/ctr.hpp"
 #include "core/exp_keyed.hpp"
 
 namespace {
@@ -85,6 +90,7 @@ void check_conservation(KeyKind kind, std::size_t units) {
         for (std::size_t l = 0; l < L; ++l) {
             EXPECT_LE(std::abs(Gp[l] - G[l]), 1e-12 * abs_g);
         }
+        EXPECT_TRUE(pn.conserves(gp));
     }
     EXPECT_TRUE(changed);
 }
@@ -144,13 +150,137 @@ TEST(ExpKeyed, SupportRuleAndValidation) {
     EXPECT_THROW(ProjectedNull(KeyKind::kGroup, f.unit, 4, f.g, hz, f.leaf, 2), std::invalid_argument);
 }
 
+void put_env(const char* key, const char* value) {
+#ifdef _WIN32
+    (void)_putenv_s(key, value == nullptr ? "" : value);
+#else
+    if (value == nullptr) {
+        ::unsetenv(key);
+    } else {
+        ::setenv(key, value, 1);
+    }
+#endif
+}
+
 TEST(ExpKeyed, EnvParsing) {
-    ::setenv("MITER_EXP_KEYED", "time", 1);
-    EXPECT_EQ(miter::exp_keyed::keyed_from_env(), KeyKind::kTime);
-    ::setenv("MITER_EXP_KEYED", "zz", 1);
-    EXPECT_THROW((void)miter::exp_keyed::keyed_from_env(), std::invalid_argument);
-    ::unsetenv("MITER_EXP_KEYED");
-    EXPECT_EQ(miter::exp_keyed::keyed_from_env(), KeyKind::kOff);
+    using miter::exp_keyed::NullMode;
+    put_env("MITER_EXP_KEYED", "iid");
+    EXPECT_EQ(miter::exp_keyed::null_mode_from_env(), NullMode::kIid);
+    put_env("MITER_EXP_KEYED", "time"); // the pre-wiring token: keys now come from fit()
+    EXPECT_THROW((void)miter::exp_keyed::null_mode_from_env(), std::invalid_argument);
+    put_env("MITER_EXP_KEYED", "auto");
+    EXPECT_EQ(miter::exp_keyed::null_mode_from_env(), NullMode::kAuto);
+    put_env("MITER_EXP_KEYED", nullptr);
+    EXPECT_EQ(miter::exp_keyed::null_mode_from_env(), NullMode::kAuto);
+}
+
+// fit(groups=, time=) CTR permutations (M2 / M4, ported from exp/gtkey 806670a).
+TEST(KeyedCtr, StructuredPermutationIdentities) {
+    const std::size_t n = 257;
+    std::vector<std::uint32_t> plain;
+    miter::build_structured_ctr_perm(n, 42U, 1U, nullptr, 0U, nullptr, plain);
+    // Singleton groups (dense ids = row index): the plain row shuffle.
+    std::vector<std::uint32_t> ids(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        ids[i] = static_cast<std::uint32_t>(i);
+    }
+    std::vector<std::uint32_t> p;
+    miter::build_structured_ctr_perm(n, 42U, 1U, ids.data(), static_cast<std::uint32_t>(n), nullptr,
+                                     p);
+    EXPECT_EQ(p, plain);
+    // All-equal time: the plain shuffle (ties keep the random order).
+    std::vector<std::uint32_t> t0(n, 0U);
+    miter::build_structured_ctr_perm(n, 42U, 1U, nullptr, 0U, t0.data(), p);
+    EXPECT_EQ(p, plain);
+    // Distinct times: time order.
+    std::vector<std::uint32_t> tr(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        tr[i] = static_cast<std::uint32_t>(n - 1U - i);
+    }
+    miter::build_structured_ctr_perm(n, 42U, 1U, nullptr, 0U, tr.data(), p);
+    for (std::size_t i = 0; i < n; ++i) {
+        EXPECT_EQ(p[i], n - 1U - i);
+    }
+    // Groups: each group's rows are contiguous; reproducible for a seed.
+    std::vector<std::uint32_t> g5(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        g5[i] = static_cast<std::uint32_t>(i % 5U);
+    }
+    miter::build_structured_ctr_perm(n, 42U, 0U, g5.data(), 5U, nullptr, p);
+    std::set<std::uint32_t> closed;
+    for (std::size_t i = 1; i < n; ++i) {
+        if (g5[p[i]] != g5[p[i - 1U]]) {
+            EXPECT_EQ(closed.count(g5[p[i]]), 0U);
+            closed.insert(g5[p[i - 1U]]);
+        }
+    }
+    std::vector<std::uint32_t> p2;
+    miter::build_structured_ctr_perm(n, 42U, 0U, g5.data(), 5U, nullptr, p2);
+    EXPECT_EQ(p, p2);
+}
+
+// No leakage across groups in the ordered target statistics: a row's CTR is the prior-smoothed
+// mean of the EARLIER rows with its key that are NOT of its group (brute force), for random keys
+// and groups; singleton groups are bit-identical to no groups; one group gives the prior.
+TEST(KeyedCtr, OwnGroupLeaveOut) {
+    const std::size_t n = 300;
+    std::mt19937 rng(2U);
+    std::vector<std::uint64_t> keys(n);
+    std::vector<double> y(n);
+    std::vector<std::uint32_t> grp(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        keys[i] = rng() % 7U;
+        y[i] = static_cast<double>(rng() % 2U);
+        grp[i] = static_cast<std::uint32_t>(rng() % 23U);
+    }
+    std::vector<std::uint32_t> perm;
+    miter::build_structured_ctr_perm(n, 1U, 0U, grp.data(), 23U, nullptr, perm);
+    const double prior = 0.5;
+    const double pw = 1.0;
+    miter::CtrScratch s1;
+    miter::CtrScratch gs;
+    s1.prepare(n);
+    gs.prepare(n);
+    std::vector<float> b(n);
+    (void)miter::compute_online_ctr_multi_prior(keys.data(), n, perm, y.data(), nullptr,
+                                                std::span<const double>(&prior, 1U), pw, s1,
+                                                b.data(), grp.data(), &gs);
+    for (std::size_t pos = 0; pos < n; ++pos) {
+        const std::size_t i = perm[pos];
+        double sw = 0.0;
+        double swy = 0.0;
+        for (std::size_t q = 0; q < pos; ++q) {
+            const std::size_t j = perm[q];
+            if (keys[j] == keys[i] && grp[j] != grp[i]) {
+                sw += 1.0;
+                swy += y[j];
+            }
+        }
+        EXPECT_NEAR(b[i], (swy + pw * prior) / (sw + pw), 1e-6) << "row " << i;
+    }
+    // Singleton groups: nothing to leave out, bit-identical to no groups.
+    std::vector<std::uint32_t> plain;
+    miter::build_structured_ctr_perm(n, 1U, 0U, nullptr, 0U, nullptr, plain);
+    std::vector<float> a(n);
+    (void)miter::compute_online_ctr_multi_prior(keys.data(), n, plain, y.data(), nullptr,
+                                                std::span<const double>(&prior, 1U), pw, s1,
+                                                a.data());
+    std::vector<std::uint32_t> ids(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        ids[i] = static_cast<std::uint32_t>(i);
+    }
+    (void)miter::compute_online_ctr_multi_prior(keys.data(), n, plain, y.data(), nullptr,
+                                                std::span<const double>(&prior, 1U), pw, s1,
+                                                b.data(), ids.data(), &gs);
+    EXPECT_EQ(a, b);
+    // One group: every statistic is the prior.
+    std::vector<std::uint32_t> one(n, 0U);
+    (void)miter::compute_online_ctr_multi_prior(keys.data(), n, plain, y.data(), nullptr,
+                                                std::span<const double>(&prior, 1U), pw, s1,
+                                                b.data(), one.data(), &gs);
+    for (const float v : b) {
+        EXPECT_EQ(v, static_cast<float>(prior));
+    }
 }
 
 } // namespace
