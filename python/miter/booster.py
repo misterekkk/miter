@@ -48,7 +48,11 @@ except ImportError:  # pragma: no cover
 
 from miter.data import (
     Dataset,
+    _arrow_predict_inputs,
+    _ArrowFrame,
+    _as_arrow_frame,
     _factorize_categorical_values,
+    _is_named_frame,
     _is_pandas_dataframe,
     _match_legacy_categories,
     _numeric_frame_to_numpy,
@@ -72,7 +76,9 @@ def _check_input_X(X: Any, *, name: str) -> tuple[int, int]:
         raise TypeError(
             f"Sparse input is not supported by {name}; convert it with X.toarray() first"
         )
-    if _is_pandas_dataframe(X):
+    if isinstance(X, _ArrowFrame):
+        shape = X.shape
+    elif _is_pandas_dataframe(X):
         if any(str(dt).startswith("complex") for dt in X.dtypes):
             raise ValueError("Complex data not supported")
         shape = tuple(X.shape)
@@ -278,6 +284,8 @@ def _prepare_predict_inputs(
     model: Any, X: Any, fitted_on_df: bool
 ) -> tuple[_MixedInputs | None, _DenseInputs | None]:
     """Prepare inputs uniformly for lignum and the fallback evaluator (zero-copy or columnar)."""
+    if isinstance(X, _ArrowFrame):  # columns one by one, numeric ones as views of Arrow buffers
+        return _arrow_predict_inputs(X, model, fitted_on_dataframe=fitted_on_df), None
     if any(model.is_categorical):
         return _extract_mixed_predict_inputs(X, model, fitted_on_dataframe=fitted_on_df), None
     arr_zc = _try_zero_copy_df_2d(X) if _is_pandas_dataframe(X) else None
@@ -478,7 +486,7 @@ def _class_labels_from_text(type_str: str, values: list[str]) -> NDArray[Any]:
 def _warn_feature_names(est: Any, X: Any) -> None:
     """scikit-learn's warnings when fit and predict disagree on DataFrame versus array input
     (column names are checked only when both are DataFrames)."""
-    is_df = _is_pandas_dataframe(X)
+    is_df = _is_named_frame(X)
     fitted_on_df = getattr(est, "_fitted_on_dataframe", False)
     if fitted_on_df and not is_df:
         warnings.warn(
@@ -1079,6 +1087,7 @@ class _BaseMiterEstimator(_SklearnBase):
         _lr_scale: float = 1.0,
         _time_limit: float | None = None,
     ) -> _core.TrainResult:
+        X = _as_arrow_frame(X)  # Arrow input is read once (a stream cannot be read again)
         given = (X, y, sample_weight)
         t_start = time.monotonic()
         params = self._build_params()
@@ -1089,7 +1098,7 @@ class _BaseMiterEstimator(_SklearnBase):
         n_rows, _ = _check_input_X(X, name=name)
         y = _check_target(y, n_rows, name=name)
         sw_arr = _check_sample_weight(sample_weight, n_rows)
-        self._fitted_on_dataframe = _is_pandas_dataframe(X)
+        self._fitted_on_dataframe = _is_named_frame(X)
         if self._fitted_on_dataframe:
             cols = [str(c) for c in X.columns]
             if len(set(cols)) != len(cols):
@@ -1173,6 +1182,7 @@ class _BaseMiterEstimator(_SklearnBase):
             if len(eval_set) != 1:
                 raise ValueError("eval_set supports a single (X_val, y_val) pair")
             X_val, y_val = eval_set[0]
+            X_val = _as_arrow_frame(X_val)
             n_val, _ = _check_input_X(X_val, name=name)
             y_val = _check_target(y_val, n_val, name=name)
             valid_ds_inner = ds.transform(X_val)._inner
@@ -1314,6 +1324,7 @@ class _BaseMiterEstimator(_SklearnBase):
 
     def _predict_raw(self, X: Any, num_iteration: int | None = None) -> NDArray[np.float64]:
         """Raw scores (the trees', plus MITER_EXP_L10's kernel blend when it was accepted)."""
+        X = _as_arrow_frame(X)
         raw = self._predict_raw_trees(X, num_iteration=num_iteration)
         state = getattr(self, "_l10", None)
         if state:
@@ -1323,6 +1334,7 @@ class _BaseMiterEstimator(_SklearnBase):
     def _predict_raw_trees(self, X: Any, num_iteration: int | None = None) -> NDArray[np.float64]:
         """Raw scores through lignum (M6); bitwise equal to miter's own evaluator."""
         model = self._check_fitted()
+        X = _as_arrow_frame(X)
         _, n_features = _check_input_X(X, name=type(self).__name__)
         if n_features != model.n_features:
             raise ValueError(
@@ -1544,10 +1556,13 @@ _FIT_DOC = """Fit the model.
 
         Parameters
         ----------
-        X : array-like or pandas DataFrame of shape (n_samples, n_features)
+        X : array-like, pandas DataFrame or Arrow data of shape (n_samples, n_features)
             Numeric columns (NaN = missing; nullable and datetime columns are read as numbers) and
-            categorical columns. A string column must be marked as categorical
-            (``categorical_feature``, ``categorical_feature="infer"`` or ``astype("category")``).
+            categorical columns. Arrow data (pyarrow Table / RecordBatch / RecordBatchReader,
+            Polars DataFrame, DuckDB relation, any ``__arrow_c_stream__`` object; needs pyarrow)
+            is read without a pandas copy, its dictionary columns as categorical. A string column
+            must be marked as categorical (``categorical_feature``, ``categorical_feature="infer"``
+            or ``astype("category")``).
         y : array-like of shape (n_samples,)
             {target}
         sample_weight : array-like of shape (n_samples,), optional

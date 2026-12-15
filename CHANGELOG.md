@@ -19,6 +19,15 @@ All notable changes to miter. The format follows
   every text column (pandas string dtype, or object / numpy string values that cannot be read as
   numbers). `"auto"` (the default) is unchanged.
 
+- **Arrow input for `fit`, `predict` and `Dataset`: no model changes.** pyarrow `Table`,
+  `RecordBatch` and `RecordBatchReader`, Polars DataFrames, DuckDB relations and any object with the
+  Arrow PyCapsule interface (`__arrow_c_stream__` / `__arrow_c_array__`) are read through pyarrow
+  (optional, imported only then) without converting to pandas: numeric columns without nulls in one
+  chunk are passed as views of the Arrow buffers, dictionary columns (Polars `Categorical` /
+  `Enum`, DuckDB `ENUM`) are categorical under `categorical_feature="auto"` and map their
+  dictionary once to category codes. The model and the predictions are identical to those of
+  `table.to_pandas()` (unseen categories, nulls and old-text models included).
+
 - **Tuning space v14 (`miter.tuning_space`, `miter.tabarena.config_generator_v14`): no model
   changes.** A numpy-only random-configuration generator (deterministic in the seed, prefix-stable,
   1/5 leaf-wise) that leaves out regions known to be broken or to undo current defaults: symmetric
