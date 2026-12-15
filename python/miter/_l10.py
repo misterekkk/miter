@@ -1,0 +1,381 @@
+"""MITER_EXP_L10 (research switch, off by default): R6 lever 10, a cross-fitted blend of the trees
+with a kernel model on small scalar fits (notes/astra_fix_r6/SPEC_CPP.md "Lever 10 on unkeyed
+scalar fits"; prototype notes/astra_fix_r6/proto/r6/astra_r6.py, repair.py, r2/astra_copy/kernel7.py).
+
+Tokens (comma list): ``cf2`` turns the lever on (binary JOIN_CF2, regression REG_SAFE_CF2); the
+repairs of the R6 fix round, each off = the original R6 behaviour:
+
+- ``b1``: the two inner fold fits see no validation set: lr 0.15, ceil(ln(n_half) / 0.15) rounds,
+  the final iterate, their own depth (off: early stopping on the outer validation set with patience
+  25 and min(600, max(80, best_iteration)) rounds);
+- ``b2``: binary blend weight = the root of the OOF log-loss derivative on [0, 0.5] (off: the SAFE
+  two-point likelihood average of {0, 0.5});
+- ``f1``: regression kernel LOO with the intercept's 1/n leverage and no zero-candidate head start;
+- ``f5``: skip fits with < 4 rows or < 2 rows of a class; an unseen category mismatches every known
+  one (off: it is mapped to the first training category).
+
+The lever runs for unweighted binary and regression fits with 4..1000 training rows (<= 1000 with
+``f5`` off). The blend lives in the estimator (pickled with it); ``save_model`` writes the trees only.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import warnings
+from typing import Any
+
+import numpy as np
+
+_TOKENS = ("cf2", "b1", "b2", "f1", "f5")
+N_CAP = 1000
+LR_INNER = 0.15
+
+
+def tokens() -> set[str]:
+    raw = os.environ.get("MITER_EXP_L10", "")
+    if raw in ("", "0"):
+        return set()
+    toks = {t.strip() for t in raw.split(",") if t.strip()}
+    if "all" in toks:
+        toks = set(_TOKENS)
+    bad = toks - set(_TOKENS)
+    if bad:
+        raise ValueError(f"MITER_EXP_L10: unknown tokens {sorted(bad)}; expected all or a comma list of {_TOKENS}")
+    return toks
+
+
+# ---------------------------------------------------------------------------------------------
+# Kernel features: numeric columns (training medians for missing values), categorical codes.
+
+
+class _Features:
+    """Column split and the training dictionaries (median fill, category codes)."""
+
+    def __init__(self, X: Any, is_cat: list[bool]) -> None:
+        self.is_cat = list(is_cat)
+        cols = _columns(X)
+        self.med: list[float] = []
+        self.dicts: list[dict[str, int]] = []
+        for j, c in enumerate(cols):
+            if self.is_cat[j]:
+                keys = sorted({_cat_key(v) for v in c if not _is_missing(v)})
+                self.dicts.append({k: i for i, k in enumerate(keys)})
+            else:
+                v = np.asarray(c, dtype=np.float64)
+                f = v[np.isfinite(v)]
+                self.med.append(float(np.median(f)) if f.size else 0.0)
+
+    def transform(self, X: Any, unknown_own: bool) -> tuple[np.ndarray, np.ndarray]:
+        cols = _columns(X)
+        num, cat = [], []
+        k_num = k_cat = 0
+        for j, c in enumerate(cols):
+            if self.is_cat[j]:
+                d = self.dicts[k_cat]
+                k_cat += 1
+                # Missing is a category of its own (code len(d)); unseen: -1 (f5) or code 0.
+                out = np.empty(len(c), dtype=np.float64)
+                for i, v in enumerate(c):
+                    if _is_missing(v):
+                        out[i] = len(d)
+                    else:
+                        code = d.get(_cat_key(v))
+                        out[i] = code if code is not None else (-1.0 if unknown_own else 0.0)
+                cat.append(out)
+            else:
+                v = np.asarray(c, dtype=np.float64).copy()
+                v[~np.isfinite(v)] = self.med[k_num]
+                k_num += 1
+                num.append(v)
+        n = _n_rows(X)
+        xn = np.column_stack(num) if num else np.zeros((n, 0))
+        xc = np.column_stack(cat) if cat else np.zeros((n, 0))
+        return xn, xc
+
+
+def _n_rows(X: Any) -> int:
+    return int(X.shape[0])
+
+
+def _columns(X: Any) -> list[Any]:
+    if hasattr(X, "iloc"):
+        return [X.iloc[:, j].to_numpy() for j in range(X.shape[1])]
+    a = np.asarray(X)
+    return [a[:, j] for j in range(a.shape[1])]
+
+
+def _is_missing(v: Any) -> bool:
+    if v is None:
+        return True
+    try:
+        return bool(isinstance(v, float) and not math.isfinite(v)) or (
+            isinstance(v, np.floating) and not np.isfinite(v)
+        )
+    except TypeError:
+        return False
+
+
+def _cat_key(v: Any) -> str:
+    if isinstance(v, (float, np.floating)) and float(v).is_integer():
+        return repr(int(v))
+    return repr(v) if not isinstance(v, str) else "s:" + v
+
+
+def _take(X: Any, idx: np.ndarray) -> Any:
+    return X.iloc[idx] if hasattr(X, "iloc") else np.asarray(X)[idx]
+
+
+class KernelPrior:
+    """JOIN kernel K = (C + C^6) / 2, C = 1 - (L1 numeric rank distance + 0.5 #unequal codes) /
+    max(1, p_active); centred by the training column means, each row's mean and the grand mean.
+    Binary: GP-Laplace-style prior G = logit(d) + a Kc_q v, (I + a h Kc) v = y - d, a = pi^2 /
+    (3 div), h = d (1 - d). Regression: kernel ridge with the intercept-aware LOO choice of a on
+    {0} + 29 log-spaced values in [1e-3, 100], G = mean y + a Kc_q v."""
+
+    def __init__(self, xn: np.ndarray, xc: np.ndarray, y: np.ndarray, task: str, f1: bool) -> None:
+        n = len(y)
+        self.task = task
+        self.num_act = np.flatnonzero(np.ptp(xn, axis=0) > 0) if xn.shape[1] else np.zeros(0, dtype=int)
+        self.cat_act = np.flatnonzero(np.ptp(xc, axis=0) > 0) if xc.shape[1] else np.zeros(0, dtype=int)
+        self.sorted = [np.sort(xn[:, j]) for j in self.num_act]
+        self.n = n
+        self.p = max(1, len(self.num_act) + len(self.cat_act))
+        self.U = self._coords(xn)
+        self.V = xc[:, self.cat_act].astype(np.float64) if len(self.cat_act) else np.zeros((n, 0))
+        K = self._gram(self.U, self.V)
+        self.row = K.mean(axis=0)
+        self.avg = float(self.row.mean())
+        div = 1.0 - self.avg
+        self.a = 0.0
+        self.v = np.zeros(n)
+        if task == "bin":
+            d = float(np.mean(y))
+            self.c = float(_logit(min(max(d, 1e-6), 1.0 - 1e-6)))
+            h = d * (1.0 - d)
+            if div <= 1e-12 or h <= 0.0:
+                return
+            self.a = math.pi**2 / (3.0 * div)
+            Kc = K - self.row[None, :] - self.row[:, None] + self.avg
+            A = self.a * h * Kc
+            A[np.diag_indices(n)] += 1.0
+            # The prototype solves by CG (rtol 1e-7, <= 500 steps); n <= 1000: an exact solve.
+            self.v = np.linalg.solve(A, y - d)
+        else:
+            self.c = float(np.mean(y))
+            if div <= 1e-12:
+                return
+            Kc = K - self.row[None, :] - self.row[:, None] + self.avg
+            self.a, self.v = _krr_loo(Kc, y, f1)
+
+    def _coords(self, xn: np.ndarray) -> np.ndarray:
+        if not len(self.num_act):
+            return np.zeros((len(xn), 0))
+        out = np.empty((len(xn), len(self.num_act)))
+        for k, j in enumerate(self.num_act):
+            v = self.sorted[k]
+            out[:, k] = (np.searchsorted(v, xn[:, j]) + np.searchsorted(v, xn[:, j], side="right")) / (2.0 * self.n)
+        return out
+
+    def _gram(self, U: np.ndarray, V: np.ndarray) -> np.ndarray:
+        dist = np.abs(U[:, None, :] - self.U[None, :, :]).sum(axis=2) if U.shape[1] else np.zeros((len(U), self.n))
+        if V.shape[1]:
+            dist = dist + 0.5 * (V[:, None, :] != self.V[None, :, :]).sum(axis=2)
+        C = 1.0 - dist / self.p
+        return (C + C**6) * 0.5
+
+    def predict(self, xn: np.ndarray, xc: np.ndarray) -> np.ndarray:
+        m = len(xn)
+        if self.a == 0.0:
+            return np.full(m, self.c)
+        U = self._coords(xn)
+        V = xc[:, self.cat_act].astype(np.float64) if len(self.cat_act) else np.zeros((m, 0))
+        out = np.empty(m)
+        step = max(1, 2_000_000 // max(self.n, 1) // max(U.shape[1] + V.shape[1], 1))
+        for s in range(0, m, step):
+            G = self._gram(U[s : s + step], V[s : s + step])
+            G = G - G.mean(axis=1, keepdims=True) - self.row[None, :] + self.avg
+            out[s : s + step] = self.c + self.a * (G @ self.v)
+        return out
+
+
+def _logit(p: float) -> float:
+    return math.log(p / (1.0 - p))
+
+
+def _krr_loo(Kc: np.ndarray, y: np.ndarray, f1: bool) -> tuple[float, np.ndarray]:
+    n = len(y)
+    yc = y - float(np.mean(y))
+    lam, Ue = np.linalg.eigh(0.5 * (Kc + Kc.T))
+    lam = np.maximum(lam, 0.0)
+    uty = Ue.T @ yc
+    U2 = Ue * Ue
+    grid = np.concatenate(([0.0], np.geomspace(1e-3, 100.0, 29)))
+    best_a, best_v = 0.0, yc.copy()
+    best = math.inf if f1 else float(np.mean(yc * yc))
+    for a in grid:
+        if a <= 0.0:
+            loo = float(np.mean((yc * (n / max(n - 1.0, 1.0))) ** 2))
+            if loo < best:
+                best, best_a, best_v = loo, 0.0, yc.copy()
+            continue
+        inv_d = 1.0 / (1.0 + a * lam)
+        v = Ue @ (uty * inv_d)
+        dd = U2 @ inv_d - (1.0 / n if f1 else 0.0)
+        if float(np.min(dd)) < 1e-9:
+            continue
+        loo = float(np.mean((v / dd) ** 2))
+        if loo < best:
+            best, best_a, best_v = loo, float(a), v
+    # G = mean y + a Kc_q v with v = (I + a Kc)^-1 yc; the a = 0 candidate gives G = mean y.
+    return best_a, best_v
+
+
+# ---------------------------------------------------------------------------------------------
+# Folds and the blend weight.
+
+
+def stratified_folds(y: np.ndarray, seed: int, task: str) -> tuple[np.ndarray, np.ndarray]:
+    rng = np.random.default_rng(8800 + seed)
+    if task == "bin":
+        p1 = rng.permutation(np.where(y > 0.5)[0])
+        p0 = rng.permutation(np.where(y <= 0.5)[0])
+        f1 = np.concatenate([p1[: len(p1) // 2], p0[: len(p0) // 2]])
+        f2 = np.concatenate([p1[len(p1) // 2 :], p0[len(p0) // 2 :]])
+        return f1, f2
+    order = np.argsort(y, kind="mergesort")
+    a: list[int] = []
+    b: list[int] = []
+    for i in range(0, len(order), 2):
+        if i + 1 < len(order):
+            if rng.random() < 0.5:
+                a.append(int(order[i]))
+                b.append(int(order[i + 1]))
+            else:
+                b.append(int(order[i]))
+                a.append(int(order[i + 1]))
+        else:
+            (a if len(a) <= len(b) else b).append(int(order[i]))
+    return np.asarray(a, dtype=np.int64), np.asarray(b, dtype=np.int64)
+
+
+def _sigmoid(z: np.ndarray) -> np.ndarray:
+    return 0.5 * (1.0 + np.tanh(0.5 * z))
+
+
+def blend_weight_root(f: np.ndarray, g: np.ndarray, y: np.ndarray) -> float:
+    """b2: the root of D . (sigmoid(F + w D) - y) on [0, 0.5] (0 / 0.5 at a signed end)."""
+    d = g - f
+
+    def deriv(w: float) -> float:
+        return float(d @ (_sigmoid(f + w * d) - y))
+
+    if deriv(0.0) >= 0.0:
+        return 0.0
+    if deriv(0.5) <= 0.0:
+        return 0.5
+    lo, hi = 0.0, 0.5
+    for _ in range(100):
+        mid = 0.5 * (lo + hi)
+        if deriv(mid) < 0.0:
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo < 1e-14:
+            break
+    return 0.5 * (lo + hi)
+
+
+def blend_weight_safe(f: np.ndarray, g: np.ndarray, y: np.ndarray) -> float:
+    """The original R6 SAFE rule: likelihood-weighted average of w in {0, 0.5}."""
+    grid = np.array([0.0, 0.5])
+    z = f[:, None] + (g - f)[:, None] * grid
+    ll = y @ z - np.logaddexp(0.0, z).sum(axis=0)
+    ll = ll - ll.max()
+    p = np.exp(ll)
+    return float(grid @ (p / p.sum()))
+
+
+def _row_loss(task: str, y: np.ndarray, z: np.ndarray) -> np.ndarray:
+    if task == "bin":
+        return np.logaddexp(0.0, z) - y * z
+    return (y - z) ** 2
+
+
+def run(
+    est: Any,
+    task: str,
+    X: Any,
+    y_orig: np.ndarray,
+    y_arr: np.ndarray,
+    is_cat: list[bool],
+    eval_set: Any,
+    toks: set[str],
+) -> dict[str, Any] | None:
+    """Cross-fitted blend for a fitted scalar estimator; returns the state stored as est._l10 (None:
+    the lever did not run). Inner fits are clones of `est` (same parameters and random_state)."""
+    n = len(y_arr)
+    f5 = "f5" in toks
+    if n > N_CAP:
+        return None
+    if f5 and (n < 4 or (task == "bin" and min(y_arr.sum(), n - y_arr.sum()) < 2)):
+        return None
+    seed = int(est.random_state) if est.random_state is not None else 0
+    feats = _Features(X, is_cat)
+    xn, xc = feats.transform(X, unknown_own=f5)
+    full = KernelPrior(xn, xc, y_arr, task, "f1" in toks)
+    f_a, f_b = stratified_folds(y_arr, seed, task)
+    oof_f = np.zeros(n)
+    oof_g = np.zeros(n)
+    best_full = int(est.best_iteration_)
+    for tr, ho in ((f_a, f_b), (f_b, f_a)):
+        inner = est.__class__(**est.get_params())
+        inner._l10_inner = True
+        kw: dict[str, Any] = {}
+        if "b1" in toks:
+            inner.set_params(learning_rate=LR_INNER, n_estimators=max(1, math.ceil(math.log(len(tr)) / LR_INNER)),
+                             early_stopping_rounds=None)
+        else:
+            inner.set_params(learning_rate=LR_INNER, n_estimators=min(600, max(80, best_full)),
+                             early_stopping_rounds=25)
+            if eval_set:
+                kw["eval_set"] = eval_set
+        Xtr = _take(X, tr)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            inner.fit(Xtr, np.asarray(y_orig)[tr], **kw)
+        oof_f[ho] = inner._predict_raw(_take(X, ho))
+        fk = _Features(Xtr, is_cat)
+        xn_tr, xc_tr = fk.transform(Xtr, unknown_own=f5)
+        xn_ho, xc_ho = fk.transform(_take(X, ho), unknown_own=f5)
+        kp = KernelPrior(xn_tr, xc_tr, y_arr[tr], task, "f1" in toks)
+        oof_g[ho] = kp.predict(xn_ho, xc_ho)
+    if task == "bin":
+        d = float(np.mean(y_arr))
+        p_oof = _sigmoid(oof_f)
+        r = float(min(1.0, float(np.mean(p_oof * (1.0 - p_oof))) / max(1e-12, d * (1.0 - d))))
+        cand = oof_f + r * (oof_g - oof_f)
+        w = blend_weight_root(oof_f, cand, y_arr) if "b2" in toks else blend_weight_safe(oof_f, cand, y_arr)
+        diff_dir = cand - oof_f
+    else:
+        r = 1.0
+        diff_dir = oof_g - oof_f
+        den = float(diff_dir @ diff_dir)
+        w = float(np.clip((y_arr - oof_f) @ diff_dir / max(den, 1e-18), 0.0, 0.5)) if den > 1e-18 else 0.0
+    t_diff = 0.0
+    if w > 0.0:
+        dl = _row_loss(task, y_arr, oof_f + w * diff_dir) - _row_loss(task, y_arr, oof_f)
+        se = float(np.std(dl, ddof=1)) / math.sqrt(max(n, 1))
+        t_diff = -float(np.mean(dl)) / se if se > 1e-15 else 0.0
+    accepted = bool(w > 0.0 and t_diff > 1.0)
+    return dict(w_raw=float(w), w=float(w) if accepted else 0.0, r=r, t_diff=float(t_diff), accepted=accepted,
+                feats=feats if accepted else None, prior=full if accepted else None, f5=f5, a=float(full.a))
+
+
+def apply(state: dict[str, Any], X: Any, raw: np.ndarray) -> np.ndarray:
+    """raw + w r (G(X) - raw) for an accepted blend."""
+    if not state or not state.get("accepted"):
+        return raw
+    xn, xc = state["feats"].transform(X, unknown_own=state["f5"])
+    g = state["prior"].predict(xn, xc)
+    return raw + state["w"] * state["r"] * (g - raw)

@@ -14,7 +14,7 @@ from typing import Any, cast
 import numpy as np
 from numpy.typing import NDArray
 
-from miter import _core
+from miter import _core, _l10
 
 try:  # scikit-learn is optional: with it the estimators are real sklearn estimators
     from sklearn.base import BaseEstimator as _SklearnBase
@@ -1104,6 +1104,19 @@ class _BaseMiterEstimator(_SklearnBase):
         self.train_loss_ = list(result.train_loss)
         self.val_loss_ = list(result.valid_loss)
         _exp_step_attributes(self, result)
+        self._l10 = None
+        l10 = _l10.tokens()
+        if (
+            "cf2" in l10
+            and _lr_scale == 1.0
+            and not getattr(self, "_l10_inner", False)
+            and sw_arr is None
+            and self._objective in (_core.Objective.Binary, _core.Objective.Regression)
+        ):
+            # MITER_EXP_L10 (research switch): R6 lever 10's cross-fitted kernel blend (_l10.py).
+            task = "bin" if self._objective == _core.Objective.Binary else "reg"
+            self._l10 = _l10.run(self, task, X, y, y_arr, list(ds.is_categorical)[: _check_input_X(X, name='L10')[1]], eval_set, l10)
+            self.l10_info_ = {k: v for k, v in (self._l10 or {}).items() if k not in ("feats", "prior")}
         if int(result.raw_depth) > 0:
             # MITER_EXP_BRD=raw (research switch): the fit's RELAY RAW depth and its selection log.
             self.raw_depth_ = int(result.raw_depth)
@@ -1175,6 +1188,14 @@ class _BaseMiterEstimator(_SklearnBase):
             return cache[n_iter]
 
     def _predict_raw(self, X: Any, num_iteration: int | None = None) -> NDArray[np.float64]:
+        """Raw scores (the trees', plus MITER_EXP_L10's kernel blend when it was accepted)."""
+        raw = self._predict_raw_trees(X, num_iteration=num_iteration)
+        state = getattr(self, "_l10", None)
+        if state:
+            raw = _l10.apply(state, X, np.asarray(raw, dtype=np.float64))
+        return raw
+
+    def _predict_raw_trees(self, X: Any, num_iteration: int | None = None) -> NDArray[np.float64]:
         """Raw scores through lignum (M6); bitwise equal to miter's own evaluator."""
         model = self._check_fitted()
         _, n_features = _check_input_X(X, name=type(self).__name__)
