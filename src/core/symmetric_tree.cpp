@@ -701,8 +701,6 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.wpair = true;
         } else if (tok == "pairmt") {
             cfg.pairmt = true;
-        } else if (tok == "efbq") {
-            cfg.efbq = true;
         } else if (tok == "ctrnoj") {
             cfg.ctrbrd = cfg.ctrnoj = true; // ctrbrd without the J (Sidak) charge
         } else if (tok == "paircat") {
@@ -722,7 +720,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
                                         "ksmyth, welch, pbox, regfaith, catfix, "
                                         "catanova, paircat, catdf, catpool, catbin, catcomb, "
                                         "ctrbrd, ctrnoj, sbtau, shexbp, "
-                                        "deff, raw, hub, f8, wbar, wpair, pairmt, efbq, got " +
+                                        "deff, raw, hub, f8, wbar, wpair, pairmt, got " +
                                         s);
         }
         pos = end + 1U;

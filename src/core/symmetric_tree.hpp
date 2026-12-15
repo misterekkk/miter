@@ -356,16 +356,12 @@ struct SymmetricWorkspace {
         // column selection run on n_jobs threads (pairs / columns split by thread, every sum in
         // its sequential row order: the same bits).
         bool pairmt = false;
-        // MITER_EXP_BRD=efbq (speed, needs MITER_EXP_UGAIN): EFB bundles also under UGAIN (each
-        // bundle carries its Q = sum g^2 histogram, expanded like G and H) and the previous-level
-        // histogram budget counts the bins actually kept.
-        bool efbq = false;
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
                    obledge || obltop || ksmyth || welch || pbox || catfix || catanova || paircat ||
                    ctrbrd || ctrnoj || catdf || catpool || catbin || catcomb || sbtau || shexbp ||
-                   deff || raw || hub || f8 || wbar || wpair || pairmt || efbq;
+                   deff || raw || hub || f8 || wbar || wpair || pairmt;
         }
     } brd;
     // MITER_EXP_BRD=raw: the fit's RELAY RAW depth (0: not chosen) and a depth probe's state
