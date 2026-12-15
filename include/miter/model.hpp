@@ -165,6 +165,11 @@ struct Model {
     /// resolved at fit time), as a JSON object text; empty, and not written to JSON, when there
     /// are none. Opaque here: training and prediction ignore it.
     std::string estimator_params;
+    /// MITER_EXP_L10 (research switch, R6 lever 10): the Python estimator's accepted kernel blend
+    /// (training features, KernelPrior coefficients, weight) as a versioned JSON object text; empty,
+    /// and not written to JSON, without one. Opaque here: C++ prediction ignores it (the blend is
+    /// applied by the Python estimator, python/miter/_l10.py).
+    std::string kernel_prior;
     std::vector<std::uint8_t> feature_kinds; // 0 = Numeric, 1 = Categorical
     std::vector<QuantizerInfo> quantizers;
     std::vector<CatFeatureInfo> cat_features;

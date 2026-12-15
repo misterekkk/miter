@@ -379,3 +379,55 @@ def apply(state: dict[str, Any], X: Any, raw: np.ndarray) -> np.ndarray:
     xn, xc = state["feats"].transform(X, unknown_own=state["f5"])
     g = state["prior"].predict(xn, xc)
     return raw + state["w"] * state["r"] * (g - raw)
+
+
+_STATE_VERSION = 1
+
+
+def to_json(state: dict[str, Any]) -> str:
+    """The accepted blend as a versioned JSON text (Model.kernel_prior, written by save_model).
+    Floats go through Python's repr, so a load gives back the same predictions bit for bit."""
+    import json
+
+    f: _Features = state["feats"]
+    p: KernelPrior = state["prior"]
+    out = {
+        "version": _STATE_VERSION,
+        "w": state["w"], "r": state["r"], "f5": bool(state["f5"]),
+        "info": {k: state[k] for k in ("w_raw", "t_diff", "accepted", "a") if k in state},
+        "features": {"is_cat": f.is_cat, "med": f.med, "dicts": f.dicts},
+        "prior": {
+            "task": p.task, "n": p.n, "p": p.p, "a": p.a, "c": p.c, "avg": p.avg,
+            "num_act": [int(j) for j in p.num_act], "cat_act": [int(j) for j in p.cat_act],
+            "sorted": [s.tolist() for s in p.sorted], "U": p.U.tolist(), "V": p.V.tolist(),
+            "row": p.row.tolist(), "v": p.v.tolist(),
+        },
+    }
+    return json.dumps(out, separators=(",", ":"))
+
+
+def from_json(text: str) -> dict[str, Any]:
+    """Inverse of to_json; refuses an unknown version."""
+    import json
+
+    d = json.loads(text)
+    if d.get("version") != _STATE_VERSION:
+        raise ValueError(f"kernel_prior version {d.get('version')!r} is not supported (expected {_STATE_VERSION})")
+    f = _Features.__new__(_Features)
+    f.is_cat = list(d["features"]["is_cat"])
+    f.med = [float(x) for x in d["features"]["med"]]
+    f.dicts = [{str(k): int(v) for k, v in m.items()} for m in d["features"]["dicts"]]
+    q = d["prior"]
+    p = KernelPrior.__new__(KernelPrior)
+    p.task, p.n, p.p = q["task"], int(q["n"]), int(q["p"])
+    p.a, p.c, p.avg = float(q["a"]), float(q["c"]), float(q["avg"])
+    p.num_act = np.asarray(q["num_act"], dtype=int)
+    p.cat_act = np.asarray(q["cat_act"], dtype=int)
+    p.sorted = [np.asarray(s, dtype=np.float64) for s in q["sorted"]]
+    p.U = np.asarray(q["U"], dtype=np.float64).reshape(p.n, len(p.num_act))
+    p.V = np.asarray(q["V"], dtype=np.float64).reshape(p.n, len(p.cat_act))
+    p.row = np.asarray(q["row"], dtype=np.float64)
+    p.v = np.asarray(q["v"], dtype=np.float64)
+    state = dict(d["info"])
+    state.update(w=float(d["w"]), r=float(d["r"]), f5=bool(d["f5"]), accepted=True, feats=f, prior=p)
+    return state

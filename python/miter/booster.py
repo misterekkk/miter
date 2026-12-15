@@ -1332,13 +1332,9 @@ class _BaseMiterEstimator(_SklearnBase):
         refused for shared multiclass rounds (vector leaves), which need format 2.
         """
         model = self._check_fitted()
-        if (getattr(self, "_l10", None) or {}).get("accepted"):
-            warnings.warn(
-                "MITER_EXP_L10's kernel blend is not stored in the model file (it lives in the "
-                "estimator; pickle keeps it): the loaded model predicts with the trees only.",
-                UserWarning,
-                stacklevel=2,
-            )
+        # MITER_EXP_L10: an accepted kernel blend goes into the file (versioned "kernel_prior").
+        l10 = getattr(self, "_l10", None) or {}
+        model.kernel_prior = _l10.to_json(l10) if l10.get("accepted") else ""
         if format_version is not None and (
             isinstance(format_version, bool)
             or not isinstance(format_version, (int, np.integer))
@@ -1365,6 +1361,10 @@ class _BaseMiterEstimator(_SklearnBase):
         est.n_features_in_ = model.n_features
         est.feature_importances_ = model.feature_importances_split()
         est.feature_importances_gain_ = model.feature_importances_gain()
+        if model.kernel_prior:
+            # MITER_EXP_L10: the stored kernel blend (python/miter/_l10.py) predicts again.
+            est._l10 = _l10.from_json(model.kernel_prior)
+            est.l10_info_ = {k: v for k, v in est._l10.items() if k not in ("feats", "prior")}
         return est
 
 _ESTIMATOR_PARAM_NAMES = frozenset(inspect.signature(_BaseMiterEstimator.__init__).parameters) - {"self"}

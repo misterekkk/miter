@@ -170,8 +170,38 @@ def test_l10_accepts_smooth_signal_and_pickles(tmp_path: Any) -> None:
         p = m.predict(X)
         m2 = pickle.loads(pickle.dumps(m))
         np.testing.assert_array_equal(p, m2.predict(X))
-        with pytest.warns(UserWarning, match="L10"):
-            m.save_model(str(tmp_path / "m.json"))
+        m.save_model(str(tmp_path / "m.json"))
+    # The blend is stored in the model file (versioned "kernel_prior") and predicts again, bit for bit.
+    m3 = MiterRegressor.load_model(str(tmp_path / "m.json"))
+    assert m3.l10_info_["accepted"]
+    np.testing.assert_array_equal(p, m3.predict(X))
+
+
+def test_l10_model_file_round_trip_binary_categorical(tmp_path: Any) -> None:
+    rng = np.random.default_rng(1)
+    n = 120
+    F = rng.normal(size=(n, 3))
+    y = (rng.random(n) < 1 / (1 + np.exp(-2 * F.sum(1)))).astype(int)
+    X = pd.DataFrame(F, columns=["a", "b", "c"])
+    X["k"] = pd.Categorical(rng.choice(["u", "v", "w"], n))
+    X.loc[::17, "a"] = np.nan
+    Xn = X.copy()
+    Xn["k"] = pd.Categorical(rng.choice(["u", "v", "z"], n))  # "z": unseen level
+    with _env(_BASE + ",raw", MITER_EXP_L10="cf2,b1,b2,f1,f5"):
+        m = MiterClassifier(**_params(n_estimators=200, random_state=0)).fit(X, y)
+        assert m.l10_info_["accepted"]
+        m.save_model(str(tmp_path / "b.json"))
+        m2 = MiterClassifier.load_model(str(tmp_path / "b.json"))
+    assert '"kernel_prior"' in (tmp_path / "b.json").read_text()
+    assert m2.l10_info_ == m.l10_info_
+    np.testing.assert_array_equal(m.predict_proba(Xn), m2.predict_proba(Xn))
+
+
+def test_l10_unknown_version_refused() -> None:
+    from miter import _l10
+
+    with pytest.raises(ValueError, match="version"):
+        _l10.from_json('{"version": 99}')
 
 
 def test_l10_off_is_trees_only() -> None:

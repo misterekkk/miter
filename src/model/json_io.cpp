@@ -867,6 +867,12 @@ std::string write_model_json(const Model& model, int format_version) {
         write_escaped_string(os, model.estimator_params);
         os << ",\n";
     }
+    // MITER_EXP_L10: the Python estimator's kernel blend, only when a fit accepted one.
+    if (!model.kernel_prior.empty()) {
+        os << "  \"kernel_prior\": ";
+        write_escaped_string(os, model.kernel_prior);
+        os << ",\n";
+    }
 
     os << "  \"feature_kinds\": [";
     for (std::size_t i = 0; i < model.feature_kinds.size(); ++i) {
@@ -1642,6 +1648,9 @@ Model model_from_json(std::string_view json_text) {
     }
     if (const auto ep_it = root.find("estimator_params"); ep_it != root.end()) {
         model.estimator_params = ep_it->second.as_string();
+    }
+    if (const auto kp_it = root.find("kernel_prior"); kp_it != root.end()) {
+        model.kernel_prior = kp_it->second.as_string();
     }
 
     if (const auto cp_it = root.find("ctr_projections"); cp_it != root.end()) {
