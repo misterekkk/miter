@@ -43,6 +43,7 @@ from autogluon.common.features.types import R_CATEGORY, R_FLOAT, R_INT, R_OBJECT
 from autogluon.core.constants import BINARY, MULTICLASS, REGRESSION
 from autogluon.core.models import AbstractModel
 
+from miter.booster import _v4_unit_prior
 from miter.tuning_space import generate_configs_miter_v14, named_configs_miter_v14
 
 __all__ = [
@@ -224,6 +225,15 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
         # BOOST B5: AutoGluon's validation weights reach the early stopping (eval_sample_weight).
         w_val = None if sample_weight_val is None else np.asarray(sample_weight_val, dtype=np.float64)
         params = dict(self._get_model_params())
+        if "lambda_l2" in params and _v4_unit_prior() and params.get("grow_policy", "symmetric") == "symmetric":
+            # V4 is defined at lambda_l2 = 1 (owner 2026-12-16): a tuned value is not used under it.
+            warnings.warn(
+                f"miter: lambda_l2={params['lambda_l2']!r} is ignored under the V4 engine "
+                "(MITER_EXP_BRD=units), which is defined at lambda_l2 = 1",
+                UserWarning,
+                stacklevel=2,
+            )
+            params.pop("lambda_l2")
         unseen_cat_to_nan = params.pop("unseen_cat_to_nan", True)
         if not isinstance(unseen_cat_to_nan, bool):
             raise ValueError(f"unseen_cat_to_nan={unseen_cat_to_nan!r}: expected True or False")

@@ -136,9 +136,14 @@ def test_v4_regression_ctr_keeps_its_resolution_far_from_zero() -> None:
     y = r.normal(size=12)[c] + x + 0.5 * r.normal(size=n)
     with _env():
         p0, p1 = (
-            MiterRegressor(n_estimators=60, n_jobs=1, random_state=0, early_stopping_rounds=None).fit(X, t).predict(X)
+            MiterRegressor(lambda_l2=3.0, n_estimators=60, n_jobs=1, random_state=0, early_stopping_rounds=None)
+            .fit(X, t)
+            .predict(X)
             for t in (y, y + 1e6)
         )
+    # lambda_l2 = 3 pinned: at the V4 default 1 this data hits an exact tie (an L10 inner fit's tree 13 picks a
+    # mirrored categorical split, gains equal to 1e-10 relative), which the 1e6 shift's last-bit drift breaks the
+    # other way (0.008 in the blend, notes/bug_triage_v4/REPORT_2.md). That is tie-breaking, not a floor.
     assert np.max(np.abs(p1 - 1e6 - p0)) <= 1e-6 * np.std(p0)
 
 
@@ -283,3 +288,22 @@ def test_v4_eval_sample_weight_reaches_the_round_pick(task: str) -> None:
     assert bw != b0 or not np.allclose(vw[: len(v0)], v0[: len(vw)])
     with pytest.raises(ValueError, match="eval_sample_weight needs eval_set"):
         est(n_estimators=2).fit(Xt, yt, eval_sample_weight=[np.ones(200)])
+
+
+# Owner 2026-12-16: V4 is defined at lambda_l2 = 1. Under MITER_EXP_BRD=units an unset lambda_l2 of symmetric trees is
+# 1 (it was 3, the estimator's default, while every V4 runner set 1); an explicit value is kept; without the switch the
+# default stays 3; lambda_l2_ reports the value the fit used.
+def test_v4_unset_lambda_is_one() -> None:
+    from sklearn.datasets import load_diabetes
+
+    X, y = load_diabetes(return_X_y=True)
+    with _env():
+        assert MiterRegressor()._build_params().lambda_l2 == 1.0
+        assert MiterRegressor(lambda_l2=3.0)._build_params().lambda_l2 == 3.0
+        assert MiterRegressor(grow_policy="leafwise")._build_params().lambda_l2 == 1.0
+        kw = dict(n_estimators=30, n_jobs=1, random_state=0, early_stopping_rounds=None)
+        a = MiterRegressor(**kw).fit(X, y)
+        b = MiterRegressor(lambda_l2=1.0, **kw).fit(X, y)
+        assert a.lambda_l2_ == 1.0 and np.array_equal(a.predict(X), b.predict(X))
+    with _env(MITER_EXP_BRD=""):
+        assert MiterRegressor()._build_params().lambda_l2 == 3.0

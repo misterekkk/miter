@@ -690,6 +690,13 @@ def _mc_exact(objective: Any, n_classes: int, params: Any, n_rows: int) -> bool:
     return n_classes * 2**depth <= 65536
 
 
+def _v4_unit_prior() -> bool:
+    """MITER_EXP_BRD with ``units`` (research switch: the V4 engine's leaves use the unit prior). V4 is defined
+    at lambda_l2 = 1 (R2 diag 2026-12-07; owner 2026-12-16): an unset lambda_l2 of symmetric trees is 1 there,
+    not 3, and the TabArena wrapper does not tune it."""
+    return "units" in {t.strip() for t in os.environ.get("MITER_EXP_BRD", "").split(",")}
+
+
 def _warn_mc_noops(objective: Any, n_classes: int, params: Any, n_rows: int) -> None:
     """MITER_EXP_MC=shex (research switch): one warning when it does not act on this fit."""
     if os.environ.get("MITER_EXP_MC", "") != "shex":
@@ -952,7 +959,14 @@ class _BaseMiterEstimator(_SklearnBase):
             else _int_param("min_data_in_leaf", self.min_data_in_leaf)
         )
         p.min_sum_hessian_in_leaf = float(self.min_sum_hessian_in_leaf)
-        p.lambda_l2 = (3.0 if symmetric else 1.0) if self.lambda_l2 is None else float(self.lambda_l2)
+        # Under the V4 engine (MITER_EXP_BRD=units, research switch) the unset value is 1: V4 is defined
+        # at lambda_l2 = 1 (the leaves use the unit prior; lambda still enters the level noise and the
+        # cut ranking, V4 audit #7). Without the switch nothing changes.
+        p.lambda_l2 = (
+            ((1.0 if _v4_unit_prior() else 3.0) if symmetric else 1.0)
+            if self.lambda_l2 is None
+            else float(self.lambda_l2)
+        )
         p.min_gain_to_split = float(self.min_gain_to_split)
         p.max_bin = _int_param("max_bin", self.max_bin)
         p.max_cat_to_onehot = _int_param("max_cat_to_onehot", self.max_cat_to_onehot)
@@ -1173,6 +1187,7 @@ class _BaseMiterEstimator(_SklearnBase):
                     trm[tr] = True
                     keys = _keyed.subset(keys, trm)
         self.n_validation_rows_ = 0 if y_holdout is None else len(y_holdout)
+        self.lambda_l2_ = float(params.lambda_l2)  # the value the fit used (lambda_l2=None: the default)
         if self.early_stopping_rounds == "adaptive":
             params.early_stopping_rounds, params.early_stopping_rate, params.early_stopping_offset = (
                 adaptive_early_stopping(n_rows)
