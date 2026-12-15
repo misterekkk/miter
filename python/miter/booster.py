@@ -14,7 +14,7 @@ from typing import Any, cast
 import numpy as np
 from numpy.typing import NDArray
 
-from miter import _core, _l10
+from miter import _core, _keyed, _l10
 
 try:  # scikit-learn is optional: with it the estimators are real sklearn estimators
     from sklearn.base import BaseEstimator as _SklearnBase
@@ -1084,6 +1084,8 @@ class _BaseMiterEstimator(_SklearnBase):
         sample_weight: Any = None,
         eval_set: Sequence[tuple[Any, Any]] | None = None,
         categorical_feature: str | Sequence[int | str] | None = "infer",
+        groups: Any = None,
+        time_key: Any = None,
         _lr_scale: float = 1.0,
         _time_limit: float | None = None,
     ) -> _core.TrainResult:
@@ -1098,6 +1100,8 @@ class _BaseMiterEstimator(_SklearnBase):
         n_rows, _ = _check_input_X(X, name=name)
         y = _check_target(y, n_rows, name=name)
         sw_arr = _check_sample_weight(sample_weight, n_rows)
+        # fit(groups=) / fit(time=): checked and encoded before any row is dropped (_keyed.py).
+        keys = _keyed.resolve(X, groups, time_key, n_rows)
         self._fitted_on_dataframe = _is_named_frame(X)
         if self._fitted_on_dataframe:
             cols = [str(c) for c in X.columns]
@@ -1115,7 +1119,13 @@ class _BaseMiterEstimator(_SklearnBase):
             y = y[keep]
             sw_arr = np.ascontiguousarray(sw_arr[keep])
             n_rows = int(keep.sum())
+            keys = _keyed.subset(keys, keep)
         y_arr = self._encode_targets(y, is_fit=True)
+        if keys is not None and self._objective == _core.Objective.Multiclass:
+            raise ValueError(
+                "groups= / time= are not supported for multiclass fits (binary and regression only)"
+            )
+        self._fit_keyed = keys is not None
         # validation_fraction: hold out part of the training rows as the validation set of early
         # stopping when no eval_set is given (scikit-learn's Pipeline, cross_val_score and
         # GridSearchCV cannot pass one). Off by default. The split comes before the bins are
@@ -1146,6 +1156,10 @@ class _BaseMiterEstimator(_SklearnBase):
                 if sw_arr is not None:
                     w_holdout, sw_arr = np.ascontiguousarray(sw_arr[va]), np.ascontiguousarray(sw_arr[tr])
                 n_rows = len(tr)
+                if keys is not None:
+                    trm = np.zeros(len(tr) + len(va), dtype=bool)
+                    trm[tr] = True
+                    keys = _keyed.subset(keys, trm)
         self.n_validation_rows_ = 0 if y_holdout is None else len(y_holdout)
         if self.early_stopping_rounds == "adaptive":
             params.early_stopping_rounds, params.early_stopping_rate, params.early_stopping_offset = (
@@ -1164,6 +1178,15 @@ class _BaseMiterEstimator(_SklearnBase):
             n_jobs=int(self.n_jobs),
             quantizer_mode=self.quantizer,
         )
+        if keys is not None:
+            _keyed.install(ds._inner, keys)
+            if self.grow_policy == "leafwise":
+                warnings.warn(
+                    "groups= / time= act on symmetric trees only (grow_policy='symmetric'): with "
+                    "grow_policy='leafwise' they change nothing",
+                    UserWarning,
+                    stacklevel=3,
+                )
 
         if not eval_set and X_holdout is None and params.early_stopping_rounds > 0:
             warnings.warn(
@@ -1250,6 +1273,11 @@ class _BaseMiterEstimator(_SklearnBase):
             self.l10_info_: dict[str, Any] = {
                 k: v for k, v in (self._l10 or {}).items() if k not in ("feats", "prior")
             }
+        if keys is not None:
+            # fit(groups=) / fit(time=): which nulls used the projected (keyed) draws.
+            self.keyed_info_ = _keyed.parse_info(str(result.keyed_info))
+        elif hasattr(self, "keyed_info_"):
+            del self.keyed_info_
         if int(result.raw_depth) > 0:
             # MITER_EXP_BRD=raw (research switch): the fit's RELAY RAW depth and its selection log.
             self.raw_depth_ = int(result.raw_depth)
@@ -1279,6 +1307,8 @@ class _BaseMiterEstimator(_SklearnBase):
                     sample_weight=given[2],
                     eval_set=eval_set,
                     categorical_feature=categorical_feature,
+                    groups=groups,
+                    time_key=time_key,
                     _lr_scale=2.0,
                     _time_limit=left,
                 )
@@ -1584,6 +1614,19 @@ _FIT_DOC = """Fit the model.
             string dtype, or str / object values that cannot be read as numbers; numeric strings,
             booleans and dates stay numeric); a list: those columns (by index or name); None: no
             categorical feature.
+        groups : array-like of shape (n_samples,) or column name, optional
+            Group of each row (patient, site, user, ...): "prediction rows come from groups not
+            seen in training". Binary and regression only; not together with ``time``. Missing
+            values are rejected; a column name keeps the column as a feature. The ordered target
+            statistics of categoricals never use a row's own group, honest split selection splits
+            by whole groups, and the RELAY RAW / WY permutation nulls (``MITER_EXP_BRD=raw`` /
+            ``wy``) flip residual signs by whole group (``keyed_info_``). No holdout is created:
+            pass a group-wise ``eval_set``.
+        time : array-like of shape (n_samples,) or column name, optional
+            Time of each row (numeric or datetime): "prediction rows come later". Binary and
+            regression only; not together with ``groups``. Target statistics of categoricals use
+            only earlier rows (ties in random order), and the RELAY RAW / WY nulls flip residual
+            signs by blocks of consecutive eras (equal times; Politis-White block length).
 
         Returns
         -------
@@ -1629,6 +1672,8 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
         sample_weight: Any = None,
         eval_set: Sequence[tuple[Any, Any]] | None = None,
         categorical_feature: str | Sequence[int | str] | None = "infer",
+        groups: Any = None,
+        time: Any = None,
     ) -> MiterRegressor:
         self._fit_impl(
             X,
@@ -1636,6 +1681,8 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
             sample_weight=sample_weight,
             eval_set=eval_set,
             categorical_feature=categorical_feature,
+            groups=groups,
+            time_key=time,
         )
         return self
 
@@ -1723,6 +1770,8 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
         sample_weight: Any = None,
         eval_set: Sequence[tuple[Any, Any]] | None = None,
         categorical_feature: str | Sequence[int | str] | None = "infer",
+        groups: Any = None,
+        time: Any = None,
     ) -> MiterClassifier:
         self._fit_impl(
             X,
@@ -1730,6 +1779,8 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
             sample_weight=sample_weight,
             eval_set=eval_set,
             categorical_feature=categorical_feature,
+            groups=groups,
+            time_key=time,
         )
         # The class labels go into the model file, so that load_model restores classes_.
         labels = _class_labels_to_text(np.asarray(self.classes_))

@@ -25,6 +25,7 @@
 #include "core/categorical.hpp"
 #include "core/exp_cat.hpp"
 #include "core/exp_deff.hpp"
+#include "core/exp_keyed.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_mc.hpp"
 #include "core/exp_noise.hpp"
@@ -1245,6 +1246,72 @@ void add_oob_scores_ordered_ctr(const Dataset& ds, const Tree& tree, const TreeW
 
 } // namespace
 
+// fit(groups=) / fit(time=) (keyed lever 2, core/exp_keyed.hpp; SPEC_CPP.md "Keyed lever 2"): the
+// fit's keys and whether they support a keyed null (>= 4 groups and not all singletons, or >= 12
+// eras; scalar trees only; MITER_EXP_KEYED=iid keeps the IID null). Inactive = the IID streams,
+// bit for bit.
+struct KeyedCtx {
+    exp_keyed::KeyKind kind = exp_keyed::KeyKind::kOff;
+    const std::uint32_t* unit = nullptr; // per row
+    std::size_t n_units = 0U;
+    bool active = false;
+};
+
+static KeyedCtx keyed_ctx(const Dataset& ds, std::size_t n_root, std::size_t mck) {
+    KeyedCtx k;
+    if (!ds.has_keys()) {
+        return k;
+    }
+    k.kind = ds.has_groups() ? exp_keyed::KeyKind::kGroup : exp_keyed::KeyKind::kTime;
+    k.unit = ds.has_groups() ? ds.row_groups().data() : ds.row_time().data();
+    k.n_units = ds.has_groups() ? ds.n_groups() : ds.n_eras();
+    k.active = mck == 1U && exp_keyed::null_mode_from_env() == exp_keyed::NullMode::kAuto &&
+               exp_keyed::keyed_active(k.kind, k.n_units, n_root);
+    return k;
+}
+
+// One parent level's projected null over the positions 0..n_root-1 (row rows[t] under bagging,
+// else t): parent of position t = leaf[t] (nullptr: one parent, the root). Prepared once per
+// refreshed level (R6 F6: the time block length is computed here, once).
+static exp_keyed::ProjectedNull keyed_prepare(const KeyedCtx& kc, const float* g, const float* h,
+                                              const LeafId* leaf, std::size_t n_root,
+                                              const std::uint32_t* rows, bool bagging) {
+    std::vector<double> gd(n_root);
+    std::vector<double> hd(n_root);
+    std::vector<std::uint32_t> unit(n_root);
+    std::vector<std::uint32_t> lid(n_root, 0U);
+    std::size_t n_leaves = 1U;
+    for (std::size_t t = 0; t < n_root; ++t) {
+        const std::size_t r = bagging ? rows[t] : t;
+        gd[t] = static_cast<double>(g[r]);
+        hd[t] = static_cast<double>(h[r]);
+        unit[t] = kc.unit[r];
+        if (leaf != nullptr) {
+            lid[t] = leaf[t];
+            n_leaves = std::max<std::size_t>(n_leaves, static_cast<std::size_t>(leaf[t]) + 1U);
+        }
+    }
+    return {kc.kind, unit, kc.n_units, gd, hd, lid, n_leaves};
+}
+
+// One draw of `pn` into per-row gradients gp (hp = h: the projected null keeps the curvatures).
+// Throws std::logic_error if a parent's gradient total moved (SPEC's 1e-12 check, in double).
+static void keyed_draw(const exp_keyed::ProjectedNull& pn, std::uint64_t& state, const float* h,
+                       std::size_t n_root, const std::uint32_t* rows, bool bagging, float* gp,
+                       float* hp) {
+    std::vector<double> gd;
+    std::vector<double> q;
+    pn.draw(state, gd, q);
+    if (!pn.conserves(gd)) {
+        throw std::logic_error("keyed null: a parent's gradient total was not preserved");
+    }
+    for (std::size_t t = 0; t < n_root; ++t) {
+        const std::size_t r = bagging ? rows[t] : t;
+        gp[r] = static_cast<float>(gd[t]);
+        hp[r] = h[r];
+    }
+}
+
 // MITER_EXP_BRD=raw: a depth probe's state (SymmetricWorkspace::raw_state): the forced splits of
 // the levels above the probed one and, at the probed level, the family maxima U (axis /
 // categorical, oblique, pair; 0: none) and each family's best split.
@@ -1258,9 +1325,9 @@ struct RawProbeState {
 // MITER_EXP_BRD=raw: the RELAY RAW selection (see grow_symmetric_tree's use). Probes run as WY
 // shadows (maxt_in_cal: no calibration, no CTR registration, no model state) with the levels
 // above the probed one forced to the observed path's splits.
-static std::size_t raw_select(const Dataset& ds, const float* g, const float* h, const Params& params,
-                       std::size_t tree_index, TreeWorkspace& ws, std::size_t n_root, bool bagging,
-                       const CtrGrowContext* ctr_ctx) {
+static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
+                              const Params& params, std::size_t tree_index, TreeWorkspace& ws,
+                              std::size_t n_root, bool bagging, const CtrGrowContext* ctr_ctx) {
     SymmetricWorkspace& sym = ws.sym;
     const std::size_t n = ds.n_rows();
     const std::uint32_t* rows = ws.row_indices.data();
@@ -1283,8 +1350,7 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
     const auto nd = static_cast<double>(n_root);
     const double pf = static_cast<double>(std::max<std::size_t>(ds.n_input_features(), 1U));
     const double big_m = std::max(2.0, pf * (nd - 1.0));
-    const double capd =
-        std::floor(std::log2(std::max(1.0, nd / (2.0 * detm::log_det(big_m)))));
+    const double capd = std::floor(std::log2(std::max(1.0, nd / (2.0 * detm::log_det(big_m)))));
     const auto cap = static_cast<std::size_t>(std::clamp(capd, 1.0, 6.0));
     const bool is_bin = !sym.brd_reg;
 
@@ -1322,6 +1388,7 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
         double horizon = 1.0;
     };
     std::vector<Lv> levels;
+    const KeyedCtx kc = keyed_ctx(ds, n_root, sym.mc_k);
     bool have_obs = probe(0U, g, h);
     std::array<double, 3> u_obs = st->u;
     std::array<SymSplitChoice, 3> w_obs = st->win;
@@ -1338,6 +1405,14 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
         std::vector<double> urow(static_cast<std::size_t>(B) + 1U, 0.0);
         urow[0] = std::max({u_obs[0], u_obs[1], u_obs[2]});
         std::vector<std::uint32_t> perm(n_root);
+        // fit(groups=) / fit(time=): the level's projected null (group signs / era blocks, every
+        // parent's G kept) replaces the within-parent permutations; the observed draw is unchanged.
+        std::optional<exp_keyed::ProjectedNull> pn;
+        if (kc.active) {
+            pn.emplace(keyed_prepare(kc, g, h, ids.data(), n_root, rows, bagging));
+            ++sym.keyed_raw_levels;
+            sym.keyed_block = pn->block_length();
+        }
         for (int b = 1; b <= B; ++b) {
             std::uint64_t s64 = seed ^ 0x9E3779B97F4A7C15ULL * 461228ULL ^
                                 (0xBF58476D1CE4E5B9ULL * (j + 1U)) ^
@@ -1349,6 +1424,14 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
                 z = (z ^ (z >> 27U)) * 0x94D049BB133111EBULL;
                 return z ^ (z >> 31U);
             };
+            if (pn) {
+                keyed_draw(*pn, s64, h, n_root, rows, bagging, gp.data(), hp.data());
+                ++sym.keyed_raw_draws;
+                if (probe(j, gp.data(), hp.data())) {
+                    urow[static_cast<std::size_t>(b)] = std::max({st->u[0], st->u[1], st->u[2]});
+                }
+                continue;
+            }
             perm = order;
             for (std::size_t a = 0; a < n_root;) {
                 std::size_t e = a;
@@ -1399,16 +1482,17 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
         }
         const bool ok = legal && E > 0.0 && static_cast<double>(rank) <= 0.05 * (B + 1);
         const double V = is_bin ? std::min(sum_h, E) : -nd * std::expm1(-E / nd);
-        const double hz = std::ceil(std::log2(static_cast<double>(std::size_t{1} << j) +
-                                              V / detm::log_det(nd)));
+        const double hz =
+            std::ceil(std::log2(static_cast<double>(std::size_t{1} << j) + V / detm::log_det(nd)));
         Lv lv;
         lv.ok = ok;
         lv.win = w;
         lv.horizon = std::min(static_cast<double>(cap), std::max(static_cast<double>(j + 1U), hz));
         levels.push_back(lv);
         char buf[160];
-        (void)std::snprintf(buf, sizeof buf, " j%zu:u0=%.4g,E=%.4g,rank=%zu/%d,win=%d,legal=%d,ok=%d",
-                            j, urow[0], E, rank, B + 1, w, legal ? 1 : 0, ok ? 1 : 0);
+        (void)std::snprintf(buf, sizeof buf,
+                            " j%zu:u0=%.4g,E=%.4g,rank=%zu/%d,win=%d,legal=%d,ok=%d", j, urow[0], E,
+                            rank, B + 1, w, legal ? 1 : 0, ok ? 1 : 0);
         log += buf;
         if (!ok) {
             break;
@@ -1428,8 +1512,7 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
     chain = std::min(chain, cap);
     const std::size_t reserve = (m > 0U) ? chain : std::min<std::size_t>(2U, cap);
     const std::size_t k =
-        (m < 2U) ? reserve
-                 : std::max(reserve, static_cast<std::size_t>(levels[0].horizon));
+        (m < 2U) ? reserve : std::max(reserve, static_cast<std::size_t>(levels[0].horizon));
     char buf[96];
     (void)std::snprintf(buf, sizeof buf, " cap=%zu m=%zu chain=%zu k=%zu", cap, m, chain, k);
     sym.raw_log = log + buf;
@@ -1571,6 +1654,18 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             sym.brd_hperm.resize(n_root);
             std::vector<std::uint32_t> perm(n);
             const auto seed = static_cast<std::uint64_t>(params.random_state);
+            // fit(groups=) / fit(time=): each shadow's (g, h) is a projected-null draw at the root
+            // (one parent: the tree's rows; group signs / era blocks, G kept) instead of a global
+            // row permutation.
+            const KeyedCtx kc = keyed_ctx(ds, n_root, mck);
+            std::optional<exp_keyed::ProjectedNull> pn;
+            if (kc.active) {
+                pn.emplace(keyed_prepare(kc, g, h, nullptr, n_root, rows, bagging));
+                sym.brd_gperm.resize(std::max(n, n_root));
+                sym.brd_hperm.resize(std::max(n, n_root));
+                ++sym.keyed_wy_cals;
+                sym.keyed_block = pn->block_length();
+            }
             for (int r = 0; r < exp_brd::kNPerm; ++r) {
                 std::uint64_t st64 = seed ^ (0x9E3779B97F4A7C15ULL * (sym.maxt_stream + 1U)) ^
                                      (0xBF58476D1CE4E5B9ULL * (sched + 1U)) ^
@@ -1582,14 +1677,20 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     z = (z ^ (z >> 27U)) * 0x94D049BB133111EBULL;
                     return z ^ (z >> 31U);
                 };
-                for (std::size_t i = 0; i < n; ++i) {
-                    perm[i] = static_cast<std::uint32_t>(i);
+                if (!pn) {
+                    for (std::size_t i = 0; i < n; ++i) {
+                        perm[i] = static_cast<std::uint32_t>(i);
+                    }
+                    for (std::size_t i = n; i > 1U; --i) {
+                        const auto j = static_cast<std::size_t>(next() % i);
+                        std::swap(perm[i - 1U], perm[j]);
+                    }
                 }
-                for (std::size_t i = n; i > 1U; --i) {
-                    const auto j = static_cast<std::size_t>(next() % i);
-                    std::swap(perm[i - 1U], perm[j]);
-                }
-                if (mck > 1U) {
+                if (pn) {
+                    keyed_draw(*pn, st64, h, n_root, rows, bagging, sym.brd_gperm.data(),
+                               sym.brd_hperm.data());
+                    ++sym.keyed_wy_draws;
+                } else if (mck > 1U) {
                     // MITER_EXP_MC=shex: one permutation of the rows, the same for every class
                     // (a row's K gradients move together, as the joint null needs).
                     for (std::size_t k = 0; k < mck; ++k) {
@@ -1650,12 +1751,20 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         std::array<double, 8> sum_nu{};
         sym.maxt_cnt.fill(0);
         const auto seed = static_cast<std::uint64_t>(params.random_state);
+        const std::uint32_t* sflip_unit = ds.has_groups() ? ds.row_groups().data() : nullptr;
         for (int r = 0; r < sym.maxt.reps; ++r) {
             if (mck > 1U) {
                 // MITER_EXP_MC=shex: one sign per row, shared by the row's K class copies.
                 for (std::size_t t = 0; t < n_root; ++t) {
                     sym.maxt_gflip[t] =
                         sflip_negative(seed, static_cast<std::uint64_t>(r), rows[t]) ? -g[t] : g[t];
+                }
+            } else if (sflip_unit != nullptr) {
+                // fit(groups=): one sign per group, as the old gtkey MAXT.
+                for (std::size_t i = 0; i < n; ++i) {
+                    sym.maxt_gflip[i] =
+                        sflip_negative(seed, static_cast<std::uint64_t>(r), sflip_unit[i]) ? -g[i]
+                                                                                           : g[i];
                 }
             } else {
                 for (std::size_t i = 0; i < n; ++i) {
@@ -1810,9 +1919,13 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         sym.honest_h.resize(n_root);
         sym.honest_b.resize(n_root);
         const auto seed = static_cast<std::uint64_t>(params.random_state);
+        // fit(groups=): whole groups go to one half, so the half that estimates never shares a
+        // group with the half that selects (time= keeps the row halves: an era is not a
+        // replicate unit, and few eras would unbalance the halves).
+        const std::uint32_t* unit = ds.has_groups() ? ds.row_groups().data() : nullptr;
         for (std::size_t t = 0; t < n_root; ++t) {
             const std::uint64_t r = is_contiguous ? t : rows[t];
-            const bool b = honest_in_b(seed, tree_index, r);
+            const bool b = honest_in_b(seed, tree_index, (unit != nullptr) ? unit[r] : r);
             sym.honest_b[t] = b ? 1U : 0U;
             sym.honest_g[t] = b ? 0.0F : g_seq[t];
             sym.honest_h[t] = b ? 0.0F : h_seq[t];
@@ -2990,8 +3103,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 std::vector<std::uint32_t> counts;
                 // Without pairall: the first 64 numeric columns in column order (the port's
                 // cap); pairall keeps every column and selects per level below.
-                for (std::size_t j = 0;
-                     j < p_num && (sym.brd.pairall || pc.feature.size() < 64U); ++j) {
+                for (std::size_t j = 0; j < p_num && (sym.brd.pairall || pc.feature.size() < 64U);
+                     ++j) {
                     const std::size_t f = ds.num_feature_indices()[j];
                     if (f >= ds.n_input_features()) {
                         continue; // MITER_EXP_QB=dual copies: the same column
@@ -3026,8 +3139,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
             const exp_pair::Columns& pcs = sym.brd.pairall ? pc_sel : pc;
             exp_pair::Seed seed =
-                exp_pair::screen(pcs, bins_base, n, rows, is_contiguous, n_root, leaf_ids,
-                                 n_leaves, g_seq, h_seq, sym.ug_phi.data(), leaf_c, min_c);
+                exp_pair::screen(pcs, bins_base, n, rows, is_contiguous, n_root, leaf_ids, n_leaves,
+                                 g_seq, h_seq, sym.ug_phi.data(), leaf_c, min_c);
             // MITER_EXP_BRD=paircat: the (num, cat) and (cat, cat) pairs after the (num, num)
             // ones (a later kind must beat the best so far strictly), one bar H(all pairs).
             exp_paircat::Result pcr;
@@ -3058,8 +3171,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     pcr.is_cat = false;
                 }
             }
-            res.u = pair_cat ? std::max((pcs.feature.size() >= 2U) ? seed.u : -1.0, pcr.u)
-                             : seed.u;
+            res.u = pair_cat ? std::max((pcs.feature.size() >= 2U) ? seed.u : -1.0, pcr.u) : seed.u;
             res.found = seed.found;
             const bool build = seed.found || (any_u && res.u >= 0.0);
             if (build && pcr.is_cat) {
@@ -3106,8 +3218,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 LeafBuf<double> hl(leaf_buf_n(n_leaves));
                 LeafBuf<double> ga(leaf_buf_n(n_leaves));
                 LeafBuf<double> ha(leaf_buf_n(n_leaves));
-                const std::uint8_t* col =
-                    bins_base + static_cast<std::size_t>(seed.feature) * n;
+                const std::uint8_t* col = bins_base + static_cast<std::size_t>(seed.feature) * n;
                 const std::uint8_t nanb = ds.binner(seed.feature).nan_bin();
                 for (std::size_t t = 0; t < n_root; ++t) {
                     const std::uint8_t b = col[is_contiguous ? t : rows[t]];
@@ -3139,7 +3250,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 res.ch.gain = pg;
                 res.ch.valid = true;
             }
-                    return res;
+            return res;
         };
         if (wy && in_cal && sym.raw_probe) {
             // MITER_EXP_BRD=raw (RELAY RAW's level table, scan7.kernel): at the probed level the
@@ -3183,8 +3294,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 };
                 if (choice.axis.valid) {
                     const double k = sym.a1_codes[choice.axis.feature] - 1.0;
-                    (void)take(NodeKind::Axis,
-                               -raw_lp(exp_a1::Family::Scan, k, choice.axis.gain),
+                    (void)take(NodeKind::Axis, -raw_lp(exp_a1::Family::Scan, k, choice.axis.gain),
                                choice.axis.gain);
                 }
                 const CatSplitCandidate& cat_sc = cat_av_on ? cat_plain : choice.cat;
@@ -3195,8 +3305,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     const double lp =
                         (ebcat_pen && !oh)
                             ? raw_lp(exp_a1::Family::Scan, ebcat_cuts(n_cats), cat_sc.gain)
-                            : raw_lp(oh ? exp_a1::Family::OneHot : exp_a1::Family::Grouped,
-                                     n_cats, cat_sc.gain);
+                            : raw_lp(oh ? exp_a1::Family::OneHot : exp_a1::Family::Grouped, n_cats,
+                                     cat_sc.gain);
                     pb_va = 1.0;
                     if (take(NodeKind::Categorical, -lp, cat_sc.gain)) {
                         wac.cat = cat_sc;
@@ -4281,8 +4391,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 LeafBuf<double> tot(leaf_buf_n(tree_cells));
                 LeafBuf<double> tau(leaf_buf_n(tree_cells));
                 for (std::size_t l = 0; l < L; ++l) {
-                    tau[l] = std::sqrt(2.0 * std::max(phi_f[l], 0.0) *
-                                       exp_noise::log1p_det(cnt[l]));
+                    tau[l] =
+                        std::sqrt(2.0 * std::max(phi_f[l], 0.0) * exp_noise::log1p_det(cnt[l]));
                 }
                 for (std::size_t t = 0; t < n_root; ++t) {
                     const LeafId l = leaf_ids[t];

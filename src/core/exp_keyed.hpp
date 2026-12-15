@@ -1,19 +1,22 @@
 #pragma once
 
-// Research switch MITER_EXP_KEYED (R6 port, notes/astra_fix_r6/SPEC_CPP.md "Keyed lever 2", reference
-// notes/astra_fix_r6/proto/r6/keyed.py): the scalar projected null for grouped or temporal rows.
+// Research switch MITER_EXP_KEYED (R6 port, notes/astra_fix_r6/SPEC_CPP.md "Keyed lever 2",
+// reference notes/astra_fix_r6/proto/r6/keyed.py): the scalar projected null for grouped or
+// temporal rows.
 //
-// Plain idea: the RELAY/WY null shuffles rows, which pretends that rows are independent. When rows come
-// in groups (one patient, many visits) or in time (eras), a shuffle breaks that dependence and makes
-// noise look like signal. The projected null instead keeps every row's residual r_i = g_i - mu_l h_i
-// (mu_l = G_l / H_l of the row's parent leaf) and flips its sign together with its whole group (or a
-// whole block of consecutive eras, block length from the Politis-White rule), then projects back so that
-// every parent's gradient total is unchanged: gp_i = z_i + h_i (mu_l - sum_l z / H_l).
+// Plain idea: the RELAY/WY null shuffles rows, which pretends that rows are independent. When rows
+// come in groups (one patient, many visits) or in time (eras), a shuffle breaks that dependence and
+// makes noise look like signal. The projected null instead keeps every row's residual r_i = g_i -
+// mu_l h_i (mu_l = G_l / H_l of the row's parent leaf) and flips its sign together with its whole
+// group (or a whole block of consecutive eras, block length from the Politis-White rule), then
+// projects back so that every parent's gradient total is unchanged: gp_i = z_i + h_i (mu_l - sum_l
+// z / H_l).
 //
-// State of this port: the math below and its unit tests only (tests/cpp/test_exp_keyed.cpp). The engine
-// does not consume it yet: the public fit API for keys (groups= / time=) lives on exp/gtkey and was not
-// ported (coordinator, 2026-12-15). Wiring plan: notes/port_v4/PORT_REPORT.md. The draws use splitmix64,
-// not NumPy's PCG64, so seeded paths differ from the prototype (distributional parity only).
+// Wiring (exp/v4-keyed, notes/port_v4/KEYED_PORT.md): fit(groups=) / fit(time=) put the keys on the
+// Dataset; with MITER_EXP_BRD=raw / wy the RELAY RAW within-parent permutations and the WY shadow
+// permutations become these draws (symmetric_tree.cpp), when keyed_active() holds. The draws use
+// splitmix64, not NumPy's PCG64, so seeded paths differ from the prototype (distributional parity
+// only).
 
 #include <algorithm>
 #include <cmath>
@@ -29,24 +32,24 @@ namespace miter::exp_keyed {
 
 enum class KeyKind : std::uint8_t { kOff, kGroup, kTime };
 
-/// MITER_EXP_KEYED: off (unset, "" or "0"), "group" or "time".
-inline KeyKind keyed_from_env() {
+/// MITER_EXP_KEYED (ablation of the keyed null): unset, "" or "auto" = keys given to fit() use the
+/// projected null (kAuto); "iid" = keys given, null kept IID (the row permutations of an unkeyed
+/// fit; the other key mechanisms stay on).
+enum class NullMode : std::uint8_t { kAuto, kIid };
+inline NullMode null_mode_from_env() {
     const char* v = std::getenv("MITER_EXP_KEYED"); // NOLINT(concurrency-mt-unsafe)
-    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
-        return KeyKind::kOff;
+    if (v == nullptr || *v == '\0' || std::string(v) == "auto") {
+        return NullMode::kAuto;
     }
-    if (std::string(v) == "group") {
-        return KeyKind::kGroup;
+    if (std::string(v) == "iid") {
+        return NullMode::kIid;
     }
-    if (std::string(v) == "time") {
-        return KeyKind::kTime;
-    }
-    throw std::invalid_argument("MITER_EXP_KEYED: expected 0, group or time, got " + std::string(v));
+    throw std::invalid_argument("MITER_EXP_KEYED: expected auto or iid, got " + std::string(v));
 }
 
 /// Politis-White style automatic block length for a series of era means (proto r4 politis_white_L):
-/// one for T < 12, a constant series or a zero bandwidth; else round-half-even of (2 G^2 T / D)^(1/3)
-/// clipped to [1, max(1, T/10)].
+/// one for T < 12, a constant series or a zero bandwidth; else round-half-even of (2 G^2 T /
+/// D)^(1/3) clipped to [1, max(1, T/10)].
 inline std::size_t pw_block_length(const std::vector<double>& era) {
     const std::size_t T = era.size();
     if (T < 12U) {
@@ -70,8 +73,10 @@ inline std::size_t pw_block_length(const std::vector<double>& era) {
     if (g0 <= 1e-18) {
         return 1U;
     }
-    const auto k_max = std::max<std::size_t>(5U, static_cast<std::size_t>(std::floor(std::sqrt(Td))));
-    const auto k_n = std::max<std::size_t>(5U, static_cast<std::size_t>(std::ceil(std::sqrt(std::log(Td)))));
+    const auto k_max =
+        std::max<std::size_t>(5U, static_cast<std::size_t>(std::floor(std::sqrt(Td))));
+    const auto k_n =
+        std::max<std::size_t>(5U, static_cast<std::size_t>(std::ceil(std::sqrt(std::log(Td)))));
     const std::size_t max_lag = std::min(T - 2U, k_max + k_n);
     std::vector<double> gam(max_lag + 1U, 0.0);
     for (std::size_t k = 0; k <= max_lag; ++k) {
@@ -117,7 +122,8 @@ inline std::size_t pw_block_length(const std::vector<double>& era) {
     if (D <= 1e-18) {
         return 1U;
     }
-    const double l_star = std::nearbyint(std::cbrt(2.0 * G * G / D * Td)); // ties to even, as Python round
+    const double l_star =
+        std::nearbyint(std::cbrt(2.0 * G * G / D * Td)); // ties to even, as Python round
     const std::size_t cap = std::max<std::size_t>(1U, T / 10U);
     if (!(l_star >= 1.0)) {
         return 1U;
@@ -138,7 +144,8 @@ inline std::vector<std::uint32_t> dense_ids(const std::vector<double>& keys, std
     n_units = u.size();
     std::vector<std::uint32_t> inv(keys.size());
     for (std::size_t i = 0; i < keys.size(); ++i) {
-        inv[i] = static_cast<std::uint32_t>(std::lower_bound(u.begin(), u.end(), keys[i]) - u.begin());
+        inv[i] =
+            static_cast<std::uint32_t>(std::lower_bound(u.begin(), u.end(), keys[i]) - u.begin());
     }
     return inv;
 }
@@ -155,8 +162,8 @@ inline bool keyed_active(KeyKind kind, std::size_t n_units, std::size_t n_rows) 
     return false;
 }
 
-/// One parent level's projected null (keyed.py prepare/draw). Built once per refreshed level from the
-/// observed g, h and parent ids; draw() fills gp (hp = h) and the residual-square channel q.
+/// One parent level's projected null (keyed.py prepare/draw). Built once per refreshed level from
+/// the observed g, h and parent ids; draw() fills gp (hp = h) and the residual-square channel q.
 class ProjectedNull {
 public:
     ProjectedNull(KeyKind kind, const std::vector<std::uint32_t>& unit, std::size_t n_units,
@@ -165,7 +172,8 @@ public:
         : kind_(kind), unit_(unit), n_units_(n_units), h_(h), leaf_(leaf), H_(n_leaves, 0.0),
           G_(n_leaves, 0.0), mu_(n_leaves, 0.0), r_(g.size()) {
         const std::size_t n = g.size();
-        if (kind == KeyKind::kOff || unit.size() != n || h.size() != n || leaf.size() != n || n_units == 0U) {
+        if (kind == KeyKind::kOff || unit.size() != n || h.size() != n || leaf.size() != n ||
+            n_units == 0U) {
             throw std::invalid_argument("MITER_EXP_KEYED: invalid keys");
         }
         std::vector<std::size_t> cnt(n_leaves, 0U);
@@ -198,6 +206,23 @@ public:
     }
 
     [[nodiscard]] std::size_t block_length() const { return block_; }
+    [[nodiscard]] const std::vector<double>& leaf_g() const { return G_; }
+
+    /// SPEC: |sum_l gp - G_l| <= 1e-12 sum_l |g| for every parent l (in double, before any cast).
+    [[nodiscard]] bool conserves(const std::vector<double>& gp) const {
+        std::vector<double> s(G_.size(), 0.0);
+        std::vector<double> a(G_.size(), 0.0);
+        for (std::size_t i = 0; i < gp.size(); ++i) {
+            s[leaf_[i]] += gp[i];
+            a[leaf_[i]] += std::abs(r_[i] + mu_[leaf_[i]] * h_[i]);
+        }
+        for (std::size_t l = 0; l < G_.size(); ++l) {
+            if (std::abs(s[l] - G_[l]) > 1e-12 * a[l] + 1e-300) {
+                return false;
+            }
+        }
+        return true;
+    }
     [[nodiscard]] const std::vector<double>& residual() const { return r_; }
 
     /// One null draw with stream state `state` (splitmix64). gp conserves every parent's total G_l.
@@ -217,7 +242,8 @@ public:
         std::vector<double> z(n);
         std::vector<double> zsum(H_.size(), 0.0);
         for (std::size_t i = 0; i < n; ++i) {
-            const std::size_t u = kind_ == KeyKind::kTime ? ((unit_[i] + phase) % n_units_) / block_ : unit_[i];
+            const std::size_t u =
+                kind_ == KeyKind::kTime ? ((unit_[i] + phase) % n_units_) / block_ : unit_[i];
             z[i] = sign[u] * r_[i];
             zsum[leaf_[i]] += z[i];
         }

@@ -359,6 +359,14 @@ struct SymmetricWorkspace {
     bool raw_probe = false;
     std::size_t raw_level = 0U;
     std::shared_ptr<void> raw_state;
+    // fit(groups=) / fit(time=) (keyed lever 2, core/exp_keyed.hpp): how many RELAY RAW levels and
+    // null draws, and WY calibrations and shadow draws, used the projected null; the last time
+    // block length; the fit's keyed line (TrainResult::keyed_info). Reset by the booster per fit.
+    std::size_t keyed_raw_levels = 0U;
+    std::size_t keyed_raw_draws = 0U;
+    std::size_t keyed_wy_cals = 0U;
+    std::size_t keyed_wy_draws = 0U;
+    std::size_t keyed_block = 0U;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth
     // (depths >= 3 use depth 2's), recalibrated at the stream's rounds 0, 16, 64, 256, 1024, ...
     struct BrdCoreStream {

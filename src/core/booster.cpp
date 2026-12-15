@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/exp_keyed.hpp"
 #include "core/exp_mc.hpp"
 #include "core/exp_noise.hpp"
 #include "core/exp_step.hpp"
@@ -503,6 +504,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     check_ugain_gradient_range(objective, y, sample_weight);
     if (y.size() != ds.n_rows()) {
         throw std::invalid_argument("Target array y length must match dataset n_rows");
+    }
+    if (objective == Objective::Multiclass && ds.has_keys()) {
+        // Keyed lever 2 is scalar only (SPEC_CPP.md "Keyed lever 2"): no vector keyed null.
+        throw std::invalid_argument(
+            "groups= / time= are not supported for multiclass fits (binary and regression only)");
     }
     if (objective == Objective::Multiclass) {
         const std::uint32_t k_classes = infer_and_validate_multiclass_targets(y, sample_weight, 0U);
@@ -1183,6 +1189,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         (ws.sym.brd.phi && objective == Objective::Binary && sample_weight.empty()) ? 1.0 : 0.0;
     ws.sym.brd_reg = objective == Objective::Regression; // MITER_EXP_BRD=regfaith
     ws.sym.raw_task = true;                              // MITER_EXP_BRD=raw: scalar fits only
+    ws.sym.keyed_raw_levels = 0U; // fit(groups=) / fit(time=): keyed lever 2 usage
+    ws.sym.keyed_raw_draws = 0U;
+    ws.sym.keyed_wy_cals = 0U;
+    ws.sym.keyed_wy_draws = 0U;
+    ws.sym.keyed_block = 0U;
 
     bool ctr_active =
         ((params.max_ctr_complexity > 0 || params.max_ctr_complexity == kCtrComplexityAuto) &&
@@ -1407,6 +1418,22 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     store_oblique_raw_moments(ds, ws, model);
     result.raw_depth = ws.sym.raw_depth;
     result.raw_info = ws.sym.raw_log;
+    if (ds.has_keys()) {
+        // fit(groups=) / fit(time=): which nulls used the projected (keyed) draws.
+        const std::size_t units = ds.has_groups() ? ds.n_groups() : ds.n_eras();
+        const bool support = exp_keyed::keyed_active(ds.has_groups() ? exp_keyed::KeyKind::kGroup
+                                                                     : exp_keyed::KeyKind::kTime,
+                                                     units, ds.n_rows());
+        const bool iid = exp_keyed::null_mode_from_env() == exp_keyed::NullMode::kIid;
+        char buf[256];
+        (void)std::snprintf(buf, sizeof buf,
+                            "kind=%s units=%zu support=%d mode=%s raw_levels=%zu raw_draws=%zu "
+                            "wy_cals=%zu wy_draws=%zu block=%zu",
+                            ds.has_groups() ? "group" : "time", units, support ? 1 : 0,
+                            iid ? "iid" : "auto", ws.sym.keyed_raw_levels, ws.sym.keyed_raw_draws,
+                            ws.sym.keyed_wy_cals, ws.sym.keyed_wy_draws, ws.sym.keyed_block);
+        result.keyed_info = buf;
+    }
     result.model = std::move(model);
     result.final_train_scores = std::move(scores);
     return result;

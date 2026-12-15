@@ -154,6 +154,22 @@ public:
     [[nodiscard]] std::size_t n_fine_cols() const noexcept { return n_fine_cols_; }
     static constexpr std::size_t kMaxFineCells = 100000000U; // 400 MB of int32
 
+    /// Row structure for fit(groups=, time=) (notes/port_v4/KEYED_PORT.md; at most one of the two).
+    /// groups: dense group ids 0..n_groups-1 (one per row, first-appearance order) or empty; time:
+    /// dense time ranks 0..T-1 (equal time = equal rank, sorted) or empty. Both empty = no
+    /// structure. Throws std::invalid_argument on a length mismatch, an id out of range or both.
+    void set_row_structure(std::vector<std::uint32_t> groups, std::uint32_t n_groups,
+                           std::vector<std::uint32_t> time_rank);
+    [[nodiscard]] const std::vector<std::uint32_t>& row_groups() const noexcept {
+        return row_groups_;
+    }
+    [[nodiscard]] std::uint32_t n_groups() const noexcept { return n_groups_; }
+    [[nodiscard]] const std::vector<std::uint32_t>& row_time() const noexcept { return row_time_; }
+    [[nodiscard]] std::uint32_t n_eras() const noexcept { return n_eras_; }
+    [[nodiscard]] bool has_groups() const noexcept { return !row_groups_.empty(); }
+    [[nodiscard]] bool has_time() const noexcept { return !row_time_.empty(); }
+    [[nodiscard]] bool has_keys() const noexcept { return has_groups() || has_time(); }
+
 private:
     static Dataset fit_mixed_core(std::size_t n_rows, std::vector<FeatureKind> kinds,
                                   std::vector<std::string> feature_names,
@@ -182,6 +198,10 @@ private:
     std::size_t n_raw_cols_ = 0;
     std::vector<std::int32_t> fine_codes_; // MITER_EXP_BRD=oblfine: n_fine_cols_ columns
     std::size_t n_fine_cols_ = 0;
+    std::vector<std::uint32_t> row_groups_; // fit(groups=): dense ids, empty = none
+    std::uint32_t n_groups_ = 0U;
+    std::vector<std::uint32_t> row_time_; // fit(time=): dense ranks, empty = none
+    std::uint32_t n_eras_ = 0U;
 };
 
 } // namespace miter
