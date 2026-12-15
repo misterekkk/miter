@@ -8,8 +8,8 @@
 // n_l ybar_l ybar_l^T in Helmert coordinates gives r = min(K-1, 8) channels V (descending
 // eigenvectors, weights w_c = lambda_c / lambda_1; stop when lambda_1 <= 1e-12). On the projected
 // channels (g = (P0 - Y) V, h = P0 V^2 - (P0 V)^2) each family's best -ln p: numeric ordered cuts
-// (cut by the weighted shrunk excess, then the B5 moment-matched chi-square of sum_c w_c gain/nu over
-// the split cells, Bonferroni over the valid cuts), binary categoricals (sandwich floor, no
+// (cut by the weighted shrunk excess, then the B5 moment-matched chi-square of sum_c w_c gain/nu
+// over the split cells, Bonferroni over the valid cuts), binary categoricals (sandwich floor, no
 // multiplicity), multi-level categoricals (weighted omnibus ANOVA, prefix cut on the first SVD
 // direction for the observed split) and an X-only oblique bank (4 ceil(sqrt p) whitened sparse
 // directions, hybrid edges); the observed row and 39 within-parent shuffles of the labels. The
@@ -69,14 +69,14 @@ inline double satt_logsf(double c, double m, double v) {
 struct LevelStats {
     std::size_t r = 0U;
     std::size_t Lv = 0U;
-    std::vector<double> lc;  // Lv
-    std::vector<double> lg;  // Lv x r
-    std::vector<double> lh;  // Lv x r
-    std::vector<double> lq;  // Lv x r (sandwich sums)
-    std::vector<double> tp;  // Lv x r
-    std::vector<double> ph;  // r (one phi per channel)
-    std::vector<double> R;   // r
-    std::vector<double> w;   // r channel weights
+    std::vector<double> lc; // Lv
+    std::vector<double> lg; // Lv x r
+    std::vector<double> lh; // Lv x r
+    std::vector<double> lq; // Lv x r (sandwich sums)
+    std::vector<double> tp; // Lv x r
+    std::vector<double> ph; // r (one phi per channel)
+    std::vector<double> R;  // r
+    std::vector<double> w;  // r channel weights
 };
 
 /// The ordered evaluator (mc_r5._weighted_eval_ordered_ctot with B5) on histograms hg, hh (Lv x nb
@@ -99,7 +99,8 @@ inline bool eval_ordered(const LevelStats& S, const double* hg, const double* hh
     std::size_t k_active = 0U;
     bool found = false;
     best_b = 0U;
-    // Two passes: the first finds k_active and the best cut, the second evaluates the B5 test at it.
+    // Two passes: the first finds k_active and the best cut, the second evaluates the B5 test at
+    // it.
     for (std::size_t b = 0; b + 1U < nb; ++b) {
         for (std::size_t l = 0; l < Lv; ++l) {
             cc[l] += hc[l * nb + b];
@@ -153,8 +154,8 @@ inline bool eval_ordered(const LevelStats& S, const double* hg, const double* hh
         const double ex = Tsel - nusel;
         // Positive excesses rank above any negative one (has_pos), then by score.
         const bool pos = ex > 0.0;
-        const double score = pos ? 0.5 * ex * ex / std::max(Tsel, 1e-30)
-                                 : ex / std::sqrt(std::max(2.0 * v2, 1e-30));
+        const double score =
+            pos ? 0.5 * ex * ex / std::max(Tsel, 1e-30) : ex / std::sqrt(std::max(2.0 * v2, 1e-30));
         if (!found || (pos && !best_pos) || (pos == best_pos && score > best_score)) {
             found = true;
             best_pos = pos;
@@ -459,7 +460,7 @@ inline bool ebg_test(const std::vector<std::array<double, 3>>& z, double alpha, 
     for (std::size_t r = 0; r < rows; ++r) {
         for (std::size_t f = 0; f < 3U; ++f) {
             Z[r][f] = (any_pos && !(zmax[f] > 0.0)) ? -std::numeric_limits<double>::infinity()
-                                                     : (z[r][f] - med[f]) / den[f];
+                                                    : (z[r][f] - med[f]) / den[f];
         }
     }
     std::vector<double> u(rows);
@@ -833,7 +834,8 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
             std::vector<std::size_t> fb(p_num, 0U);
             std::vector<char> fok(p_num, 0);
 #ifdef _OPENMP
-#pragma omp parallel for schedule(dynamic, 1) num_threads(n_threads) if (n_threads > 1 && n * p_num >= 20000U)
+#pragma omp parallel for schedule(dynamic, 1)                                                      \
+    num_threads(n_threads) if (n_threads > 1 && n * p_num >= 20000U)
 #endif
             for (std::ptrdiff_t js = 0; js < static_cast<std::ptrdiff_t>(p_num); ++js) {
                 const auto j = static_cast<std::size_t>(js);
@@ -977,8 +979,8 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
         double E = 0.0;
         const bool ok = ebg_test(ztab, alpha, w, rank, E);
         char buf[128];
-        (void)std::snprintf(buf, sizeof buf, " d%zu:r=%zu,w=%d,rank=%d,E=%.3g,u=%.3g/%.3g", d, r,
-                            w, rank, E, ztab[0][0], ztab[0][1]);
+        (void)std::snprintf(buf, sizeof buf, " d%zu:r=%zu,w=%d,rank=%d,E=%.3g,u=%.3g/%.3g", d, r, w,
+                            rank, E, ztab[0][0], ztab[0][1]);
         log += buf;
         if (!ok) {
             break;

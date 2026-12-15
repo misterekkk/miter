@@ -20,13 +20,13 @@
 #include "core/exp_mc.hpp"
 #include "core/exp_mcr6.hpp"
 #include "core/exp_mcr6_depth.hpp"
-#include "data/quantizer.hpp"
 #include "core/exp_noise.hpp"
 #include "core/exp_step.hpp"
 #include "core/objective.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_tree.hpp"
 #include "core/tree_learner.hpp"
+#include "data/quantizer.hpp"
 #include "model/evaluator.hpp"
 #include "util/threading.hpp"
 
@@ -36,7 +36,7 @@ namespace {
 
 constexpr std::uint64_t kPurposeSharedSketch = 0x5E12U;
 constexpr std::uint64_t kPurposeMcr6Basis = 0x4D435206U; // MITER_EXP_MCR6: the split basis
-constexpr std::size_t kMaxSymLeaves = 256U; // symmetric trees: max_depth <= 8
+constexpr std::size_t kMaxSymLeaves = 256U;              // symmetric trees: max_depth <= 8
 /// Shared multiclass trees: largest K (one random projection coefficient per class on the stack).
 constexpr std::size_t kSharedMaxClasses = 64U;
 /// `MulticlassTrees::Auto` uses shared trees from this many classes on (E24a: k0 = 4).
@@ -871,8 +871,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             exp_mcr6::ProbeData pd;
             mcr6_inputs(ds, num, cat, pd);
             const auto cols = exp_mcr6::sketch_columns(n, num, cat);
-            m6_Ux = mcr6.f3 ? exp_mcr6::sketch_f3(n, cols, m6_dx)
-                            : exp_mcr6::sketch_r5(n, cols, m6_dx);
+            m6_Ux =
+                mcr6.f3 ? exp_mcr6::sketch_f3(n, cols, m6_dx) : exp_mcr6::sketch_r5(n, cols, m6_dx);
             if (mcr6.fisher) {
                 std::vector<double> P0(K);
                 double mx = -std::numeric_limits<double>::infinity();
@@ -1003,8 +1003,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 if (mcr6.damp) {
                     double Dg = 0.0;
                     double ex = 0.0;
-                    exp_mcr6::damp_probe(n, K, m6_P.data(), y.data(), scores.data(),
-                                         m6_path.data(), raw, Dg, ex);
+                    exp_mcr6::damp_probe(n, K, m6_P.data(), y.data(), scores.data(), m6_path.data(),
+                                         raw, Dg, ex);
                     m6_kappa = exp_mcr6::damp_update(m6_kappa, Dg, ex, mcr6.b6);
                 }
                 const double lr = rp.learning_rate;
@@ -1414,10 +1414,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             // MITER_EXP_MCR6: D in raw_depth, the fit's summary in raw_info.
             char buf[160];
             const double nt = static_cast<double>(m6_trees);
-            (void)std::snprintf(buf, sizeof buf,
-                                "mcr6 D=%zu C=%.4g gamma=%.4g kappa=%.4g dx=%zu trees=%zu ",
-                                mcr6_depth, m6_sumC / nt, m6_sumgamma / nt, m6_sumkappa / nt,
-                                m6_dx, m6_trees);
+            (void)std::snprintf(
+                buf, sizeof buf, "mcr6 D=%zu C=%.4g gamma=%.4g kappa=%.4g dx=%zu trees=%zu ",
+                mcr6_depth, m6_sumC / nt, m6_sumgamma / nt, m6_sumkappa / nt, m6_dx, m6_trees);
             result.raw_depth = mcr6_depth;
             result.raw_info = std::string(buf) + m6_log;
         }

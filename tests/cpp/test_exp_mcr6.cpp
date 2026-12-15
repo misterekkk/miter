@@ -1,5 +1,5 @@
-// MITER_EXP_MCR6 (R6 multiclass engine MC_R6_damp, src/core/exp_mcr6.hpp): the pure parts. Reference
-// numbers from the prototype (notes/port_v4/mc_parity/ref_unit.py: proto/r5/mc_r5.py
+// MITER_EXP_MCR6 (R6 multiclass engine MC_R6_damp, src/core/exp_mcr6.hpp): the pure parts.
+// Reference numbers from the prototype (notes/port_v4/mc_parity/ref_unit.py: proto/r5/mc_r5.py
 // pool_tau_nonneg, solve_map_coupled_r5 with F7, helmert; r6/sketch.py's BLAKE2b key). Checked
 // also: env parsing, the dense linear algebra, the sketches' orthonormal bases, the split basis
 // (orthonormal, sum-to-zero columns, C within the cap) and the damping update.
@@ -68,10 +68,9 @@ TEST(ExpMcr6, Blake2bKeyMatchesPython) {
 }
 
 TEST(ExpMcr6, PoolTauMatchesPrototype) {
-    const std::vector<double> tau = m6::pool_tau({0.8, 60.0, -0.3, 1.1, 9.0},
-                                                 {40.0, 60.0, 30.0, 0.0, 20.0},
-                                                 {30.0, 50.0, 20.0, 1.0, 25.0},
-                                                 {1.0, 1.5, 0.7, 1.0, 0.9}, true);
+    const std::vector<double> tau =
+        m6::pool_tau({0.8, 60.0, -0.3, 1.1, 9.0}, {40.0, 60.0, 30.0, 0.0, 20.0},
+                     {30.0, 50.0, 20.0, 1.0, 25.0}, {1.0, 1.5, 0.7, 1.0, 0.9}, true);
     expect_near(tau,
                 {0.17202749140893475, 0.633866876585323, 0.09576226101413132, 0.4633333333333333,
                  0.4594208868427429},
@@ -90,9 +89,9 @@ TEST(ExpMcr6, CoupledMapMatchesPrototype) {
         -0.048500945401071985, 0.11330898600330756,  -1.5301357655053935,  -0.47775327603393064,
         -0.9785190780566395,   -0.8088372394255993,  1.0608986233860787,   -0.8075346753318965};
     const std::vector<double> Q = {
-        0.34088096683849883, 0.22777607125747468, -0.5782015551270316,  0.44373529369911036,
-        0.22777607125747468, 0.45684886625783017, -0.2976847480682105,  -0.2905182587273365,
-        -0.5782015551270316, -0.2976847480682105, 1.497852520336762,    -1.0363937903034202,
+        0.34088096683849883, 0.22777607125747468,  -0.5782015551270316, 0.44373529369911036,
+        0.22777607125747468, 0.45684886625783017,  -0.2976847480682105, -0.2905182587273365,
+        -0.5782015551270316, -0.2976847480682105,  1.497852520336762,   -1.0363937903034202,
         0.44373529369911047, -0.29051825872733644, -1.0363937903034202, 1.9297453094330521};
     const std::vector<std::uint32_t> y = {0, 1, 1, 2, 3, 0, 1, 2, 1};
     const double inf = std::numeric_limits<double>::infinity();
@@ -240,11 +239,11 @@ TEST(ExpMcr6, SplitBasisOrthonormalSumZero) {
 }
 
 TEST(ExpMcr6, DampUpdate) {
-    EXPECT_DOUBLE_EQ(m6::damp_update(0.0, 1.0, 1.2, true), 0.0);    // no overshoot: target 0
-    EXPECT_DOUBLE_EQ(m6::damp_update(0.0, 1.0, 0.5, false), 0.3);   // rho .5: target 1
+    EXPECT_DOUBLE_EQ(m6::damp_update(0.0, 1.0, 1.2, true), 0.0);  // no overshoot: target 0
+    EXPECT_DOUBLE_EQ(m6::damp_update(0.0, 1.0, 0.5, false), 0.3); // rho .5: target 1
     EXPECT_DOUBLE_EQ(m6::damp_update(1.0, 1.0, 0.1, false), 0.7 + 0.3 * 3.0); // floor .25
-    EXPECT_DOUBLE_EQ(m6::damp_update(1.0, 0.0, 0.0, false), 1.0);   // no gain: unchanged
-    EXPECT_DOUBLE_EQ(m6::damp_update(1.0, 0.0, 0.0, true), 0.7);    // b6: decays
+    EXPECT_DOUBLE_EQ(m6::damp_update(1.0, 0.0, 0.0, false), 1.0);             // no gain: unchanged
+    EXPECT_DOUBLE_EQ(m6::damp_update(1.0, 0.0, 0.0, true), 0.7);              // b6: decays
     EXPECT_DOUBLE_EQ(m6::round_even(2.5), 2.0);
     EXPECT_DOUBLE_EQ(m6::round_even(3.5), 4.0);
 }

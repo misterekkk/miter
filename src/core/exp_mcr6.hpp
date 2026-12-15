@@ -7,26 +7,29 @@
 //
 // One tree per round for all K classes. Per tree: a split basis V (K x C, columns orthonormal and
 // orthogonal to 1) from the residual covariance and a feature sketch (sample_basis, B3 / F3 / xmp),
-// the grower runs on C projected channels g = (P - Y) V, h = P V^2 - (P V)^2 (stacked, one block per
-// channel), and the leaves are estimated in class coordinates: per-class variance components of the
-// kept levels (raw_class_components, pooled by pool_tau), a per-class Gaussian tree posterior
-// (exp_brd::tree_posterior) and an exact coupled softmax MAP per leaf with the population prior I_pi
-// and the B6 damping kappa I_l (solve_map_coupled).
+// the grower runs on C projected channels g = (P - Y) V, h = P V^2 - (P V)^2 (stacked, one block
+// per channel), and the leaves are estimated in class coordinates: per-class variance components of
+// the kept levels (raw_class_components, pooled by pool_tau), a per-class Gaussian tree posterior
+// (exp_brd::tree_posterior) and an exact coupled softmax MAP per leaf with the population prior
+// I_pi and the B6 damping kappa I_l (solve_map_coupled).
 //
 // Tokens (comma list; "all" = every element below):
 //   fisher  A_FISHER_PROP depth: one depth D per fit from the constant-prediction gradients
 //           (exp_mcr6_depth.hpp); off: the estimator's max_depth (or the symmetric default).
-//   f3      F3 streamed BLAKE2b CountSketch of the features (64 buckets); off: the R5 sketch (column
+//   f3      F3 streamed BLAKE2b CountSketch of the features (64 buckets); off: the R5 sketch
+//   (column
 //           stride above 64 columns).
-//   b3      B3 basis fix: trace-normalized prior, eigensystem of the MP excess, no reserved MP column.
-//   ipi     coupled population prior I_pi = diag(pi) - pi pi^T in the leaf MAP (Gaussian pass in mode
+//   b3      B3 basis fix: trace-normalized prior, eigensystem of the MP excess, no reserved MP
+//   column. ipi     coupled population prior I_pi = diag(pi) - pi pi^T in the leaf MAP (Gaussian
+//   pass in mode
 //           none); off: no I_pi, the per-class pass adds the exact one-observation unit prior.
 //   freeze  freeze_fix: hierarchical multinomial phi (hier_class_phi) and tau_bar >= 0 (pool_tau);
 //           off: the per-class eb_var phi and the signed tau_bar.
 //   xmp     x_mp_aug C rule (R6): the rotation is drawn also when C = K - 1; off: V = Helmert (R5).
 //   damp    overshoot damping: Q_extra += kappa I_l, kappa from the previous trees' realized vs
 //           predicted gain (EMA .7 / .3).
-//   b6      B6 damping fix: kappa decays (x .7) when a tree's predicted gain is unusable (needs damp).
+//   b6      B6 damping fix: kappa decays (x .7) when a tree's predicted gain is unusable (needs
+//   damp).
 // Any token turns the engine on (MITER_EXP_MCR6=on: the engine with every element off).
 
 #include <algorithm>
@@ -346,8 +349,8 @@ inline std::vector<double> left_basis(std::size_t n, std::size_t m, std::vector<
                 }
                 rot = true;
                 const double zeta = (b - a) / (2.0 * g);
-                const double t = ((zeta >= 0.0) ? 1.0 : -1.0) /
-                                 (std::fabs(zeta) + std::sqrt(1.0 + zeta * zeta));
+                const double t =
+                    ((zeta >= 0.0) ? 1.0 : -1.0) / (std::fabs(zeta) + std::sqrt(1.0 + zeta * zeta));
                 const double c = 1.0 / std::sqrt(1.0 + t * t);
                 const double s = c * t;
                 for (std::size_t i = 0; i < m; ++i) {
@@ -424,11 +427,11 @@ inline std::vector<double> helmert(std::size_t K) {
 // ---------------------------------------------------------------------------------------------
 // BLAKE2b (RFC 7693), unkeyed, digest length 1..64.
 
-inline void blake2b(const std::uint8_t* in, std::size_t len, std::uint8_t* out, std::size_t outlen) {
+inline void blake2b(const std::uint8_t* in, std::size_t len, std::uint8_t* out,
+                    std::size_t outlen) {
     static constexpr std::array<std::uint64_t, 8> iv = {
-        0x6a09e667f3bcc908ULL, 0xbb67ae8584caa73bULL, 0x3c6ef372fe94f82bULL,
-        0xa54ff53a5f1d36f1ULL, 0x510e527fade682d1ULL, 0x9b05688c2b3e6c1fULL,
-        0x1f83d9abfb41bd6bULL, 0x5be0cd19137e2179ULL};
+        0x6a09e667f3bcc908ULL, 0xbb67ae8584caa73bULL, 0x3c6ef372fe94f82bULL, 0xa54ff53a5f1d36f1ULL,
+        0x510e527fade682d1ULL, 0x9b05688c2b3e6c1fULL, 0x1f83d9abfb41bd6bULL, 0x5be0cd19137e2179ULL};
     static constexpr std::uint8_t sigma[12][16] = {
         {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
         {14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3},
@@ -559,7 +562,8 @@ sketch_columns(std::size_t n, const std::vector<std::vector<double>>& num,
         if (sd > 1e-12) {
             std::vector<double> srt(x);
             std::sort(srt.begin(), srt.end());
-            const double med = (n % 2U == 1U) ? srt[n / 2U] : 0.5 * (srt[n / 2U - 1U] + srt[n / 2U]);
+            const double med =
+                (n % 2U == 1U) ? srt[n / 2U] : 0.5 * (srt[n / 2U - 1U] + srt[n / 2U]);
             std::vector<double> b(n);
             for (std::size_t i = 0; i < n; ++i) {
                 b[i] = (x[i] > med) ? 1.0 : 0.0;
@@ -595,10 +599,10 @@ sketch_columns(std::size_t n, const std::vector<std::vector<double>>& num,
 }
 
 /// F3 (r6/sketch.py streaming): each column with SD > 1e-12 standardized (population SD), signed
-/// into bucket key mod 64 of a CountSketch (sign + when the key's top bit is set), key = BLAKE2b-8 of
-/// its little-endian doubles; up to 65 standardized columns kept exactly. More than 64 columns: the
-/// buckets, else the exact columns; thin left SVD basis (singular values > max(1e-12, 1e-8 s_max)).
-/// Column-major n x d_out.
+/// into bucket key mod 64 of a CountSketch (sign + when the key's top bit is set), key = BLAKE2b-8
+/// of its little-endian doubles; up to 65 standardized columns kept exactly. More than 64 columns:
+/// the buckets, else the exact columns; thin left SVD basis (singular values > max(1e-12, 1e-8
+/// s_max)). Column-major n x d_out.
 inline std::vector<double> sketch_f3(std::size_t n, const std::vector<std::vector<double>>& cols,
                                      std::size_t& d_out, std::size_t max_cols = 64U) {
     std::vector<double> buf(n * max_cols, 0.0);
@@ -668,9 +672,9 @@ inline std::vector<double> sketch_r5(std::size_t n, const std::vector<std::vecto
     const std::size_t m = zs.size();
     if (m > max_cols) {
         for (std::size_t j = 0; j < max_cols; ++j) {
-            idx.push_back(static_cast<std::size_t>(static_cast<double>(j) *
-                                                   static_cast<double>(m - 1U) /
-                                                   static_cast<double>(max_cols - 1U)));
+            idx.push_back(
+                static_cast<std::size_t>(static_cast<double>(j) * static_cast<double>(m - 1U) /
+                                         static_cast<double>(max_cols - 1U)));
         }
     } else {
         for (std::size_t j = 0; j < m; ++j) {
@@ -697,8 +701,8 @@ struct BasisInfo {
 /// rank(A) = max(1, ceil(log2(max(1, tr(A)^2 / max(sum A^2, 1e-30))))).
 inline std::size_t eff_rank_log(double tr, double tr2) {
     const double r = (tr > 0.0) ? (tr * tr) / std::max(tr2, 1e-30) : 1.0;
-    return std::max<std::size_t>(
-        1U, static_cast<std::size_t>(std::ceil(std::log2(std::max(r, 1.0)))));
+    return std::max<std::size_t>(1U,
+                                 static_cast<std::size_t>(std::ceil(std::log2(std::max(r, 1.0)))));
 }
 
 /// V (K x C, row-major) for one tree. P, Y: class-major (k n + i). Ux: the sketch, column-major
@@ -791,8 +795,7 @@ std::vector<double> sample_basis(std::size_t n, std::size_t K, const double* P, 
                 S_obs[a * m + b] = s;
             }
         }
-        const double fnull =
-            static_cast<double>(dx) / std::max(static_cast<double>(n) - 1.0, 1.0);
+        const double fnull = static_cast<double>(dx) / std::max(static_cast<double>(n) - 1.0, 1.0);
         std::vector<double> S_null(m * m);
         for (std::size_t a = 0; a < m * m; ++a) {
             S_null[a] = fnull * GtG[a];
@@ -814,10 +817,8 @@ std::vector<double> sample_basis(std::size_t n, std::size_t K, const double* P, 
                 Ev[i * m + j] = U[i * m + (m - 1U - j)];
             }
         }
-        const double c_mp =
-            std::pow(1.0 + std::sqrt(static_cast<double>(m) /
-                                     std::max(static_cast<double>(dx), 1.0)),
-                     2.0);
+        const double c_mp = std::pow(
+            1.0 + std::sqrt(static_cast<double>(m) / std::max(static_cast<double>(dx), 1.0)), 2.0);
         std::vector<double> w(m, 0.0);
         double W_ex = 0.0;
         double w2 = 0.0;
@@ -999,8 +1000,8 @@ std::vector<double> sample_basis(std::size_t n, std::size_t K, const double* P, 
 inline double sc2(double G, double H, double Lc, double R) {
     const double Hs = std::max(H, 1e-30);
     const double x = std::min(R * std::fabs(G) / Hs, 1e12);
-    const double psi =
-        (x > 1e-4) ? (1.0 + x) * detm::log1p_det(std::max(x, 0.0)) - x : 0.5 * x * x - x * x * x / 6.0;
+    const double psi = (x > 1e-4) ? (1.0 + x) * detm::log1p_det(std::max(x, 0.0)) - x
+                                  : 0.5 * x * x - x * x * x / 6.0;
     const double t_sc = (2.0 * Hs / (R * R)) * psi;
     const double t_sm = (G * G) / std::max(std::max(Hs, Lc), 1e-30);
     return std::max(t_sc, t_sm);
@@ -1093,10 +1094,9 @@ inline std::vector<double> hier_class_phi(const ClassFrame& cf, const std::uint3
         double Uk = 0.0;
         for (std::size_t l = 0; l < Lv; ++l) {
             const bool valid = cnt[l] >= 2.0 && H[l] > 0.0 && U[l] > 0.0;
-            const double Ue =
-                valid ? U[l] - 2.0 * hu[l] / std::max(H[l], 1e-30) +
-                            U[l] * h2[l] / std::max(H[l] * H[l], 1e-30)
-                      : 0.0;
+            const double Ue = valid ? U[l] - 2.0 * hu[l] / std::max(H[l], 1e-30) +
+                                          U[l] * h2[l] / std::max(H[l] * H[l], 1e-30)
+                                    : 0.0;
             good[l] = (valid && Ue > 1e-18) ? 1 : 0;
             if (good[l] != 0) {
                 Sk += S[l];
@@ -1139,7 +1139,8 @@ inline std::vector<double> hier_class_phi(const ClassFrame& cf, const std::uint3
     if (!(U_sum > 0.0)) {
         return phi;
     }
-    const double fac = static_cast<double>(K - 2U) / static_cast<double>(std::max<std::size_t>(K - 1U, 1U));
+    const double fac =
+        static_cast<double>(K - 2U) / static_cast<double>(std::max<std::size_t>(K - 1U, 1U));
     for (std::size_t k = 0; k < K; ++k) {
         const double U_oth_raw = U_sum - U_arr[k];
         const double S_oth_raw = S_sum - S_arr[k];
@@ -1384,7 +1385,8 @@ inline ClassComp raw_class_components(const ClassFrame& cf, const std::uint32_t*
             const double Ll = c_l * Lrow;
             const double Lr = lL - Ll;
             const double tp = sc2(lg[l], lh[l], lL, 1.0);
-            const double T = std::max(sc2(gl[l], hl[l], Ll, 1.0) + sc2(g_r, h_r, Lr, 1.0) - tp, 0.0);
+            const double T =
+                std::max(sc2(gl[l], hl[l], Ll, 1.0) + sc2(g_r, h_r, Lr, 1.0) - tp, 0.0);
             const double hle = sec(gl[l], hl[l], Ll, 1.0);
             const double hre = sec(g_r, h_r, Lr, 1.0);
             const double ul = hl[l] * us;
@@ -1395,9 +1397,9 @@ inline ClassComp raw_class_components(const ClassFrame& cf, const std::uint32_t*
             double nu = (h_r * qlo + hl[l] * qro) / lhs;
             if (sandwich) {
                 const double qr = lq[l] - ql[l];
-                const double nus = (h_r * (ql[l] / std::max(hle, 1e-30)) +
-                                    hl[l] * (qr / std::max(hre, 1e-30))) /
-                                   lhs;
+                const double nus =
+                    (h_r * (ql[l] / std::max(hle, 1e-30)) + hl[l] * (qr / std::max(hre, 1e-30))) /
+                    lhs;
                 nu = std::max(nu, nus);
             }
             s_k += 1.0;
@@ -1408,9 +1410,8 @@ inline ClassComp raw_class_components(const ClassFrame& cf, const std::uint32_t*
             const double nus = std::max(nu, 1e-30);
             const double ratio = T / nus;
             c_tot += ratio;
-            const double sgn = (g_r / std::max(h_r, 1e-30) - gl[l] / std::max(hl[l], 1e-30) >= 0.0)
-                                   ? 1.0
-                                   : -1.0;
+            const double sgn =
+                (g_r / std::max(h_r, 1e-30) - gl[l] / std::max(hl[l], 1e-30) >= 0.0) ? 1.0 : -1.0;
             const double z = sgn * std::sqrt(std::max(ratio, 0.0));
             const double om = w / nus;
             a += std::sqrt(om) * z;
@@ -1450,8 +1451,7 @@ inline ClassComp raw_class_components(const ClassFrame& cf, const std::uint32_t*
 inline std::vector<double> solve_map_coupled(std::size_t n_l, std::size_t K, const double* F,
                                              const std::uint32_t* y, const double* Pp,
                                              const double* mvec, const double* Qx,
-                                             const std::vector<double>& B_full,
-                                             int max_iter = 25) {
+                                             const std::vector<double>& B_full, int max_iter = 25) {
     std::vector<std::size_t> act;
     for (std::size_t k = 0; k < K; ++k) {
         if (std::isfinite(Pp[k])) {
@@ -1780,9 +1780,8 @@ inline double partition_u(const ProjStats& fr, std::size_t n, const std::uint32_
             const double lL = leaf_c[l] * Lrow;
             const double Ll = cl[l] * Lrow;
             const double Lr = lL - Ll;
-            const double T = std::max(sc2(gl[l], hl[l], Ll, R) + sc2(g_r, h_r, Lr, R) -
-                                          sc2(lg[l], lh[l], lL, R),
-                                      0.0);
+            const double T = std::max(
+                sc2(gl[l], hl[l], Ll, R) + sc2(g_r, h_r, Lr, R) - sc2(lg[l], lh[l], lL, R), 0.0);
             const double hle = sec(gl[l], hl[l], Ll, R);
             const double hre = sec(g_r, h_r, Lr, R);
             const double lhs = std::max(lh[l], 1e-30);
@@ -1845,7 +1844,9 @@ inline double damp_update(double kappa, double D, double ex, bool b6) {
 }
 
 /// Python's round() (half to even) of a non-negative double.
-inline double round_even(double x) noexcept { return std::nearbyint(x); }
+inline double round_even(double x) noexcept {
+    return std::nearbyint(x);
+}
 
 // ---------------------------------------------------------------------------------------------
 // One tree's leaves (coupled_eb_leaves_r6).
@@ -1853,18 +1854,18 @@ inline double round_even(double x) noexcept { return std::nearbyint(x); }
 struct LeafInput {
     std::size_t n = 0U;
     std::size_t K = 0U;
-    const double* P = nullptr;        // class-major softmax at the round's start
-    const double* y = nullptr;        // labels 0..K-1
-    const double* F = nullptr;        // class-major scores at the round's start
+    const double* P = nullptr;           // class-major softmax at the round's start
+    const double* y = nullptr;           // labels 0..K-1
+    const double* F = nullptr;           // class-major scores at the round's start
     const std::uint32_t* path = nullptr; // final leaf of each row (< 2^keep)
-    std::size_t keep = 0U;            // kept levels
-    std::vector<double> q;            // per level: the grower's posterior q_d
-    std::vector<char> sandwich;       // per level: binary categorical winner
-    const double* V = nullptr;        // K x C split basis (row-major)
+    std::size_t keep = 0U;               // kept levels
+    std::vector<double> q;               // per level: the grower's posterior q_d
+    std::vector<char> sandwich;          // per level: binary categorical winner
+    const double* V = nullptr;           // K x C split basis (row-major)
     std::size_t C = 0U;
-    const std::vector<double>* B = nullptr; // K x (K-1) Helmert
+    const std::vector<double>* B = nullptr;  // K x (K-1) Helmert
     const std::vector<double>* pi = nullptr; // population prior (counts + .5) / (n + .5 K)
-    double kappa = 0.0;               // damping (damp)
+    double kappa = 0.0;                      // damping (damp)
 };
 
 /// Raw (unscaled) leaf values, 2^keep x K row-major; q_out: the levels' q after the orthogonal
@@ -1964,9 +1965,8 @@ inline std::vector<double> tree_leaves(const LeafInput& in, const Config& cfg,
     std::vector<double> lt_m2(keep * K, 0.0); // level-major
     std::vector<double> lt_i2(keep * K, 0.0);
     for (std::size_t d = 0; d < keep; ++d) {
-        const ClassComp rc = raw_class_components(cf, lid[d].data(), gor[d].data(),
-                                                  std::size_t{1} << d, in.sandwich[d] != 0,
-                                                  cfg.freeze);
+        const ClassComp rc = raw_class_components(
+            cf, lid[d].data(), gor[d].data(), std::size_t{1} << d, in.sandwich[d] != 0, cfg.freeze);
         const std::vector<double> tm = pool_tau(rc.e_m, rc.W_m, rc.df_m, rc.nu_u, cfg.freeze);
         const std::vector<double> ti = pool_tau(rc.e_i, rc.W_i, rc.df_i, rc.nu_u, cfg.freeze);
         for (std::size_t k = 0; k < K; ++k) {
@@ -2025,8 +2025,8 @@ inline std::vector<double> tree_leaves(const LeafInput& in, const Config& cfg,
                 ti[d] = lt_i2[d * K + k];
             }
             exp_brd::tree_posterior(keep, G.data(), H.data(), He.data(), ph.data(), leaf_c.data(),
-                                    0.0, 0.0, tau_root[k], tm.data(), ti.data(), a.data(),
-                                    b.data(), c.data(), cfg.ipi ? 1 : 2);
+                                    0.0, 0.0, tau_root[k], tm.data(), ti.data(), a.data(), b.data(),
+                                    c.data(), cfg.ipi ? 1 : 2);
             for (std::size_t l = 0; l < Lf; ++l) {
                 double pmv = a[l];
                 double ppv = b[l];
@@ -2142,8 +2142,8 @@ inline std::vector<double> tree_leaves(const LeafInput& in, const Config& cfg,
                 Qx[a * K + a] += in.kappa * ps[a];
             }
         }
-        const std::vector<double> dl = solve_map_coupled(nl, K, Fl.data(), yl.data(), Ppb.data(),
-                                                         mv.data(), Qx.data(), *in.B);
+        const std::vector<double> dl =
+            solve_map_coupled(nl, K, Fl.data(), yl.data(), Ppb.data(), mv.data(), Qx.data(), *in.B);
         for (std::size_t k = 0; k < K; ++k) {
             raw[l * K + k] = dl[k];
         }
