@@ -29,7 +29,21 @@ namespace miter::exp_keyed {
 
 enum class KeyKind : std::uint8_t { kOff, kGroup, kTime };
 
-/// MITER_EXP_KEYED: off (unset, "" or "0"), "group" or "time".
+/// MITER_EXP_KEYED on ("1", "group" or "time"): fits given groups= or time= use the projected null
+/// (the key the fit was given decides which); off: unset, "" or "0".
+inline bool keyed_on_from_env() {
+    const char* v = std::getenv("MITER_EXP_KEYED"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
+        return false;
+    }
+    const std::string s(v);
+    if (s == "1" || s == "group" || s == "time") {
+        return true;
+    }
+    throw std::invalid_argument("MITER_EXP_KEYED: expected 0, 1, group or time, got " + s);
+}
+
+/// MITER_EXP_KEYED as a key kind ("1" counts as group): off (unset, "" or "0"), "group" or "time".
 inline KeyKind keyed_from_env() {
     const char* v = std::getenv("MITER_EXP_KEYED"); // NOLINT(concurrency-mt-unsafe)
     if (v == nullptr || *v == '\0' || std::string(v) == "0") {
@@ -40,6 +54,9 @@ inline KeyKind keyed_from_env() {
     }
     if (std::string(v) == "time") {
         return KeyKind::kTime;
+    }
+    if (std::string(v) == "1") {
+        return KeyKind::kGroup;
     }
     throw std::invalid_argument("MITER_EXP_KEYED: expected 0, group or time, got " + std::string(v));
 }
@@ -123,6 +140,25 @@ inline std::size_t pw_block_length(const std::vector<double>& era) {
         return 1U;
     }
     return std::min(static_cast<std::size_t>(l_star), cap);
+}
+
+/// Dense unit ids over `n_pos` positions from per-row ids (`row_of(t)` is position t's row),
+/// sorted-unique order (keeps the time order of ranks); n_units is set.
+template <class RowOf>
+std::vector<std::uint32_t> dense_positions(const std::vector<std::uint32_t>& per_row, std::size_t n_pos,
+                                           RowOf row_of, std::size_t& n_units) {
+    std::vector<std::uint32_t> u(n_pos);
+    for (std::size_t t = 0; t < n_pos; ++t) {
+        u[t] = per_row[row_of(t)];
+    }
+    std::vector<std::uint32_t> s(u);
+    std::sort(s.begin(), s.end());
+    s.erase(std::unique(s.begin(), s.end()), s.end());
+    n_units = s.size();
+    for (std::uint32_t& x : u) {
+        x = static_cast<std::uint32_t>(std::lower_bound(s.begin(), s.end(), x) - s.begin());
+    }
+    return u;
 }
 
 /// Dense unit ids (sorted unique keys -> 0..U-1), as np.unique(..., return_inverse=True).
