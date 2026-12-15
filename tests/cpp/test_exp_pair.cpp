@@ -233,3 +233,56 @@ TEST(ExpPair, PairAllKeepsEveryColumnWithinTheBudget) {
     EXPECT_EQ(sel.feature, c.cols.feature);
     EXPECT_EQ(sel.med, c.cols.med);
 }
+
+// MITER_EXP_BRD=pairmt (notes/wide_fix_v4, item 3): the threaded screen and column selection give
+// the sequential path's result to the last bit.
+TEST(ExpPair, PairMtSelectionIsBitIdentical) {
+    const WideCase c = make_wide();
+    const double phi[2] = {1.0, 1.3};
+    const std::int32_t leaf_c[2] = {1200, 1200};
+    const Columns a = miter::exp_pair::select_columns(c.cols, c.bins.data(), c.n, nullptr, true,
+                                                      c.n, c.leaf.data(), 2U, c.g.data(),
+                                                      c.u.data(), phi, leaf_c, 5, nullptr, 0);
+    for (const int nt : {1, 3, 8}) {
+        const Columns b = miter::exp_pair::select_columns(c.cols, c.bins.data(), c.n, nullptr, true,
+                                                          c.n, c.leaf.data(), 2U, c.g.data(),
+                                                          c.u.data(), phi, leaf_c, 5, nullptr, nt);
+        EXPECT_EQ(a.feature, b.feature) << nt;
+        EXPECT_EQ(a.med, b.med) << nt;
+    }
+}
+
+TEST(ExpPair, PairMtScreenIsBitIdentical) {
+    const WideCase c = make_wide();
+    const double phi[2] = {1.0, 1.3};
+    const std::int32_t leaf_c[2] = {1200, 1200};
+    Columns sub; // 90 columns (>= 64: every threaded loop of the screen runs threaded)
+    for (std::size_t j = 0; j < 90U; ++j) {
+        const std::size_t f = (j * 7U) % c.p;
+        sub.feature.push_back(c.cols.feature[f]);
+        sub.med.push_back(c.cols.med[f]);
+        sub.nan_bin.push_back(c.cols.nan_bin[f]);
+    }
+    const auto a =
+        miter::exp_pair::screen(sub, c.bins.data(), c.n, nullptr, true, c.n, c.leaf.data(), 2U,
+                                c.g.data(), c.u.data(), phi, leaf_c, 5, 0);
+    for (const int nt : {1, 3, 8}) {
+        const auto b =
+            miter::exp_pair::screen(sub, c.bins.data(), c.n, nullptr, true, c.n, c.leaf.data(), 2U,
+                                    c.g.data(), c.u.data(), phi, leaf_c, 5, nt);
+        EXPECT_EQ(a.u, b.u) << nt; // exact: the same sums in the same order
+        EXPECT_EQ(a.found, b.found) << nt;
+        EXPECT_EQ(a.feature, b.feature) << nt;
+        EXPECT_EQ(a.feature2, b.feature2) << nt;
+        EXPECT_EQ(a.bin, b.bin) << nt;
+    }
+}
+
+// MITER_EXP_BRD=wpair (item 2): the seed names both columns of the winning pair.
+TEST(ExpPair, SeedNamesBothColumnsOfThePair) {
+    const auto s = run(make_case(0));
+    ASSERT_TRUE(s.has2);
+    EXPECT_EQ(s.feature, 0U);
+    EXPECT_EQ(s.feature2, 2U); // g = 0.6 s0 s2 + ...
+    EXPECT_EQ(s.bin2, make_case(0).cols.med[2]);
+}

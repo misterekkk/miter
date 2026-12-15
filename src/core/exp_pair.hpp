@@ -22,12 +22,20 @@
 #include "core/exp_lookelsewhere.hpp"
 #include "core/leaf_id.hpp"
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 namespace miter::exp_pair {
 
 struct Seed {
     bool found = false;
     std::uint32_t feature = 0U; // dataset feature index
     std::uint8_t bin = 0U;      // left iff bin <= this (median bin)
+    // The winning pair's other column and its median bin (has2: a (num, num) pair won).
+    bool has2 = false;
+    std::uint32_t feature2 = 0U;
+    std::uint8_t bin2 = 0U;
     double u = 0.0;
     double bar = 0.0;
 };
@@ -75,7 +83,13 @@ inline std::uint8_t median_bin(std::vector<std::uint32_t>& counts, std::size_t n
 inline Seed screen(const Columns& cols, const std::uint8_t* bins, std::size_t n,
                    const std::uint32_t* rows, bool is_contiguous, std::size_t n_root,
                    const LeafId* leaf_ids, std::size_t n_leaves, const float* g, const float* u,
-                   const double* phi, const std::int32_t* leaf_c, std::int32_t min_c) {
+                   const double* phi, const std::int32_t* leaf_c, std::int32_t min_c,
+                   int n_threads = 0) {
+    // n_threads > 0 (MITER_EXP_BRD=pairmt): the loops over columns and pairs run on n_threads
+    // threads, each pair's sums still in row order (the same bits as n_threads = 0, the
+    // sequential path).
+    const bool mt = n_threads > 0;
+    const int nt = mt ? n_threads : 1;
     Seed out;
     const std::size_t p = cols.feature.size();
     if (p < 2U) {
@@ -114,6 +128,8 @@ inline Seed screen(const Columns& cols, const std::uint8_t* bins, std::size_t n,
     // column's mean is its exact integer sign sum over the rows (as the +-1.0 sums before). The
     // contrasts keep their row order per pair, so every sum is the same as the per-row loop's.
     std::vector<std::int8_t> sg;
+    std::vector<double> mc; // pairmt: centred signs, row-major
+    std::vector<double> rg; // pairmt: per row g~, u, g~^2
     for (std::size_t l = 0; l < n_leaves; ++l) {
         const auto& rl = lr[l];
         if (rl.empty()) {
@@ -126,6 +142,7 @@ inline Seed screen(const Columns& cols, const std::uint8_t* bins, std::size_t n,
             gm += static_cast<double>(g[t]);
         }
         sg.resize(m * p);
+#pragma omp parallel for schedule(static) num_threads(nt) if (mt && p >= 64U)
         for (std::size_t j = 0; j < p; ++j) {
             const std::uint8_t* col = bins + static_cast<std::size_t>(cols.feature[j]) * n;
             const std::uint8_t med = cols.med[j];
@@ -151,7 +168,49 @@ inline Seed screen(const Columns& cols, const std::uint8_t* bins, std::size_t n,
         double* __restrict vmp = vm.data();
         double* __restrict vsp = vs.data();
         double* __restrict mr = mrow.data();
-        for (std::size_t r = 0; r < m; ++r) {
+        if (mt) {
+            // Every (row, column) centred sign once, then the pairs by first column j over the
+            // threads (row j of cl / vm / vs is written by one thread only), rows in order inside.
+            mc.resize(m * p);
+            rg.resize(3U * m);
+            for (std::size_t r = 0; r < m; ++r) {
+                const std::uint32_t t = rl[r];
+                const double gl = static_cast<double>(g[t]) - gm;
+                rg[3U * r] = gl;
+                rg[3U * r + 1U] = static_cast<double>(u[t]);
+                rg[3U * r + 2U] = gl * gl;
+                const std::int8_t* sr = sg.data() + r * p;
+                double* mcr = mc.data() + r * p;
+                for (std::size_t j = 0; j < p; ++j) {
+                    mcr[j] = static_cast<double>(sr[j]) - mean[j];
+                }
+            }
+            const double* mcp = mc.data();
+            const double* rgp = rg.data();
+#pragma omp parallel for schedule(dynamic, 1) num_threads(nt)
+            for (std::size_t j = 0; j < p - 1U; ++j) { // p >= 2 here
+                double* __restrict cj = clp + j * p;
+                double* __restrict vmj = vmp + j * p;
+                double* __restrict vsj = vsp + j * p;
+                for (std::size_t r = 0; r < m; ++r) {
+                    const double gl = rgp[3U * r];
+                    const double ul = rgp[3U * r + 1U];
+                    const double gg = rgp[3U * r + 2U];
+                    const double* __restrict mrr = mcp + r * p;
+                    const double mj = mrr[j];
+                    const double mj2 = mj * mj;
+                    const double gmj = gl * mj;
+                    for (std::size_t k = j + 1U; k < p; ++k) {
+                        const double mk = mrr[k];
+                        const double m22 = mj2 * mk * mk;
+                        cj[k] += gmj * mk;
+                        vmj[k] += ul * m22;
+                        vsj[k] += gg * m22;
+                    }
+                }
+            }
+        }
+        for (std::size_t r = 0; r < m && !mt; ++r) {
             const std::uint32_t t = rl[r];
             const double gl = static_cast<double>(g[t]) - gm;
             const double ul = static_cast<double>(u[t]);
@@ -176,7 +235,8 @@ inline Seed screen(const Columns& cols, const std::uint8_t* bins, std::size_t n,
                 }
             }
         }
-        for (std::size_t j = 0; j + 1U < p; ++j) {
+#pragma omp parallel for schedule(static) num_threads(nt) if (mt && p >= 64U)
+        for (std::size_t j = 0; j < p - 1U; ++j) { // p >= 2 here
             for (std::size_t k = j + 1U; k < p; ++k) {
                 const std::size_t i = j * p + k;
                 const double v = std::max(phi[l] * vm[i], vs[i]);
@@ -233,8 +293,12 @@ inline Seed screen(const Columns& cols, const std::uint8_t* bins, std::size_t n,
         if (u_p > best_u) {
             best_u = u_p;
             const std::size_t j = i / p;
+            const std::size_t k = i % p;
             out.feature = cols.feature[j];
             out.bin = cols.med[j];
+            out.has2 = true;
+            out.feature2 = cols.feature[k];
+            out.bin2 = cols.med[k];
         }
     }
     out.u = best_u;
@@ -263,7 +327,8 @@ inline Columns select_columns(const Columns& cols, const std::uint8_t* bins, std
                               const std::uint32_t* rows, bool is_contiguous, std::size_t n_root,
                               const LeafId* leaf_ids, std::size_t n_leaves, const float* g,
                               const float* u, const double* phi, const std::int32_t* leaf_c,
-                              std::int32_t min_c, std::size_t* n_pairs_all = nullptr) {
+                              std::int32_t min_c, std::size_t* n_pairs_all = nullptr,
+                              int n_threads = 0) {
     const std::size_t p = cols.feature.size();
     if (n_pairs_all != nullptr) {
         *n_pairs_all = (p >= 2U) ? p * (p - 1U) / 2U : 0U;
@@ -288,18 +353,12 @@ inline Columns select_columns(const Columns& cols, const std::uint8_t* bins, std
     std::vector<double> lp_col(p, 0.0);
     std::vector<double> zsum(p, 0.0);
     std::vector<std::int32_t> scnt(p, 0);
-    for (std::size_t l = 0; l < n_leaves; ++l) {
+    // One column's main-effect contrast in leaf l (gm: the leaf's mean gradient); the sums over
+    // the leaves go into zsum[j] / scnt[j] in leaf order.
+    const auto col_leaf = [&](std::size_t l, std::size_t j, double gm) {
         const auto& rl = lr[l];
-        if (rl.empty()) {
-            continue;
-        }
         const auto nl = static_cast<double>(rl.size());
-        double gm = 0.0;
-        for (const std::uint32_t t : rl) {
-            gm += static_cast<double>(g[t]);
-        }
-        gm /= nl;
-        for (std::size_t j = 0; j < p; ++j) {
+        {
             const std::uint8_t* col = bins + static_cast<std::size_t>(cols.feature[j]) * n;
             const std::uint8_t med = cols.med[j];
             const std::uint8_t nanb = cols.nan_bin[j];
@@ -324,6 +383,39 @@ inline Columns select_columns(const Columns& cols, const std::uint8_t* bins, std
             if (v > 1e-18) {
                 zsum[j] += c * c / std::max(v, 1e-30);
                 ++scnt[j];
+            }
+        }
+    };
+    std::vector<double> gms(n_leaves, 0.0);
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        const auto& rl = lr[l];
+        if (rl.empty()) {
+            continue;
+        }
+        const auto nl = static_cast<double>(rl.size());
+        double gm = 0.0;
+        for (const std::uint32_t t : rl) {
+            gm += static_cast<double>(g[t]);
+        }
+        gms[l] = gm / nl;
+    }
+    if (n_threads > 0) {
+        // MITER_EXP_BRD=pairmt: the columns over the threads, each column's leaves in order.
+#pragma omp parallel for schedule(dynamic, 8) num_threads(n_threads)
+        for (std::size_t j = 0; j < p; ++j) {
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                if (!lr[l].empty()) {
+                    col_leaf(l, j, gms[l]);
+                }
+            }
+        }
+    } else {
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            if (lr[l].empty()) {
+                continue;
+            }
+            for (std::size_t j = 0; j < p; ++j) {
+                col_leaf(l, j, gms[l]);
             }
         }
     }
