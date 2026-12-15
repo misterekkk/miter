@@ -259,7 +259,9 @@ def test_infer_on_object_arrays_matches_the_dataframe():
 def test_auto_is_unchanged_and_the_error_names_infer():
     df, y = _mixed_frame()
     with pytest.raises(ValueError, match="categorical_feature='infer'"):
-        MiterRegressor(n_estimators=5, n_jobs=1).fit(df, y)
+        MiterRegressor(n_estimators=5, n_jobs=1).fit(df, y, categorical_feature="auto")
+    # "infer" is the default (owner decision 2026-12-13): the same frame fits.
+    MiterRegressor(n_estimators=5, n_jobs=1, early_stopping_rounds=None).fit(df, y)
     with pytest.raises(TypeError, match="period"):  # extension dtypes are not text
         MiterRegressor(n_estimators=5, n_jobs=1).fit(
             pd.DataFrame({"p": pd.period_range("2020-01", periods=50, freq="D")}), np.arange(50.0),

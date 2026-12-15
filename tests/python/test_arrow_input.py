@@ -226,7 +226,7 @@ def test_numeric_types_like_pandas():
 def test_string_column_not_categorical_raises_naming_it():
     table = pa.table({"x": [1.0, 2.0, 3.0], "s": ["a", "b", "c"]})
     with pytest.raises(ValueError, match="Column 's'"):
-        MiterRegressor(**KW).fit(table, [1.0, 2.0, 3.0])
+        MiterRegressor(**KW).fit(table, [1.0, 2.0, 3.0], categorical_feature="auto")
 
 
 def test_feature_names_checked_and_warned():

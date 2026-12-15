@@ -1083,7 +1083,7 @@ class _BaseMiterEstimator(_SklearnBase):
         *,
         sample_weight: Any = None,
         eval_set: Sequence[tuple[Any, Any]] | None = None,
-        categorical_feature: str | Sequence[int | str] | None = "auto",
+        categorical_feature: str | Sequence[int | str] | None = "infer",
         _lr_scale: float = 1.0,
         _time_limit: float | None = None,
     ) -> _core.TrainResult:
@@ -1574,7 +1574,7 @@ _FIT_DOC = """Fit the model.
             neither, every one of ``n_estimators`` rounds is built, and ``fit`` warns if
             ``early_stopping_rounds`` is set. A given ``eval_set`` takes precedence over
             ``validation_fraction``.
-        categorical_feature : "auto", "infer", list of int or str, or None
+        categorical_feature : "infer" (default), "auto", list of int or str, or None
             "auto": pandas ``category`` columns; "infer": those and every text column (pandas
             string dtype, or str / object values that cannot be read as numbers; numeric strings,
             booleans and dates stay numeric); a list: those columns (by index or name); None: no
@@ -1623,7 +1623,7 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
         *,
         sample_weight: Any = None,
         eval_set: Sequence[tuple[Any, Any]] | None = None,
-        categorical_feature: str | Sequence[int | str] | None = "auto",
+        categorical_feature: str | Sequence[int | str] | None = "infer",
     ) -> MiterRegressor:
         self._fit_impl(
             X,
@@ -1717,7 +1717,7 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
         *,
         sample_weight: Any = None,
         eval_set: Sequence[tuple[Any, Any]] | None = None,
-        categorical_feature: str | Sequence[int | str] | None = "auto",
+        categorical_feature: str | Sequence[int | str] | None = "infer",
     ) -> MiterClassifier:
         self._fit_impl(
             X,

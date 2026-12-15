@@ -15,9 +15,11 @@ All notable changes to miter. The format follows
   (weighted with `sample_weight`). A given `eval_set` takes precedence. New fitted attribute
   `n_validation_rows_`. Stored in model files only when set.
 
-- **`categorical_feature="infer"` in `fit`: no model changes.** Pandas `category` columns plus
-  every text column (pandas string dtype, or object / numpy string values that cannot be read as
-  numbers). `"auto"` (the default) is unchanged.
+- **`categorical_feature="infer"` in `fit`, now the default** (owner decision 2026-12-13). Pandas
+  `category` columns plus every text column (pandas string dtype, or object / numpy string values
+  that cannot be read as numbers; numeric strings, booleans and dates stay numeric). Fits that ran
+  before are unchanged (a text column was an error under `"auto"`); `categorical_feature="auto"`
+  gives the previous behaviour.
 
 - **Arrow input for `fit`, `predict` and `Dataset`: no model changes.** pyarrow `Table`,
   `RecordBatch` and `RecordBatchReader`, Polars DataFrames, DuckDB relations and any object with the
