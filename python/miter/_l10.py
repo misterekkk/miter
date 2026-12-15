@@ -372,12 +372,16 @@ def run(
         r = 1.0
         diff_dir = oof_g - oof_f
         den = float(diff_dir @ diff_dir)
-        w = float(np.clip((y_arr - oof_f) @ diff_dir / max(den, 1e-18), 0.0, 0.5)) if den > 1e-18 else 0.0
+        # #57 (V4 triage): the floors on y-unit squares scale with Var(y) (1 for a constant target),
+        # so the blend on y * s is the blend on y.
+        vy = float(np.var(y_arr))
+        vref = vy if vy > 0.0 and math.isfinite(vy) else 1.0
+        w = float(np.clip((y_arr - oof_f) @ diff_dir / max(den, 1e-18 * vref), 0.0, 0.5)) if den > 1e-18 * vref else 0.0
     t_diff = 0.0
     if w > 0.0:
         dl = _row_loss(task, y_arr, oof_f + w * diff_dir) - _row_loss(task, y_arr, oof_f)
         se = float(np.std(dl, ddof=1)) / math.sqrt(max(n, 1))
-        t_diff = -float(np.mean(dl)) / se if se > 1e-15 else 0.0
+        t_diff = -float(np.mean(dl)) / se if se > 1e-15 * (1.0 if task == "bin" else vref) else 0.0
     accepted = bool(w > 0.0 and t_diff > 1.0)
     return dict(w_raw=float(w), w=float(w) if accepted else 0.0, r=r, t_diff=float(t_diff), accepted=accepted,
                 feats=feats if accepted else None, prior=full if accepted else None, f5=f5, a=float(full.a))

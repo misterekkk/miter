@@ -38,13 +38,15 @@ def _reg_data(n=120, seed=0):
 
 # Outside audit Bug 2: float32 g^2 (UGAIN) and float32 squared errors (ES=pz0) overflowed for |y| > ~1.8e19.
 @pytest.mark.parametrize("ug", ["1", "pq"])
-def test_ugain_refuses_gradients_past_float32_g2(monkeypatch, ug):
+def test_ugain_fits_gradients_past_float32_g2(monkeypatch, ug):
+    # Was: UGAIN=1 depth 0 trees, pq silently without debiasing; then a refusal past 2^60. Now the g^2 channel is
+    # kept as (g 2^-k)^2 per tree (V4 triage): y * 2^70 gives the fit on y times 2^70.
     _env(monkeypatch, {"MITER_EXP_UGAIN": ug})
     X, y = _reg_data()
     kw = dict(n_estimators=3, max_depth=4, m_mult=0, n_jobs=1, random_state=0, early_stopping_rounds=None)
-    with pytest.raises(ValueError, match="MITER_EXP_UGAIN"):
-        MiterRegressor(**kw).fit(X, y * 1e20)  # was: UGAIN=1 depth 0 trees, pq silently without debiasing
-    MiterRegressor(**kw).fit(X, y * 1e15)  # within the bound: fits
+    p1 = MiterRegressor(**kw).fit(X, y).predict(X)
+    p70 = MiterRegressor(**kw).fit(X, y * 2.0**70).predict(X) / 2.0**70
+    np.testing.assert_allclose(p70, p1, rtol=0, atol=1e-9 * np.std(p1))
 
 
 def test_pz0_is_scale_free_for_huge_targets(monkeypatch):

@@ -1030,6 +1030,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
         const int nt = ((n_threads > 1) && (m >= 2U) && (n_root * m >= 32768U)) ? n_threads : 1;
 #endif
         const float* g2 = sym.ug_g2.data();
+        const double g2_us = sym.ug_g2_us; // (g s)^2 -> g^2
         const double* leaf_q = sym.ug_leaf_q;
         const UgNoise pq_lv = ug_noise_of(sym);
         const UgNoise* pq = (pq_lv.phi != nullptr) ? &pq_lv : nullptr;
@@ -1203,7 +1204,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 hist[cell].g += static_cast<double>(g_seq[t]);
                 hist[cell].h += static_cast<double>(h_seq[t]);
                 hist[cell].c += 1;
-                qhist[cell].g += static_cast<double>(g2[t]);
+                qhist[cell].g += static_cast<double>(g2[t]) * g2_us;
             }
             double cg = -std::numeric_limits<double>::infinity();
             std::int64_t thr = 0;

@@ -185,7 +185,13 @@ struct SymmetricWorkspace {
         // bit of the sums; the tests compare the two paths.
         bool nosub = false;
     } ucfg;
-    std::vector<float> ug_g2;          // g^2 per row, in the order of g_seq
+    std::vector<float> ug_g2; // g^2 per row, in the order of g_seq
+    // ug_g2 holds (g s)^2 with s = 2^-k (2^k just above the tree's max |g|), so it neither
+    // overflows nor underflows float32; every reader multiplies its double sums by ug_g2_us = 2^2k.
+    // A power-of-two scale leaves the float rounding of g^2 unchanged: identical sums whenever g^2
+    // fits float32. Was a refusal to fit max weight x max |y| > 2^60 (gem-f32-overflow, V4 triage).
+    double ug_g2_us = 1.0;
+    float ug_g2_s = 1.0F;
     std::vector<HistBin> ug_qhist;     // Q histograms (.g = sum of g^2), mirrors axis_multi_hists
     std::vector<HistBin> ug_qprev;     // previous level's Q histograms, mirrors prev_axis_hists
     std::vector<HistBin> ug_qobl;      // Q histograms, mirrors oblique_thread_hists
@@ -207,6 +213,9 @@ struct SymmetricWorkspace {
     // on regression only); the level's pooled within-leaf excess kurtosis at the posterior phi
     // (pbox).
     bool brd_reg = false;
+    // Regression: the target's (weighted) variance, the scale of the BRD floors on y-unit
+    // variances (#57); 1 otherwise. Set by the booster.
+    double brd_vref = 1.0;
     double brd_k4cat = 0.0;
     // MITER_EXP_BRD=catbin: the level's pooled within-leaf excess kurtosis, sign kept.
     double brd_k4bin = 0.0;

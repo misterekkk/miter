@@ -455,7 +455,14 @@ inline void tree_bp_multi_rhs(std::size_t K, const double* lam, const double* rh
 inline void tree_posterior(std::size_t K, const double* G, const double* H, const double* Heff,
                            const double* phi, const double* c, double l_unit, double c_unit,
                            double tau_root2, const double* tau_main2, const double* tau_int2,
-                           double* pm, double* pp, double* post, int raw_mode = 0) {
+                           double* pm, double* pp, double* post, int raw_mode = 0,
+                           double vref = 1.0) {
+    // vref: the target's variance scale (regression: Var(y), so that the floors below act alike
+    // at any scale of y; classification 1). The floors are on variances (tau^2, the posterior
+    // variance) in units of vref and on precisions in units of 1 / vref (#57, V4 triage).
+    const double v_eps18 = 1e-18 * vref;
+    const double v_eps30 = 1e-30 * vref;
+    const double p_eps12 = 1e-12 / vref;
     // raw_mode (MITER_EXP_MCR6, exp_mcr6.hpp): 0 = as above; 1 = the prototype's unit_prior_mode
     // "none" (no root floor, the raw cavity mean / precision and posterior mean); 2 = the raw
     // outputs with the root floor (the caller adds its own unit prior).
@@ -533,13 +540,13 @@ inline void tree_posterior(std::size_t K, const double* G, const double* H, cons
     }
     std::vector<std::size_t> act;
     for (std::size_t j = 0; j <= K; ++j) {
-        if (dvar[j] > 1e-18) {
+        if (dvar[j] > v_eps18) {
             act.push_back(j);
         }
     }
     bool has_int = false;
     for (std::size_t d = 0; d < K; ++d) {
-        has_int = has_int || tau_int2[d] > 1e-18;
+        has_int = has_int || tau_int2[d] > v_eps18;
     }
     if (act.empty() && !has_int) {
         for (std::size_t l = 0; l < L; ++l) {
@@ -558,11 +565,11 @@ inline void tree_posterior(std::size_t K, const double* G, const double* H, cons
     const auto prior_from_post = [&](const std::vector<double>& pmean,
                                      const std::vector<double>& vpost) {
         for (std::size_t l = 0; l < L; ++l) {
-            const double prec = (vpost[l] > 1e-30) ? 1.0 / vpost[l] : kInf;
-            const double prp = std::isfinite(prec) ? std::max(prec - lam_obs[l], 1e-12) : kInf;
+            const double prec = (vpost[l] > v_eps30) ? 1.0 / vpost[l] : kInf;
+            const double prp = std::isfinite(prec) ? std::max(prec - lam_obs[l], p_eps12) : kInf;
             pp_raw[l] = prp;
-            pm_raw[l] = (std::isfinite(prp) && prp > 1e-12) ? (prec * pmean[l] - eta_obs[l]) / prp
-                                                            : pmean[l];
+            pm_raw[l] = (std::isfinite(prp) && prp > p_eps12) ? (prec * pmean[l] - eta_obs[l]) / prp
+                                                              : pmean[l];
             post_raw[l] = pmean[l];
         }
     };

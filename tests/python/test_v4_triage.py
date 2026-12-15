@@ -100,3 +100,43 @@ def test_v4_wnorm_makes_the_weight_scale_irrelevant() -> None:
     assert not np.array_equal(preds["", 1.0], preds["", 10.0])  # today: the scale matters
     with _env(MITER_EXP_WNORM="2"), pytest.raises(ValueError, match="MITER_EXP_WNORM"):
         MiterRegressor(n_estimators=2).fit(X, y, sample_weight=w)
+
+
+# #57: absolute floors on y-unit quantities (tree_posterior, catanova, lv_stat / risk, the pair screen, MCS ties,
+# the L10 blend) and the float32 g^2 channel made the V4 model depend on the target's unit: y * 2^-30 lost its
+# leaves, y * 2^60 was refused, y + 1e6 merged the float32 regression CTR levels. Powers of two keep every float
+# operation exact up to the scale, so y * 2^k must give 2^k times the predictions up to float noise.
+@pytest.mark.parametrize("case", ["smooth", "weighted"])
+@pytest.mark.parametrize("k", [-60, -30, 30, 60])
+def test_v4_predictions_scale_with_the_target(case: str, k: int) -> None:
+    r = np.random.default_rng(0)
+    n = 300
+    X = r.normal(size=(n, 5))
+    y = X[:, 0] + 0.5 * X[:, 1] ** 2 + 0.3 * r.normal(size=n)
+    fk = {"sample_weight": r.uniform(0.5, 2.0, n)} if case == "weighted" else {}
+    s = 2.0**k
+    with _env():
+        p0, p1 = (
+            MiterRegressor(n_estimators=60, n_jobs=1, random_state=0, early_stopping_rounds=None)
+            .fit(X, t, **fk)
+            .predict(X)
+            for t in (y, y * s)
+        )
+    assert np.max(np.abs(p1 / s - p0)) <= 1e-9 * np.std(p0)
+
+
+def test_v4_regression_ctr_keeps_its_resolution_far_from_zero() -> None:
+    import pandas as pd
+
+    r = np.random.default_rng(0)
+    n = 400
+    x = r.normal(size=n)
+    c = r.integers(0, 12, n)
+    X = pd.DataFrame({"c": pd.Categorical(c.astype(str)), "x": x})
+    y = r.normal(size=12)[c] + x + 0.5 * r.normal(size=n)
+    with _env():
+        p0, p1 = (
+            MiterRegressor(n_estimators=60, n_jobs=1, random_state=0, early_stopping_rounds=None).fit(X, t).predict(X)
+            for t in (y, y + 1e6)
+        )
+    assert np.max(np.abs(p1 - 1e6 - p0)) <= 1e-6 * np.std(p0)

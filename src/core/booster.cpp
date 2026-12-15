@@ -244,38 +244,6 @@ private:
     std::FILE* log_ = nullptr;
 };
 
-/// MITER_EXP_UGAIN keeps each row's g^2 in float32 (SymmetricWorkspace::ug_g2), which overflows
-/// to +inf past |g| = 2^64 (about 1.8e19): every UGAIN gain became NaN (UGAIN=1: no split at all)
-/// or the pq noise fit dropped every leaf (UGAIN=pq: no debiasing, no PSEL/MAXT/B2 bar), silently
-/// (outside audit 2026-12-07, Bug 2). |g| <= max weight x (|score| + |y|) for squared error and
-/// <= max weight for log loss, so the fit refuses max weight x max(|y|) above 2^60 (16x headroom
-/// for scores outside the target range) with a message instead. Fits within the bound are
-/// unchanged.
-void check_ugain_gradient_range(Objective objective, std::span<const double> y,
-                                std::span<const double> sample_weight) {
-    const char* v = std::getenv("MITER_EXP_UGAIN"); // NOLINT(concurrency-mt-unsafe)
-    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
-        return;
-    }
-    double w_max = sample_weight.empty() ? 1.0 : 0.0;
-    for (const double w : sample_weight) {
-        w_max = std::max(w_max, w);
-    }
-    double y_max = 1.0;
-    if (objective == Objective::Regression) {
-        y_max = 0.0;
-        for (const double yi : y) {
-            y_max = std::max(y_max, std::abs(yi));
-        }
-    }
-    constexpr double kUgainMaxGradScale = 0x1p60;
-    if (w_max * y_max > kUgainMaxGradScale) {
-        throw std::invalid_argument(
-            "MITER_EXP_UGAIN: max sample_weight x max |y| exceeds 2^60 (1.15e18), where the "
-            "float32 g^2 of its noise channel overflows; rescale the target or the weights");
-    }
-}
-
 /// MITER_EXP_ES=pz0: the power-of-two factor of the per-row squared errors kept in float32 for
 /// the paired z. 1 (no change) unless (16 max |y|)^2 exceeds 2^120: the squared errors of targets
 /// near the 1e30 limit overflowed float32 to +inf, before - now gave NaN and z = 0 stopped the fit
@@ -580,7 +548,6 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                         std::span<const double> valid_sample_weight, const Params& params) {
     validate_params(params);
     const int honest_min_depth = resolve_honest_min_depth(params, objective, ds.n_rows());
-    check_ugain_gradient_range(objective, y, sample_weight);
     if (y.size() != ds.n_rows()) {
         throw std::invalid_argument("Target array y length must match dataset n_rows");
     }
@@ -1491,7 +1458,29 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     ws.sym.brd_u_ratio =
         (ws.sym.brd.phi && objective == Objective::Binary && sample_weight.empty()) ? 1.0 : 0.0;
     ws.sym.brd_reg = objective == Objective::Regression; // MITER_EXP_BRD=regfaith
-    ws.sym.raw_task = true;                              // MITER_EXP_BRD=raw: scalar fits only
+    // #57 (V4 triage): the floors of the BRD statistics on y-unit variances scale with Var(y), so
+    // a fit on y * s is the fit on y times s (1 outside regression, or for a constant target).
+    ws.sym.brd_vref = 1.0;
+    if (objective == Objective::Regression && !y.empty()) {
+        double sw = 0.0;
+        double sy = 0.0;
+        for (std::size_t i = 0; i < y.size(); ++i) {
+            const double w = sample_weight.empty() ? 1.0 : sample_weight[i];
+            sw += w;
+            sy += w * y[i];
+        }
+        const double my = (sw > 0.0) ? sy / sw : 0.0;
+        double sv = 0.0;
+        for (std::size_t i = 0; i < y.size(); ++i) {
+            const double w = sample_weight.empty() ? 1.0 : sample_weight[i];
+            sv += w * (y[i] - my) * (y[i] - my);
+        }
+        const double v = (sw > 0.0) ? sv / sw : 0.0;
+        if (v > 0.0 && std::isfinite(v)) {
+            ws.sym.brd_vref = v;
+        }
+    }
+    ws.sym.raw_task = true;       // MITER_EXP_BRD=raw: scalar fits only
     ws.sym.keyed_raw_levels = 0U; // fit(groups=) / fit(time=): keyed lever 2 usage
     ws.sym.keyed_raw_draws = 0U;
     ws.sym.keyed_wy_cals = 0U;
@@ -1503,6 +1492,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
          ds.n_cat_features() > 0U && params.grow_policy == GrowPolicy::Symmetric);
     CtrTrainingState ctr_state;
     CtrGrowContext ctr_ctx;
+    std::vector<double> ctr_y_centred; // regression: y - prior for the CTR statistics (#57)
     if (ctr_active) {
         ctr_state.prepare(ds, params, objective == Objective::Binary ? 2U : 1U);
         if (ctr_state.effective_max_complexity == 0) {
@@ -1514,6 +1504,19 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         ctr_ctx.model = &model;
         ctr_ctx.target_y = y.data();
         ctr_ctx.prior = compute_weighted_target_mean(y, sample_weight);
+        if (objective == Objective::Regression) {
+            // #57 (V4 triage): regression CTRs average y - prior (in double) instead of y, so the
+            // float32 CTR values keep their resolution when y sits far from 0 (y + 1e6: float32
+            // steps of 0.06 merged the CTR levels and moved the model). A constant shift of every
+            // CTR value and table entry, the same at fit and predict: the order of the values, and
+            // so the CTR bins and splits, does not depend on it.
+            ctr_y_centred.resize(y.size());
+            for (std::size_t i = 0; i < y.size(); ++i) {
+                ctr_y_centred[i] = y[i] - ctr_ctx.prior;
+            }
+            ctr_ctx.target_y = ctr_y_centred.data();
+            ctr_ctx.prior = 0.0;
+        }
         ctr_ctx.sample_weight = sample_weight.empty() ? nullptr : sample_weight.data();
         ctr_ctx.target_id = 0U;
         ctr_ctx.is_unit_target = (objective == Objective::Binary);

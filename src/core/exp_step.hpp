@@ -110,6 +110,13 @@ public:
         }
         std::vector<std::size_t> ok{best_round_};
         const auto nd = static_cast<double>(n_);
+        // The tie allowance 1e-15 is relative to the best round's mean loss (#57, V4 triage: it was
+        // in loss units, so regression on y * 2^-35 read every round as tied with the best).
+        double ref = 0.0;
+        for (std::size_t i = 0; i < n_; ++i) {
+            ref += std::fabs(static_cast<double>(best_[i]));
+        }
+        ref = (ref > 0.0 && std::isfinite(ref)) ? ref / nd : 1.0;
         for (std::size_t j = 0; j < rounds_.size(); ++j) {
             if (rounds_[j] > last_round || rounds_[j] == best_round_) {
                 continue;
@@ -126,7 +133,7 @@ public:
                 ss += d * d;
             }
             const double se = (n_ > 1U) ? std::sqrt(ss / (nd - 1.0)) / std::sqrt(nd) : 0.0;
-            if (mean <= se + 1e-15) {
+            if (mean <= se + 1e-15 * ref) {
                 ok.push_back(rounds_[j]);
             }
         }

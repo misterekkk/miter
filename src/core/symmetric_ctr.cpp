@@ -755,7 +755,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             for (std::size_t k = 0; k < ng; ++k) {
                 qbufs[k].resize(n_leaves * strides[k]);
                 ugain_build_qhist(bins[k], rows, n_root, is_contiguous, leaf_ids, sym.ug_g2.data(),
-                                  n_leaves, strides[k], qbufs[k].data());
+                                  n_leaves, strides[k], qbufs[k].data(), sym.ug_g2_us);
             }
         }
         for (std::size_t k = 0; k < ng; ++k) {

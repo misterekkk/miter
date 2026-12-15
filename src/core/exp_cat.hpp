@@ -105,6 +105,10 @@ struct AnovaIn {
     // sum_b T(sum_l (g~ - h mu), H_b, L_b) sum_l h w_l / H_b also when the test is quadratic
     // (R = 0 or catbin's score form; T = G^2 / H there).
     bool f8 = false;
+    // The target's variance scale (regression: Var(y); 1 otherwise): the floors on y-unit
+    // variances (phi, tau^2, nu) are in units of vref and those on information (W = h / phi) in
+    // 1 / vref, so a fit on y * s equals the fit on y (#57, V4 triage).
+    double vref = 1.0;
 };
 
 struct AnovaOut {
@@ -374,7 +378,7 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
         alpha_leaf[l] = (in.leaf_u[l] > 0.0 && in.leaf_h[l] > 0.0)
                             ? in.leaf_h[l] / std::max(in.leaf_u[l], 1e-30)
                             : 1.0;
-        inv_v[l] = (in.phi[l] > 0.0) ? alpha_leaf[l] / std::max(in.phi[l], 1e-30) : 0.0;
+        inv_v[l] = (in.phi[l] > 0.0) ? alpha_leaf[l] / std::max(in.phi[l], 1e-30 * in.vref) : 0.0;
     }
     const std::size_t nc = nl * nb;
     std::vector<double> g_cent(nc);
@@ -405,7 +409,7 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
     double sum_g = 0.0;
     double sum_w2 = 0.0;
     for (std::size_t b = 0; b < nb; ++b) {
-        if (w_cat[b] > 1e-12) {
+        if (w_cat[b] > 1e-12 / in.vref) {
             act[b] = 1U;
             ++c_eff;
             sum_w += w_cat[b];
@@ -459,7 +463,7 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
     for (std::size_t b = 0; b < nb; ++b) {
         if (act[b] != 0U) {
             const double ba = (tau_a2 * w_cat[b]) / std::max(tau_a2 * w_cat[b] + 1.0, 1e-30);
-            alpha_hat[b] = ba * (g_cat[b] / std::max(w_cat[b], 1e-30) - mu_a);
+            alpha_hat[b] = ba * (g_cat[b] / std::max(w_cat[b], 1e-30 / in.vref) - mu_a);
         }
     }
     // catpool: each level's share of the shrunk main effect's degrees of freedom,
@@ -660,7 +664,7 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
     }
     // Order of the used bins.
     std::vector<double> key(c_act);
-    if (in.use_svd && tau_a2 <= 1e-15 && tau_g2 > 0.0 && nl > 1U) {
+    if (in.use_svd && tau_a2 <= 1e-15 * in.vref && tau_g2 > 0.0 && nl > 1U) {
         out.svd = true;
         std::vector<double> rm(nl * c_act);
         std::vector<double> cn(c_act, 0.0);
@@ -823,7 +827,7 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
                 const double hle = sech(gl_raw[l], hl[l], ll[l], R);
                 const double hre = sech(gr, hr, lr, R);
                 const double wb = (hle * hre) / std::max(hle + hre, 1e-30);
-                const double nb_ = std::max(nul, 1e-30);
+                const double nb_ = std::max(nul, 1e-30 * in.vref);
                 t_raw += tl;
                 nu += nul;
                 w_sp += wb;

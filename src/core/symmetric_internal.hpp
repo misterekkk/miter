@@ -335,11 +335,12 @@ inline void ugain_parent_scores(const double* leaf_g, const double* leaf_h,
 inline void ugain_build_qhist(const std::uint8_t* col, const std::uint32_t* rows,
                               std::size_t n_root, bool is_contiguous, const LeafId* leaf_ids,
                               const float* g2, std::size_t n_leaves, std::size_t stride,
-                              HistBin* qh) noexcept {
+                              HistBin* qh, double us = 1.0) noexcept {
     std::memset(static_cast<void*>(qh), 0, n_leaves * stride * sizeof(HistBin));
     for (std::size_t t = 0; t < n_root; ++t) {
         const std::size_t r = is_contiguous ? t : rows[t];
-        qh[static_cast<std::size_t>(leaf_ids[t]) * stride + col[r]].g += static_cast<double>(g2[t]);
+        qh[static_cast<std::size_t>(leaf_ids[t]) * stride + col[r]].g +=
+            static_cast<double>(g2[t]) * us;
     }
 }
 
@@ -351,13 +352,13 @@ inline void ugain_build_qhist(const std::uint8_t* col, const std::uint32_t* rows
 inline void ugain_build_qhist_small(const std::uint8_t* col, const std::uint32_t* small_rows,
                                     const LeafId* small_pairs, const float* small_g,
                                     std::size_t n_small, std::size_t n_pairs, std::size_t stride,
-                                    HistBin* qh) noexcept {
+                                    HistBin* qh, float sc = 1.0F, double us = 1.0) noexcept {
     std::memset(static_cast<void*>(qh), 0, n_pairs * stride * sizeof(HistBin));
     for (std::size_t s = 0; s < n_small; ++s) {
-        const float gv = small_g[s];
+        const float gv = small_g[s] * sc;
         const float g2 = gv * gv;
         qh[static_cast<std::size_t>(small_pairs[s]) * stride + col[small_rows[s]]].g +=
-            static_cast<double>(g2);
+            static_cast<double>(g2) * us;
     }
 }
 
