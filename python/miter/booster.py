@@ -1264,7 +1264,7 @@ class _BaseMiterEstimator(_SklearnBase):
         _exp_step_attributes(self, result)
         self._l10 = None
         if hasattr(self, "l10_info_"):
-            del self.l10_info_
+            delattr(self, "l10_info_")
         l10 = _l10.tokens()
         if (
             "cf2" in l10
@@ -1277,7 +1277,9 @@ class _BaseMiterEstimator(_SklearnBase):
             # MITER_EXP_L10 (research switch): R6 lever 10's cross-fitted kernel blend (_l10.py).
             task = "bin" if self._objective == _core.Objective.Binary else "reg"
             self._l10 = _l10.run(self, task, X, y, y_arr, list(ds.is_categorical)[: _check_input_X(X, name='L10')[1]], eval_set, l10)
-            self.l10_info_ = {k: v for k, v in (self._l10 or {}).items() if k not in ("feats", "prior")}
+            self.l10_info_: dict[str, Any] = {
+                k: v for k, v in (self._l10 or {}).items() if k not in ("feats", "prior")
+            }
         if int(result.raw_depth) > 0:
             # MITER_EXP_BRD=raw (research switch): the fit's RELAY RAW depth and its selection log.
             self.raw_depth_ = int(result.raw_depth)

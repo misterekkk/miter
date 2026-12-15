@@ -68,9 +68,10 @@ inline bool es_pick_mcs_from_env() {
 /// so far. At the end, a checkpoint j <= the last round is "not worse" than the best round b when
 /// the paired per-row excess D_i = L_ji - L_bi has mean <= SE (sample SD / sqrt(n)) + 1e-15; the
 /// kept round is the not-worse round nearest to the median of the not-worse rounds (the earlier on
-/// ties; the best round itself is always not worse). Memory: at most kMcsCells floats; beyond, every
-/// other checkpoint is dropped and the stride doubles (the kept checkpoints stay exact). Losses
-/// are stored as float (their differences in double). Unweighted (validation weights ignored).
+/// ties; the best round itself is always not worse). Memory: at most kMcsCells floats; beyond,
+/// every other checkpoint is dropped and the stride doubles (the kept checkpoints stay exact).
+/// Losses are stored as float (their differences in double). Unweighted (validation weights
+/// ignored).
 class McsPick {
 public:
     static constexpr std::size_t kMcsCells = std::size_t{1} << 24U; // 64 MB of floats
@@ -131,9 +132,10 @@ public:
         }
         std::sort(ok.begin(), ok.end());
         const std::size_t m = ok.size();
-        const double med = (m % 2U == 1U) ? static_cast<double>(ok[m / 2U])
-                                          : 0.5 * (static_cast<double>(ok[m / 2U - 1U]) +
-                                                   static_cast<double>(ok[m / 2U]));
+        const double med =
+            (m % 2U == 1U)
+                ? static_cast<double>(ok[m / 2U])
+                : 0.5 * (static_cast<double>(ok[m / 2U - 1U]) + static_cast<double>(ok[m / 2U]));
         std::size_t best = ok[0];
         double bd = std::fabs(static_cast<double>(ok[0]) - med);
         for (const std::size_t r : ok) {

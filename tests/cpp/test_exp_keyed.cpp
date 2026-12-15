@@ -1,7 +1,7 @@
-// MITER_EXP_KEYED (R6 keyed lever 2, src/core/exp_keyed.hpp): the scalar projected null. Checked: the
-// Politis-White block length matches the prototype (proto/r4/exp_c_lever2_wy.py politis_white_L), every
-// draw keeps each parent's gradient total (leaf-sum conservation), rows of one group share a sign, the
-// support rule and the env parsing.
+// MITER_EXP_KEYED (R6 keyed lever 2, src/core/exp_keyed.hpp): the scalar projected null. Checked:
+// the Politis-White block length matches the prototype (proto/r4/exp_c_lever2_wy.py
+// politis_white_L), every draw keeps each parent's gradient total (leaf-sum conservation), rows of
+// one group share a sign, the support rule and the env parsing.
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +16,18 @@ namespace {
 
 using miter::exp_keyed::KeyKind;
 using miter::exp_keyed::ProjectedNull;
+
+void set_env(const char* key, const char* value) {
+#ifdef _WIN32
+    (void)_putenv_s(key, value == nullptr ? "" : value);
+#else
+    if (value == nullptr) {
+        (void)unsetenv(key); // NOLINT(concurrency-mt-unsafe)
+    } else {
+        (void)setenv(key, value, 1); // NOLINT(concurrency-mt-unsafe)
+    }
+#endif
+}
 
 std::vector<double> ar(std::size_t T, double phi) {
     std::vector<double> x(T, 0.0);
@@ -89,12 +101,17 @@ void check_conservation(KeyKind kind, std::size_t units) {
     EXPECT_TRUE(changed);
 }
 
-TEST(ExpKeyed, GroupDrawConservesLeafTotals) { check_conservation(KeyKind::kGroup, 12); }
+TEST(ExpKeyed, GroupDrawConservesLeafTotals) {
+    check_conservation(KeyKind::kGroup, 12);
+}
 
-TEST(ExpKeyed, TimeDrawConservesLeafTotals) { check_conservation(KeyKind::kTime, 40); }
+TEST(ExpKeyed, TimeDrawConservesLeafTotals) {
+    check_conservation(KeyKind::kTime, 40);
+}
 
 TEST(ExpKeyed, GroupSharesSign) {
-    // With one leaf of constant h, gp - (mean shift) is sign_u * r_i: rows of a group flip together.
+    // With one leaf of constant h, gp - (mean shift) is sign_u * r_i: rows of a group flip
+    // together.
     Fixture f = make(120, 6, 1);
     for (double& v : f.h) {
         v = 1.0;
@@ -141,15 +158,16 @@ TEST(ExpKeyed, SupportRuleAndValidation) {
             hz[i] = 0.0;
         }
     }
-    EXPECT_THROW(ProjectedNull(KeyKind::kGroup, f.unit, 4, f.g, hz, f.leaf, 2), std::invalid_argument);
+    EXPECT_THROW(ProjectedNull(KeyKind::kGroup, f.unit, 4, f.g, hz, f.leaf, 2),
+                 std::invalid_argument);
 }
 
 TEST(ExpKeyed, EnvParsing) {
-    ::setenv("MITER_EXP_KEYED", "time", 1);
+    set_env("MITER_EXP_KEYED", "time");
     EXPECT_EQ(miter::exp_keyed::keyed_from_env(), KeyKind::kTime);
-    ::setenv("MITER_EXP_KEYED", "zz", 1);
+    set_env("MITER_EXP_KEYED", "zz");
     EXPECT_THROW((void)miter::exp_keyed::keyed_from_env(), std::invalid_argument);
-    ::unsetenv("MITER_EXP_KEYED");
+    set_env("MITER_EXP_KEYED", nullptr);
     EXPECT_EQ(miter::exp_keyed::keyed_from_env(), KeyKind::kOff);
 }
 

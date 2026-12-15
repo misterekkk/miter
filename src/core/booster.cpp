@@ -1182,7 +1182,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     ws.sym.brd_u_ratio =
         (ws.sym.brd.phi && objective == Objective::Binary && sample_weight.empty()) ? 1.0 : 0.0;
     ws.sym.brd_reg = objective == Objective::Regression; // MITER_EXP_BRD=regfaith
-    ws.sym.raw_task = true; // MITER_EXP_BRD=raw: scalar fits only
+    ws.sym.raw_task = true;                              // MITER_EXP_BRD=raw: scalar fits only
 
     bool ctr_active =
         ((params.max_ctr_complexity > 0 || params.max_ctr_complexity == kCtrComplexityAuto) &&

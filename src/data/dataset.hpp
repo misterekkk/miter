@@ -160,7 +160,9 @@ public:
     /// std::invalid_argument on a length mismatch or an id out of range.
     void set_row_structure(std::vector<std::uint32_t> groups, std::uint32_t n_groups,
                            std::vector<std::uint32_t> time_rank);
-    [[nodiscard]] const std::vector<std::uint32_t>& row_groups() const noexcept { return row_groups_; }
+    [[nodiscard]] const std::vector<std::uint32_t>& row_groups() const noexcept {
+        return row_groups_;
+    }
     [[nodiscard]] std::uint32_t n_groups() const noexcept { return n_groups_; }
     [[nodiscard]] const std::vector<std::uint32_t>& row_time() const noexcept { return row_time_; }
     [[nodiscard]] bool has_groups() const noexcept { return !row_groups_.empty(); }
