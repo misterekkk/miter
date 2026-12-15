@@ -696,6 +696,8 @@ def _warn_mc_noops(objective: Any, n_classes: int, params: Any, n_rows: int) -> 
         return  # unset/"0"; any other value is rejected by the core at fit
     if objective != _core.Objective.Multiclass:
         return
+    if os.environ.get("MITER_EXP_MCR6", "") not in ("", "0") and n_classes >= 3:
+        return  # MC_R6 grows one stacked tree per round for every K >= 3 (booster.cpp mcr6_on)
     if not _shared_multiclass(objective, n_classes, params):
         why = "per-class trees (multiclass_trees='per_class', or 'auto' below 4 classes)"
     elif not _mc_exact(objective, n_classes, params, n_rows):

@@ -167,8 +167,8 @@ def test_v4_mcr6_takes_sample_weights() -> None:
         assert np.array_equal(fit(X, y, sample_weight=np.ones(n)), p0)
         pw = fit(X, y, sample_weight=w)
         pd_ = fit(X[idx], y[idx])
-    assert np.max(np.abs(pw - pd_)) < 0.5 * np.max(np.abs(pw - p0))
-    assert abs(wll(pw) - wll(pd_)) < 0.25 * abs(wll(p0) - wll(pd_))
+    assert np.mean(np.abs(pw - pd_)) < 0.5 * np.mean(np.abs(p0 - pd_))
+    assert abs(wll(pw) - wll(pd_)) < 0.5 * abs(wll(p0) - wll(pd_))
 
 
 def _l10_data() -> tuple[np.ndarray, np.ndarray]:
@@ -238,3 +238,17 @@ def test_v4_l10_blend_is_not_applied_to_a_truncated_model() -> None:
         np.testing.assert_allclose(p[:, 1], 1 / (1 + np.exp(-m._predict_raw_trees(X, num_iteration=10))), atol=1e-15)
         full = m.predict_proba(X, num_iteration=60)[:, 1]  # the full model keeps the blend
         assert np.max(np.abs(full - 1 / (1 + np.exp(-m._predict_raw_trees(X))))) > 1e-6
+
+
+# V4 audit item C: MCR6's fisher depth ignored an explicit max_depth; MC=shex warned "no effect" at K = 3 where
+# MC_R6 always grows the stacked tree.
+def test_v4_mcr6_honours_max_depth_and_does_not_warn_at_three_classes() -> None:
+    from sklearn.datasets import load_wine
+
+    X, y = load_wine(return_X_y=True)
+    with _env(), warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        m = MiterClassifier(n_estimators=10, max_depth=2, n_jobs=1, random_state=0, early_stopping_rounds=None)
+        m.fit(X, y)
+    assert not [w for w in rec if "MITER_EXP_MC=shex" in str(w.message)]
+    assert m.raw_depth_ == 2

@@ -668,7 +668,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
         {
             Params prep = params;
-            if (mcr6_on && mcr6.fisher) {
+            if (mcr6_on && mcr6.fisher && params.max_depth <= 0) {
                 prep.max_depth = 8;
             }
             ws.prepare(ds, prep);
@@ -821,6 +821,13 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         // population prior, sketch, basis, depth probe, class statistics, leaf MAP and damping;
         // the grower's channels carry w g and w h as every weighted fit.
         const double* m6_w = sample_weight.empty() ? nullptr : sample_weight.data();
+        double m6_wmax = 1.0;
+        if (m6_w != nullptr) {
+            m6_wmax = 0.0;
+            for (std::size_t i = 0; i < n; ++i) {
+                m6_wmax = std::max(m6_wmax, m6_w[i]);
+            }
+        }
         if (mcr6_on) {
             m6_B = exp_mcr6::helmert(K);
             m6_pi.assign(K, 0.0);
@@ -843,7 +850,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             const auto cols = exp_mcr6::sketch_columns(n, num, cat, m6_w);
             m6_Ux = mcr6.f3 ? exp_mcr6::sketch_f3(n, cols, m6_dx, 64U, m6_w)
                             : exp_mcr6::sketch_r5(n, cols, m6_dx, 64U, m6_w);
-            if (mcr6.fisher) {
+            if (mcr6.fisher && params.max_depth <= 0) {
+                // An explicit max_depth is the fit's D (V4 audit: fisher ignored it silently).
                 std::vector<double> P0(K);
                 double mx = -std::numeric_limits<double>::infinity();
                 for (std::size_t k = 0; k < K; ++k) {
@@ -887,8 +895,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 }
             }
 
-            compute_multiclass_gradients(scores.data(), n, k_classes, y, sample_weight, g.data(),
-                                         h.data(), params.n_jobs);
+            if (!mcr6_on) { // MC_R6 grows on its own projected channels (V4 audit: K n wasted)
+                compute_multiclass_gradients(scores.data(), n, k_classes, y, sample_weight,
+                                             g.data(), h.data(), params.n_jobs);
+            }
             if (ws.sym.brd.bp && (!shared || shexbp)) {
                 brd_F0.assign(scores.begin(), scores.end());
                 ws.sym.brd_F = brd_F0.data();
@@ -936,7 +946,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 ws.sym.maxt_stream = C; // one WY calibration stream per C (refresh on first use)
                 ws.sym.maxt_round = static_cast<std::size_t>(t);
                 ws.sym.sh_r = 1.0;
-                ws.sym.sh_hcap = 0.25;
+                ws.sym.sh_hcap = 0.25 * m6_wmax; // sup of a row's h (w h <= w / 4 per channel)
                 ws.sym.brd_u_ratio = 1.0;
                 ws.sym.brd_obj = 0;
                 Tree tree = grow_tree(ds, m6_g.data(), m6_h.data(), m6_params,
@@ -1328,12 +1338,15 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     since_best = 0;
                 } else {
                     ++since_best;
-                    // MITER_EXP_MCR6: patience max(rounds, round_even(.3 best + 20)) (R3 rule).
+                    // MITER_EXP_MCR6: patience max(rounds, round_even(.3 best + 20)) (R3 rule)
+                    // unless the fit sets its own adaptive rule (early_stopping_rate > 0, e.g.
+                    // early_stopping_rounds="adaptive"): that one is honoured (V4 audit).
                     const int pat =
-                        mcr6_on ? std::max(params.early_stopping_rounds,
-                                           static_cast<int>(exp_mcr6::round_even(
-                                               0.3 * static_cast<double>(best_iter) + 20.0)))
-                                : early_stopping_patience(params, best_iter);
+                        (mcr6_on && params.early_stopping_rate == 0.0)
+                            ? std::max(params.early_stopping_rounds,
+                                       static_cast<int>(exp_mcr6::round_even(
+                                           0.3 * static_cast<double>(best_iter) + 20.0)))
+                            : early_stopping_patience(params, best_iter);
                     if (params.early_stopping_rounds > 0 && since_best >= pat) {
                         break;
                     }
