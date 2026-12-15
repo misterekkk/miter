@@ -3226,7 +3226,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
             res.u = pair_cat ? std::max((pcs.feature.size() >= 2U) ? seed.u : -1.0, pcr.u) : seed.u;
             res.found = seed.found;
-            const bool build = seed.found || (any_u && res.u >= 0.0);
+            // A Seed that scored no pair keeps its defaults (feature 0, bin 0, u = 0): building a
+            // split from it reads a column that may be constant (no edges) or categorical. RAW's
+            // probe only needs a pair winner that was actually scored (u > 0).
+            const bool build = seed.found || (any_u && res.u > 0.0);
             if (build && pcr.is_cat) {
                 // A (cat, cat) winner: its first column split by the singular-vector median.
                 LeafBuf<double> gl(leaf_buf_n(n_leaves));

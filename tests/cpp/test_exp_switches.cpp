@@ -268,4 +268,41 @@ TEST(ExpSwitchesTest, OblQbinsValues) {
     }
 }
 
+// V4 audit item A (fix/v4-triage): BRD=raw's depth probe built a pair split from an unscored
+// exp_pair::Seed (feature 0, bin 0, u = 0) and read the edges of a constant column 0 (segfault).
+TEST(ExpBrdRawTest, ProbeSkipsAnUnscoredPairSeed) {
+    const ScopedEnv env(
+        {{"MITER_EXP_UGAIN", "pq"},
+         {"MITER_EXP_A2", "1"},
+         {"MITER_EXP_EBCAT", "full,ctr=trend"},
+         {"MITER_EXP_QB", "dual"},
+         {"MITER_EXP_SMALLH", "1"},
+         {"MITER_EXP_BRD",
+          "units,phi,catsc,obl,core,ebdqw,oblraw,oblnan0,regfaith,oblfine,pair,"
+          "obledge,catfix,pairall,catanova,paircat,catpool,catbin,catcomb,raw,hub"}});
+    for (const bool binary : {true, false}) {
+        constexpr std::size_t n = 200U;
+        std::mt19937 rng(7);
+        std::normal_distribution<double> nd(0.0, 1.0);
+        std::vector<double> x(2U * n);
+        std::vector<double> y(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            const double z = nd(rng);
+            y[i] = binary ? (z > 0.3 ? 1.0 : 0.0) : 2.0 * z + nd(rng);
+            x[2U * i] = 1.0; // constant column 0
+            x[2U * i + 1U] = binary ? y[i] + nd(rng) : z;
+        }
+        const auto ds = miter::Dataset::fit_numeric(x.data(), n, 2U, false);
+        miter::Params prm{};
+        prm.grow_policy = miter::GrowPolicy::Symmetric;
+        prm.n_estimators = 30;
+        prm.early_stopping_rounds = 0;
+        prm.n_jobs = 1;
+        const miter::TrainResult res =
+            miter::fit_booster(ds, binary ? miter::Objective::Binary : miter::Objective::Regression,
+                               y, {}, nullptr, {}, {}, prm);
+        EXPECT_GT(res.model.trees.size(), 0U);
+    }
+}
+
 } // namespace
