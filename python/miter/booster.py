@@ -1161,6 +1161,7 @@ class _BaseMiterEstimator(_SklearnBase):
                     X_arr = np.asarray(X)
                     X_holdout, X = X_arr[va], X_arr[tr]
                 y_holdout, y_arr = y_arr[va], np.ascontiguousarray(y_arr[tr])
+                y = np.asarray(y)[tr]  # the original labels follow the rows too (MITER_EXP_L10 reads them)
                 if sw_arr is not None:
                     w_holdout, sw_arr = np.ascontiguousarray(sw_arr[va]), np.ascontiguousarray(sw_arr[tr])
                 n_rows = len(tr)
@@ -1268,6 +1269,18 @@ class _BaseMiterEstimator(_SklearnBase):
         if hasattr(self, "l10_info_"):
             delattr(self, "l10_info_")
         l10 = _l10.tokens()
+        if l10 and not getattr(self, "_l10_inner", False):
+            # V4 audit: say when the switch is set but does nothing (b1, b2, f1, f5 only refine cf2's
+            # blend; the blend has no weighted form; multiclass fits never blend).
+            why = (
+                f"{sorted(l10 - {'cf2'})} only refine cf2's blend and cf2 is not set"
+                if "cf2" not in l10
+                else "the blend has no sample-weighted form"
+                if sw_arr is not None and self._objective != _core.Objective.Multiclass
+                else ""
+            )
+            if why:
+                warnings.warn(f"MITER_EXP_L10 has no effect on this fit: {why}", UserWarning, stacklevel=3)
         if (
             "cf2" in l10
             and _lr_scale == 1.0
@@ -1277,7 +1290,8 @@ class _BaseMiterEstimator(_SklearnBase):
         ):
             # MITER_EXP_L10 (research switch): R6 lever 10's cross-fitted kernel blend (_l10.py).
             task = "bin" if self._objective == _core.Objective.Binary else "reg"
-            self._l10 = _l10.run(self, task, X, y, y_arr, list(ds.is_categorical)[: _check_input_X(X, name='L10')[1]], eval_set, l10)
+            self._l10 = _l10.run(self, task, X, y, y_arr, list(ds.is_categorical)[: _check_input_X(X, name='L10')[1]], eval_set, l10,
+                                 categorical_feature=categorical_feature)
             self.l10_info_: dict[str, Any] = {
                 k: v for k, v in (self._l10 or {}).items() if k not in ("feats", "prior")
             }
@@ -1367,7 +1381,19 @@ class _BaseMiterEstimator(_SklearnBase):
         X = _as_arrow_frame(X)
         raw = self._predict_raw_trees(X, num_iteration=num_iteration)
         state = getattr(self, "_l10", None)
-        if state:
+        if state and state.get("accepted"):
+            model = self._check_fitted()
+            n_iter = 0 if num_iteration is None else int(num_iteration)
+            if 0 < n_iter < model.n_rounds:
+                # The blend's weight was cross-fitted for the full model's raw scores; a truncated
+                # model is a different (weaker) predictor it was never calibrated for (V4 audit).
+                warnings.warn(
+                    f"num_iteration={n_iter} truncates the model: MITER_EXP_L10's kernel blend is "
+                    f"calibrated for all {model.n_rounds} rounds and is left out of this prediction",
+                    UserWarning,
+                    stacklevel=3,
+                )
+                return raw
             raw = _l10.apply(state, X, np.asarray(raw, dtype=np.float64))
         return raw
 

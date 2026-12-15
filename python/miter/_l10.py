@@ -99,10 +99,24 @@ def _n_rows(X: Any) -> int:
 
 
 def _columns(X: Any) -> list[Any]:
+    if hasattr(X, "table"):  # miter.data._ArrowFrame (Arrow / Polars / DuckDB input)
+        return [X.table.column(j).to_pandas().to_numpy(dtype=object) for j in range(X.shape[1])]
     if hasattr(X, "iloc"):
-        return [X.iloc[:, j].to_numpy() for j in range(X.shape[1])]
+        return [_pandas_col(X.iloc[:, j]) for j in range(X.shape[1])]
     a = np.asarray(X)
     return [a[:, j] for j in range(a.shape[1])]
+
+
+def _pandas_col(c: Any) -> Any:
+    """Nullable numeric / boolean columns (Int64, boolean, Float64) as float with NaN for NA."""
+    import pandas as pd
+
+    dt = c.dtype
+    if isinstance(dt, pd.api.extensions.ExtensionDtype) and not isinstance(dt, pd.CategoricalDtype) and (
+        pd.api.types.is_numeric_dtype(dt) or pd.api.types.is_bool_dtype(dt)
+    ):
+        return c.to_numpy(dtype=np.float64, na_value=np.nan)
+    return c.to_numpy()
 
 
 def _is_missing(v: Any) -> bool:
@@ -320,6 +334,7 @@ def run(
     is_cat: list[bool],
     eval_set: Any,
     toks: set[str],
+    categorical_feature: Any = "infer",
 ) -> dict[str, Any] | None:
     """Cross-fitted blend for a fitted scalar estimator; returns the state stored as est._l10 (None:
     the lever did not run). Inner fits are clones of `est` (same parameters and random_state)."""
@@ -354,7 +369,7 @@ def run(
         Xtr = _take(X, tr)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            inner.fit(Xtr, np.asarray(y_orig)[tr], **kw)
+            inner.fit(Xtr, np.asarray(y_orig)[tr], categorical_feature=categorical_feature, **kw)
         oof_f[ho] = inner._predict_raw(_take(X, ho))
         fk = _Features(Xtr, is_cat)
         xn_tr, xc_tr = fk.transform(Xtr, unknown_own=f5)

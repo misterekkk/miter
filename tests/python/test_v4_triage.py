@@ -169,3 +169,72 @@ def test_v4_mcr6_takes_sample_weights() -> None:
         pd_ = fit(X[idx], y[idx])
     assert np.max(np.abs(pw - pd_)) < 0.5 * np.max(np.abs(pw - p0))
     assert abs(wll(pw) - wll(pd_)) < 0.25 * abs(wll(p0) - wll(pd_))
+
+
+def _l10_data() -> tuple[np.ndarray, np.ndarray]:
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(300, 5))
+    logit = 1.5 * np.sin(2 * X[:, 0]) + X[:, 1] * X[:, 2]
+    return X, (rng.random(300) < 1 / (1 + np.exp(-logit))).astype(int)
+
+
+# V4 audit item B: validation_fraction subset X and the encoded labels but not the original labels MITER_EXP_L10's
+# inner fits read (they saw other rows' labels). The blend must be the one of the same split done by hand.
+def test_v4_l10_follows_the_validation_split() -> None:
+    from miter.booster import _validation_split
+
+    X, y = _l10_data()
+    with _env():
+        a = MiterClassifier(n_jobs=1, random_state=0, validation_fraction=0.2).fit(X, y).l10_info_
+        tr, va = _validation_split(len(y), 0.2, 0, y.astype(float))
+        b = MiterClassifier(n_jobs=1, random_state=0).fit(X[tr], y[tr], eval_set=[(X[va], y[va])]).l10_info_
+    assert a == b
+
+
+# V4 audit item B: Arrow input and pandas boolean-with-NA columns crashed the blend's feature reader; inner fits
+# ignored categorical_feature.
+def test_v4_l10_reads_arrow_and_nullable_columns() -> None:
+    import pandas as pd
+    import pyarrow as pa
+
+    X, y = _l10_data()
+    df = pd.DataFrame(X, columns=[f"x{j}" for j in range(5)])
+    df["b"] = pd.array(np.arange(300) % 3 == 0, dtype="boolean")
+    df.loc[::9, "b"] = pd.NA
+    with _env():
+        p_np = MiterClassifier(n_jobs=1, random_state=0).fit(X, y).predict_proba(X)
+        t = pa.table({f"x{j}": X[:, j] for j in range(5)})
+        p_pa = MiterClassifier(n_jobs=1, random_state=0).fit(t, y).predict_proba(t)
+        MiterClassifier(n_jobs=1, random_state=0).fit(df, y).predict_proba(df)
+    np.testing.assert_allclose(p_pa, p_np, rtol=0, atol=1e-12)
+
+
+def test_v4_l10_inner_fits_keep_categorical_feature(monkeypatch: pytest.MonkeyPatch) -> None:
+    X, y = _l10_data()
+    X[:, 0] = np.random.default_rng(1).integers(0, 6, len(y))
+    seen = []
+    orig = MiterClassifier.fit
+
+    def spy(self: MiterClassifier, X_: object, y_: object, **kw: object) -> MiterClassifier:
+        r = orig(self, X_, y_, **kw)
+        seen.append(bool(self._model.is_categorical[0]))
+        return r
+
+    monkeypatch.setattr(MiterClassifier, "fit", spy)
+    with _env():
+        MiterClassifier(n_jobs=1, random_state=0).fit(X, y, categorical_feature=[0])
+    assert len(seen) >= 3 and all(seen)
+
+
+# V4 audit item B: the blend weight is cross-fitted for the full model; a truncated prediction leaves it out (with a
+# warning) instead of applying it to raw scores it was not calibrated for.
+def test_v4_l10_blend_is_not_applied_to_a_truncated_model() -> None:
+    X, y = _l10_data()
+    with _env():
+        m = MiterClassifier(n_jobs=1, random_state=0, n_estimators=60, early_stopping_rounds=None).fit(X, y)
+        assert m.l10_info_["accepted"]
+        with pytest.warns(UserWarning, match="truncates the model"):
+            p = m.predict_proba(X, num_iteration=10)
+        np.testing.assert_allclose(p[:, 1], 1 / (1 + np.exp(-m._predict_raw_trees(X, num_iteration=10))), atol=1e-15)
+        full = m.predict_proba(X, num_iteration=60)[:, 1]  # the full model keeps the blend
+        assert np.max(np.abs(full - 1 / (1 + np.exp(-m._predict_raw_trees(X))))) > 1e-6
