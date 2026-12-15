@@ -474,6 +474,8 @@ struct SymmetricWorkspace {
     double brd_u_ratio = 0.0;
     // MITER_EXP_FABLE bbq: mean evidence q_d over the grown levels of the last fitted tree (-1: none)
     double fable_q = -1.0;
+    // MITER_EXP_FABLE sn: this tree's score-noise dose (0: off), set by the booster
+    double fable_sn = 0.0;
     // BRD stop: the last tree's root-level evidence above MAXT's bar, (gain - kappa tau_0 nu) /
     // (2 nu) (about nats); -inf when the root had no valid candidate. Under wy: the tree's largest
     // net evidence U - null_bar over the candidate winners of every level grown (test_stop_f8.py's

@@ -1624,6 +1624,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     double fable_n[2] = {0.0, 0.0}; // bbv: per tree type, count / sum / sum of squares of the
     double fable_s[2] = {0.0, 0.0}; //      detrended validation gains
     double fable_ss[2] = {0.0, 0.0};
+    double fable_lc = 1.0;      // sched=3: the learning-curve dose
+    double fable_lc_ema = 0.0;  //          running mean of the per-round validation gain
+    double fable_lc_peak = 0.0; //          its largest value so far
+    bool fable_lc_set = false;
     const double fable_u0 = (objective == Objective::Binary && sample_weight.empty() &&
                              params.grow_policy == GrowPolicy::Symmetric)
                                 ? ws.sym.brd_u_ratio
@@ -1651,12 +1655,20 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         if (const auto& fb = exp_fable::cfg(); fb.any() && fable_u0 > 0.0 && t > 0) {
             CounterRng frng(params.random_state, static_cast<std::uint64_t>(t), 0U, 0U, 77U);
             // model-size decay of CatBoost's random_strength: sigmoid(ln n - t lr)
-            const double st = 1.0 / (1.0 + std::exp(static_cast<double>(t) * params.learning_rate -
-                                                    std::log(static_cast<double>(n))));
+            double st = 1.0 / (1.0 + std::exp(static_cast<double>(t) * params.learning_rate -
+                                              std::log(static_cast<double>(n))));
             const double qt = std::clamp(ws.sym.fable_q < 0.0 ? 1.0 : ws.sym.fable_q, 0.0, 1.0);
             fable_qbar = (fable_qbar < 0.0) ? qt
                                             : (1.0 - params.learning_rate) * fable_qbar +
                                                   params.learning_rate * qt;
+            if (fb.sched == 1) {
+                st = 1.0;
+            } else if (fb.sched == 2) {
+                st = fable_qbar;
+            } else if (fb.sched == 3) {
+                st = fable_lc;
+            }
+            ws.sym.fable_sn = 0.0;
             double a = 0.0;
             if (fb.bbq) {
                 a = 1.0 - fable_qbar; // evidence dose
@@ -1711,6 +1723,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 }
                 ws.sym.brd_u_ratio =
                     fable_u0 * (1.0 + (sh > 0.0 ? sd * sd * static_cast<double>(n) / sh : 0.0));
+            } else if (fb.sn) {
+                ws.sym.fable_sn = st;
+                ws.sym.brd_u_ratio = fable_u0;
             } else {
                 ws.sym.brd_u_ratio = fable_u0;
             }
@@ -1752,7 +1767,21 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 valid_ds->n_fine_cols);
             const double vloss =
                 compute_loss(objective, valid_scores, y_valid, valid_sample_weight, params.n_jobs);
-            if (exp_fable::cfg().bbv || exp_fable::cfg().bbvt) {
+            if (exp_fable::cfg().sched == 3) {
+                // learning-curve dose: running mean of the per-round validation gain / its peak
+                if (std::isfinite(fable_vprev)) {
+                    const double gain = fable_vprev - vloss;
+                    fable_lc_ema = fable_lc_set ? (1.0 - params.learning_rate) * fable_lc_ema +
+                                                      params.learning_rate * gain
+                                                : gain;
+                    fable_lc_set = true;
+                    fable_lc_peak = std::max(fable_lc_peak, fable_lc_ema);
+                    fable_lc = (fable_lc_peak > 0.0)
+                                   ? std::clamp(fable_lc_ema / fable_lc_peak, 0.0, 1.0)
+                                   : 0.0;
+                }
+                fable_vprev = vloss;
+            } else if (exp_fable::cfg().bbv || exp_fable::cfg().bbvt) {
                 // detrended per-round validation gain by tree type; Welch z -> fable_w
                 if (std::isfinite(fable_vprev) && t > 0) {
                     const double gain = fable_vprev - vloss;

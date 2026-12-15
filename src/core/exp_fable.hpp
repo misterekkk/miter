@@ -38,7 +38,19 @@ struct Cfg {
     bool bbv = false;  // held-out switch: replicate tree with probability from validation gains
     bool bbvt = false; // held-out switch with the decay dose
     bool gnt = false;  // g_i += sigmoid(ln n - t lr) rms(g) xi_i (CatBoost's score noise, joint draw)
-    bool any() const noexcept { return bb > 0 || gn > 0.0 || bbq || bbt || bbtq || bbv || bbvt || gnt; }
+    // sn: noise on the split SCORE (CatBoost's random_strength, one draw per numeric feature and
+    // level): the axis winner is picked by sqrt(gain / u) + dose xi_f, xi_f ~ N(0, 1) -- one null
+    // standard deviation of the score at dose 1. Gradients, evidence and leaves are the observed
+    // ones (the chosen split keeps its real gain).
+    bool sn = false;
+    // sched: the dose over the trees for bbt / gnt / sn. 0: sigmoid(ln n - t lr) (CatBoost);
+    // 1: constant 1 (no fade); 2: q_bar, the running mean (rate = learning_rate) of the trees'
+    // mean level evidence; 3: learning curve, running mean of the per-round validation gain over
+    // its peak (1 until two validation losses were seen).
+    int sched = 0;
+    bool any() const noexcept {
+        return bb > 0 || gn > 0.0 || bbq || bbt || bbtq || bbv || bbvt || gnt || sn;
+    }
     double gn = 0.0;
 };
 
@@ -84,6 +96,10 @@ inline Cfg parse() {
             c.bbvt = x != 0.0;
         } else if (k == "gnt") {
             c.gnt = x != 0.0;
+        } else if (k == "sn") {
+            c.sn = x != 0.0;
+        } else if (k == "sched") {
+            c.sched = static_cast<int>(x);
         } else if (k == "gn") {
             c.gn = x;
         } else {
