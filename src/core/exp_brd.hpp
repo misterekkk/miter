@@ -455,7 +455,10 @@ inline void tree_bp_multi_rhs(std::size_t K, const double* lam, const double* rh
 inline void tree_posterior(std::size_t K, const double* G, const double* H, const double* Heff,
                            const double* phi, const double* c, double l_unit, double c_unit,
                            double tau_root2, const double* tau_main2, const double* tau_int2,
-                           double* pm, double* pp, double* post) {
+                           double* pm, double* pp, double* post, int raw_mode = 0) {
+    // raw_mode (MITER_EXP_MCR6, exp_mcr6.hpp): 0 = as above; 1 = the prototype's unit_prior_mode
+    // "none" (no root floor, the raw cavity mean / precision and posterior mean); 2 = the raw
+    // outputs with the root floor (the caller adds its own unit prior).
     const std::size_t L = std::size_t{1} << K;
     constexpr double kInf = std::numeric_limits<double>::infinity();
     std::vector<double> lam_obs(L, 0.0);
@@ -472,9 +475,19 @@ inline void tree_posterior(std::size_t K, const double* G, const double* H, cons
     for (std::size_t d = 0; d < K; ++d) {
         sum_main += tau_main2[d];
     }
-    tau_root2 = std::max(tau_root2, 0.5 * sum_main);
+    if (raw_mode != 1) {
+        tau_root2 = std::max(tau_root2, 0.5 * sum_main);
+    }
 
     const auto finalize = [&](const double* pm_raw, const double* pp_raw, const double* post_raw) {
+        if (raw_mode != 0) {
+            for (std::size_t l = 0; l < L; ++l) {
+                pm[l] = pm_raw[l];
+                pp[l] = pp_raw[l];
+                post[l] = post_raw[l];
+            }
+            return;
+        }
         for (std::size_t l = 0; l < L; ++l) {
             const double lam_unit = (valid[l] != 0) ? c_unit * l_unit / phi[l] : 0.0;
             const bool fin = std::isfinite(pp_raw[l]);

@@ -355,6 +355,12 @@ struct SymmetricWorkspace {
     // raw_level's family maxima; raw_state holds the forced splits and the winners).
     bool raw_task = false; // set by the scalar booster (binary / regression)
     std::size_t raw_depth = 0U;
+    // MITER_EXP_MCR6 (core/exp_mcr6.hpp): this tree is an MC_R6 tree on C stacked projected
+    // channels (mc_k = C): full depth raw_depth (no keep rule), no grower leaves; the kept levels'
+    // posterior q_d and binary-categorical flags are handed back for the class-coordinate leaves.
+    bool mcr6_tree = false;
+    std::vector<double> mcr6_q;
+    std::vector<char> mcr6_bincat;
     std::string raw_log; // the selection's levels, one line (TrainResult::raw_info)
     bool raw_probe = false;
     std::size_t raw_level = 0U;

@@ -1573,7 +1573,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     std::size_t depth_limit = sym.max_depth;
     if (sym.raw_probe) {
         depth_limit = std::min(sym.max_depth, sym.raw_level + 1U);
-    } else if (sym.brd.raw && sym.raw_depth > 0U && !sym.maxt_in_cal) {
+    } else if ((sym.brd.raw || sym.mcr6_tree) && sym.raw_depth > 0U && !sym.maxt_in_cal) {
+        // MITER_EXP_MCR6: the fit's depth D (A_FISHER_PROP or max_depth) for every MC_R6 tree.
         depth_limit = std::min(sym.max_depth, sym.raw_depth);
     }
     const std::uint32_t* rows = ws.row_indices.data();
@@ -2202,7 +2203,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     double wy_best_cum = -std::numeric_limits<double>::infinity();
     int wy_streak = 0;
     std::size_t wy_grown21 = 0U; // depth at which V21 alone would have stopped (0: not yet)
-    const bool raw_fit = wy_fit && sym.brd.raw && sym.raw_depth > 0U;
+    const bool raw_fit = wy_fit && (sym.brd.raw || sym.mcr6_tree) && sym.raw_depth > 0U;
     const std::size_t wy_khat =
         (wy_fit && sym.brd.ebdq)
             ? (sym.brd.ebdqw ? exp_brd::ebdqw_khat(sym.brd_wsum.data(), sym.brd_wn,
@@ -4074,6 +4075,22 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
     }
 
+    // MITER_EXP_MCR6: the kept levels' q_d and binary-categorical winners (exp_mcr6::tree_leaves).
+    if (sym.mcr6_tree && !in_cal) {
+        sym.mcr6_q.assign(actual_depth, 0.0);
+        sym.mcr6_bincat.assign(actual_depth, 0);
+        for (std::size_t d = 0U; d < actual_depth; ++d) {
+            sym.mcr6_q[d] = wy_fit ? wy_q[d] : 1.0;
+            const SymSplitChoice& sp = level_splits[d];
+            sym.mcr6_bincat[d] =
+                (sp.kind == NodeKind::Categorical && sp.cat.feature < ds.n_features() &&
+                 ds.feature_kinds()[sp.cat.feature] == FeatureKind::Categorical &&
+                 ds.cat_encoder(sp.cat.feature).categories.size() <= 2U)
+                    ? 1
+                    : 0;
+        }
+    }
+
     // MITER_EXP_OBLW=w: the kept levels' winners add to their features' history (not in shadows).
     if (!in_cal && (sym.oblw & 1) != 0) {
         for (std::size_t d = 0U; d < actual_depth; ++d) {
@@ -4327,7 +4344,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // MITER_EXP_BRD=shexbp: under shex the same posterior per class on its block of cells (class k:
     // cells k 2^K .. (k + 1) 2^K - 1, its own tau^2), the softmax MAP of class k; the booster
     // reads the cells' values (sym.bp_cell_vals). Without shexbp, shex keeps the booster's leaves.
-    const bool bp_fit = wy_fit && sym.brd.bp && mck == 1U;
+    const bool bp_fit = wy_fit && sym.brd.bp && mck == 1U && !sym.mcr6_tree;
     LeafBuf<double> bp_vals(leaf_buf_n(tree_cells));
     sym.bp_cell_vals.clear();
     if (bp_fit || shexbp_fit) {

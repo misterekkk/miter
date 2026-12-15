@@ -18,6 +18,9 @@
 #include "core/ctr.hpp"
 #include "core/exp_keyed.hpp"
 #include "core/exp_mc.hpp"
+#include "core/exp_mcr6.hpp"
+#include "core/exp_mcr6_depth.hpp"
+#include "data/quantizer.hpp"
 #include "core/exp_noise.hpp"
 #include "core/exp_step.hpp"
 #include "core/objective.hpp"
@@ -32,6 +35,7 @@ namespace miter {
 namespace {
 
 constexpr std::uint64_t kPurposeSharedSketch = 0x5E12U;
+constexpr std::uint64_t kPurposeMcr6Basis = 0x4D435206U; // MITER_EXP_MCR6: the split basis
 constexpr std::size_t kMaxSymLeaves = 256U; // symmetric trees: max_depth <= 8
 /// Shared multiclass trees: largest K (one random projection coefficient per class on the stack).
 constexpr std::size_t kSharedMaxClasses = 64U;
@@ -493,6 +497,81 @@ void store_oblique_raw_moments(const Dataset& ds, const TreeWorkspace& ws, Model
     }
 }
 
+/// MITER_EXP_MCR6: the fit's feature inputs from the Dataset: the sketch's numeric columns (raw
+/// values when the Dataset keeps them, else the Q16 codes; median-imputed) and categorical codes,
+/// and the depth probe's binned features and standardized oblique columns. QB=dual copies are left
+/// out (the prototype has none).
+void mcr6_inputs(const Dataset& ds, std::vector<std::vector<double>>& num,
+                 std::vector<std::vector<std::int32_t>>& cat, exp_mcr6::ProbeData& pd) {
+    const std::size_t n = ds.n_rows();
+    pd.n = n;
+    const std::size_t n_dual = ds.dual_source().size();
+    const auto& num_idx = ds.num_feature_indices();
+    const std::size_t n_in = num_idx.size() - std::min(n_dual, num_idx.size());
+    const std::uint8_t* bins = ds.bins_col_major().data();
+    const std::int16_t* codes = ds.codes_col_major().data();
+    for (std::size_t j = 0; j < n_in; ++j) {
+        const std::size_t f = num_idx[j];
+        std::vector<double> x(n);
+        const double* raw = ds.raw_num_col(j);
+        std::vector<double> fin;
+        for (std::size_t i = 0; i < n; ++i) {
+            double v = 0.0;
+            if (raw != nullptr) {
+                v = raw[i];
+            } else {
+                const std::int16_t c = codes[j * n + i];
+                v = (c == kQ16SignedNanCode) ? std::numeric_limits<double>::quiet_NaN()
+                                             : static_cast<double>(c);
+            }
+            x[i] = v;
+            if (!std::isnan(v)) {
+                fin.push_back(v);
+            }
+        }
+        double med = 0.0;
+        if (!fin.empty()) {
+            std::sort(fin.begin(), fin.end());
+            const std::size_t m = fin.size();
+            med = (m % 2U == 1U) ? fin[m / 2U] : 0.5 * (fin[m / 2U - 1U] + fin[m / 2U]);
+        }
+        for (double& v : x) {
+            if (std::isnan(v)) {
+                v = med;
+            }
+        }
+        double mu = 0.0;
+        double sd = 0.0;
+        exp_mcr6::mean_sd(x.data(), n, mu, sd);
+        if (sd > 1e-12) {
+            std::vector<double> z(n);
+            for (std::size_t i = 0; i < n; ++i) {
+                z[i] = (x[i] - mu) / sd;
+            }
+            pd.obl_z.push_back(std::move(z));
+        }
+        num.push_back(std::move(x));
+        pd.num_bins.push_back(bins + f * n);
+        pd.num_nb.push_back(static_cast<int>(ds.num_bins_for_feature(f)));
+    }
+    for (const std::size_t f : ds.cat_feature_indices()) {
+        std::vector<std::int32_t> c(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            c[i] = bins[f * n + i];
+        }
+        cat.push_back(std::move(c));
+        pd.cat_codes.push_back(bins + f * n);
+        pd.cat_nb.push_back(static_cast<int>(ds.num_bins_for_feature(f)));
+    }
+}
+
+/// MITER_EXP_MCR6: the largest C of a K-class fit, ceil(log2(K - 1)) (+ 1 for rounding), at most
+/// K - 1 (C = min(K - 1, max(rank(S), k_mp)), both log2 ranks of a (K-1)-dimensional spectrum).
+std::size_t mcr6_cmax(std::size_t K) {
+    const auto lg = static_cast<std::size_t>(std::ceil(std::log2(static_cast<double>(K - 1U))));
+    return std::min<std::size_t>(K - 1U, std::max<std::size_t>(1U, lg + 1U));
+}
+
 } // namespace
 
 TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const double> y,
@@ -583,7 +662,30 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         // MITER_EXP_MC=shex (core/exp_mc.hpp): a shared round's structure is scored exactly, on K
         // stacked class copies of the rows; beyond K * 2^depth = 65536 cells (never for shared
         // trees: K <= 64), the sketch (Python warns).
+        // MITER_EXP_MCR6 (core/exp_mcr6.hpp): the R6 multiclass engine, one stacked projected tree
+        // per round for every K >= 3 (needs MITER_EXP_MC=shex and MITER_EXP_BRD's wy).
+        const exp_mcr6::Config mcr6 = exp_mcr6::config_from_env();
+        const bool mcr6_on = mcr6.on && K >= 3U;
+        if (mcr6_on) {
+            if (exp_mc::mc_mode_from_env() != exp_mc::McMode::Exact) {
+                throw std::invalid_argument("MITER_EXP_MCR6 needs MITER_EXP_MC=shex");
+            }
+            if (!brd_config_from_env().wy) {
+                throw std::invalid_argument("MITER_EXP_MCR6 needs MITER_EXP_BRD's wy (or core)");
+            }
+            if (params.grow_policy != GrowPolicy::Symmetric || params.bagging_fraction < 1.0 ||
+                params.multiclass_trees == MulticlassTrees::PerClass) {
+                throw std::invalid_argument(
+                    "MITER_EXP_MCR6 needs symmetric trees, no bagging and shared multiclass trees");
+            }
+            if (!sample_weight.empty()) {
+                throw std::invalid_argument("MITER_EXP_MCR6 does not take sample weights");
+            }
+        }
         const bool mc_exact = [&] {
+            if (mcr6_on) {
+                return true;
+            }
             if (exp_mc::mc_mode_from_env() != exp_mc::McMode::Exact ||
                 !use_shared_multiclass(params, K)) {
                 return false;
@@ -593,7 +695,20 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }();
         TreeWorkspace ws;
         ws.sym.mc_k = mc_exact ? K : 1U;
-        ws.prepare(ds, params);
+        // MITER_EXP_MCR6: at most mcr6_cmax(K) stacked channels; room for A_FISHER_PROP's depth 8.
+        std::size_t mcr6_depth = 0U;
+        if (mcr6_on) {
+            ws.sym.mc_k = mcr6_cmax(K);
+            mcr6_depth = static_cast<std::size_t>(std::clamp(
+                (params.max_depth > 0) ? params.max_depth : default_symmetric_depth(n), 1, 8));
+        }
+        {
+            Params prep = params;
+            if (mcr6_on && mcr6.fisher) {
+                prep.max_depth = 8;
+            }
+            ws.prepare(ds, prep);
+        }
         ws.honest_min_depth = honest_min_depth;
 
         bool ctr_active =
@@ -627,7 +742,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             }
         }
 
-        const bool shared = use_shared_multiclass(params, K);
+        const bool shared = mcr6_on || use_shared_multiclass(params, K);
         // MITER_EXP_SMALLH: the softmax R for the class trees and the class leaf values; the
         // shared structure grows on a unit-hessian sketch (R = 0).
         const double sh_r_cls = ws.sym.smallh ? smallh_loss_r(Objective::Multiclass) : 0.0;
@@ -720,6 +835,71 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         std::vector<double> cls_sig(step_stats ? K : 0U);
         std::vector<double> cls_tot(step_stats ? K : 0U);
 
+        // MITER_EXP_MCR6: the fit's state (Helmert basis, population prior, sketch, depth D,
+        // damping kappa) and the round's buffers.
+        std::vector<double> m6_B;
+        std::vector<double> m6_pi;
+        std::vector<double> m6_Ux;
+        std::size_t m6_dx = 0U;
+        double m6_kappa = 0.0;
+        std::vector<double> m6_P;
+        std::vector<double> m6_Y;
+        std::vector<float> m6_g;
+        std::vector<float> m6_h;
+        std::vector<std::uint32_t> m6_path;
+        double m6_sumC = 0.0;
+        double m6_sumgamma = 0.0;
+        double m6_sumkappa = 0.0;
+        std::size_t m6_trees = 0U;
+        std::string m6_log;
+        Params m6_params = params;
+        if (mcr6_on) {
+            m6_B = exp_mcr6::helmert(K);
+            m6_pi.assign(K, 0.0);
+            for (std::size_t i = 0; i < n; ++i) {
+                m6_pi[static_cast<std::size_t>(y[i])] += 1.0;
+            }
+            for (double& v : m6_pi) {
+                v = (v + 0.5) / (static_cast<double>(n) + 0.5 * static_cast<double>(K));
+            }
+            m6_Y.assign(K * n, 0.0);
+            for (std::size_t i = 0; i < n; ++i) {
+                m6_Y[static_cast<std::size_t>(y[i]) * n + i] = 1.0;
+            }
+            std::vector<std::vector<double>> num;
+            std::vector<std::vector<std::int32_t>> cat;
+            exp_mcr6::ProbeData pd;
+            mcr6_inputs(ds, num, cat, pd);
+            const auto cols = exp_mcr6::sketch_columns(n, num, cat);
+            m6_Ux = mcr6.f3 ? exp_mcr6::sketch_f3(n, cols, m6_dx)
+                            : exp_mcr6::sketch_r5(n, cols, m6_dx);
+            if (mcr6.fisher) {
+                std::vector<double> P0(K);
+                double mx = -std::numeric_limits<double>::infinity();
+                for (std::size_t k = 0; k < K; ++k) {
+                    mx = std::max(mx, model.init_scores[k]);
+                }
+                double se = 0.0;
+                for (std::size_t k = 0; k < K; ++k) {
+                    P0[k] = std::exp(model.init_scores[k] - mx);
+                    se += P0[k];
+                }
+                for (double& v : P0) {
+                    v /= se;
+                }
+                const exp_mcr6::ProbeResult pr = exp_mcr6::fisher_depth(
+                    pd, K, P0.data(), y.data(), static_cast<std::uint64_t>(params.random_state),
+                    n_threads);
+                mcr6_depth = std::min<std::size_t>(pr.D, 8U);
+                m6_log = pr.log;
+            }
+            ws.sym.raw_depth = mcr6_depth;
+            m6_P.assign(K * n, 0.0);
+            // The grower's channels have R = 1 (each scaled by 1 / R_c): smallh's R and cap
+            // L = R^2 / 4, Var(g) / h = 1, lambda in units of R^2 (the prototype's lam0 = R^2).
+            m6_params.lambda_l2 = params.lambda_l2;
+        }
+
         for (int t = 0; t < params.n_estimators; ++t) {
             round_params.learning_rate = brd_stop.step_on() ? brd_stop.lr() : step.eta();
             const Params& rp =
@@ -743,7 +923,115 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 brd_F0.assign(scores.begin(), scores.end());
                 ws.sym.brd_F = brd_F0.data();
             }
-            if (shared) {
+            if (mcr6_on) {
+                // MITER_EXP_MCR6: P, the split basis V (K x C), the C projected channels (stacked,
+                // scaled to R = 1), one stacked tree, its leaves in class coordinates.
+                for (std::size_t i = 0; i < n; ++i) {
+                    double mx = -std::numeric_limits<double>::infinity();
+                    for (std::size_t k = 0; k < K; ++k) {
+                        mx = std::max(mx, scores[k * n + i]);
+                    }
+                    double se = 0.0;
+                    for (std::size_t k = 0; k < K; ++k) {
+                        const double e = detm::exp_det(scores[k * n + i] - mx);
+                        m6_P[k * n + i] = e;
+                        se += e;
+                    }
+                    for (std::size_t k = 0; k < K; ++k) {
+                        m6_P[k * n + i] /= se;
+                    }
+                }
+                CounterRng brng(params.random_state, static_cast<std::uint64_t>(t), 0U, 0U,
+                                kPurposeMcr6Basis);
+                exp_mcr6::BasisInfo binfo;
+                const std::vector<double> V = exp_mcr6::sample_basis(
+                    n, K, m6_P.data(), m6_Y.data(), m6_Ux.empty() ? nullptr : m6_Ux.data(), m6_dx,
+                    m6_B, static_cast<std::size_t>(t), mcr6.b3, mcr6.xmp,
+                    [&brng]() { return brng.next_normal(); }, binfo, mcr6_cmax(K));
+                const std::size_t C = binfo.C;
+                const exp_mcr6::ProjStats fr =
+                    exp_mcr6::proj_frame(n, K, m6_P.data(), y.data(), V.data(), C);
+                m6_g.assign(C * n, 0.0F);
+                m6_h.assign(C * n, 0.0F);
+                for (std::size_t c = 0; c < C; ++c) {
+                    const double inv = 1.0 / fr.R[c];
+                    for (std::size_t i = 0; i < n; ++i) {
+                        m6_g[c * n + i] = static_cast<float>(fr.g[c * n + i] * inv);
+                        m6_h[c * n + i] = static_cast<float>(fr.h[c * n + i] * inv * inv);
+                    }
+                }
+                ws.sym.mc_k = C;
+                ws.sym.mcr6_tree = true;
+                ws.sym.maxt_stream = C; // one WY calibration stream per C (refresh on first use)
+                ws.sym.maxt_round = static_cast<std::size_t>(t);
+                ws.sym.sh_r = 1.0;
+                ws.sym.sh_hcap = 0.25;
+                ws.sym.brd_u_ratio = 1.0;
+                ws.sym.brd_obj = 0;
+                Tree tree = grow_tree(ds, m6_g.data(), m6_h.data(), m6_params,
+                                      static_cast<std::size_t>(t) * K, ws, nullptr, nullptr);
+                const std::size_t L = tree.n_leaves;
+                std::size_t keep = 0U;
+                while ((std::size_t{1} << keep) < L) {
+                    ++keep;
+                }
+                m6_path.resize(n);
+                const LeafId* lid = ws.sym.leaf_ids.data();
+                const std::uint32_t mask = static_cast<std::uint32_t>(L - 1U);
+                for (std::size_t i = 0; i < n; ++i) {
+                    m6_path[i] = static_cast<std::uint32_t>(lid[i]) & mask;
+                }
+                exp_mcr6::LeafInput li;
+                li.n = n;
+                li.K = K;
+                li.P = m6_P.data();
+                li.y = y.data();
+                li.F = scores.data();
+                li.path = m6_path.data();
+                li.keep = keep;
+                li.q = ws.sym.mcr6_q;
+                li.sandwich = ws.sym.mcr6_bincat;
+                li.q.resize(keep, 1.0);
+                li.sandwich.resize(keep, 0);
+                li.V = V.data();
+                li.C = C;
+                li.B = &m6_B;
+                li.pi = &m6_pi;
+                li.kappa = m6_kappa;
+                std::vector<double> q_out;
+                const std::vector<double> raw = exp_mcr6::tree_leaves(li, mcr6, q_out);
+                if (mcr6.damp) {
+                    double Dg = 0.0;
+                    double ex = 0.0;
+                    exp_mcr6::damp_probe(n, K, m6_P.data(), y.data(), scores.data(),
+                                         m6_path.data(), raw, Dg, ex);
+                    m6_kappa = exp_mcr6::damp_update(m6_kappa, Dg, ex, mcr6.b6);
+                }
+                const double lr = rp.learning_rate;
+                tree.leaf_values.assign(L * K, 0.0);
+                for (std::size_t l = 0; l < L; ++l) {
+                    for (std::size_t k = 0; k < K; ++k) {
+                        tree.leaf_values[l * K + k] = lr * raw[l * K + k];
+                    }
+                }
+                for (std::size_t k = 0; k < K; ++k) {
+                    double* sk = scores.data() + k * n;
+                    for (std::size_t i = 0; i < n; ++i) {
+                        sk[i] += tree.leaf_values[m6_path[i] * K + k];
+                    }
+                }
+                if (!tree.oblivious) {
+                    const std::size_t first_leaf = tree.nodes.size() - L;
+                    for (std::size_t l = 0U; l < L; ++l) {
+                        tree.nodes[first_leaf + l].leaf_value = 0.0;
+                    }
+                }
+                m6_sumC += static_cast<double>(C);
+                m6_sumgamma += binfo.gamma;
+                m6_sumkappa += m6_kappa;
+                ++m6_trees;
+                model.trees.push_back(std::move(tree));
+            } else if (shared) {
                 // One symmetric structure per round, grown on a random projection of the K
                 // gradients (fresh Gaussian coefficients each round, unit hessians); each class
                 // then gets its own Newton leaf values on that structure. MITER_EXP_MC=shex: the
@@ -1068,8 +1356,13 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     since_best = 0;
                 } else {
                     ++since_best;
-                    if (params.early_stopping_rounds > 0 &&
-                        since_best >= early_stopping_patience(params, best_iter)) {
+                    // MITER_EXP_MCR6: patience max(rounds, round_even(.3 best + 20)) (R3 rule).
+                    const int pat =
+                        mcr6_on ? std::max(params.early_stopping_rounds,
+                                           static_cast<int>(exp_mcr6::round_even(
+                                               0.3 * static_cast<double>(best_iter) + 20.0)))
+                                : early_stopping_patience(params, best_iter);
+                    if (params.early_stopping_rounds > 0 && since_best >= pat) {
                         break;
                     }
                 }
@@ -1117,6 +1410,17 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             }
         }
         store_oblique_raw_moments(ds, ws, model);
+        if (mcr6_on && m6_trees > 0U) {
+            // MITER_EXP_MCR6: D in raw_depth, the fit's summary in raw_info.
+            char buf[160];
+            const double nt = static_cast<double>(m6_trees);
+            (void)std::snprintf(buf, sizeof buf,
+                                "mcr6 D=%zu C=%.4g gamma=%.4g kappa=%.4g dx=%zu trees=%zu ",
+                                mcr6_depth, m6_sumC / nt, m6_sumgamma / nt, m6_sumkappa / nt,
+                                m6_dx, m6_trees);
+            result.raw_depth = mcr6_depth;
+            result.raw_info = std::string(buf) + m6_log;
+        }
         result.model = std::move(model);
         result.final_train_scores = std::move(row_major_scores);
         return result;
