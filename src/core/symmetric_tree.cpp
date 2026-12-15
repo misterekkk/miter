@@ -4392,6 +4392,27 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 phi_f[l] *= de;
             }
         }
+        // A noise-free leaf (every row's gradient equals the leaf mean's, e.g. a deterministic
+        // regression target: ksmyth / Smyth then give phi = 0) is data the posterior must follow,
+        // not a leaf without data: tree_posterior drops leaves with phi <= 0, and with all leaves
+        // noise-free every leaf became 0 (constant model). Such a leaf gets the tiny floor
+        // 1e-12 x the tree's raw scale sum g^2 / sum h (precision ~1e12: the leaf is its own mean).
+        // Leaves with phi > 0 are untouched (bit-identical fits).
+        {
+            double q_all = 0.0;
+            double h_all = 0.0;
+            for (std::size_t l = 0; l < L; ++l) {
+                q_all += qq[l];
+                h_all += (leaf_c[l] > 0 && leaf_h[l] > 0.0) ? leaf_h[l] : 0.0;
+            }
+            const double phi_floor = (h_all > 0.0) ? 1e-12 * q_all / h_all : 0.0;
+            for (std::size_t l = 0; l < L; ++l) {
+                if (!(phi_f[l] > 0.0) && leaf_c[l] > 0 && leaf_h[l] > 0.0 && phi_floor > 0.0 &&
+                    std::isfinite(phi_floor)) {
+                    phi_f[l] = phi_floor;
+                }
+            }
+        }
         LeafBuf<double> pm(leaf_buf_n(tree_cells));
         LeafBuf<double> pp(leaf_buf_n(tree_cells));
         LeafBuf<double> post(leaf_buf_n(tree_cells));

@@ -1,0 +1,67 @@
+"""Bug triage of the assembled V4 engine (notes/bug_triage_v4/REPORT.md): regression tests for the fixes made on
+fix/v4-triage, run under the V4 research env (notes/bug_bp_bagging/v4env.sh)."""
+
+from __future__ import annotations
+
+import os
+import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+import numpy as np
+import pytest
+from miter import MiterRegressor
+
+_V4 = {
+    "MITER_EXP_UGAIN": "pq",
+    "MITER_EXP_A2": "1",
+    "MITER_EXP_EBCAT": "full,ctr=trend",
+    "MITER_EXP_QB": "dual",
+    "MITER_EXP_SMALLH": "1",
+    "MITER_EXP_MC": "shex",
+    "MITER_EXP_BRD": (
+        "units,phi,catsc,obl,core,ebdqw,oblraw,oblnan0,regfaith,oblfine,pair,obledge,catfix,pairall,"
+        "catanova,paircat,catpool,catbin,catcomb,raw,hub"
+    ),
+    "MITER_EXP_L10": "cf2,b1,b2,f1,f5",
+    "MITER_EXP_MCR6": "all",
+    "MITER_EXP_ESPICK": "mcs",
+    "MITER_EXP_KEYED": "auto",
+}
+
+
+@contextmanager
+def _env(**over: str) -> Iterator[None]:
+    keys = {**_V4, **over}
+    old = {k: os.environ.get(k) for k in [*keys, *(k for k in os.environ if k.startswith("MITER_EXP_"))]}
+    for k in old:
+        os.environ.pop(k, None)
+    os.environ.update({k: v for k, v in keys.items() if v})
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            yield
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+# A noise-free regression target (every leaf exact after the split): ksmyth / Smyth gave phi = 0 in every leaf,
+# BRD=bp's tree_posterior dropped leaves with phi <= 0, so every leaf was 0 and the model stayed constant
+# (RMSE 12.4 on the NaN-group case, 0.48 on a step; notes/bug_triage_v4/nan_signal_v4.py).
+@pytest.mark.parametrize("case", ["nan_group", "step"])
+def test_v4_learns_a_noise_free_regression_target(case: str) -> None:
+    col = np.concatenate([np.zeros(500), np.repeat(np.arange(1, 255, dtype=np.float64), 3), np.full(20, np.nan)])
+    if case == "nan_group":
+        y = np.where(np.isnan(col), 100.0, 0.0)
+    else:
+        col = np.nan_to_num(col, nan=7.0)
+        y = np.where(col >= 100, 1.0, 0.0)
+    with _env():
+        m = MiterRegressor(n_estimators=50, learning_rate=0.3, max_depth=2, m_mult=0, n_jobs=1, random_state=0,
+                           early_stopping_rounds=None)
+        p = m.fit(col.reshape(-1, 1), y).predict(col.reshape(-1, 1))
+    assert np.sqrt(np.mean((p - y) ** 2)) < 1e-3 * (y.max() - y.min())
