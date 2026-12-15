@@ -293,8 +293,12 @@ inline Seed screen(const Columns& cols, const std::uint8_t* bins, std::size_t n,
         if (u_p > best_u) {
             best_u = u_p;
             const std::size_t j = i / p;
+            const std::size_t k = i % p;
             out.feature = cols.feature[j];
             out.bin = cols.med[j];
+            out.has2 = true;
+            out.feature2 = cols.feature[k];
+            out.bin2 = cols.med[k];
         }
     }
     out.u = best_u;

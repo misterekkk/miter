@@ -3196,6 +3196,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 if (pcr.u > u_nn && !pcr.is_cat) {
                     seed.feature = pcr.feature;
                     seed.bin = pcr.bin;
+                    seed.has2 = false; // a (num, cat) pair: its numeric column
                 }
                 if (!(pcr.u > u_nn)) {
                     pcr.is_cat = false;
@@ -3244,29 +3245,45 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 res.ch.gain = pg;
                 res.ch.valid = true;
             } else if (build) {
-                LeafBuf<double> gl(leaf_buf_n(n_leaves));
-                LeafBuf<double> hl(leaf_buf_n(n_leaves));
-                LeafBuf<double> ga(leaf_buf_n(n_leaves));
-                LeafBuf<double> ha(leaf_buf_n(n_leaves));
-                const std::uint8_t* col = bins_base + static_cast<std::size_t>(seed.feature) * n;
-                const std::uint8_t nanb = ds.binner(seed.feature).nan_bin();
-                for (std::size_t t = 0; t < n_root; ++t) {
-                    const std::uint8_t b = col[is_contiguous ? t : rows[t]];
-                    const std::size_t l = leaf_ids[t];
-                    ga[l] += static_cast<double>(g_seq[t]);
-                    ha[l] += static_cast<double>(h_seq[t]);
-                    if (b <= seed.bin || b == nanb) {
-                        gl[l] += static_cast<double>(g_seq[t]);
-                        hl[l] += static_cast<double>(h_seq[t]);
+                // The seeded split's gain over the level's leaves: column f left iff bin <= mb
+                // (NaN left).
+                const auto seed_gain = [&](std::uint32_t f, std::uint8_t mb) {
+                    LeafBuf<double> gl(leaf_buf_n(n_leaves));
+                    LeafBuf<double> hl(leaf_buf_n(n_leaves));
+                    LeafBuf<double> ga(leaf_buf_n(n_leaves));
+                    LeafBuf<double> ha(leaf_buf_n(n_leaves));
+                    const std::uint8_t* col = bins_base + static_cast<std::size_t>(f) * n;
+                    const std::uint8_t nanb = ds.binner(f).nan_bin();
+                    for (std::size_t t = 0; t < n_root; ++t) {
+                        const std::uint8_t b = col[is_contiguous ? t : rows[t]];
+                        const std::size_t l = leaf_ids[t];
+                        ga[l] += static_cast<double>(g_seq[t]);
+                        ha[l] += static_cast<double>(h_seq[t]);
+                        if (b <= mb || b == nanb) {
+                            gl[l] += static_cast<double>(g_seq[t]);
+                            hl[l] += static_cast<double>(h_seq[t]);
+                        }
                     }
-                }
-                const double lam2 = params.lambda_l2;
-                double pg = 0.0;
-                for (std::size_t l = 0; l < n_leaves; ++l) {
-                    const double gr = ga[l] - gl[l];
-                    const double hr = ha[l] - hl[l];
-                    pg += gl[l] * gl[l] / (hl[l] + lam2) + gr * gr / (hr + lam2) -
-                          ga[l] * ga[l] / (ha[l] + lam2);
+                    const double lam2 = params.lambda_l2;
+                    double pg = 0.0;
+                    for (std::size_t l = 0; l < n_leaves; ++l) {
+                        const double gr = ga[l] - gl[l];
+                        const double hr = ha[l] - hl[l];
+                        pg += gl[l] * gl[l] / (hl[l] + lam2) + gr * gr / (hr + lam2) -
+                              ga[l] * ga[l] / (ha[l] + lam2);
+                    }
+                    return pg;
+                };
+                double pg = seed_gain(seed.feature, seed.bin);
+                if (sym.brd.wpair && seed.has2) {
+                    // MITER_EXP_BRD=wpair: the pair's column whose median split gains more (an
+                    // interaction is symmetric in its two columns; ties keep the first).
+                    const double pg2 = seed_gain(seed.feature2, seed.bin2);
+                    if (pg2 > pg) {
+                        pg = pg2;
+                        seed.feature = seed.feature2;
+                        seed.bin = seed.bin2;
+                    }
                 }
                 AxisSplitCandidate ax;
                 ax.gain = pg;
