@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
-from miter import MiterClassifier
+from miter import MiterClassifier, MiterRegressor
 
 _ENV = {
     "MITER_EXP_UGAIN": "pq",
@@ -157,3 +157,31 @@ def test_early_stopping_runs() -> None:
     with _env("all"):
         m = MiterClassifier(**_params(n_estimators=300, early_stopping_rounds=10)).fit(X, y, eval_set=[(Xv, yv)])
     assert 1 <= m.best_iteration_ <= 300
+
+
+def test_model_file_round_trip(tmp_path: Any) -> None:
+    """An MCR6 model is a plain multiclass model: save_model / load_model predict the same."""
+    X, y = _data(400, 5, 7)
+    with _env("all"):
+        m = MiterClassifier(**_params()).fit(X, y)
+    m.save_model(str(tmp_path / "mc.json"))
+    m2 = MiterClassifier.load_model(str(tmp_path / "mc.json"))
+    np.testing.assert_array_equal(m.predict_proba(X), m2.predict_proba(X))
+
+
+def test_full_v4_env_all_tasks() -> None:
+    """The documented V4 env string (PORT_REPORT.md) fits every task type."""
+    v4 = dict(MITER_EXP_L10="cf2,b1,b2,f1,f5", MITER_EXP_ESPICK="mcs", MITER_EXP_KEYED="auto")
+    X, y = _data(300, 4, 8)
+    Xv, yv = _data(120, 4, 9)
+    with _env("all", **v4):
+        mc = MiterClassifier(**_params(n_estimators=300, early_stopping_rounds=40)).fit(X, y, eval_set=[(Xv, yv)])
+        b = MiterClassifier(**_params(n_estimators=300, early_stopping_rounds=40)).fit(
+            X, (y > 1).astype(int), eval_set=[(Xv, (yv > 1).astype(int))]
+        )
+        r = MiterRegressor(**_params(n_estimators=300, early_stopping_rounds=40)).fit(
+            X, y.astype(float), eval_set=[(Xv, yv.astype(float))]
+        )
+    assert "mcr6" in mc.raw_info_
+    assert b.raw_depth_ >= 1 and r.raw_depth_ >= 1
+    assert mc.best_iteration_metric_ == b.best_iteration_metric_ == r.best_iteration_metric_ == "mcs"
