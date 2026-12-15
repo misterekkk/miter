@@ -7,6 +7,12 @@
 //   cunit=X    strength of the leaf unit prior in pseudo-rows (engine: 1)
 //   qfloor=X   q_d <- max(q_d, X) in the level variances (1: no evidence discount of tau^2)
 //   qpow=X     q_d <- q_d^X in the level variances
+//   bb=K       per-tree Bayesian bootstrap of the split search (binary, scalar loop, trees after
+//              the first): row weights w_i = mean of K Exp(1) draws (K = 1: Rubin 1981) multiply
+//              g and h of the grower; the nominal Var(g) / h becomes 1 + 1/K; the exact Bernoulli
+//              leaves (BRD bp) keep reading the unweighted labels
+//   gn=S       per-tree gradient replicate: g_i += S xi_i sqrt(h_i), xi ~ N(0, 1); nominal
+//              Var(g) / h becomes 1 + S^2
 #include <algorithm>
 #include <cstdlib>
 #include <stdexcept>
@@ -21,6 +27,8 @@ struct Cfg {
     double cunit = 1.0;
     double qfloor = 0.0;
     double qpow = 1.0;
+    int bb = 0;
+    double gn = 0.0;
 };
 
 inline Cfg parse() {
@@ -51,6 +59,10 @@ inline Cfg parse() {
             c.qfloor = x;
         } else if (k == "qpow") {
             c.qpow = x;
+        } else if (k == "bb") {
+            c.bb = static_cast<int>(x);
+        } else if (k == "gn") {
+            c.gn = x;
         } else {
             throw std::invalid_argument("MITER_EXP_FABLE: unknown name " + k);
         }

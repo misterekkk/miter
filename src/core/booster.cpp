@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "core/ctr.hpp"
+#include "core/exp_fable.hpp"
 #include "core/exp_keyed.hpp"
 #include "core/exp_mc.hpp"
 #include "core/exp_mcr6.hpp"
@@ -1613,6 +1614,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     pw.init(valid_sample_weight);
     std::vector<float> pw_loss;
     const double pz_scale = pz_track ? pz0_loss_scale(objective, y, y_valid) : 1.0;
+    // MITER_EXP_FABLE bb / gn: binary fits of the BRD phi engine without sample weights only.
+    const double fable_u0 = (objective == Objective::Binary && sample_weight.empty() &&
+                             params.grow_policy == GrowPolicy::Symmetric)
+                                ? ws.sym.brd_u_ratio
+                                : 0.0;
 
     for (int t = 0; t < params.n_estimators; ++t) {
         round_params.learning_rate = brd_stop.step_on() ? brd_stop.lr() : step.eta();
@@ -1628,6 +1634,33 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
 
         compute_gradients(objective, scores, y, sample_weight, g.data(), h.data(), params.n_jobs);
+        // MITER_EXP_FABLE bb / gn (research hook): this tree's split search reads one posterior
+        // replicate of the data (serial draws keyed by (random_state, tree): the same at any
+        // thread count). The first tree stays as is (RELAY RAW picks the fit's depth there).
+        if (const auto& fb = exp_fable::cfg(); (fb.bb > 0 || fb.gn > 0.0) && fable_u0 > 0.0) {
+            if (t > 0) {
+                CounterRng frng(params.random_state, static_cast<std::uint64_t>(t), 0U, 0U, 77U);
+                if (fb.bb > 0) {
+                    for (std::size_t i = 0; i < n; ++i) {
+                        double w = 0.0;
+                        for (int k = 0; k < fb.bb; ++k) {
+                            w -= std::log(frng.next_uniform01());
+                        }
+                        w /= static_cast<double>(fb.bb);
+                        g[i] = static_cast<float>(static_cast<double>(g[i]) * w);
+                        h[i] = static_cast<float>(static_cast<double>(h[i]) * w);
+                    }
+                    ws.sym.brd_u_ratio = fable_u0 * (1.0 + 1.0 / static_cast<double>(fb.bb));
+                } else {
+                    for (std::size_t i = 0; i < n; ++i) {
+                        g[i] += static_cast<float>(
+                            fb.gn * frng.next_normal() *
+                            std::sqrt(std::max(static_cast<double>(h[i]), 0.0)));
+                    }
+                    ws.sym.brd_u_ratio = fable_u0 * (1.0 + fb.gn * fb.gn);
+                }
+            }
+        }
         Tree tree = grow_tree(ds, g.data(), h.data(), rp, static_cast<std::size_t>(t), ws,
                               scores.data(), ctr_active ? &ctr_ctx : nullptr);
         const double round_sig = step_stats ? ws.sym.step_sig : 0.0;
