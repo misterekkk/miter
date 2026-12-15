@@ -18,6 +18,7 @@ add_executable(miter_tests
     test_oblivious.cpp
     test_exp_step.cpp
     test_exp_keyed.cpp
+    test_exp_mcr6.cpp
     test_exp_switches.cpp
     test_exp_u2b.cpp
     test_exp_noise.cpp
