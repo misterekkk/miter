@@ -927,6 +927,19 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     use_axis_sub =
         !(ucfg.mode > 0 && ucfg.nosub) && (max_prev_leaves > 0U) && (prev_axis_total_bins > 0U) &&
         (prev_sets * prev_axis_total_bins * max_prev_leaves * sizeof(HistBin) <= kAxisPrevBytes);
+    if (const char* wd = std::getenv("MITER_EXP_WIDE_DIAG"); // NOLINT(concurrency-mt-unsafe)
+        wd != nullptr && *wd != '\0' && *wd != '0') {
+        // Diagnostic only (notes/wide_fix_v4 item 4): the subtraction budget of this fit.
+        (void)std::fprintf(stderr,
+                           "wide_diag prepare: p=%zu bundles=%zu total_bins=%zu prev_sets=%zu "
+                           "max_prev_leaves=%zu need_MiB=%.1f use_axis_sub=%d\n",
+                           ds.n_features(), efb_bundles.size(), prev_axis_total_bins, prev_sets,
+                           max_prev_leaves,
+                           static_cast<double>(prev_sets * prev_axis_total_bins * max_prev_leaves *
+                                               sizeof(HistBin)) /
+                               1048576.0,
+                           use_axis_sub ? 1 : 0);
+    }
     ug_qprev.clear();
     if (use_axis_sub) {
         prev_axis_hists.resize(prev_axis_total_bins * max_prev_leaves);
