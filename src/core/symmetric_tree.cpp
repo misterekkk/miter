@@ -25,6 +25,7 @@
 #include "core/categorical.hpp"
 #include "core/exp_cat.hpp"
 #include "core/exp_deff.hpp"
+#include "core/exp_fable.hpp"
 #include "core/exp_keyed.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_mc.hpp"
@@ -1630,6 +1631,13 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     if (sym.brd.wy && sym.brd.raw && sym.raw_task && sym.raw_depth == 0U && !sym.maxt_in_cal &&
         !sym.raw_probe && sym.mc_k == 1U) {
         sym.raw_depth = raw_select(ds, g, h, params_in, tree_index, ws, n_root, bagging, ctr_ctx);
+        const exp_fable::Cfg& fb = exp_fable::cfg();
+        if (fb.depth > 0) {
+            sym.raw_depth = static_cast<std::size_t>(std::clamp(fb.depth, 1, 8));
+        } else if (fb.dadd != 0) {
+            sym.raw_depth = static_cast<std::size_t>(
+                std::clamp(static_cast<int>(sym.raw_depth) + fb.dadd, 1, 8));
+        }
     }
     // MITER_EXP_BRD=raw: a depth probe grows to its probed level; a fit tree (not a WY shadow)
     // grows the fit's RELAY RAW depth.
@@ -4097,7 +4105,14 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 wy_qd = exp_brd::sbb_q(-lp_fam, wy_mbar);
                 wy_devd = -lp_fam - wy_nullbar;
             }
-            lv_tau(lst, wy_qd, wy_tm2[d], wy_ti2[d]);
+            double fb_q = wy_qd; // MITER_EXP_FABLE qpow / qfloor: the q used in the variances only
+            {
+                const exp_fable::Cfg& fb = exp_fable::cfg();
+                if (fb.on && (fb.qfloor > 0.0 || fb.qpow != 1.0)) {
+                    fb_q = std::max(std::pow(std::max(wy_qd, 0.0), fb.qpow), fb.qfloor);
+                }
+            }
+            lv_tau(lst, fb_q, wy_tm2[d], wy_ti2[d]);
             if (shexbp_fit) {
                 // MITER_EXP_BRD=shexbp: each class's own tau^2 from its own cells (Gemini's
                 // per-channel A3; the level's q_d is shared, its evidence and information not).
@@ -4586,9 +4601,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 std::fill_n(pp.data() + o, per, std::numeric_limits<double>::infinity());
             } else {
                 exp_brd::tree_posterior(K, leaf_g.data() + o, leaf_h.data() + o, heff.data() + o,
-                                        phi_f.data() + o, cnt.data() + o, sym.brd_lunit, 1.0, r2,
-                                        tm, ti, pm.data() + o, pp.data() + o, post.data() + o, 0,
-                                        sym.brd_vref);
+                                        phi_f.data() + o, cnt.data() + o, sym.brd_lunit,
+                                        exp_fable::cfg().cunit, r2, tm, ti, pm.data() + o,
+                                        pp.data() + o, post.data() + o, 0, sym.brd_vref);
             }
         }
         const int obj = (train_scores != nullptr || sym.brd_obj == 2) ? sym.brd_obj : 0;

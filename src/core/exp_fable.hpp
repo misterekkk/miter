@@ -1,0 +1,67 @@
+#pragma once
+
+// MITER_EXP_FABLE (research hooks of the fable-smallbin diagnosis, 2026-12-15; unset = nothing
+// changes). A comma list of name=value:
+//   depth=K    every tree of a RELAY RAW fit grows K levels (1..8) instead of the selected depth
+//   dadd=A     the selected RAW depth + A (clamped to 1..8)
+//   cunit=X    strength of the leaf unit prior in pseudo-rows (engine: 1)
+//   qfloor=X   q_d <- max(q_d, X) in the level variances (1: no evidence discount of tau^2)
+//   qpow=X     q_d <- q_d^X in the level variances
+#include <algorithm>
+#include <cstdlib>
+#include <stdexcept>
+#include <string>
+
+namespace miter::exp_fable {
+
+struct Cfg {
+    bool on = false;
+    int depth = 0;
+    int dadd = 0;
+    double cunit = 1.0;
+    double qfloor = 0.0;
+    double qpow = 1.0;
+};
+
+inline Cfg parse() {
+    Cfg c;
+    const char* v = std::getenv("MITER_EXP_FABLE"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
+        return c;
+    }
+    c.on = true;
+    const std::string s(v);
+    std::size_t pos = 0U;
+    while (pos <= s.size()) {
+        const std::size_t end = std::min(s.find(',', pos), s.size());
+        const std::string tok = s.substr(pos, end - pos);
+        const std::size_t eq = tok.find('=');
+        if (eq == std::string::npos) {
+            throw std::invalid_argument("MITER_EXP_FABLE: expected name=value, got " + tok);
+        }
+        const std::string k = tok.substr(0, eq);
+        const double x = std::stod(tok.substr(eq + 1U));
+        if (k == "depth") {
+            c.depth = static_cast<int>(x);
+        } else if (k == "dadd") {
+            c.dadd = static_cast<int>(x);
+        } else if (k == "cunit") {
+            c.cunit = x;
+        } else if (k == "qfloor") {
+            c.qfloor = x;
+        } else if (k == "qpow") {
+            c.qpow = x;
+        } else {
+            throw std::invalid_argument("MITER_EXP_FABLE: unknown name " + k);
+        }
+        pos = end + 1U;
+    }
+    return c;
+}
+
+inline const Cfg& cfg() {
+    static const Cfg c = parse();
+    return c;
+}
+
+} // namespace miter::exp_fable
