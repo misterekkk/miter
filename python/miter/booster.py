@@ -1100,6 +1100,14 @@ class _BaseMiterEstimator(_SklearnBase):
         n_rows, _ = _check_input_X(X, name=name)
         y = _check_target(y, n_rows, name=name)
         sw_arr = _check_sample_weight(sample_weight, n_rows)
+        if sw_arr is not None and os.environ.get("MITER_EXP_WNORM", "") not in ("", "0"):
+            # MITER_EXP_WNORM=1 (research switch, off by default; audit7-split-weights, V4 triage): the
+            # weights scaled to mean 1 over the rows that hold weight. The engine's noise statistics
+            # (UGAIN=pq, BRD phi / units / WY) assume Var(g) = h at unit weights, so without this the
+            # model depends on the weights' overall scale (x10 moves V4 predictions ~5 % of their sd).
+            if os.environ["MITER_EXP_WNORM"] != "1":
+                raise ValueError("MITER_EXP_WNORM: expected 0 or 1")
+            sw_arr = sw_arr * (np.count_nonzero(sw_arr) / sw_arr.sum())
         # fit(groups=) / fit(time=): checked and encoded before any row is dropped (_keyed.py).
         keys = _keyed.resolve(X, groups, time_key, n_rows)
         self._fitted_on_dataframe = _is_named_frame(X)

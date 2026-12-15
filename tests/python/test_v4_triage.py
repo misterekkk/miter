@@ -81,3 +81,22 @@ def test_v4_hub_step_with_sample_weights(lam: float) -> None:
             p = m.fit(X, y, sample_weight=np.full(len(y), c)).predict(X)
             rmse.append(float(np.sqrt(np.mean((p - y) ** 2))))
     assert rmse[1] < 1.1 * rmse[0], rmse
+
+
+# audit7-split-weights: the V4 noise statistics assume Var(g) = h at unit weights, so the weights' overall scale moved
+# the model (x10: ~5 % of the prediction sd). MITER_EXP_WNORM=1 scales them to mean 1: the model is scale-free.
+def test_v4_wnorm_makes_the_weight_scale_irrelevant() -> None:
+    from sklearn.datasets import load_diabetes
+
+    X, y = load_diabetes(return_X_y=True)
+    w = np.random.default_rng(0).uniform(0.5, 2.0, len(y))
+    preds = {}
+    for tok in ("", "1"):
+        with _env(MITER_EXP_WNORM=tok):
+            for c in (1.0, 10.0):
+                m = MiterRegressor(n_estimators=60, n_jobs=1, random_state=0, early_stopping_rounds=None)
+                preds[tok, c] = m.fit(X, y, sample_weight=c * w).predict(X)
+    assert np.array_equal(preds["1", 1.0], preds["1", 10.0])
+    assert not np.array_equal(preds["", 1.0], preds["", 10.0])  # today: the scale matters
+    with _env(MITER_EXP_WNORM="2"), pytest.raises(ValueError, match="MITER_EXP_WNORM"):
+        MiterRegressor(n_estimators=2).fit(X, y, sample_weight=w)
