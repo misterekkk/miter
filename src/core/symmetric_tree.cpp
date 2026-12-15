@@ -695,6 +695,14 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.hub = true;
         } else if (tok == "f8") {
             cfg.f8 = true;
+        } else if (tok == "wbar") {
+            cfg.wbar = true;
+        } else if (tok == "wpair") {
+            cfg.wpair = true;
+        } else if (tok == "pairmt") {
+            cfg.pairmt = true;
+        } else if (tok == "efbq") {
+            cfg.efbq = true;
         } else if (tok == "ctrnoj") {
             cfg.ctrbrd = cfg.ctrnoj = true; // ctrbrd without the J (Sidak) charge
         } else if (tok == "paircat") {
@@ -714,7 +722,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
                                         "ksmyth, welch, pbox, regfaith, catfix, "
                                         "catanova, paircat, catdf, catpool, catbin, catcomb, "
                                         "ctrbrd, ctrnoj, sbtau, shexbp, "
-                                        "deff, raw, hub, f8, got " +
+                                        "deff, raw, hub, f8, wbar, wpair, pairmt, efbq, got " +
                                         s);
         }
         pos = end + 1U;
@@ -756,6 +764,12 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     }
     if (cfg.paircat && !cfg.pair) {
         throw std::invalid_argument("MITER_EXP_BRD: paircat needs pair");
+    }
+    if (cfg.wbar && !cfg.wy) {
+        throw std::invalid_argument("MITER_EXP_BRD: wbar needs wy (or core)");
+    }
+    if ((cfg.wpair || cfg.pairmt) && !cfg.pair) {
+        throw std::invalid_argument("MITER_EXP_BRD: wpair and pairmt need pair");
     }
     if (cfg.step && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: step needs wy (or core)");
@@ -2199,6 +2213,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // MITER_EXP_BRD=wy / ebdq / bp: per level its net evidence dev_d, posterior q_d and the
     // variances of its main effect and of the interactions below it; the root's variance.
     std::array<double, 8> wy_dev{};
+    // MITER_EXP_BRD_TREE_LOG only: per level 0 = no pair screen, 1 = screened, 2 = pair-seeded.
+    std::array<int, 8> wy_pairf{};
     std::array<double, 8> wy_q{};
     std::array<double, 8> wy_tm2{};
     std::array<double, 8> wy_ti2{};
@@ -3103,6 +3119,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             bool found = false;
             SymSplitChoice ch;
         };
+        // MITER_EXP_BRD=pairmt: the screen on the fit's threads (0: the sequential path).
+        const int pair_nt = sym.brd.pairmt ? std::max(n_threads, 1) : 0;
         const auto pair_run = [&](bool any_u) -> PairRes {
             PairRes res;
             const bool pair_cat = sym.brd.paircat && ds.n_cat_features() > 0U;
@@ -3146,12 +3164,13 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             if (sym.brd.pairall) {
                 pc_sel = exp_pair::select_columns(pc, bins_base, n, rows, is_contiguous, n_root,
                                                   leaf_ids, n_leaves, g_seq, h_seq,
-                                                  sym.ug_phi.data(), leaf_c, min_c);
+                                                  sym.ug_phi.data(), leaf_c, min_c, nullptr,
+                                                  pair_nt);
             }
             const exp_pair::Columns& pcs = sym.brd.pairall ? pc_sel : pc;
             exp_pair::Seed seed =
                 exp_pair::screen(pcs, bins_base, n, rows, is_contiguous, n_root, leaf_ids, n_leaves,
-                                 g_seq, h_seq, sym.ug_phi.data(), leaf_c, min_c);
+                                 g_seq, h_seq, sym.ug_phi.data(), leaf_c, min_c, pair_nt);
             // MITER_EXP_BRD=paircat: the (num, cat) and (cat, cat) pairs after the (num, num)
             // ones (a later kind must beat the best so far strictly), one bar H(all pairs).
             exp_paircat::Result pcr;
@@ -3487,6 +3506,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 // interaction inside the leaves seeds the level with its first column at the
                 // median bin and keeps the lookahead from stopping (sim_brd_v21.py:1315-1341).
                 const PairRes pr = pair_run(false);
+                wy_pairf[d] = pr.found ? 2 : 1;
                 if (pr.found) {
                     if (pr.ch.kind == NodeKind::Categorical) {
                         choice.cat = pr.ch.cat;
@@ -4077,7 +4097,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     fh, "brd_tree stream=%zu tree=%zu grown=%zu g21=%zu kept=%zu khat=%zu ev=%.4g",
                     sym.maxt_stream, tree_index, grown, g21, actual_depth, wy_khat, best_ev);
                 for (std::size_t d = 0; d < grown; ++d) {
-                    (void)std::fprintf(fh, " %.3g/%.3g", wy_dev[d], wy_q[d]);
+                    (void)std::fprintf(fh, " %.3g/%.3g%s", wy_dev[d], wy_q[d],
+                                       (wy_pairf[d] == 2)   ? "/P"
+                                       : (wy_pairf[d] == 1) ? "/s"
+                                                            : "");
                 }
                 (void)std::fprintf(fh, "\n");
                 (void)std::fclose(fh); // NOLINT(cppcoreguidelines-owning-memory)

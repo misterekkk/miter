@@ -342,12 +342,30 @@ struct SymmetricWorkspace {
         // MITER_EXP_BRD=f8 (needs catanova): the R6 F8 pooled form of the ANOVA's Q_a also for
         // squared loss (R = 0), sum_b (sum_l (g~ - h mu))^2 / H_b * (sum_l h w_l / H_b).
         bool f8 = false;
+        // Wide-data fixes (notes/wide_fix_v4, Gemini wide REPORT_2), each its own token:
+        // MITER_EXP_BRD=wbar (needs wy): a level's chance bar is the WY-calibrated u0 = c_null
+        // H(m_eff) itself, and its SBB q uses m_eff: no Storey m_bar, whose ksig term counts the
+        // O(sqrt(m_eff)) sampling noise of the p-value list as signal and lowers the bar on pure
+        // noise (-0.6 nats at p = 10, -3.4 at p = 22215; notes/wide_fix_v4/item1).
+        bool wbar = false;
+        // MITER_EXP_BRD=wpair (needs pair): the pair screen's seeded split takes whichever column
+        // of the winning pair has the larger split gain at its median (ties: the lower column),
+        // not always the lower column index (column-order dependence).
+        bool wpair = false;
+        // MITER_EXP_BRD=pairmt (needs pair; speed, same statistics): the pair screen and pairall's
+        // column selection run on n_jobs threads (pairs / columns split by thread, every sum in
+        // its sequential row order: the same bits).
+        bool pairmt = false;
+        // MITER_EXP_BRD=efbq (speed, needs MITER_EXP_UGAIN): EFB bundles also under UGAIN (each
+        // bundle carries its Q = sum g^2 histogram, expanded like G and H) and the previous-level
+        // histogram budget counts the bins actually kept.
+        bool efbq = false;
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
                    obledge || obltop || ksmyth || welch || pbox || catfix || catanova || paircat ||
                    ctrbrd || ctrnoj || catdf || catpool || catbin || catcomb || sbtau || shexbp ||
-                   deff || raw || hub || f8;
+                   deff || raw || hub || f8 || wbar || wpair || pairmt || efbq;
         }
     } brd;
     // MITER_EXP_BRD=raw: the fit's RELAY RAW depth (0: not chosen) and a depth probe's state
