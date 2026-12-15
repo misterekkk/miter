@@ -318,6 +318,69 @@ def _eval_raw(
     return _core.predict_raw_f64(model, cast(NDArray[np.float64], dense), n_iter, n_jobs)
 
 
+def _check_validation_fraction(value: Any) -> None:
+    """validation_fraction must be None, a float in (0, 1) or an int >= 1 (a number of rows)."""
+    if value is None:
+        return
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"validation_fraction must be None, a float in (0, 1) or an int >= 1, got {value!r}")
+    if isinstance(value, (int, np.integer)):
+        if int(value) < 1:
+            raise ValueError(f"validation_fraction as a number of rows must be >= 1, got {value!r}")
+        return
+    if isinstance(value, (float, np.floating)) and 0.0 < float(value) < 1.0:
+        return
+    raise ValueError(f"validation_fraction must be None, a float in (0, 1) or an int >= 1, got {value!r}")
+
+
+def _validation_split(
+    n_rows: int, value: float | int, random_state: int, classes: NDArray[np.float64] | None
+) -> tuple[NDArray[np.intp], NDArray[np.intp]]:
+    """(training rows, validation rows), each in the original row order, for validation_fraction.
+
+    `value` is a fraction in (0, 1) or a number of rows. With `classes` (the encoded class of each
+    row) the split is stratified: every class gets its share of the validation rows (largest
+    remainder, so the total is exact) but keeps at least one training row. The rows are drawn with
+    numpy's default generator seeded with `random_state`: the same data and seed give the same split
+    on every platform, with or without scikit-learn.
+    """
+    if isinstance(value, (int, np.integer)):
+        n_val = int(value)
+    else:
+        n_val = int(np.floor(float(value) * n_rows + 0.5))
+    if n_val < 1 or n_val > n_rows - 1:
+        raise ValueError(
+            f"validation_fraction={value!r} gives {n_val} validation rows out of {n_rows}: at least "
+            "one validation row and one training row are needed"
+        )
+    rng = np.random.default_rng(int(random_state))
+    if classes is None:
+        val = np.sort(rng.permutation(n_rows)[:n_val])
+    else:
+        labels, inverse, counts = np.unique(classes, return_inverse=True, return_counts=True)
+        inverse = inverse.reshape(-1)
+        quota = counts * (n_val / n_rows)
+        take = np.floor(quota).astype(np.int64)
+        left = n_val - int(take.sum())
+        if left > 0:  # largest remainders first; ties by class order (stable sort)
+            order = np.argsort(-(quota - take), kind="stable")
+            take[order[:left]] += 1
+        take = np.minimum(take, counts - 1)  # every class keeps a training row
+        if int(take.sum()) < 1:
+            raise ValueError(
+                f"validation_fraction={value!r} leaves no validation row: every class "
+                f"({len(labels)}) has too few rows to give one and keep one for training"
+            )
+        parts = []
+        for c in range(len(labels)):
+            rows = np.flatnonzero(inverse == c)
+            parts.append(rows[rng.permutation(len(rows))[: int(take[c])]])
+        val = np.sort(np.concatenate(parts))
+    is_val = np.zeros(n_rows, dtype=bool)
+    is_val[val] = True
+    return np.flatnonzero(~is_val), np.flatnonzero(is_val)
+
+
 def _resolve_honest_min_depth(value: Any) -> int:
     """honest_min_depth -> the core value: -1 off, -2 auto, 0..8 on.
 
@@ -500,6 +563,9 @@ def _estimator_params_from_core(model: _core.Model) -> dict[str, Any]:
         }.get(p.multiclass_trees, "auto"),
         honest_min_depth=honest,
         record_train_loss=False,
+        # Not a core parameter: None (the default) is given back, so a default fit stores nothing
+        # and its model file is unchanged; another value is stored (_estimator_params_to_store).
+        validation_fraction=None,
     )
 
 
@@ -797,6 +863,7 @@ class _BaseMiterEstimator(_SklearnBase):
         early_stopping_rounds: int | str | None = 50,
         early_stopping_rate: float = 0.0,
         early_stopping_offset: int = 0,
+        validation_fraction: float | int | None = None,
         time_limit: float | None = None,
         record_train_loss: bool = False,
         n_jobs: int = -1,
@@ -839,6 +906,7 @@ class _BaseMiterEstimator(_SklearnBase):
         self.early_stopping_rounds = early_stopping_rounds
         self.early_stopping_rate = early_stopping_rate
         self.early_stopping_offset = early_stopping_offset
+        self.validation_fraction = validation_fraction
         self.time_limit = time_limit
         self.record_train_loss = record_train_loss
         self.n_jobs = n_jobs
@@ -902,6 +970,7 @@ class _BaseMiterEstimator(_SklearnBase):
             raise ValueError(f"early_stopping_rate must be finite and >= 0, got {self.early_stopping_rate!r}")
         p.early_stopping_rate = float(self.early_stopping_rate)
         p.early_stopping_offset = _int_param("early_stopping_offset", self.early_stopping_offset, lo=0)
+        _check_validation_fraction(self.validation_fraction)
         if self.time_limit is None:
             p.time_limit = 0.0
         else:
@@ -1038,6 +1107,37 @@ class _BaseMiterEstimator(_SklearnBase):
             sw_arr = np.ascontiguousarray(sw_arr[keep])
             n_rows = int(keep.sum())
         y_arr = self._encode_targets(y, is_fit=True)
+        # validation_fraction: hold out part of the training rows as the validation set of early
+        # stopping when no eval_set is given (scikit-learn's Pipeline, cross_val_score and
+        # GridSearchCV cannot pass one). Off by default. The split comes before the bins are
+        # fitted, so the held-out rows shape nothing but the stopping round.
+        X_holdout: Any = None
+        y_holdout: NDArray[np.float64] | None = None
+        w_holdout: NDArray[np.float64] | None = None
+        if self.validation_fraction is not None:
+            if eval_set:
+                pass  # the given eval_set is the validation set; nothing is held out
+            elif params.early_stopping_rounds <= 0:
+                warnings.warn(
+                    f"validation_fraction={self.validation_fraction!r} has no effect with "
+                    "early_stopping_rounds=None: no rows are held out and all n_estimators rounds "
+                    "are built on every training row",
+                    UserWarning,
+                    stacklevel=3,
+                )
+            else:
+                classes = y_arr if self._objective != _core.Objective.Regression else None
+                tr, va = _validation_split(n_rows, self.validation_fraction, params.random_state, classes)
+                if self._fitted_on_dataframe:
+                    X_holdout, X = X.iloc[va], X.iloc[tr]
+                else:
+                    X_arr = np.asarray(X)
+                    X_holdout, X = X_arr[va], X_arr[tr]
+                y_holdout, y_arr = y_arr[va], np.ascontiguousarray(y_arr[tr])
+                if sw_arr is not None:
+                    w_holdout, sw_arr = np.ascontiguousarray(sw_arr[va]), np.ascontiguousarray(sw_arr[tr])
+                n_rows = len(tr)
+        self.n_validation_rows_ = 0 if y_holdout is None else len(y_holdout)
         if self.early_stopping_rounds == "adaptive":
             params.early_stopping_rounds, params.early_stopping_rate, params.early_stopping_offset = (
                 adaptive_early_stopping(n_rows)
@@ -1056,12 +1156,13 @@ class _BaseMiterEstimator(_SklearnBase):
             quantizer_mode=self.quantizer,
         )
 
-        if not eval_set and params.early_stopping_rounds > 0:
+        if not eval_set and X_holdout is None and params.early_stopping_rounds > 0:
             warnings.warn(
                 f"early_stopping_rounds={self.early_stopping_rounds!r} has no effect without an "
                 f"eval_set: all n_estimators={self.n_estimators} rounds are built (or until "
-                "time_limit). Pass eval_set=[(X_val, y_val)] to stop early, or "
-                "early_stopping_rounds=None to train every round without this warning.",
+                "time_limit). Pass eval_set=[(X_val, y_val)] or set validation_fraction (e.g. 0.1, "
+                "rows held out of X) to stop early, or early_stopping_rounds=None to train every "
+                "round without this warning.",
                 UserWarning,
                 stacklevel=3,
             )
@@ -1076,6 +1177,9 @@ class _BaseMiterEstimator(_SklearnBase):
             y_val = _check_target(y_val, n_val, name=name)
             valid_ds_inner = ds.transform(X_val)._inner
             y_val_arr = self._encode_targets(y_val, is_fit=False)
+        elif X_holdout is not None:
+            valid_ds_inner = ds.transform(X_holdout)._inner
+            y_val_arr = y_holdout
 
         if self.grow_policy == "leafwise" and _lr_scale == 1.0:  # once per fit, not again for a refit
             _warn_exp_switches_leafwise()
@@ -1087,7 +1191,7 @@ class _BaseMiterEstimator(_SklearnBase):
                     n_cls,
                     params,
                     sw_arr is not None,
-                    bool(eval_set),
+                    bool(eval_set) or X_holdout is not None,
                     any(ds.is_categorical),
                     n_rows,
                 )
@@ -1099,7 +1203,7 @@ class _BaseMiterEstimator(_SklearnBase):
             sw_arr,
             valid_ds_inner,
             y_val_arr,
-            None,
+            w_holdout,
             params,
         )
         self._model = result.model
@@ -1298,6 +1402,9 @@ class _BaseMiterEstimator(_SklearnBase):
     def __setstate__(self, state: dict[str, Any]) -> None:
         state = dict(state)
         state.pop("_train_scores_", None)  # held by pickles of earlier versions; no longer kept
+        # Pickled before validation_fraction existed: None is the behaviour such a fit had.
+        if "n_estimators" in state:
+            state.setdefault("validation_fraction", None)
         model_json = state.pop("_model_json", None)
         # An estimator pickled by an older miter lacks the parameters added since; without them
         # repr, get_params, clone and fit raise AttributeError. Each gets the value that gives the
@@ -1407,7 +1514,9 @@ _CLASS_DOC = """{summary}
     imputation, and the model is the same for any ``n_jobs``.
 
     The parameters most worth setting: ``n_estimators`` (5000) with ``eval_set`` in ``fit`` and
-    ``early_stopping_rounds`` (50); ``learning_rate`` (0.05); ``max_depth`` (-1: 5 / 6 / 8 for symmetric
+    ``early_stopping_rounds`` (50), or ``validation_fraction`` (e.g. 0.1) where ``fit`` gets no
+    ``eval_set`` (scikit-learn ``Pipeline``, ``cross_val_score``, ``GridSearchCV``);
+    ``learning_rate`` (0.05); ``max_depth`` (-1: 5 / 6 / 8 for symmetric
     trees below 5,000 / below 20,000 / from 20,000 training rows); ``grow_policy``; ``n_jobs`` (-1: all cores); ``random_state``. Every parameter is
     listed in the Parameters guide (https://misterekkk.github.io/miter/guides/parameters/).
 
@@ -1415,6 +1524,8 @@ _CLASS_DOC = """{summary}
     --------------------------
 {attributes}    best_iteration_ : int
         Rounds used by ``predict`` (the best round with early stopping, else all rounds).
+    n_validation_rows_ : int
+        Training rows held out by ``validation_fraction`` (0 without it).
     n_features_in_ : int
     feature_names_in_ : ndarray of str
         Column names, when fitted on a DataFrame.
@@ -1436,18 +1547,23 @@ _FIT_DOC = """Fit the model.
         X : array-like or pandas DataFrame of shape (n_samples, n_features)
             Numeric columns (NaN = missing; nullable and datetime columns are read as numbers) and
             categorical columns. A string column must be marked as categorical
-            (``categorical_feature`` or ``astype("category")``).
+            (``categorical_feature``, ``categorical_feature="infer"`` or ``astype("category")``).
         y : array-like of shape (n_samples,)
             {target}
         sample_weight : array-like of shape (n_samples,), optional
             Non-negative row weights, used as given (not normalised). Rows of weight 0 are dropped.
         eval_set : list of one (X_val, y_val) pair, optional
             Validation data for early stopping (``early_stopping_rounds``) and ``val_loss_``.
-            Without it every one of ``n_estimators`` rounds is built, and ``fit`` warns if
-            ``early_stopping_rounds`` is set.
-        categorical_feature : "auto", list of int or str, or None
-            "auto": pandas ``category`` columns; a list: those columns (by index or name); None:
-            no categorical feature.
+            Without it, ``validation_fraction`` (off by default) holds out part of ``X`` (stratified
+            by class for a classifier, drawn with ``random_state``) for the same purpose; with
+            neither, every one of ``n_estimators`` rounds is built, and ``fit`` warns if
+            ``early_stopping_rounds`` is set. A given ``eval_set`` takes precedence over
+            ``validation_fraction``.
+        categorical_feature : "auto", "infer", list of int or str, or None
+            "auto": pandas ``category`` columns; "infer": those and every text column (pandas
+            string dtype, or str / object values that cannot be read as numbers; numeric strings,
+            booleans and dates stay numeric); a list: those columns (by index or name); None: no
+            categorical feature.
 
         Returns
         -------

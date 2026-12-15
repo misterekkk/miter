@@ -20,9 +20,13 @@ frequent categories of each feature get their own code; the rest, and categories
 training, share one `OTHER` code. At prediction time both are handled exactly as in training.
 `min_data_per_group` does not merge categories here: it applies in the split search below.
 
-Only `category` columns are detected automatically. A plain string column (`object`, or pandas'
-`string` / `str` dtype) is not: `fit` raises a `ValueError` that names the column and suggests
-`categorical_feature=["city"]` or `.astype("category")`.
+By default (`categorical_feature="auto"`) only `category` columns are detected. A plain string
+column (`object`, or pandas' `string` / `str` dtype) is not: `fit` raises a `ValueError` that
+names the column and suggests `categorical_feature=["city"]`, `.astype("category")` or
+`categorical_feature="infer"`. With `"infer"`, every text column is categorical too: pandas
+`string` columns and `object` / numpy string columns whose values cannot be read as numbers.
+Columns that `"auto"` reads as numbers stay numeric under `"infer"` (numeric strings such as
+`"3"`, booleans, dates), and other non-numeric dtypes (periods) still raise.
 
 ## Other column types
 
