@@ -61,6 +61,10 @@ struct Config {
     bool xmp = false;
     bool damp = false;
     bool b6 = false;
+    // orthev (research token outside "all"; V4 audit #12): the orthogonal-complement check adds its
+    // log Bayes factor to the level's posterior odds, q / (q + (1 - q) e^-lbf), instead of
+    // 1 - (1 - q)(1 - sbb(u, 1)), whose sbb(u, 1) >= 1/2 floored every level at 1/2 when C < K - 1.
+    bool orthev = false;
 };
 
 inline Config parse_config(const char* v) {
@@ -91,11 +95,13 @@ inline Config parse_config(const char* v) {
             c.damp = true;
         } else if (tok == "b6") {
             c.b6 = true;
+        } else if (tok == "orthev") {
+            c.orthev = true;
         } else if (tok == "all") {
             c.fisher = c.f3 = c.b3 = c.ipi = c.freeze = c.xmp = c.damp = c.b6 = true;
         } else {
             throw std::invalid_argument("MITER_EXP_MCR6: expected 0, all or a comma list of on, "
-                                        "fisher, f3, b3, ipi, freeze, xmp, damp, b6, got " +
+                                        "fisher, f3, b3, ipi, freeze, xmp, damp, b6, orthev, got " +
                                         s);
         }
         pos = end + 1U;
@@ -2087,7 +2093,12 @@ inline std::vector<double> tree_leaves(const LeafInput& in, const Config& cfg,
             bool has = false;
             const double u = partition_u(fp, n, lid[d].data(), gor[d].data(), std::size_t{1} << d,
                                          in.sandwich[d] != 0, has);
-            if (has) {
+            if (has && cfg.orthev) {
+                const double lbf = (u > 1.0) ? u - 1.0 - detm::log_det(u) : 0.0;
+                const double q = q_out[d];
+                q_out[d] = (lbf >= 700.0) ? ((q > 0.0) ? 1.0 : 0.0)
+                                          : q / (q + (1.0 - q) * detm::exp_det(-lbf));
+            } else if (has) {
                 const double qo = exp_brd::sbb_q(u, 1.0);
                 q_out[d] = 1.0 - (1.0 - q_out[d]) * (1.0 - qo);
             }

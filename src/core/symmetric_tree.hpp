@@ -357,12 +357,24 @@ struct SymmetricWorkspace {
         // MC_R6 channels) gets the unit prior the leaves use, lam_u = sup h x mean w (1 squared
         // loss, 1/4 binary, 1/2 softmax), i.e. lambda_l2 = 1 whatever the user set.
         bool nolam = false;
+        // MITER_EXP_BRD=rawmono (needs raw; V4 audit #5, tracker #50): RAW's depth is monotone in
+        // the evidence, k = max(min(2, cap), chain) when fewer than two levels pass (SPEC: one passed
+        // level gives chain = 1 < the no-pass reserve min(2, cap)).
+        bool rawmono = false;
+        // MITER_EXP_BRD=rawnores (needs raw; owner 2026-12-16, E2): no reserve depth. When no level
+        // passes, k = chain = 1: the depth comes from the evidence alone, and the absence of evidence
+        // is left to the leaf shrinkage (q tau^2), so a no-evidence fit is shallow and heavily shrunk.
+        bool rawnores = false;
+        // MITER_EXP_BRD=nominh (needs wy; V4 audit #6): no min_sum_hessian_in_leaf in the wy and
+        // MC_R6 trees. One child side under the floor vetoed the candidate for the whole symmetric
+        // level (every K = 3 MC_R6 tree, binary on separable data); the R6 spec has no such floor.
+        bool nominh = false;
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
                    obledge || obltop || ksmyth || welch || pbox || catfix || catanova || paircat ||
                    ctrbrd || ctrnoj || catdf || catpool || catbin || catcomb || sbtau || shexbp ||
-                   deff || raw || hub || f8 || nolam;
+                   deff || raw || hub || f8 || nolam || rawmono || rawnores || nominh;
         }
     } brd;
     // MITER_EXP_BRD=raw: the fit's RELAY RAW depth (0: not chosen) and a depth probe's state

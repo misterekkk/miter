@@ -28,6 +28,8 @@ from typing import Any
 import numpy as np
 
 _TOKENS = ("cf2", "b1", "b2", "f1", "f5")
+# Research tokens outside "all" (prereg arms): g0 = the trees' own gate (V4 audit #2, notes/bug_triage_v4/REPORT_2.md).
+_EXTRA = ("g0",)
 N_CAP = 1000
 LR_INNER = 0.15
 
@@ -39,9 +41,11 @@ def tokens() -> set[str]:
     toks = {t.strip() for t in raw.split(",") if t.strip()}
     if "all" in toks:
         toks = set(_TOKENS)
-    bad = toks - set(_TOKENS)
+    bad = toks - set(_TOKENS) - set(_EXTRA)
     if bad:
-        raise ValueError(f"MITER_EXP_L10: unknown tokens {sorted(bad)}; expected all or a comma list of {_TOKENS}")
+        raise ValueError(
+            f"MITER_EXP_L10: unknown tokens {sorted(bad)}; expected all or a comma list of {_TOKENS + _EXTRA}"
+        )
     return toks
 
 
@@ -354,6 +358,7 @@ def run(
     f_a, f_b = stratified_folds(y_arr, seed, task)
     oof_f = np.zeros(n)
     oof_g = np.zeros(n)
+    oof_c = np.zeros(n)  # g0: the constant model fitted on the other half
     best_full = int(est.best_iteration_)
     for tr, ho in ((f_a, f_b), (f_b, f_a)):
         inner = est.__class__(**est.get_params())
@@ -373,6 +378,12 @@ def run(
             warnings.simplefilter("ignore")
             inner.fit(Xtr, np.asarray(y_orig)[tr], categorical_feature=categorical_feature, **kw)
         oof_f[ho] = inner._predict_raw(_take(X, ho))
+        ytr = y_arr[tr]
+        if task == "bin":
+            d_tr = float(np.clip(np.mean(ytr), 0.5 / len(tr), 1.0 - 0.5 / len(tr)))
+            oof_c[ho] = math.log(d_tr / (1.0 - d_tr))
+        else:
+            oof_c[ho] = float(np.mean(ytr))
         fk = _Features(Xtr, is_cat)
         xn_tr, xc_tr = fk.transform(Xtr, unknown_own=f5)
         xn_ho, xc_ho = fk.transform(_take(X, ho), unknown_own=f5)
@@ -400,7 +411,18 @@ def run(
         se = float(np.std(dl, ddof=1)) / math.sqrt(max(n, 1))
         t_diff = -float(np.mean(dl)) / se if se > 1e-15 * (1.0 if task == "bin" else vref) else 0.0
     accepted = bool(w > 0.0 and t_diff > 1.0)
+    # g0 (research token, V4 audit #2): the blend is calibrated against the cross-fitted trees, so the trees must
+    # first beat the constant model by the gate's own rule (t > 1 on the per-row loss differences). On pure
+    # noise the fixed-budget inner trees overfit (log loss 0.70 vs 0.65), and any near-flat kernel passed.
+    t_trees = 0.0
+    if "g0" in toks:
+        dc = _row_loss(task, y_arr, oof_f) - _row_loss(task, y_arr, oof_c)
+        sc = float(np.std(dc, ddof=1)) / math.sqrt(max(n, 1))
+        floor = 1e-15 * (1.0 if task == "bin" else float(np.var(y_arr)) or 1.0)
+        t_trees = -float(np.mean(dc)) / sc if sc > floor else 0.0
+        accepted = accepted and t_trees > 1.0
     return dict(w_raw=float(w), w=float(w) if accepted else 0.0, r=r, t_diff=float(t_diff), accepted=accepted,
+                t_trees=float(t_trees),
                 feats=feats if accepted else None, prior=full if accepted else None, f5=f5, a=float(full.a))
 
 
