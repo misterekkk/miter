@@ -3416,7 +3416,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             // MITER_EXP_BRD=ctrbrd: the charged CTR family is one more test than the shadows saw.
             const double meff_ctr =
                 (ctrbrd && allow_ctr && n_cat_act > 0U) ? cal.meff + 1.0 : cal.meff;
-            const double m_bar = exp_brd::storey_mbar(sym.brd_lps, meff_ctr);
+            // MITER_EXP_BRD=wbar: m_bar = m_eff, so the bar is the WY-calibrated u0 (c_null H(m_eff);
+            // + 1 family under ctrbrd) and q uses the same count; Storey's ksig counts the
+            // sampling noise of the p-value list as signal and lowers the bar on pure noise.
+            const double m_bar =
+                sym.brd.wbar ? meff_ctr : exp_brd::storey_mbar(sym.brd_lps, meff_ctr);
             const double null_bar = cal.c_null * exp_brd::harmonic_H(m_bar);
             const auto lp_of = [&](exp_a1::Family fam, double k, double gain) {
                 if (!(a1_nu > 0.0)) {
