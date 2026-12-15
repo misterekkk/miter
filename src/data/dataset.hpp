@@ -154,20 +154,6 @@ public:
     [[nodiscard]] std::size_t n_fine_cols() const noexcept { return n_fine_cols_; }
     static constexpr std::size_t kMaxFineCells = 100000000U; // 400 MB of int32
 
-    /// Row structure for fit(groups=, time=) (API from exp/gtkey 806670a; R6 keyed lever 2 reads it
-    /// under MITER_EXP_KEYED). groups: dense group ids 0..n_groups-1 (one per row) or empty;
-    /// time: dense time ranks 0..T-1 (equal time = equal rank) or empty. Throws
-    /// std::invalid_argument on a length mismatch or an id out of range.
-    void set_row_structure(std::vector<std::uint32_t> groups, std::uint32_t n_groups,
-                           std::vector<std::uint32_t> time_rank);
-    [[nodiscard]] const std::vector<std::uint32_t>& row_groups() const noexcept {
-        return row_groups_;
-    }
-    [[nodiscard]] std::uint32_t n_groups() const noexcept { return n_groups_; }
-    [[nodiscard]] const std::vector<std::uint32_t>& row_time() const noexcept { return row_time_; }
-    [[nodiscard]] bool has_groups() const noexcept { return !row_groups_.empty(); }
-    [[nodiscard]] bool has_time() const noexcept { return !row_time_.empty(); }
-
 private:
     static Dataset fit_mixed_core(std::size_t n_rows, std::vector<FeatureKind> kinds,
                                   std::vector<std::string> feature_names,
@@ -176,9 +162,6 @@ private:
                                   const DataConfig& cfg, std::size_t n_dual);
 
     std::size_t n_rows_ = 0;
-    std::vector<std::uint32_t> row_groups_;
-    std::uint32_t n_groups_ = 0U;
-    std::vector<std::uint32_t> row_time_;
     std::size_t n_features_ = 0;
     std::size_t n_num_features_ = 0;
     std::size_t n_cat_features_ = 0;

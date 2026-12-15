@@ -357,9 +357,6 @@ struct SymmetricWorkspace {
     std::size_t raw_depth = 0U;
     std::string raw_log; // the selection's levels, one line (TrainResult::raw_info)
     bool raw_probe = false;
-    /// MITER_EXP_KEYED (R6 keyed lever 2): the RAW and WY nulls of a fit given groups= / time=
-    /// are the projected null (core/exp_keyed.hpp) instead of row permutations.
-    bool keyed = false;
     std::size_t raw_level = 0U;
     std::shared_ptr<void> raw_state;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth

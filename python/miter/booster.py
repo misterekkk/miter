@@ -6,7 +6,7 @@ import inspect
 import json
 import os
 import threading
-import time as _time
+import time
 import warnings
 from collections.abc import Sequence
 from typing import Any, cast
@@ -14,7 +14,7 @@ from typing import Any, cast
 import numpy as np
 from numpy.typing import NDArray
 
-from miter import _core, _l10, _structure
+from miter import _core, _l10
 
 try:  # scikit-learn is optional: with it the estimators are real sklearn estimators
     from sklearn.base import BaseEstimator as _SklearnBase
@@ -1084,14 +1084,12 @@ class _BaseMiterEstimator(_SklearnBase):
         sample_weight: Any = None,
         eval_set: Sequence[tuple[Any, Any]] | None = None,
         categorical_feature: str | Sequence[int | str] | None = "infer",
-        groups: Any = None,
-        time: Any = None,
         _lr_scale: float = 1.0,
         _time_limit: float | None = None,
     ) -> _core.TrainResult:
         X = _as_arrow_frame(X)  # Arrow input is read once (a stream cannot be read again)
         given = (X, y, sample_weight)
-        t_start = _time.monotonic()
+        t_start = time.monotonic()
         params = self._build_params()
         params.learning_rate *= _lr_scale  # MITER_EXP_STEP=refit's second fit (research switch)
         if _time_limit is not None:
@@ -1100,13 +1098,6 @@ class _BaseMiterEstimator(_SklearnBase):
         n_rows, _ = _check_input_X(X, name=name)
         y = _check_target(y, n_rows, name=name)
         sw_arr = _check_sample_weight(sample_weight, n_rows)
-        # fit(groups=, time=): checked and encoded before any row is dropped (miter/_structure.py).
-        struct = _structure.resolve(X, groups, time, n_rows)
-        keyed = os.environ.get("MITER_EXP_KEYED", "") not in ("", "0")
-        has_keys = struct["group_ids"] is not None or struct["time_rank"] is not None
-        if keyed and has_keys:
-            if struct["group_ids"] is not None and struct["time_rank"] is not None:
-                raise ValueError("MITER_EXP_KEYED: give groups= or time=, not both")
         self._fitted_on_dataframe = _is_named_frame(X)
         if self._fitted_on_dataframe:
             cols = [str(c) for c in X.columns]
@@ -1124,11 +1115,7 @@ class _BaseMiterEstimator(_SklearnBase):
             y = y[keep]
             sw_arr = np.ascontiguousarray(sw_arr[keep])
             n_rows = int(keep.sum())
-            struct = _structure.subset(struct, keep)
         y_arr = self._encode_targets(y, is_fit=True)
-        if keyed and has_keys and self._objective == _core.Objective.Multiclass:
-            raise ValueError("MITER_EXP_KEYED: keyed multiclass fits are not specified (R6 SPEC); "
-                             "drop groups= / time= or the switch")
         # validation_fraction: hold out part of the training rows as the validation set of early
         # stopping when no eval_set is given (scikit-learn's Pipeline, cross_val_score and
         # GridSearchCV cannot pass one). Off by default. The split comes before the bins are
@@ -1159,10 +1146,6 @@ class _BaseMiterEstimator(_SklearnBase):
                 if sw_arr is not None:
                     w_holdout, sw_arr = np.ascontiguousarray(sw_arr[va]), np.ascontiguousarray(sw_arr[tr])
                 n_rows = len(tr)
-                if has_keys:
-                    trm = np.zeros(len(tr) + len(va), dtype=bool)
-                    trm[tr] = True
-                    struct = _structure.subset(struct, trm)
         self.n_validation_rows_ = 0 if y_holdout is None else len(y_holdout)
         if self.early_stopping_rounds == "adaptive":
             params.early_stopping_rounds, params.early_stopping_rate, params.early_stopping_offset = (
@@ -1181,18 +1164,6 @@ class _BaseMiterEstimator(_SklearnBase):
             n_jobs=int(self.n_jobs),
             quantizer_mode=self.quantizer,
         )
-        if has_keys:
-            empty = np.zeros(0, dtype=np.uint32)
-            ds._inner.set_row_structure(
-                struct["group_ids"] if struct["group_ids"] is not None else empty,
-                int(struct["n_groups"]),
-                struct["time_rank"] if struct["time_rank"] is not None else empty,
-            )
-        self.fit_report_ = {
-            "groups": int(struct["n_groups"]) if struct["group_ids"] is not None else None,
-            "time": int(struct["time_rank"].max()) + 1 if struct["time_rank"] is not None else None,
-            "keyed_null": bool(keyed and has_keys),
-        }
 
         if not eval_set and X_holdout is None and params.early_stopping_rounds > 0:
             warnings.warn(
@@ -1271,7 +1242,6 @@ class _BaseMiterEstimator(_SklearnBase):
             and _lr_scale == 1.0
             and not getattr(self, "_l10_inner", False)
             and sw_arr is None
-            and not has_keys  # SPEC: no row-stratified CF2 with keys
             and self._objective in (_core.Objective.Binary, _core.Objective.Regression)
         ):
             # MITER_EXP_L10 (research switch): R6 lever 10's cross-fitted kernel blend (_l10.py).
@@ -1299,7 +1269,7 @@ class _BaseMiterEstimator(_SklearnBase):
             # another fit as long as the first, and gets only that (it took up to 2 x time_limit).
             left = None
             if self.step_refit_ and params.time_limit > 0.0:
-                spent = _time.monotonic() - t_start
+                spent = time.monotonic() - t_start
                 left = params.time_limit - spent
                 self.step_refit_ = left >= spent
             if self.step_refit_:
@@ -1309,8 +1279,6 @@ class _BaseMiterEstimator(_SklearnBase):
                     sample_weight=given[2],
                     eval_set=eval_set,
                     categorical_feature=categorical_feature,
-                    groups=groups,
-                    time=time,
                     _lr_scale=2.0,
                     _time_limit=left,
                 )
@@ -1616,15 +1584,6 @@ _FIT_DOC = """Fit the model.
             string dtype, or str / object values that cannot be read as numbers; numeric strings,
             booleans and dates stay numeric); a list: those columns (by index or name); None: no
             categorical feature.
-        groups : array-like of shape (n_samples,) or column name, optional
-            Group of each row (patient, site, user, ...): prediction rows come from groups not seen
-            in training. A column name keeps the column as a feature; missing values are
-            rejected. Research switch ``MITER_EXP_KEYED`` (R6 keyed lever 2): the depth and split
-            nulls flip whole groups (projected null). Without the switch the model is unchanged.
-        time : array-like of shape (n_samples,) or column name, optional
-            Time of each row (numeric or datetime): prediction rows come later. With
-            ``MITER_EXP_KEYED`` the nulls flip blocks of consecutive eras (Politis-White block
-            length). No holdout is created: pass ``eval_set``. ``fit_report_`` records the keys.
 
         Returns
         -------
@@ -1670,8 +1629,6 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
         sample_weight: Any = None,
         eval_set: Sequence[tuple[Any, Any]] | None = None,
         categorical_feature: str | Sequence[int | str] | None = "infer",
-        groups: Any = None,
-        time: Any = None,
     ) -> MiterRegressor:
         self._fit_impl(
             X,
@@ -1679,8 +1636,6 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
             sample_weight=sample_weight,
             eval_set=eval_set,
             categorical_feature=categorical_feature,
-            groups=groups,
-            time=time,
         )
         return self
 
@@ -1768,8 +1723,6 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
         sample_weight: Any = None,
         eval_set: Sequence[tuple[Any, Any]] | None = None,
         categorical_feature: str | Sequence[int | str] | None = "infer",
-        groups: Any = None,
-        time: Any = None,
     ) -> MiterClassifier:
         self._fit_impl(
             X,
@@ -1777,8 +1730,6 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
             sample_weight=sample_weight,
             eval_set=eval_set,
             categorical_feature=categorical_feature,
-            groups=groups,
-            time=time,
         )
         # The class labels go into the model file, so that load_model restores classes_.
         labels = _class_labels_to_text(np.asarray(self.classes_))
