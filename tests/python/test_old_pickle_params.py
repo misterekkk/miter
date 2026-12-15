@@ -7,8 +7,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-
-from miter import MiterClassifier, MiterRegressor
+from miter import MiterClassifier
 
 sklearn = pytest.importorskip("sklearn")
 from sklearn.base import clone  # noqa: E402
