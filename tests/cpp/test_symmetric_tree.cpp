@@ -588,3 +588,65 @@ TEST(SymmetricTree, SampledObliqueRefitEqualsFullSearchForOneDirection) {
     }
     set_test_env("MITER_EXP_OBL_QBINS", nullptr);
 }
+
+// MITER_EXP_BRD=wy under bagging (bug 2026-12-15, notes/bug_bp_bagging/): the Westfall-Young
+// shadows permute the bag's own rows. Their (g, h) buffers were sized to the bag but written for
+// every row (heap overflow; with BRD=bp it crashed), and the permutation drew gradients from
+// out-of-bag rows. Now the tree must not depend on the out-of-bag rows' gradients at all.
+TEST(SymmetricTree, WyShadowsUnderBaggingUseOnlyTheBag) {
+    constexpr std::size_t kN = 400U;
+    constexpr std::size_t kP = 4U;
+    std::mt19937_64 rng(7U);
+    std::normal_distribution<double> nd(0.0, 1.0);
+    std::vector<double> X(kN * kP);
+    std::vector<float> g(kN);
+    std::vector<float> h(kN, 1.0F);
+    for (std::size_t i = 0; i < kN; ++i) {
+        for (std::size_t j = 0; j < kP; ++j) {
+            X[i * kP + j] = nd(rng);
+        }
+        g[i] = static_cast<float>(-(X[i * kP] + 0.5 * X[i * kP + 1] + 0.5 * nd(rng)));
+    }
+    const auto ds = miter::Dataset::fit_numeric(X.data(), kN, kP, false);
+    miter::Params prm{};
+    prm.grow_policy = miter::GrowPolicy::Symmetric;
+    prm.max_depth = 4;
+    prm.m_mult = 0;
+    prm.n_jobs = 1;
+    prm.lambda_l2 = 1.0;
+    prm.bagging_fraction = 0.6;
+    set_test_env("MITER_EXP_UGAIN", "pq");
+    set_test_env("MITER_EXP_BRD", "wy");
+    std::vector<std::uint32_t> oob;
+    const auto grow = [&](const std::vector<float>& gg) {
+        miter::TreeWorkspace ws;
+        ws.prepare(ds, prm);
+        std::vector<double> scores(kN, 0.0);
+        miter::Tree t = miter::grow_tree(ds, gg.data(), h.data(), prm, 0U, ws, scores.data());
+        oob = ws.oob_rows;
+        return t;
+    };
+    const miter::Tree a = grow(g);
+    ASSERT_FALSE(oob.empty());
+    std::vector<float> g2 = g;
+    for (std::size_t i = 0; i < oob.size(); ++i) {
+        g2[oob[i]] = (i % 2U == 0U) ? 40.0F : -40.0F; // out-of-bag outliers: no effect wanted
+    }
+    const miter::Tree b = grow(g2);
+    set_test_env("MITER_EXP_BRD", nullptr);
+    set_test_env("MITER_EXP_UGAIN", nullptr);
+    std::size_t n_split = 0U;
+    ASSERT_EQ(a.nodes.size(), b.nodes.size());
+    for (std::size_t i = 0; i < a.nodes.size(); ++i) {
+        EXPECT_EQ(a.nodes[i].kind, b.nodes[i].kind) << "node " << i;
+        EXPECT_EQ(a.nodes[i].feature, b.nodes[i].feature) << "node " << i;
+        EXPECT_EQ(a.nodes[i].threshold_u16, b.nodes[i].threshold_u16) << "node " << i;
+        EXPECT_EQ(a.nodes[i].leaf_value, b.nodes[i].leaf_value) << "node " << i;
+        n_split += (a.nodes[i].kind != miter::NodeKind::Leaf) ? 1U : 0U;
+    }
+    ASSERT_EQ(a.leaf_values.size(), b.leaf_values.size());
+    for (std::size_t i = 0; i < a.leaf_values.size(); ++i) {
+        EXPECT_EQ(a.leaf_values[i], b.leaf_values[i]) << "leaf " << i;
+    }
+    EXPECT_GT(n_split + (a.leaf_values.size() > 1U ? 1U : 0U), 0U) << "the tree has no split";
+}

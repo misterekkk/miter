@@ -485,3 +485,26 @@ def test_obl_acts_and_is_thread_count_independent(ugain: bool) -> None:
         out.append(m.predict_proba(X))
     np.testing.assert_array_equal(out[0], out[1])
     assert not np.array_equal(out[0], out[2])
+
+
+@pytest.mark.parametrize("kind", ["bin", "reg"])
+def test_wy_bp_bagging_no_corruption(kind: str) -> None:
+    """Bug 2026-12-15 (notes/bug_bp_bagging/): with bagging_fraction < 1 the WY shadows' (g, h)
+    buffers were sized to the bag but written for every row (heap overflow; with BRD=bp the fit
+    crashed with SIGTRAP / SEGV). The shadows now permute the bag's own rows: fits run and repeat."""
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(160, 13))
+    s = X[:, 0] + rng.normal(size=160)
+    y = (s > 0).astype(int) if kind == "bin" else s
+    est = MiterClassifier if kind == "bin" else MiterRegressor
+    env = {"MITER_EXP_UGAIN": "pq", "MITER_EXP_BRD": "wy,bp"}
+    with _env(env), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        preds = []
+        for seed in (0, 1, 0):
+            m = est(
+                bagging_fraction=0.8, lambda_l2=1.0, n_estimators=80, random_state=seed
+            ).fit(X, y)
+            preds.append(m.predict_proba(X) if kind == "bin" else m.predict(X))
+    assert np.all(np.isfinite(preds[0]))
+    np.testing.assert_array_equal(preds[0], preds[2])

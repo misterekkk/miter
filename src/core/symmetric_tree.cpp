@@ -1651,9 +1651,14 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             std::array<std::vector<double>, 3> ob;
             double mac = 0.0;
             double mob = 0.0;
-            sym.brd_gperm.resize(n_root);
-            sym.brd_hperm.resize(n_root);
-            std::vector<std::uint32_t> perm(n);
+            // The shadows read (g, h) by row id (rows[t] under bagging), so the buffers hold all
+            // n rows; under bagging only the bag's rows are permuted, among themselves (the
+            // tree's own rows, as in the keyed null), and the out-of-bag rows stay 0 (unread).
+            // Bug 2026-12-15: they were sized n_root (the bag) but written for all n rows.
+            sym.brd_gperm.assign(std::max(n, n_root), 0.0F);
+            sym.brd_hperm.assign(std::max(n, n_root), 0.0F);
+            const std::size_t n_perm = bagging ? n_root : n; // rows permuted (shex: n_per = n)
+            std::vector<std::uint32_t> perm(n_perm);
             const auto seed = static_cast<std::uint64_t>(params.random_state);
             // fit(groups=) / fit(time=): each shadow's (g, h) is a projected-null draw at the root
             // (one parent: the tree's rows; group signs / era blocks, G kept) instead of a global
@@ -1679,10 +1684,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     return z ^ (z >> 31U);
                 };
                 if (!pn) {
-                    for (std::size_t i = 0; i < n; ++i) {
+                    for (std::size_t i = 0; i < n_perm; ++i) {
                         perm[i] = static_cast<std::uint32_t>(i);
                     }
-                    for (std::size_t i = n; i > 1U; --i) {
+                    for (std::size_t i = n_perm; i > 1U; --i) {
                         const auto j = static_cast<std::size_t>(next() % i);
                         std::swap(perm[i - 1U], perm[j]);
                     }
@@ -1691,6 +1696,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     keyed_draw(*pn, st64, h, n_root, rows, bagging, sym.brd_gperm.data(),
                                sym.brd_hperm.data());
                     ++sym.keyed_wy_draws;
+                } else if (bagging) {
+                    for (std::size_t i = 0; i < n_perm; ++i) {
+                        sym.brd_gperm[rows[i]] = g[rows[perm[i]]];
+                        sym.brd_hperm[rows[i]] = h[rows[perm[i]]];
+                    }
                 } else if (mck > 1U) {
                     // MITER_EXP_MC=shex: one permutation of the rows, the same for every class
                     // (a row's K gradients move together, as the joint null needs).
