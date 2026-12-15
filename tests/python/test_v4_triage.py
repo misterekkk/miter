@@ -10,7 +10,7 @@ from contextlib import contextmanager
 
 import numpy as np
 import pytest
-from miter import MiterRegressor
+from miter import MiterClassifier, MiterRegressor
 
 _V4 = {
     "MITER_EXP_UGAIN": "pq",
@@ -140,3 +140,32 @@ def test_v4_regression_ctr_keeps_its_resolution_far_from_zero() -> None:
             for t in (y, y + 1e6)
         )
     assert np.max(np.abs(p1 - 1e6 - p0)) <= 1e-6 * np.std(p0)
+
+
+# #58: MITER_EXP_MCR6 refused sample weights. Weights are frequency weights in every MC_R6 statistic (prior, sketch,
+# basis, depth probe, class statistics, leaf MAP, damping): unit weights give the unweighted fit bit for bit, and
+# integer weights land near the fit on the rows repeated w times (the binner and the grower's noise model still see
+# distinct rows), far from the unweighted fit.
+def test_v4_mcr6_takes_sample_weights() -> None:
+    from sklearn.datasets import load_wine
+
+    X, y = load_wine(return_X_y=True)
+    n = len(y)
+    w = np.random.default_rng(0).integers(1, 4, n).astype(float)
+    idx = np.repeat(np.arange(n), w.astype(int))
+
+    def wll(p: np.ndarray) -> float:
+        return float(np.sum(w * -np.log(np.clip(p[np.arange(n), y], 1e-15, 1.0))) / w.sum())
+
+    with _env():
+        fit = lambda XX, yy, **f: (  # noqa: E731
+            MiterClassifier(n_estimators=60, n_jobs=1, random_state=0, early_stopping_rounds=None)
+            .fit(XX, yy, **f)
+            .predict_proba(X)
+        )
+        p0 = fit(X, y)
+        assert np.array_equal(fit(X, y, sample_weight=np.ones(n)), p0)
+        pw = fit(X, y, sample_weight=w)
+        pd_ = fit(X[idx], y[idx])
+    assert np.max(np.abs(pw - pd_)) < 0.5 * np.max(np.abs(pw - p0))
+    assert abs(wll(pw) - wll(pd_)) < 0.25 * abs(wll(p0) - wll(pd_))

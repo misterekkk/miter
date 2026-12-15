@@ -645,9 +645,6 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 throw std::invalid_argument(
                     "MITER_EXP_MCR6 needs symmetric trees, no bagging and shared multiclass trees");
             }
-            if (!sample_weight.empty()) {
-                throw std::invalid_argument("MITER_EXP_MCR6 does not take sample weights");
-            }
         }
         const bool mc_exact = [&] {
             if (mcr6_on) {
@@ -820,14 +817,20 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         std::size_t m6_trees = 0U;
         std::string m6_log;
         Params m6_params = params;
+        // Sample weights (#58): frequency weights in every MC_R6 statistic (exp_mcr6.hpp): the
+        // population prior, sketch, basis, depth probe, class statistics, leaf MAP and damping;
+        // the grower's channels carry w g and w h as every weighted fit.
+        const double* m6_w = sample_weight.empty() ? nullptr : sample_weight.data();
         if (mcr6_on) {
             m6_B = exp_mcr6::helmert(K);
             m6_pi.assign(K, 0.0);
+            double m6_n = 0.0;
             for (std::size_t i = 0; i < n; ++i) {
-                m6_pi[static_cast<std::size_t>(y[i])] += 1.0;
+                m6_pi[static_cast<std::size_t>(y[i])] += exp_mcr6::wt(m6_w, i);
+                m6_n += exp_mcr6::wt(m6_w, i);
             }
             for (double& v : m6_pi) {
-                v = (v + 0.5) / (static_cast<double>(n) + 0.5 * static_cast<double>(K));
+                v = (v + 0.5) / (m6_n + 0.5 * static_cast<double>(K));
             }
             m6_Y.assign(K * n, 0.0);
             for (std::size_t i = 0; i < n; ++i) {
@@ -837,9 +840,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             std::vector<std::vector<std::int32_t>> cat;
             exp_mcr6::ProbeData pd;
             mcr6_inputs(ds, num, cat, pd);
-            const auto cols = exp_mcr6::sketch_columns(n, num, cat);
-            m6_Ux =
-                mcr6.f3 ? exp_mcr6::sketch_f3(n, cols, m6_dx) : exp_mcr6::sketch_r5(n, cols, m6_dx);
+            const auto cols = exp_mcr6::sketch_columns(n, num, cat, m6_w);
+            m6_Ux = mcr6.f3 ? exp_mcr6::sketch_f3(n, cols, m6_dx, 64U, m6_w)
+                            : exp_mcr6::sketch_r5(n, cols, m6_dx, 64U, m6_w);
             if (mcr6.fisher) {
                 std::vector<double> P0(K);
                 double mx = -std::numeric_limits<double>::infinity();
@@ -856,7 +859,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 }
                 const exp_mcr6::ProbeResult pr = exp_mcr6::fisher_depth(
                     pd, K, P0.data(), y.data(), static_cast<std::uint64_t>(params.random_state),
-                    n_threads);
+                    n_threads, 8U, 39U, 0.025, 8U, m6_w);
                 mcr6_depth = std::min<std::size_t>(pr.D, 8U);
                 m6_log = pr.log;
             }
@@ -914,7 +917,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 const std::vector<double> V = exp_mcr6::sample_basis(
                     n, K, m6_P.data(), m6_Y.data(), m6_Ux.empty() ? nullptr : m6_Ux.data(), m6_dx,
                     m6_B, static_cast<std::size_t>(t), mcr6.b3, mcr6.xmp,
-                    [&brng]() { return brng.next_normal(); }, binfo, mcr6_cmax(K));
+                    [&brng]() { return brng.next_normal(); }, binfo, mcr6_cmax(K), m6_w);
                 const std::size_t C = binfo.C;
                 const exp_mcr6::ProjStats fr =
                     exp_mcr6::proj_frame(n, K, m6_P.data(), y.data(), V.data(), C);
@@ -923,8 +926,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 for (std::size_t c = 0; c < C; ++c) {
                     const double inv = 1.0 / fr.R[c];
                     for (std::size_t i = 0; i < n; ++i) {
-                        m6_g[c * n + i] = static_cast<float>(fr.g[c * n + i] * inv);
-                        m6_h[c * n + i] = static_cast<float>(fr.h[c * n + i] * inv * inv);
+                        const double wi = exp_mcr6::wt(m6_w, i);
+                        m6_g[c * n + i] = static_cast<float>(wi * (fr.g[c * n + i] * inv));
+                        m6_h[c * n + i] = static_cast<float>(wi * (fr.h[c * n + i] * inv * inv));
                     }
                 }
                 ws.sym.mc_k = C;
@@ -965,13 +969,14 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 li.B = &m6_B;
                 li.pi = &m6_pi;
                 li.kappa = m6_kappa;
+                li.w = m6_w;
                 std::vector<double> q_out;
                 const std::vector<double> raw = exp_mcr6::tree_leaves(li, mcr6, q_out);
                 if (mcr6.damp) {
                     double Dg = 0.0;
                     double ex = 0.0;
                     exp_mcr6::damp_probe(n, K, m6_P.data(), y.data(), scores.data(), m6_path.data(),
-                                         raw, Dg, ex);
+                                         raw, Dg, ex, m6_w);
                     m6_kappa = exp_mcr6::damp_update(m6_kappa, Dg, ex, mcr6.b6);
                 }
                 const double lr = rp.learning_rate;

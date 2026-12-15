@@ -547,23 +547,94 @@ inline void mean_sd(const double* x, std::size_t n, double& mu, double& sd) {
     sd = std::sqrt(ss / static_cast<double>(n));
 }
 
+/// Sample weights (MITER_EXP_MCR6 with fit(sample_weight=), #58): frequency weights, a row of
+/// weight w counts as w copies of the row in every statistic of the engine. w = nullptr: unit
+/// weights (the unweighted code paths, unchanged).
+inline double wt(const double* w, std::size_t i) noexcept {
+    return (w != nullptr) ? w[i] : 1.0;
+}
+
+/// mean_sd with frequency weights (w = nullptr: mean_sd): the mean and population SD of the
+/// weighted rows (sum w in place of n).
+inline void mean_sd_w(const double* x, std::size_t n, const double* w, double& mu, double& sd) {
+    if (w == nullptr) {
+        mean_sd(x, n, mu, sd);
+        return;
+    }
+    double s = 0.0;
+    double sw = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        s += w[i] * x[i];
+        sw += w[i];
+    }
+    mu = (sw > 0.0) ? s / sw : 0.0;
+    double ss = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double d = x[i] - mu;
+        ss += w[i] * d * d;
+    }
+    sd = (sw > 0.0) ? std::sqrt(ss / sw) : 0.0;
+}
+
+/// The median of x under frequency weights w: (lo + hi) / 2, lo the smallest value whose
+/// cumulative weight reaches W / 2 and hi the smallest whose cumulative weight exceeds it (W = sum
+/// w): integer weights give the median of the rows repeated w times.
+inline double weighted_median(const std::vector<double>& x, const double* w) {
+    std::vector<std::size_t> idx(x.size());
+    for (std::size_t i = 0; i < idx.size(); ++i) {
+        idx[i] = i;
+    }
+    std::stable_sort(idx.begin(), idx.end(),
+                     [&](std::size_t a, std::size_t b) { return x[a] < x[b]; });
+    double W = 0.0;
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        W += w[i];
+    }
+    const double half = 0.5 * W;
+    double cum = 0.0;
+    double lo = std::numeric_limits<double>::quiet_NaN();
+    double hi = lo;
+    for (const std::size_t i : idx) {
+        if (!(w[i] > 0.0)) {
+            continue;
+        }
+        cum += w[i];
+        if (std::isnan(lo) && cum >= half) {
+            lo = x[i];
+        }
+        if (cum > half) {
+            hi = x[i];
+            break;
+        }
+    }
+    if (std::isnan(lo)) {
+        return x.empty() ? 0.0 : x[idx.back()];
+    }
+    return std::isnan(hi) ? lo : 0.5 * (lo + hi);
+}
+
 /// The sketch's input columns in stream order: for each numeric column x (median-imputed), x and
 /// its above-median indicator; then for each categorical column (codes) the indicators of its up to
 /// 16 most frequent codes (stable descending count after ascending code). Raw (unstandardized).
+/// w (frequency weights): the weighted SD, median and code counts.
 inline std::vector<std::vector<double>>
 sketch_columns(std::size_t n, const std::vector<std::vector<double>>& num,
-               const std::vector<std::vector<std::int32_t>>& cat) {
+               const std::vector<std::vector<std::int32_t>>& cat, const double* w = nullptr) {
     std::vector<std::vector<double>> out;
     for (const auto& x : num) {
         out.push_back(x);
         double mu = 0.0;
         double sd = 0.0;
-        mean_sd(x.data(), n, mu, sd);
+        mean_sd_w(x.data(), n, w, mu, sd);
         if (sd > 1e-12) {
-            std::vector<double> srt(x);
-            std::sort(srt.begin(), srt.end());
-            const double med =
-                (n % 2U == 1U) ? srt[n / 2U] : 0.5 * (srt[n / 2U - 1U] + srt[n / 2U]);
+            double med = 0.0;
+            if (w != nullptr) {
+                med = weighted_median(x, w);
+            } else {
+                std::vector<double> srt(x);
+                std::sort(srt.begin(), srt.end());
+                med = (n % 2U == 1U) ? srt[n / 2U] : 0.5 * (srt[n / 2U - 1U] + srt[n / 2U]);
+            }
             std::vector<double> b(n);
             for (std::size_t i = 0; i < n; ++i) {
                 b[i] = (x[i] > med) ? 1.0 : 0.0;
@@ -574,16 +645,37 @@ sketch_columns(std::size_t n, const std::vector<std::vector<double>>& num,
         }
     }
     for (const auto& c : cat) {
-        std::vector<std::int32_t> codes(c);
-        std::sort(codes.begin(), codes.end());
-        std::vector<std::pair<std::int32_t, std::size_t>> vc;
-        for (std::size_t i = 0; i < codes.size();) {
-            std::size_t j = i;
-            while (j < codes.size() && codes[j] == codes[i]) {
-                ++j;
+        std::vector<std::pair<std::int32_t, double>> vc;
+        if (w != nullptr) {
+            std::vector<std::size_t> ord(c.size());
+            for (std::size_t i = 0; i < ord.size(); ++i) {
+                ord[i] = i;
             }
-            vc.emplace_back(codes[i], j - i);
-            i = j;
+            std::stable_sort(ord.begin(), ord.end(),
+                             [&](std::size_t a, std::size_t b) { return c[a] < c[b]; });
+            for (std::size_t i = 0; i < ord.size();) {
+                std::size_t j = i;
+                double sw = 0.0;
+                while (j < ord.size() && c[ord[j]] == c[ord[i]]) {
+                    sw += w[ord[j]];
+                    ++j;
+                }
+                if (sw > 0.0) {
+                    vc.emplace_back(c[ord[i]], sw);
+                }
+                i = j;
+            }
+        } else {
+            std::vector<std::int32_t> codes(c);
+            std::sort(codes.begin(), codes.end());
+            for (std::size_t i = 0; i < codes.size();) {
+                std::size_t j = i;
+                while (j < codes.size() && codes[j] == codes[i]) {
+                    ++j;
+                }
+                vc.emplace_back(codes[i], static_cast<double>(j - i));
+                i = j;
+            }
         }
         std::stable_sort(vc.begin(), vc.end(),
                          [](const auto& a, const auto& b) { return a.second > b.second; });
@@ -603,8 +695,12 @@ sketch_columns(std::size_t n, const std::vector<std::vector<double>>& num,
 /// of its little-endian doubles; up to 65 standardized columns kept exactly. More than 64 columns:
 /// the buckets, else the exact columns; thin left SVD basis (singular values > max(1e-12, 1e-8
 /// s_max)). Column-major n x d_out.
+/// w (frequency weights): weighted standardization, each row then scaled by sqrt(w) (the left
+/// basis of the rows repeated w times, one row per distinct row); the bucket key hashes the
+/// unscaled z.
 inline std::vector<double> sketch_f3(std::size_t n, const std::vector<std::vector<double>>& cols,
-                                     std::size_t& d_out, std::size_t max_cols = 64U) {
+                                     std::size_t& d_out, std::size_t max_cols = 64U,
+                                     const double* w = nullptr) {
     std::vector<double> buf(n * max_cols, 0.0);
     std::vector<double> saved;
     std::size_t n_saved = 0U;
@@ -614,7 +710,7 @@ inline std::vector<double> sketch_f3(std::size_t n, const std::vector<std::vecto
         }
         double mu = 0.0;
         double sd = 0.0;
-        mean_sd(x.data(), n, mu, sd);
+        mean_sd_w(x.data(), n, w, mu, sd);
         if (!(sd > 1e-12)) {
             continue;
         }
@@ -623,6 +719,11 @@ inline std::vector<double> sketch_f3(std::size_t n, const std::vector<std::vecto
             z[i] = (x[i] - mu) / sd;
         }
         const std::uint64_t key = hash_doubles(z.data(), n);
+        if (w != nullptr) {
+            for (std::size_t i = 0; i < n; ++i) {
+                z[i] *= std::sqrt(std::max(w[i], 0.0));
+            }
+        }
         double* b = buf.data() + (key % max_cols) * n;
         const double sg = ((key >> 63U) != 0U) ? 1.0 : -1.0;
         for (std::size_t i = 0; i < n; ++i) {
@@ -646,7 +747,8 @@ inline std::vector<double> sketch_f3(std::size_t n, const std::vector<std::vecto
 /// The R5 sketch (mc_spec.build_feature_sketch): the standardized columns (SD > 1e-12), above 64
 /// columns a deterministic stride linspace(0, m - 1, 64); left SVD basis (s > 1e-8 s_max).
 inline std::vector<double> sketch_r5(std::size_t n, const std::vector<std::vector<double>>& cols,
-                                     std::size_t& d_out, std::size_t max_cols = 64U) {
+                                     std::size_t& d_out, std::size_t max_cols = 64U,
+                                     const double* w = nullptr) {
     std::vector<std::vector<double>> zs;
     for (const auto& x : cols) {
         if (x.empty()) {
@@ -654,13 +756,16 @@ inline std::vector<double> sketch_r5(std::size_t n, const std::vector<std::vecto
         }
         double mu = 0.0;
         double sd = 0.0;
-        mean_sd(x.data(), n, mu, sd);
+        mean_sd_w(x.data(), n, w, mu, sd);
         if (!(sd > 1e-12)) {
             continue;
         }
         std::vector<double> z(n);
         for (std::size_t i = 0; i < n; ++i) {
             z[i] = (x[i] - mu) / sd;
+            if (w != nullptr) {
+                z[i] *= std::sqrt(std::max(w[i], 0.0));
+            }
         }
         zs.push_back(std::move(z));
     }
@@ -707,12 +812,15 @@ inline std::size_t eff_rank_log(double tr, double tr2) {
 
 /// V (K x C, row-major) for one tree. P, Y: class-major (k n + i). Ux: the sketch, column-major
 /// n x dx. normal(): the tree's standard normal draws (column-major Km1 x C, consumed in that
-/// order). The C = K - 1 Helmert shortcut is R5's (xmp off).
+/// order). The C = K - 1 Helmert shortcut is R5's (xmp off). w (frequency weights, nullptr = unit):
+/// the residual covariance sum w J J^T / sum w, the sketch projection Ux^T (sqrt(w) J) (Ux the
+/// sqrt(w)-scaled basis of sketch_f3 / sketch_r5), the null fraction dx / (sum w - 1) and the
+/// round-0 Fisher matrix sum w (diag(p) - p p^T): the statistics of the rows repeated w times.
 template <class Normal>
 std::vector<double> sample_basis(std::size_t n, std::size_t K, const double* P, const double* Y,
                                  const double* Ux, std::size_t dx, const std::vector<double>& B,
                                  std::size_t round_idx, bool b3, bool xmp, Normal&& normal,
-                                 BasisInfo& info, std::size_t c_cap) {
+                                 BasisInfo& info, std::size_t c_cap, const double* w = nullptr) {
     const std::size_t m = K - 1U;
     // J = (P - Y) B (n x m, column-major).
     std::vector<double> J(n * m, 0.0);
@@ -736,18 +844,31 @@ std::vector<double> sample_basis(std::size_t n, std::size_t K, const double* P, 
             double s = 0.0;
             const double* ja = J.data() + a * n;
             const double* jb = J.data() + b * n;
-            for (std::size_t i = 0; i < n; ++i) {
-                s += ja[i] * jb[i];
+            if (w != nullptr) {
+                for (std::size_t i = 0; i < n; ++i) {
+                    s += w[i] * ja[i] * jb[i];
+                }
+            } else {
+                for (std::size_t i = 0; i < n; ++i) {
+                    s += ja[i] * jb[i];
+                }
             }
             GtG[a * m + b] = s;
             GtG[b * m + a] = s;
+        }
+    }
+    double n_eff = static_cast<double>(n); // sum w (frequency weights)
+    if (w != nullptr) {
+        n_eff = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            n_eff += w[i];
         }
     }
     std::vector<double> S(m * m);
     double tr = 0.0;
     double tr2 = 0.0;
     for (std::size_t a = 0; a < m * m; ++a) {
-        S[a] = GtG[a] / static_cast<double>(n);
+        S[a] = GtG[a] / n_eff;
         tr2 += S[a] * S[a];
     }
     for (std::size_t a = 0; a < m; ++a) {
@@ -774,13 +895,26 @@ std::vector<double> sample_basis(std::size_t n, std::size_t K, const double* P, 
     std::vector<double> Cov(S_prior);
     if (Ux != nullptr && dx > 0U) {
         std::vector<double> MB(dx * m, 0.0); // Ux^T J (dx x m)
+        std::vector<double> sqw;
+        if (w != nullptr) {
+            sqw.resize(n);
+            for (std::size_t i = 0; i < n; ++i) {
+                sqw[i] = std::sqrt(std::max(w[i], 0.0));
+            }
+        }
         for (std::size_t c = 0; c < dx; ++c) {
             const double* u = Ux + c * n;
             for (std::size_t j = 0; j < m; ++j) {
                 const double* jj = J.data() + j * n;
                 double s = 0.0;
-                for (std::size_t i = 0; i < n; ++i) {
-                    s += u[i] * jj[i];
+                if (w != nullptr) {
+                    for (std::size_t i = 0; i < n; ++i) {
+                        s += u[i] * (sqw[i] * jj[i]);
+                    }
+                } else {
+                    for (std::size_t i = 0; i < n; ++i) {
+                        s += u[i] * jj[i];
+                    }
                 }
                 MB[c * m + j] = s;
             }
@@ -795,7 +929,7 @@ std::vector<double> sample_basis(std::size_t n, std::size_t K, const double* P, 
                 S_obs[a * m + b] = s;
             }
         }
-        const double fnull = static_cast<double>(dx) / std::max(static_cast<double>(n) - 1.0, 1.0);
+        const double fnull = static_cast<double>(dx) / std::max(n_eff - 1.0, 1.0);
         std::vector<double> S_null(m * m);
         for (std::size_t a = 0; a < m * m; ++a) {
             S_null[a] = fnull * GtG[a];
@@ -928,14 +1062,14 @@ std::vector<double> sample_basis(std::size_t n, std::size_t K, const double* P, 
                     const double* pb = P + b * n;
                     double s = 0.0;
                     for (std::size_t i = 0; i < n; ++i) {
-                        s += pa[i] * pb[i];
+                        s += wt(w, i) * pa[i] * pb[i];
                     }
                     Hk[a * K + b] = -s;
                     Hk[b * K + a] = -s;
                 }
                 double ps = 0.0;
                 for (std::size_t i = 0; i < n; ++i) {
-                    ps += pa[i];
+                    ps += wt(w, i) * pa[i];
                 }
                 Hk[a * K + a] += ps;
             }
@@ -1016,7 +1150,8 @@ inline double sec(double G, double H, double Lc, double R) {
 }
 
 /// Class frame: g = P - Y, u = max(p(1-p), 1e-16), h = max(alpha p(1-p), 1e-16), alpha = K/(K-1);
-/// us = 1/alpha, R = 1, L per row = alpha / 4. Class-major arrays (k n + i).
+/// us = 1/alpha, R = 1, L per row = alpha / 4. Class-major arrays (k n + i). w: the rows'
+/// frequency weights (nullptr = unit), applied by every per-leaf sum below (G, H, U are per row).
 struct ClassFrame {
     std::size_t n = 0U;
     std::size_t K = 0U;
@@ -1024,10 +1159,13 @@ struct ClassFrame {
     std::vector<double> G;
     std::vector<double> H;
     std::vector<double> U;
+    const double* w = nullptr;
 
-    void build(std::size_t n_, std::size_t K_, const double* P, const double* y) {
+    void build(std::size_t n_, std::size_t K_, const double* P, const double* y,
+               const double* w_ = nullptr) {
         n = n_;
         K = K_;
+        w = w_;
         alpha = static_cast<double>(K) / (static_cast<double>(K) - 1.0);
         G.assign(n * K, 0.0);
         H.assign(n * K, 0.0);
@@ -1052,9 +1190,10 @@ inline std::vector<double> hier_class_phi(const ClassFrame& cf, const std::uint3
                                           std::size_t Lv, double kappa = 2.0) {
     const std::size_t K = cf.K;
     const std::size_t n = cf.n;
+    const double* w = cf.w;
     std::vector<double> cnt(Lv, 0.0);
     for (std::size_t i = 0; i < n; ++i) {
-        cnt[lid[i]] += 1.0;
+        cnt[lid[i]] += wt(w, i);
     }
     std::vector<double> S_arr(K, 0.0);
     std::vector<double> U_arr(K, 0.0);
@@ -1078,17 +1217,18 @@ inline std::vector<double> hier_class_phi(const ClassFrame& cf, const std::uint3
         std::fill(hu.begin(), hu.end(), 0.0);
         std::fill(h2.begin(), h2.end(), 0.0);
         for (std::size_t i = 0; i < n; ++i) {
-            G[lid[i]] += g[i];
-            H[lid[i]] += h[i];
-            U[lid[i]] += u[i];
-            hu[lid[i]] += h[i] * u[i];
-            h2[lid[i]] += h[i] * h[i];
+            const double wi = wt(w, i);
+            G[lid[i]] += wi * g[i];
+            H[lid[i]] += wi * h[i];
+            U[lid[i]] += wi * u[i];
+            hu[lid[i]] += wi * h[i] * u[i];
+            h2[lid[i]] += wi * h[i] * h[i];
         }
         for (std::size_t i = 0; i < n; ++i) {
             const std::uint32_t l = lid[i];
             const double mu = (H[l] > 0.0) ? G[l] / std::max(H[l], 1e-30) : 0.0;
             const double r = g[i] - h[i] * mu;
-            S[l] += r * r;
+            S[l] += wt(w, i) * r * r;
         }
         double Sk = 0.0;
         double Uk = 0.0;
@@ -1108,21 +1248,22 @@ inline std::vector<double> hier_class_phi(const ClassFrame& cf, const std::uint3
         const double pk = (Uk > 0.0) ? Sk / std::max(Uk, 1e-30) : 0.0;
         double Vk = 0.0;
         double wsn = 0.0;
-        std::size_t ing = 0U;
+        double ing = 0.0;
         for (std::size_t i = 0; i < n; ++i) {
             const std::uint32_t l = lid[i];
             if (good[l] == 0) {
                 continue;
             }
+            const double wi = wt(w, i);
             const double mu = (H[l] > 0.0) ? G[l] / std::max(H[l], 1e-30) : 0.0;
             const double r = g[i] - h[i] * mu;
             const double dq = r * r - pk * u[i];
-            Vk += dq * dq;
-            wsn += cf.alpha * u[i] / std::max(h[i], 1e-30);
-            ++ing;
+            Vk += wi * dq * dq;
+            wsn += wi * (cf.alpha * u[i] / std::max(h[i], 1e-30));
+            ing += wi;
         }
         V_arr[k] = Vk;
-        ws_arr[k] = (ing > 0U) ? wsn / static_cast<double>(ing) : 1.0;
+        ws_arr[k] = (ing > 0.0) ? wsn / ing : 1.0;
     }
     double U_sum = 0.0;
     double S_sum = 0.0;
@@ -1168,7 +1309,8 @@ inline std::vector<double> hier_class_phi(const ClassFrame& cf, const std::uint3
 /// The freeze-off phi: per class the level's eb_var phi (fit_level_noise_v21 eb_var, kappa 2,
 /// alpha_K = alpha), in the prototype's units (nu = U phi / H).
 inline double eb_var_phi_d(std::size_t n, const double* g, const double* h, const double* u,
-                           const std::uint32_t* lid, std::size_t Lv, double kappa = 2.0) {
+                           const std::uint32_t* lid, std::size_t Lv, const double* w = nullptr,
+                           double kappa = 2.0) {
     std::vector<double> cnt(Lv, 0.0);
     std::vector<double> G(Lv, 0.0);
     std::vector<double> H(Lv, 0.0);
@@ -1176,11 +1318,12 @@ inline double eb_var_phi_d(std::size_t n, const double* g, const double* h, cons
     std::vector<double> UU(Lv, 0.0);
     for (std::size_t i = 0; i < n; ++i) {
         const std::uint32_t l = lid[i];
-        cnt[l] += 1.0;
-        G[l] += g[i];
-        H[l] += h[i];
-        HU[l] += h[i] * u[i];
-        UU[l] += u[i];
+        const double wi = wt(w, i);
+        cnt[l] += wi;
+        G[l] += wi * g[i];
+        H[l] += wi * h[i];
+        HU[l] += wi * h[i] * u[i];
+        UU[l] += wi * u[i];
     }
     std::vector<char> good(Lv, 0);
     std::vector<double> mu(Lv, 0.0);
@@ -1202,7 +1345,7 @@ inline double eb_var_phi_d(std::size_t n, const double* g, const double* h, cons
     for (std::size_t i = 0; i < n; ++i) {
         if (good[lid[i]] != 0) {
             const double r = g[i] - h[i] * mu[lid[i]];
-            S += r * r;
+            S += wt(w, i) * r * r;
         }
     }
     const double phi_raw = S / Ut;
@@ -1211,7 +1354,7 @@ inline double eb_var_phi_d(std::size_t n, const double* g, const double* h, cons
         if (good[lid[i]] != 0) {
             const double r = g[i] - h[i] * mu[lid[i]];
             const double e = r * r - phi_raw * u[i];
-            vs += e * e;
+            vs += wt(w, i) * e * e;
         }
     }
     const double ne = Ut * Ut / (vs + 1.0);
@@ -1230,7 +1373,7 @@ inline std::vector<double> class_phi(const ClassFrame& cf, const std::uint32_t* 
     std::vector<double> phi(cf.K);
     for (std::size_t k = 0; k < cf.K; ++k) {
         phi[k] = eb_var_phi_d(cf.n, cf.G.data() + k * cf.n, cf.H.data() + k * cf.n,
-                              cf.U.data() + k * cf.n, lid, Lv);
+                              cf.U.data() + k * cf.n, lid, Lv, cf.w);
     }
     return phi;
 }
@@ -1308,13 +1451,14 @@ inline ClassComp raw_class_components(const ClassFrame& cf, const std::uint32_t*
                                       bool freeze) {
     const std::size_t K = cf.K;
     const std::size_t n = cf.n;
+    const double* w = cf.w;
     ClassComp out(K);
     std::vector<double> leaf_c(Lv, 0.0);
     std::vector<double> cl(Lv, 0.0);
     for (std::size_t i = 0; i < n; ++i) {
-        leaf_c[lid[i]] += 1.0;
+        leaf_c[lid[i]] += wt(w, i);
         if (gor[i] == 0U) {
-            cl[lid[i]] += 1.0;
+            cl[lid[i]] += wt(w, i);
         }
     }
     bool any_sp = false;
@@ -1341,11 +1485,12 @@ inline ClassComp raw_class_components(const ClassFrame& cf, const std::uint32_t*
         std::fill(gl.begin(), gl.end(), 0.0);
         std::fill(hl.begin(), hl.end(), 0.0);
         for (std::size_t i = 0; i < n; ++i) {
-            lg[lid[i]] += g[i];
-            lh[lid[i]] += h[i];
+            const double wi = wt(w, i);
+            lg[lid[i]] += wi * g[i];
+            lh[lid[i]] += wi * h[i];
             if (gor[i] == 0U) {
-                gl[lid[i]] += g[i];
-                hl[lid[i]] += h[i];
+                gl[lid[i]] += wi * g[i];
+                hl[lid[i]] += wi * h[i];
             }
         }
         if (sandwich) {
@@ -1355,9 +1500,9 @@ inline ClassComp raw_class_components(const ClassFrame& cf, const std::uint32_t*
                 const std::uint32_t l = lid[i];
                 const double mu = (lh[l] > 0.0) ? lg[l] / std::max(lh[l], 1e-30) : 0.0;
                 const double r = g[i] - h[i] * mu;
-                lq[l] += r * r;
+                lq[l] += wt(w, i) * r * r;
                 if (gor[i] == 0U) {
-                    ql[l] += r * r;
+                    ql[l] += wt(w, i) * r * r;
                 }
             }
         }
@@ -1448,10 +1593,12 @@ inline ClassComp raw_class_components(const ClassFrame& cf, const std::uint32_t*
 /// argmin_delta sum_rows CE(F_i + delta, y_i) + .5 sum_{k fin} Pp_k (delta_k - m_k)^2 + .5 delta^T
 /// Qx delta, sum delta = 0, delta_k = m_k off the finite set; Helmert coordinates of the active
 /// classes, Newton (ridge 1e-12) with 15 halvings, at most 25 iterations. F: rows x K (row-major).
+/// wl: the rows' frequency weights (nullptr = unit): sum_rows w_i CE(F_i + delta, y_i).
 inline std::vector<double> solve_map_coupled(std::size_t n_l, std::size_t K, const double* F,
                                              const std::uint32_t* y, const double* Pp,
                                              const double* mvec, const double* Qx,
-                                             const std::vector<double>& B_full, int max_iter = 25) {
+                                             const std::vector<double>& B_full, int max_iter = 25,
+                                             const double* wl = nullptr) {
     std::vector<std::size_t> act;
     for (std::size_t k = 0; k < K; ++k) {
         if (std::isfinite(Pp[k])) {
@@ -1524,7 +1671,7 @@ inline std::vector<double> solve_map_coupled(std::size_t n_l, std::size_t K, con
     }
     std::vector<double> ycnt(K, 0.0);
     for (std::size_t i = 0; i < n_l; ++i) {
-        ycnt[y[i]] += 1.0;
+        ycnt[y[i]] += wt(wl, i);
     }
     const auto fval = [&](const std::vector<double>& u, const std::vector<double>& th) {
         double f = 0.0;
@@ -1538,7 +1685,7 @@ inline std::vector<double> solve_map_coupled(std::size_t n_l, std::size_t K, con
             for (std::size_t k = 0; k < K; ++k) {
                 se += detm::exp_det(z[k] + u[k] - mx);
             }
-            f += mx + detm::log_det(se) - (z[y[i]] + u[y[i]]);
+            f += wt(wl, i) * (mx + detm::log_det(se) - (z[y[i]] + u[y[i]]));
         }
         double q = 0.0;
         double l = 0.0;
@@ -1572,12 +1719,13 @@ inline std::vector<double> solve_map_coupled(std::size_t n_l, std::size_t K, con
                 p[k] = detm::exp_det(z[k] + u[k] - mx);
                 se += p[k];
             }
+            const double wi = wt(wl, i);
             for (std::size_t k = 0; k < K; ++k) {
                 p[k] /= se;
-                psum[k] += p[k];
+                psum[k] += wi * p[k];
             }
             for (std::size_t a = 0; a < na; ++a) {
-                const double pa = p[act[a]];
+                const double pa = wi * p[act[a]];
                 for (std::size_t b = 0; b < na; ++b) {
                     Ha[act[a] * K + act[b]] -= pa * p[act[b]];
                 }
@@ -1678,6 +1826,7 @@ struct ProjStats {
     std::vector<double> g;
     std::vector<double> h;
     std::vector<double> R;
+    const double* w = nullptr; // the rows' frequency weights (partition_u; nullptr = unit)
 };
 
 inline ProjStats proj_frame(std::size_t n, std::size_t K, const double* P, const double* y,
@@ -1718,11 +1867,12 @@ inline ProjStats proj_frame(std::size_t n, std::size_t K, const double* P, const
 inline double partition_u(const ProjStats& fr, std::size_t n, const std::uint32_t* lid,
                           const std::uint8_t* gor, std::size_t Lv, bool sandwich, bool& has) {
     has = false;
+    const double* w = fr.w;
     std::vector<double> leaf_c(Lv, 0.0);
     std::vector<double> cl(Lv, 0.0);
     for (std::size_t i = 0; i < n; ++i) {
-        leaf_c[lid[i]] += 1.0;
-        cl[lid[i]] += (gor[i] == 0U) ? 1.0 : 0.0;
+        leaf_c[lid[i]] += wt(w, i);
+        cl[lid[i]] += (gor[i] == 0U) ? wt(w, i) : 0.0;
     }
     double c_tot = 0.0;
     double df = 0.0;
@@ -1739,7 +1889,7 @@ inline double partition_u(const ProjStats& fr, std::size_t n, const std::uint32_
     for (std::size_t j = 0; j < fr.c; ++j) {
         const double* g = fr.g.data() + j * n;
         const double* h = fr.h.data() + j * n;
-        const double phi = eb_var_phi_d(n, g, h, h, lid, Lv);
+        const double phi = eb_var_phi_d(n, g, h, h, lid, Lv, w);
         const double R = fr.R[j];
         const double Lrow = 0.25 * R * R;
         std::fill(lg.begin(), lg.end(), 0.0);
@@ -1747,11 +1897,12 @@ inline double partition_u(const ProjStats& fr, std::size_t n, const std::uint32_
         std::fill(gl.begin(), gl.end(), 0.0);
         std::fill(hl.begin(), hl.end(), 0.0);
         for (std::size_t i = 0; i < n; ++i) {
-            lg[lid[i]] += g[i];
-            lh[lid[i]] += h[i];
+            const double wi = wt(w, i);
+            lg[lid[i]] += wi * g[i];
+            lh[lid[i]] += wi * h[i];
             if (gor[i] == 0U) {
-                gl[lid[i]] += g[i];
-                hl[lid[i]] += h[i];
+                gl[lid[i]] += wi * g[i];
+                hl[lid[i]] += wi * h[i];
             }
         }
         if (sandwich) {
@@ -1761,8 +1912,9 @@ inline double partition_u(const ProjStats& fr, std::size_t n, const std::uint32_
                 const std::uint32_t l = lid[i];
                 const double mu = (lh[l] > 0.0) ? lg[l] / std::max(lh[l], 1e-30) : 0.0;
                 const double r = g[i] - h[i] * mu;
-                lq[l] += r * r;
-                ql[l] += (gor[i] == 0U) ? r * r : 0.0;
+                const double wi = wt(w, i);
+                lq[l] += wi * r * r;
+                ql[l] += (gor[i] == 0U) ? wi * r * r : 0.0;
             }
         }
         double a = 0.0;
@@ -1866,6 +2018,7 @@ struct LeafInput {
     const std::vector<double>* B = nullptr;  // K x (K-1) Helmert
     const std::vector<double>* pi = nullptr; // population prior (counts + .5) / (n + .5 K)
     double kappa = 0.0;                      // damping (damp)
+    const double* w = nullptr;               // the rows' frequency weights (nullptr = unit; #58)
 };
 
 /// Raw (unscaled) leaf values, 2^keep x K row-major; q_out: the levels' q after the orthogonal
@@ -1877,7 +2030,8 @@ inline std::vector<double> tree_leaves(const LeafInput& in, const Config& cfg,
     const std::size_t m = K - 1U;
     const std::size_t keep = in.keep;
     ClassFrame cf;
-    cf.build(n, K, in.P, in.y);
+    cf.build(n, K, in.P, in.y, in.w);
+    const double* w = in.w;
     const double us = cf.us();
     const double Lrow = cf.lrow();
     q_out = in.q;
@@ -1927,7 +2081,8 @@ inline std::vector<double> tree_leaves(const LeafInput& in, const Config& cfg,
                 Wp[k * cp + j] = s;
             }
         }
-        const ProjStats fp = proj_frame(n, K, in.P, in.y, Wp.data(), cp);
+        ProjStats fp = proj_frame(n, K, in.P, in.y, Wp.data(), cp);
+        fp.w = w;
         for (std::size_t d = 0; d < keep; ++d) {
             bool has = false;
             const double u = partition_u(fp, n, lid[d].data(), gor[d].data(), std::size_t{1} << d,
@@ -1948,12 +2103,14 @@ inline std::vector<double> tree_leaves(const LeafInput& in, const Config& cfg,
     for (std::size_t k = 0; k < K; ++k) {
         double G0 = 0.0;
         double H0 = 0.0;
+        double n0 = 0.0;
         for (std::size_t i = 0; i < n; ++i) {
-            G0 += cf.G[k * n + i];
-            H0 += cf.H[k * n + i];
+            G0 += wt(w, i) * cf.G[k * n + i];
+            H0 += wt(w, i) * cf.H[k * n + i];
+            n0 += wt(w, i);
         }
         const double U0 = H0 * us;
-        const double L0 = static_cast<double>(n) * Lrow;
+        const double L0 = n0 * Lrow;
         const double T0 = sc2(G0, H0, L0, 1.0);
         W0[k] = sec(G0, H0, L0, 1.0);
         nu0[k] = U0 * phi0[k] / std::max(H0, 1e-12);
@@ -1987,15 +2144,15 @@ inline std::vector<double> tree_leaves(const LeafInput& in, const Config& cfg,
     }
     std::vector<double> leaf_c(Lf, 0.0);
     for (std::size_t i = 0; i < n; ++i) {
-        leaf_c[in.path[i]] += 1.0;
+        leaf_c[in.path[i]] += wt(w, i);
     }
     const std::vector<double> phi_f = class_phi(cf, in.path, Lf, cfg.freeze);
     std::vector<double> lg(Lf * K, 0.0); // leaf-major
     std::vector<double> lh(Lf * K, 0.0);
     for (std::size_t k = 0; k < K; ++k) {
         for (std::size_t i = 0; i < n; ++i) {
-            lg[in.path[i] * K + k] += cf.G[k * n + i];
-            lh[in.path[i] * K + k] += cf.H[k * n + i];
+            lg[in.path[i] * K + k] += wt(w, i) * cf.G[k * n + i];
+            lh[in.path[i] * K + k] += wt(w, i) * cf.H[k * n + i];
         }
     }
     std::vector<double> pm(Lf * K);
@@ -2079,6 +2236,7 @@ inline std::vector<double> tree_leaves(const LeafInput& in, const Config& cfg,
     }
     const bool use_kappa = cfg.damp && in.kappa > 1e-6;
     std::vector<double> Fl;
+    std::vector<double> wl;
     std::vector<std::uint32_t> yl;
     std::vector<double> Qx(K * K);
     std::vector<double> Ppb(K);
@@ -2105,12 +2263,16 @@ inline std::vector<double> tree_leaves(const LeafInput& in, const Config& cfg,
         const std::size_t nl = start[l + 1U] - start[l];
         Fl.assign(nl * K, 0.0);
         yl.assign(nl, 0U);
+        wl.assign((w != nullptr) ? nl : 0U, 0.0);
         for (std::size_t r = 0; r < nl; ++r) {
             const std::size_t i = order[start[l] + r];
             for (std::size_t k = 0; k < K; ++k) {
                 Fl[r * K + k] = in.F[k * n + i];
             }
             yl[r] = static_cast<std::uint32_t>(in.y[i]);
+            if (w != nullptr) {
+                wl[r] = w[i];
+            }
         }
         double mean = 0.0;
         for (std::size_t k = 0; k < K; ++k) {
@@ -2131,7 +2293,7 @@ inline std::vector<double> tree_leaves(const LeafInput& in, const Config& cfg,
             for (std::size_t r = 0; r < nl; ++r) {
                 const std::size_t i = order[start[l] + r];
                 for (std::size_t a = 0; a < K; ++a) {
-                    const double pa = in.P[a * n + i];
+                    const double pa = wt(w, i) * in.P[a * n + i];
                     ps[a] += pa;
                     for (std::size_t b = 0; b < K; ++b) {
                         Qx[a * K + b] -= in.kappa * pa * in.P[b * n + i];
@@ -2143,7 +2305,8 @@ inline std::vector<double> tree_leaves(const LeafInput& in, const Config& cfg,
             }
         }
         const std::vector<double> dl =
-            solve_map_coupled(nl, K, Fl.data(), yl.data(), Ppb.data(), mv.data(), Qx.data(), *in.B);
+            solve_map_coupled(nl, K, Fl.data(), yl.data(), Ppb.data(), mv.data(), Qx.data(), *in.B,
+                              25, wl.empty() ? nullptr : wl.data());
         for (std::size_t k = 0; k < K; ++k) {
             raw[l * K + k] = dl[k];
         }
@@ -2155,7 +2318,7 @@ inline std::vector<double> tree_leaves(const LeafInput& in, const Config& cfg,
 /// + .5 (sum_k p v^2 - (sum_k p v)^2)) and the exact training loss decrease at F + v.
 inline void damp_probe(std::size_t n, std::size_t K, const double* P, const double* y,
                        const double* F, const std::uint32_t* path, const std::vector<double>& raw,
-                       double& D, double& ex) {
+                       double& D, double& ex, const double* w = nullptr) {
     double gdot = 0.0;
     double quad = 0.0;
     double l_old = 0.0;
@@ -2163,27 +2326,28 @@ inline void damp_probe(std::size_t n, std::size_t K, const double* P, const doub
     for (std::size_t i = 0; i < n; ++i) {
         const double* v = raw.data() + static_cast<std::size_t>(path[i]) * K;
         const auto yi = static_cast<std::size_t>(y[i]);
+        const double wi = wt(w, i);
         double pv = 0.0;
         double pv2 = 0.0;
         double mx0 = -std::numeric_limits<double>::infinity();
         double mx1 = mx0;
         for (std::size_t k = 0; k < K; ++k) {
             const double p = P[k * n + i];
-            gdot += (p - ((k == yi) ? 1.0 : 0.0)) * v[k];
+            gdot += wi * (p - ((k == yi) ? 1.0 : 0.0)) * v[k];
             pv += p * v[k];
             pv2 += p * v[k] * v[k];
             mx0 = std::max(mx0, F[k * n + i]);
             mx1 = std::max(mx1, F[k * n + i] + v[k]);
         }
-        quad += pv2 - pv * pv;
+        quad += wi * (pv2 - pv * pv);
         double s0 = 0.0;
         double s1 = 0.0;
         for (std::size_t k = 0; k < K; ++k) {
             s0 += detm::exp_det(F[k * n + i] - mx0);
             s1 += detm::exp_det(F[k * n + i] + v[k] - mx1);
         }
-        l_old += mx0 + detm::log_det(s0) - F[yi * n + i];
-        l_new += mx1 + detm::log_det(s1) - (F[yi * n + i] + v[yi]);
+        l_old += wi * (mx0 + detm::log_det(s0) - F[yi * n + i]);
+        l_new += wi * (mx1 + detm::log_det(s1) - (F[yi * n + i] + v[yi]));
     }
     D = -gdot - 0.5 * quad;
     ex = l_old - l_new;

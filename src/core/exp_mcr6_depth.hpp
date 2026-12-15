@@ -20,6 +20,13 @@
 // Deviations (MC_PORT.md): the pair family is not probed (its column is 0, masked as absent); the
 // oblique bank standardizes the raw numeric values (median-imputed) without the prototype's
 // trimming / fences / 2^-20 rounding; the RNG is splitmix (CounterRng), not PCG64.
+//
+// Sample weights (#58): frequency weights in every count and sum of the probe (leaf and cell
+// counts, label Fisher, channel sums, phi, sandwich sums); the shuffles permute the (label,
+// weight) pairs among the rows of a parent, so every parent's weighted class totals - and the
+// level statistics computed once from the observed labels - stay exact under each shuffle (moving
+// the labels alone changed them and made every shuffle look like signal: D = 1). The feature side
+// (bins, oblique bank) is X only and unweighted.
 
 #include <algorithm>
 #include <cmath>
@@ -633,7 +640,8 @@ inline std::vector<Oblique> oblique_bank(const ProbeData& pd, CounterRng& rng) {
 inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double* P0,
                                 const double* y, std::uint64_t seed, int n_threads,
                                 std::size_t max_depth = 8U, std::size_t n_perm = 39U,
-                                double alpha = 0.025, std::size_t r_cap = 8U) {
+                                double alpha = 0.025, std::size_t r_cap = 8U,
+                                const double* w = nullptr) {
     using namespace depth_detail;
     const std::size_t n = pd.n;
     const std::size_t m = K - 1U;
@@ -653,7 +661,7 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
         const std::size_t Lv = std::size_t{1} << d;
         std::vector<double> lc(Lv, 0.0);
         for (std::size_t i = 0; i < n; ++i) {
-            lc[leaf[i]] += 1.0;
+            lc[leaf[i]] += wt(w, i);
         }
         bool any_sp = false;
         for (std::size_t l = 0; l < Lv; ++l) {
@@ -665,7 +673,7 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
         // Pooled within-parent label Fisher in Helmert coordinates.
         std::vector<double> Ys(Lv * K, 0.0);
         for (std::size_t i = 0; i < n; ++i) {
-            Ys[leaf[i] * K + yi[i]] += 1.0;
+            Ys[leaf[i] * K + yi[i]] += wt(w, i);
         }
         std::vector<double> Hp(K * K, 0.0);
         for (std::size_t l = 0; l < Lv; ++l) {
@@ -755,9 +763,10 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
         S.tp.assign(Lv * r, 0.0);
         S.ph.assign(r, 1.0);
         for (std::size_t i = 0; i < n; ++i) {
+            const double wi = wt(w, i);
             for (std::size_t c = 0; c < r; ++c) {
-                S.lg[leaf[i] * r + c] += gy[yi[i] * r + c];
-                S.lh[leaf[i] * r + c] += hc_[c];
+                S.lg[leaf[i] * r + c] += wi * gy[yi[i] * r + c];
+                S.lh[leaf[i] * r + c] += wi * hc_[c];
             }
         }
         {
@@ -768,7 +777,8 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                     gcol[i] = gy[yi[i] * r + c];
                     hcol[i] = hc_[c];
                 }
-                S.ph[c] = eb_var_phi_d(n, gcol.data(), hcol.data(), hcol.data(), leaf.data(), Lv);
+                S.ph[c] =
+                    eb_var_phi_d(n, gcol.data(), hcol.data(), hcol.data(), leaf.data(), Lv, w);
             }
         }
         for (std::size_t l = 0; l < Lv; ++l) {
@@ -785,7 +795,7 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
         for (std::size_t i = 0; i < n; ++i) {
             for (std::size_t c = 0; c < r; ++c) {
                 const double rr = gy[yi[i] * r + c] - hc_[c] * mu[leaf[i] * r + c];
-                S.lq[leaf[i] * r + c] += rr * rr;
+                S.lq[leaf[i] * r + c] += wt(w, i) * rr * rr;
             }
         }
         CounterRng orng(seed, 461231U, d, 0U, kPurposeDepthObl);
@@ -805,26 +815,32 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
         std::size_t obl_cut = 0U;
         bool obl_has = false;
         std::vector<std::size_t> ylab(n);
+        std::vector<double> wlab;
         for (std::size_t b0 = 0; b0 <= n_perm; ++b0) {
-            if (b0 == 0U) {
-                ylab = yi;
-            } else {
+            ylab = yi;
+            if (w != nullptr) {
+                wlab.assign(w, w + n);
+            }
+            if (b0 != 0U) {
                 CounterRng prng(seed, 461231U, d, b0, kPurposeDepthPerm);
-                ylab = yi;
                 for (std::size_t l = 0; l < Lv; ++l) {
                     const auto& rl = rows_of[l];
                     for (std::size_t j = rl.size(); j > 1U; --j) {
                         const auto t = static_cast<std::size_t>(prng.next_u64() % j);
                         std::swap(ylab[rl[j - 1U]], ylab[rl[t]]);
+                        if (w != nullptr) {
+                            std::swap(wlab[rl[j - 1U]], wlab[rl[t]]);
+                        }
                     }
                 }
             }
+            const double* wp = (w != nullptr) ? wlab.data() : nullptr; // the shuffle's weights
             // Per-row residual squares for the sandwich (permuted labels).
             std::vector<double> qrow(n * r);
             for (std::size_t i = 0; i < n; ++i) {
                 for (std::size_t c = 0; c < r; ++c) {
                     const double rr = gy[ylab[i] * r + c] - hc_[c] * mu[leaf[i] * r + c];
-                    qrow[i * r + c] = rr * rr;
+                    qrow[i * r + c] = wt(wp, i) * rr * rr;
                 }
             }
             double best_ac = 0.0;
@@ -849,10 +865,11 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                 const std::uint8_t* bins = pd.num_bins[j];
                 for (std::size_t i = 0; i < n; ++i) {
                     const std::size_t cell = leaf[i] * nb + bins[i];
-                    hcn[cell] += 1.0;
+                    const double wi = wt(wp, i);
+                    hcn[cell] += wi;
                     for (std::size_t c = 0; c < r; ++c) {
-                        hg[cell * r + c] += gy[ylab[i] * r + c];
-                        hh[cell * r + c] += hc_[c];
+                        hg[cell * r + c] += wi * gy[ylab[i] * r + c];
+                        hh[cell * r + c] += wi * hc_[c];
                     }
                 }
                 std::size_t bb = 0U;
@@ -880,7 +897,7 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                     const std::uint8_t* codes = pd.cat_codes[j];
                     std::vector<double> cnt(nb, 0.0);
                     for (std::size_t i = 0; i < n; ++i) {
-                        cnt[codes[i]] += 1.0;
+                        cnt[codes[i]] += wt(wp, i);
                     }
                     std::size_t occ = 0U;
                     std::size_t first = nb;
@@ -902,10 +919,11 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                             if (codes[i] != first) {
                                 continue;
                             }
-                            cl[leaf[i]] += 1.0;
+                            const double wi = wt(wp, i);
+                            cl[leaf[i]] += wi;
                             for (std::size_t c = 0; c < r; ++c) {
-                                gl[leaf[i] * r + c] += gy[ylab[i] * r + c];
-                                hl[leaf[i] * r + c] += hc_[c];
+                                gl[leaf[i] * r + c] += wi * gy[ylab[i] * r + c];
+                                hl[leaf[i] * r + c] += wi * hc_[c];
                                 ql[leaf[i] * r + c] += qrow[i * r + c];
                             }
                         }
@@ -927,10 +945,11 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                     std::vector<double> hcn(Lv * nb, 0.0);
                     for (std::size_t i = 0; i < n; ++i) {
                         const std::size_t cell = leaf[i] * nb + codes[i];
-                        hcn[cell] += 1.0;
+                        const double wi = wt(wp, i);
+                        hcn[cell] += wi;
                         for (std::size_t c = 0; c < r; ++c) {
-                            hg[cell * r + c] += gy[ylab[i] * r + c];
-                            hh[cell * r + c] += hc_[c];
+                            hg[cell * r + c] += wi * gy[ylab[i] * r + c];
+                            hh[cell * r + c] += wi * hc_[c];
                         }
                     }
                     double u = 0.0;
@@ -955,10 +974,11 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                 std::vector<double> hcn(Lv * nb, 0.0);
                 for (std::size_t i = 0; i < n; ++i) {
                     const std::size_t cell = leaf[i] * nb + bank[t].bins[i];
-                    hcn[cell] += 1.0;
+                    const double wi = wt(wp, i);
+                    hcn[cell] += wi;
                     for (std::size_t c = 0; c < r; ++c) {
-                        hg[cell * r + c] += gy[ylab[i] * r + c];
-                        hh[cell * r + c] += hc_[c];
+                        hg[cell * r + c] += wi * gy[ylab[i] * r + c];
+                        hh[cell * r + c] += wi * hc_[c];
                     }
                 }
                 std::size_t bb = 0U;

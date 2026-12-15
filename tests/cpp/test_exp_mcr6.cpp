@@ -3,6 +3,7 @@
 // pool_tau_nonneg, solve_map_coupled_r5 with F7, helmert; r6/sketch.py's BLAKE2b key). Checked
 // also: env parsing, the dense linear algebra, the sketches' orthonormal bases, the split basis
 // (orthonormal, sum-to-zero columns, C within the cap) and the damping update.
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -246,6 +247,149 @@ TEST(ExpMcr6, DampUpdate) {
     EXPECT_DOUBLE_EQ(m6::damp_update(1.0, 0.0, 0.0, true), 0.7);              // b6: decays
     EXPECT_DOUBLE_EQ(m6::round_even(2.5), 2.0);
     EXPECT_DOUBLE_EQ(m6::round_even(3.5), 4.0);
+}
+
+// #58 (V4 triage): sample weights are frequency weights. Integer weights give the statistics of the
+// rows repeated w times: phi, the class components, the leaf MAP, the tree's leaves, the damping
+// probe and the sketch median.
+TEST(ExpMcr6, IntegerWeightsAreRowCopies) {
+    const std::size_t n = 40U;
+    const std::size_t K = 4U;
+    std::mt19937_64 rng(7U);
+    std::normal_distribution<double> nd(0.0, 1.0);
+    std::vector<double> F(K * n);
+    std::vector<double> P(K * n);
+    std::vector<double> y(n);
+    std::vector<double> w(n);
+    std::vector<std::uint32_t> path(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        double se = 0.0;
+        for (std::size_t k = 0; k < K; ++k) {
+            F[k * n + i] = 0.7 * nd(rng);
+            se += std::exp(F[k * n + i]);
+        }
+        for (std::size_t k = 0; k < K; ++k) {
+            P[k * n + i] = std::exp(F[k * n + i]) / se;
+        }
+        y[i] = static_cast<double>(rng() % K);
+        w[i] = static_cast<double>(1U + rng() % 3U);
+        path[i] = static_cast<std::uint32_t>(rng() % 4U);
+    }
+    // The duplicated data, class-major.
+    std::vector<std::size_t> src;
+    for (std::size_t i = 0; i < n; ++i) {
+        for (int c = 0; c < static_cast<int>(w[i]); ++c) {
+            src.push_back(i);
+        }
+    }
+    const std::size_t nd_ = src.size();
+    std::vector<double> Fd(K * nd_);
+    std::vector<double> Pd(K * nd_);
+    std::vector<double> yd(nd_);
+    std::vector<std::uint32_t> pathd(nd_);
+    for (std::size_t j = 0; j < nd_; ++j) {
+        for (std::size_t k = 0; k < K; ++k) {
+            Fd[k * nd_ + j] = F[k * n + src[j]];
+            Pd[k * nd_ + j] = P[k * n + src[j]];
+        }
+        yd[j] = y[src[j]];
+        pathd[j] = path[src[j]];
+    }
+    m6::ClassFrame cw;
+    cw.build(n, K, P.data(), y.data(), w.data());
+    m6::ClassFrame cd;
+    cd.build(nd_, K, Pd.data(), yd.data());
+    expect_near(m6::hier_class_phi(cw, path.data(), 4U), m6::hier_class_phi(cd, pathd.data(), 4U),
+                1e-10);
+    for (std::size_t k = 0; k < K; ++k) {
+        EXPECT_NEAR(m6::eb_var_phi_d(n, cw.G.data() + k * n, cw.H.data() + k * n,
+                                     cw.U.data() + k * n, path.data(), 4U, w.data()),
+                    m6::eb_var_phi_d(nd_, cd.G.data() + k * nd_, cd.H.data() + k * nd_,
+                                     cd.U.data() + k * nd_, pathd.data(), 4U),
+                    1e-10);
+    }
+    std::vector<std::uint32_t> lid(n);
+    std::vector<std::uint8_t> gor(n);
+    std::vector<std::uint32_t> lidd(nd_);
+    std::vector<std::uint8_t> gord(nd_);
+    for (std::size_t i = 0; i < n; ++i) {
+        lid[i] = path[i] >> 1U;
+        gor[i] = static_cast<std::uint8_t>(path[i] & 1U);
+    }
+    for (std::size_t j = 0; j < nd_; ++j) {
+        lidd[j] = lid[src[j]];
+        gord[j] = gor[src[j]];
+    }
+    for (const bool sw : {false, true}) {
+        const m6::ClassComp a = m6::raw_class_components(cw, lid.data(), gor.data(), 2U, sw, true);
+        const m6::ClassComp b =
+            m6::raw_class_components(cd, lidd.data(), gord.data(), 2U, sw, true);
+        expect_near(a.e_m, b.e_m, 1e-9);
+        expect_near(a.W_m, b.W_m, 1e-9);
+        expect_near(a.df_m, b.df_m, 1e-9);
+        expect_near(a.nu_u, b.nu_u, 1e-9);
+        expect_near(a.e_i, b.e_i, 1e-9);
+    }
+    const std::vector<double> B = m6::helmert(K);
+    std::vector<double> pi(K, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+        pi[static_cast<std::size_t>(y[i])] += w[i];
+    }
+    for (double& v : pi) {
+        v = (v + 0.5) / (static_cast<double>(nd_) + 0.5 * static_cast<double>(K));
+    }
+    m6::Config cfg = m6::parse_config("all");
+    for (const double kappa : {0.0, 0.4}) {
+        m6::LeafInput li;
+        li.K = K;
+        li.keep = 2U;
+        li.q = {0.9, 0.7};
+        li.sandwich = {0, 1};
+        li.V = B.data(); // C = K - 1: no complement check
+        li.C = K - 1U;
+        li.B = &B;
+        li.pi = &pi;
+        li.kappa = kappa;
+        m6::LeafInput lw = li;
+        lw.n = n;
+        lw.P = P.data();
+        lw.y = y.data();
+        lw.F = F.data();
+        lw.path = path.data();
+        lw.w = w.data();
+        m6::LeafInput ld = li;
+        ld.n = nd_;
+        ld.P = Pd.data();
+        ld.y = yd.data();
+        ld.F = Fd.data();
+        ld.path = pathd.data();
+        std::vector<double> qa;
+        std::vector<double> qb;
+        const std::vector<double> ra = m6::tree_leaves(lw, cfg, qa);
+        const std::vector<double> rb = m6::tree_leaves(ld, cfg, qb);
+        expect_near(ra, rb, 1e-8);
+        double Da = 0.0;
+        double ea = 0.0;
+        double Db = 0.0;
+        double eb = 0.0;
+        m6::damp_probe(n, K, P.data(), y.data(), F.data(), path.data(), ra, Da, ea, w.data());
+        m6::damp_probe(nd_, K, Pd.data(), yd.data(), Fd.data(), pathd.data(), ra, Db, eb);
+        EXPECT_NEAR(Da, Db, 1e-9);
+        EXPECT_NEAR(ea, eb, 1e-9);
+    }
+    std::vector<double> x(n);
+    std::vector<double> xd(nd_);
+    for (std::size_t i = 0; i < n; ++i) {
+        x[i] = nd(rng);
+    }
+    for (std::size_t j = 0; j < nd_; ++j) {
+        xd[j] = x[src[j]];
+    }
+    std::vector<double> srt(xd);
+    std::sort(srt.begin(), srt.end());
+    const double med =
+        (nd_ % 2U == 1U) ? srt[nd_ / 2U] : 0.5 * (srt[nd_ / 2U - 1U] + srt[nd_ / 2U]);
+    EXPECT_DOUBLE_EQ(m6::weighted_median(x, w.data()), med);
 }
 
 } // namespace
