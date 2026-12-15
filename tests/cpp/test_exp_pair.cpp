@@ -244,8 +244,8 @@ TEST(ExpPair, PairMtSelectionIsBitIdentical) {
                                                       c.n, c.leaf.data(), 2U, c.g.data(),
                                                       c.u.data(), phi, leaf_c, 5, nullptr, 0);
     for (const int nt : {1, 3, 8}) {
-        const Columns b = miter::exp_pair::select_columns(c.cols, c.bins.data(), c.n, nullptr,
-                                                          true, c.n, c.leaf.data(), 2U, c.g.data(),
+        const Columns b = miter::exp_pair::select_columns(c.cols, c.bins.data(), c.n, nullptr, true,
+                                                          c.n, c.leaf.data(), 2U, c.g.data(),
                                                           c.u.data(), phi, leaf_c, 5, nullptr, nt);
         EXPECT_EQ(a.feature, b.feature) << nt;
         EXPECT_EQ(a.med, b.med) << nt;
@@ -263,13 +263,13 @@ TEST(ExpPair, PairMtScreenIsBitIdentical) {
         sub.med.push_back(c.cols.med[f]);
         sub.nan_bin.push_back(c.cols.nan_bin[f]);
     }
-    const auto a = miter::exp_pair::screen(sub, c.bins.data(), c.n, nullptr, true, c.n,
-                                           c.leaf.data(), 2U, c.g.data(), c.u.data(), phi, leaf_c,
-                                           5, 0);
+    const auto a =
+        miter::exp_pair::screen(sub, c.bins.data(), c.n, nullptr, true, c.n, c.leaf.data(), 2U,
+                                c.g.data(), c.u.data(), phi, leaf_c, 5, 0);
     for (const int nt : {1, 3, 8}) {
-        const auto b = miter::exp_pair::screen(sub, c.bins.data(), c.n, nullptr, true, c.n,
-                                               c.leaf.data(), 2U, c.g.data(), c.u.data(), phi,
-                                               leaf_c, 5, nt);
+        const auto b =
+            miter::exp_pair::screen(sub, c.bins.data(), c.n, nullptr, true, c.n, c.leaf.data(), 2U,
+                                    c.g.data(), c.u.data(), phi, leaf_c, 5, nt);
         EXPECT_EQ(a.u, b.u) << nt; // exact: the same sums in the same order
         EXPECT_EQ(a.found, b.found) << nt;
         EXPECT_EQ(a.feature, b.feature) << nt;
