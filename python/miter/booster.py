@@ -1085,6 +1085,7 @@ class _BaseMiterEstimator(_SklearnBase):
         *,
         sample_weight: Any = None,
         eval_set: Sequence[tuple[Any, Any]] | None = None,
+        eval_sample_weight: Sequence[Any] | None = None,
         categorical_feature: str | Sequence[int | str] | None = "infer",
         groups: Any = None,
         time_key: Any = None,
@@ -1212,6 +1213,8 @@ class _BaseMiterEstimator(_SklearnBase):
 
         valid_ds_inner = None
         y_val_arr = None
+        if eval_sample_weight is not None and not eval_set:
+            raise ValueError("eval_sample_weight needs eval_set")
         if eval_set:
             if len(eval_set) != 1:
                 raise ValueError("eval_set supports a single (X_val, y_val) pair")
@@ -1221,6 +1224,13 @@ class _BaseMiterEstimator(_SklearnBase):
             y_val = _check_target(y_val, n_val, name=name)
             valid_ds_inner = ds.transform(X_val)._inner
             y_val_arr = self._encode_targets(y_val, is_fit=False)
+            # BOOST B5: the validation rows' weights (LightGBM's eval_sample_weight: one array per
+            # eval_set pair), used by the validation loss, early stopping and the round pick.
+            if eval_sample_weight is not None:
+                if len(eval_sample_weight) != 1:
+                    raise ValueError("eval_sample_weight must be a list of one array (one per eval_set pair)")
+                if eval_sample_weight[0] is not None:
+                    w_holdout = _check_sample_weight(eval_sample_weight[0], n_val)
         elif X_holdout is not None:
             valid_ds_inner = ds.transform(X_holdout)._inner
             y_val_arr = y_holdout
@@ -1293,7 +1303,7 @@ class _BaseMiterEstimator(_SklearnBase):
             # MITER_EXP_L10 (research switch): R6 lever 10's cross-fitted kernel blend (_l10.py).
             task = "bin" if self._objective == _core.Objective.Binary else "reg"
             self._l10 = _l10.run(self, task, X, y, y_arr, list(ds.is_categorical)[: _check_input_X(X, name='L10')[1]], eval_set, l10,
-                                 categorical_feature=categorical_feature)
+                                 categorical_feature=categorical_feature, eval_sample_weight=eval_sample_weight)
             self.l10_info_: dict[str, Any] = {
                 k: v for k, v in (self._l10 or {}).items() if k not in ("feats", "prior")
             }
@@ -1330,6 +1340,7 @@ class _BaseMiterEstimator(_SklearnBase):
                     given[1],
                     sample_weight=given[2],
                     eval_set=eval_set,
+                    eval_sample_weight=eval_sample_weight,
                     categorical_feature=categorical_feature,
                     groups=groups,
                     time_key=time_key,
@@ -1638,6 +1649,9 @@ _FIT_DOC = """Fit the model.
             {target}
         sample_weight : array-like of shape (n_samples,), optional
             Non-negative row weights, used as given (not normalised). Rows of weight 0 are dropped.
+        eval_sample_weight : list of one array-like, optional
+            Weights of the ``eval_set`` rows (as LightGBM: one array per ``eval_set`` pair), used by
+            the validation loss, early stopping and the choice of the kept round.
         eval_set : list of one (X_val, y_val) pair, optional
             Validation data for early stopping (``early_stopping_rounds``) and ``val_loss_``.
             Without it, ``validation_fraction`` (off by default) holds out part of ``X`` (stratified
@@ -1707,6 +1721,7 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
         *,
         sample_weight: Any = None,
         eval_set: Sequence[tuple[Any, Any]] | None = None,
+        eval_sample_weight: Sequence[Any] | None = None,
         categorical_feature: str | Sequence[int | str] | None = "infer",
         groups: Any = None,
         time: Any = None,
@@ -1716,6 +1731,7 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
             y,
             sample_weight=sample_weight,
             eval_set=eval_set,
+            eval_sample_weight=eval_sample_weight,
             categorical_feature=categorical_feature,
             groups=groups,
             time_key=time,
@@ -1805,6 +1821,7 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
         *,
         sample_weight: Any = None,
         eval_set: Sequence[tuple[Any, Any]] | None = None,
+        eval_sample_weight: Sequence[Any] | None = None,
         categorical_feature: str | Sequence[int | str] | None = "infer",
         groups: Any = None,
         time: Any = None,
@@ -1814,6 +1831,7 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
             y,
             sample_weight=sample_weight,
             eval_set=eval_set,
+            eval_sample_weight=eval_sample_weight,
             categorical_feature=categorical_feature,
             groups=groups,
             time_key=time,

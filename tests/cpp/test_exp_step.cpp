@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <limits>
+#include <random>
 #include <span>
 #include <utility>
 #include <vector>
@@ -169,6 +170,45 @@ TEST(ExpStepTest, AucPickKeepsTheEarliestBestAndSkipsUndefined) {
     const AucPick q(5U * AucPick::kRowsPerRound);
     EXPECT_TRUE(q.is_eval_round(10U));
     EXPECT_FALSE(q.is_eval_round(11U));
+}
+
+// BOOST B5 (V4 triage): McsPick with validation weights. Unit weights pick the unweighted round;
+// the weights' scale does not matter; weights that silence the rows where a late round is worse
+// make it not worse.
+TEST(ExpStepMcs, WeightedPick) {
+    const std::size_t n = 40U;
+    std::mt19937 rng(3U);
+    std::normal_distribution<double> nd(0.0, 1.0);
+    auto losses = [&](double shift_a, double shift_b) {
+        std::vector<float> l(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            l[i] = static_cast<float>(1.0 + 0.05 * nd(rng) + (i < n / 2U ? shift_a : shift_b));
+        }
+        return l;
+    };
+    const std::vector<float> best = losses(0.0, 0.0);
+    std::vector<std::vector<float>> at;
+    for (std::size_t r = 1U; r <= 8U; ++r) {
+        at.push_back(losses(r > 5U ? 0.0 : 0.3, r > 5U ? 0.5 : 0.3));
+    }
+    auto run = [&](std::span<const double> w) {
+        miter::exp_step::McsPick m(n, w);
+        m.set_best(40U, best);
+        for (std::size_t r = 1U; r <= 8U; ++r) {
+            m.add(5U * r, at[r - 1U]);
+        }
+        return m.pick(40U);
+    };
+    const std::size_t p0 = run({});
+    const std::vector<double> ones(n, 1.0);
+    const std::vector<double> fours(n, 4.0);
+    EXPECT_EQ(run(ones), p0);
+    EXPECT_EQ(run(fours), p0);
+    std::vector<double> half(n, 1.0);
+    for (std::size_t i = n / 2U; i < n; ++i) {
+        half[i] = 0.0; // only the rows where rounds 30-40 equal the best count
+    }
+    EXPECT_NE(run(half), p0);
 }
 
 } // namespace

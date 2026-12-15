@@ -751,7 +751,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         // MITER_EXP_ESPICK=mcs: ES_MCS's round choice (every task).
         const bool pick_mcs =
             exp_step::es_pick_mcs_from_env() && has_valid && params.early_stopping_rounds > 0;
-        exp_step::McsPick mcs(pick_mcs ? valid_ds->n_rows : 0U);
+        exp_step::McsPick mcs(pick_mcs ? valid_ds->n_rows : 0U, valid_sample_weight);
         std::vector<float> mcs_loss;
         // STEP=refit needs the round-limit signal (the Python estimator refits), not the stop.
         const bool pz_track = (es_pz0 || step_mode == exp_step::StepMode::Refit) && has_valid &&
@@ -1566,7 +1566,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     // MITER_EXP_ESPICK=mcs: ES_MCS's round choice on top of whichever stop ends the fit.
     const bool pick_mcs =
         exp_step::es_pick_mcs_from_env() && has_valid && params.early_stopping_rounds > 0;
-    exp_step::McsPick mcs(pick_mcs ? valid_ds->n_rows : 0U);
+    exp_step::McsPick mcs(pick_mcs ? valid_ds->n_rows : 0U, valid_sample_weight);
     std::vector<float> mcs_loss;
     if (pick_auc) {
         result.valid_auc.reserve(static_cast<std::size_t>(params.n_estimators));

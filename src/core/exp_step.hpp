@@ -70,13 +70,16 @@ inline bool es_pick_mcs_from_env() {
 /// kept round is the not-worse round nearest to the median of the not-worse rounds (the earlier on
 /// ties; the best round itself is always not worse). Memory: at most kMcsCells floats; beyond,
 /// every other checkpoint is dropped and the stride doubles (the kept checkpoints stay exact).
-/// Losses are stored as float (their differences in double). Unweighted (validation weights
-/// ignored).
+/// Losses are stored as float (their differences in double). Validation weights w (BOOST B5,
+/// V4 triage; empty = unit): the weighted mean D_w = sum w D / sum w and its linearization SE,
+/// SE^2 = n / (n - 1) sum w^2 (D - D_w)^2 / (sum w)^2 (s^2 / n at unit weights; free of the
+/// weights' scale), as the validation loss that picks the best round is weighted.
 class McsPick {
 public:
     static constexpr std::size_t kMcsCells = std::size_t{1} << 24U; // 64 MB of floats
 
-    explicit McsPick(std::size_t n_rows) : n_(n_rows) {}
+    explicit McsPick(std::size_t n_rows, std::span<const double> w = {})
+        : n_(n_rows), w_(w.begin(), w.end()) {}
 
     [[nodiscard]] bool due(std::size_t round) const noexcept {
         return n_ > 0U && round % stride_ == 0U;
@@ -117,11 +120,35 @@ public:
             ref += std::fabs(static_cast<double>(best_[i]));
         }
         ref = (ref > 0.0 && std::isfinite(ref)) ? ref / nd : 1.0;
+        const bool weighted = w_.size() == n_;
+        double sw = 0.0;
+        for (const double wi : w_) {
+            sw += wi;
+        }
         for (std::size_t j = 0; j < rounds_.size(); ++j) {
             if (rounds_[j] > last_round || rounds_[j] == best_round_) {
                 continue;
             }
             const float* lj = cells_.data() + j * n_;
+            if (weighted) {
+                double s = 0.0;
+                for (std::size_t i = 0; i < n_; ++i) {
+                    s += w_[i] * (static_cast<double>(lj[i]) - static_cast<double>(best_[i]));
+                }
+                const double mean = (sw > 0.0) ? s / sw : 0.0;
+                double ss = 0.0;
+                for (std::size_t i = 0; i < n_; ++i) {
+                    const double d =
+                        w_[i] * (static_cast<double>(lj[i]) - static_cast<double>(best_[i]) - mean);
+                    ss += d * d;
+                }
+                const double se =
+                    (n_ > 1U && sw > 0.0) ? std::sqrt(ss * nd / (nd - 1.0)) / sw : 0.0;
+                if (mean <= se + 1e-15 * ref) {
+                    ok.push_back(rounds_[j]);
+                }
+                continue;
+            }
             double s = 0.0;
             for (std::size_t i = 0; i < n_; ++i) {
                 s += static_cast<double>(lj[i]) - static_cast<double>(best_[i]);
@@ -158,6 +185,7 @@ public:
 
 private:
     std::size_t n_ = 0U;
+    std::vector<double> w_;
     std::size_t stride_ = 5U;
     std::vector<std::size_t> rounds_;
     std::vector<float> cells_;

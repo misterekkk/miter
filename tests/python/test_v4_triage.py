@@ -252,3 +252,34 @@ def test_v4_mcr6_honours_max_depth_and_does_not_warn_at_three_classes() -> None:
         m.fit(X, y)
     assert not [w for w in rec if "MITER_EXP_MC=shex" in str(w.message)]
     assert m.raw_depth_ == 2
+
+
+# BOOST B5: eval_set rows can carry weights (LightGBM's eval_sample_weight); the validation loss, early stopping and
+# MITER_EXP_ESPICK=mcs's round pick use them. Unit weights are the unweighted fit; their scale does not matter;
+# weights that favour part of the validation rows move the kept round.
+@pytest.mark.parametrize("task", ["reg", "bin"])
+def test_v4_eval_sample_weight_reaches_the_round_pick(task: str) -> None:
+    r = np.random.default_rng(0)
+    X = r.normal(size=(600, 6))
+    f = X[:, 0] + np.sin(2 * X[:, 1])
+    y = f + r.normal(size=600) if task == "reg" else (f + r.normal(size=600) > 0).astype(int)
+    est = MiterRegressor if task == "reg" else MiterClassifier
+    Xv, yv, Xt, yt = X[:200], y[:200], X[200:], y[200:]
+    wv = np.where(Xv[:, 0] > 0, 1.0, 1e-3)
+
+    def fit(w: np.ndarray | None) -> tuple[int, np.ndarray, np.ndarray]:
+        kw = {} if w is None else {"eval_sample_weight": [w]}
+        m = est(n_estimators=400, learning_rate=0.1, n_jobs=1, random_state=0, early_stopping_rounds=30)
+        m.fit(Xt, yt, eval_set=[(Xv, yv)], **kw)
+        return m.best_iteration_, (m.predict(Xv) if task == "reg" else m.predict_proba(Xv)), np.asarray(m.val_loss_)
+
+    with _env():
+        b0, p0, v0 = fit(None)
+        b1, p1, _ = fit(np.ones(200))
+        b4, _, v4 = fit(np.full(200, 4.0))
+        bw, _, vw = fit(wv)
+    assert b1 == b0 and np.array_equal(p1, p0)
+    assert b4 == b0 and np.allclose(v4, v0, rtol=1e-12)
+    assert bw != b0 or not np.allclose(vw[: len(v0)], v0[: len(vw)])
+    with pytest.raises(ValueError, match="eval_sample_weight needs eval_set"):
+        est(n_estimators=2).fit(Xt, yt, eval_sample_weight=[np.ones(200)])

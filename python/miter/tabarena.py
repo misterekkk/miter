@@ -217,9 +217,12 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
         time_limit: float | None = None,
         num_cpus: int = 1,
         sample_weight: Any = None,
+        sample_weight_val: Any = None,
         **kwargs: Any,
     ) -> None:
         del kwargs
+        # BOOST B5: AutoGluon's validation weights reach the early stopping (eval_sample_weight).
+        w_val = None if sample_weight_val is None else np.asarray(sample_weight_val, dtype=np.float64)
         params = dict(self._get_model_params())
         unseen_cat_to_nan = params.pop("unseen_cat_to_nan", True)
         if not isinstance(unseen_cat_to_nan, bool):
@@ -246,9 +249,13 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
                 mask = np.isin(yv, present)
                 if np.all(mask):
                     fit_kwargs["eval_set"] = [(Xv, yv)]
+                    if w_val is not None:
+                        fit_kwargs["eval_sample_weight"] = [w_val]
                 elif np.any(mask):
                     Xv_sub = Xv.iloc[mask] if hasattr(Xv, "iloc") else Xv[mask]
                     fit_kwargs["eval_set"] = [(Xv_sub, yv[mask])]
+                    if w_val is not None:
+                        fit_kwargs["eval_sample_weight"] = [w_val[mask]]
                 else:
                     warnings.warn(
                         "miter: no validation row belongs to a class of the training data; training "
@@ -274,6 +281,8 @@ class MiterModel(AbstractModel):  # type: ignore[misc]
             fit_kwargs["sample_weight"] = sample_weight
         if has_val:
             fit_kwargs["eval_set"] = [(self._prep_val(X_val), np.asarray(y_val, dtype=np.float64))]
+            if w_val is not None:
+                fit_kwargs["eval_sample_weight"] = [w_val]
         self.model.fit(X, np.asarray(y, dtype=np.float64), **fit_kwargs)
         self.params_trained["n_estimators"] = int(self.model.best_iteration_)
         self._predict_with_all_cores()

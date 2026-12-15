@@ -335,6 +335,7 @@ def run(
     eval_set: Any,
     toks: set[str],
     categorical_feature: Any = "infer",
+    eval_sample_weight: Any = None,
 ) -> dict[str, Any] | None:
     """Cross-fitted blend for a fitted scalar estimator; returns the state stored as est._l10 (None:
     the lever did not run). Inner fits are clones of `est` (same parameters and random_state)."""
@@ -366,6 +367,7 @@ def run(
                              early_stopping_rounds=25)
             if eval_set:
                 kw["eval_set"] = eval_set
+                kw["eval_sample_weight"] = eval_sample_weight
         Xtr = _take(X, tr)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
