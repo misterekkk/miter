@@ -703,6 +703,8 @@ NB_MODULE(_core, m) {
         .def_ro("step_lr", &miter::TrainResult::step_lr)
         .def_ro("valid_auc", &miter::TrainResult::valid_auc)
         .def_ro("best_iteration_metric", &miter::TrainResult::best_iteration_metric)
+        .def_ro("raw_depth", &miter::TrainResult::raw_depth)
+        .def_ro("raw_info", &miter::TrainResult::raw_info)
         .def("final_train_scores", [](const miter::TrainResult& tr) {
             const std::uint32_t k_out = model_output_width(tr.model);
             const std::size_t n_rows =

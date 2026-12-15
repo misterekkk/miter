@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -329,14 +330,35 @@ struct SymmetricWorkspace {
         // tight-X-cluster partition (exp_deff.hpp) and, at levels d >= 1, the design effect
         // D_eff = 1 + (m - 1) rho_excess of the level's leaf residuals multiplies the level's phi.
         bool deff = false;
+        // R6 port (notes/port_v4, notes/astra_fix_r6/SPEC_CPP.md "Scalar depth and boosting"):
+        // MITER_EXP_BRD=raw (needs wy; binary / regression): one depth per fit from the RELAY RAW
+        // level test on the constant-prediction gradients (raw_select_depth), every tree grows
+        // that many levels (no lookahead stop, no prefix keep; a level without a legal candidate
+        // still ends the tree).
+        bool raw = false;
+        // MITER_EXP_BRD=hub (needs bp; regression): REG.hub, one Huber step on the posterior
+        // leaf, tau = sqrt(2 phi log1p(count)).
+        bool hub = false;
+        // MITER_EXP_BRD=f8 (needs catanova): the R6 F8 pooled form of the ANOVA's Q_a also for
+        // squared loss (R = 0), sum_b (sum_l (g~ - h mu))^2 / H_b * (sum_l h w_l / H_b).
+        bool f8 = false;
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
                    obledge || obltop || ksmyth || welch || pbox || catfix || catanova || paircat ||
                    ctrbrd || ctrnoj || catdf || catpool || catbin || catcomb || sbtau || shexbp ||
-                   deff;
+                   deff || raw || hub || f8;
         }
     } brd;
+    // MITER_EXP_BRD=raw: the fit's RELAY RAW depth (0: not chosen) and a depth probe's state
+    // (raw_probe: a shadow-like growth that forces levels < raw_level and records the level
+    // raw_level's family maxima; raw_state holds the forced splits and the winners).
+    bool raw_task = false; // set by the scalar booster (binary / regression)
+    std::size_t raw_depth = 0U;
+    std::string raw_log; // the selection's levels, one line (TrainResult::raw_info)
+    bool raw_probe = false;
+    std::size_t raw_level = 0U;
+    std::shared_ptr<void> raw_state;
     // MITER_EXP_BRD=wy: each gradient stream's (maxt_stream) joint Westfall-Young bar per depth
     // (depths >= 3 use depth 2's), recalibrated at the stream's rounds 0, 16, 64, 256, 1024, ...
     struct BrdCoreStream {

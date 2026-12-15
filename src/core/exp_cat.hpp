@@ -101,6 +101,10 @@ struct AnovaIn {
     // null of their minimum p-value under the nested model T = X + Y (combine_lp) instead of the
     // Bonferroni min + ln 2. notes/catcomb/REPORT.md.
     bool comb = false;
+    // MITER_EXP_BRD=f8 (R6 F8, notes/astra_fix_r6/SPEC_CPP.md): Q_a in the pooled form
+    // sum_b T(sum_l (g~ - h mu), H_b, L_b) sum_l h w_l / H_b also when the test is quadratic
+    // (R = 0 or catbin's score form; T = G^2 / H there).
+    bool f8 = false;
 };
 
 struct AnovaOut {
@@ -417,8 +421,9 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
     const double mu_a = sum_g / sum_w;
     double q_a = 0.0;
     std::vector<double> q_bin(nb, 0.0); // catdf: each bin's share of Q_a
-    if (Ra > 0.0) {
-        // Fix A2: each bin's exact self-concordant 2LL about the weighted mean.
+    if (Ra > 0.0 || in.f8) {
+        // Fix A2: each bin's exact self-concordant 2LL about the weighted mean (f8: also the
+        // quadratic G^2 / H at Ra = 0).
         for (std::size_t b = 0; b < nb; ++b) {
             if (act[b] == 0U) {
                 continue;
@@ -435,7 +440,7 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
                 hw += in.hh[i] * inv_v[l];
             }
             const double iv = (hs > 1e-18) ? hw / std::max(hs, 1e-30) : 0.0;
-            q_bin[b] = sc2(gs, hs, ls, R) * iv;
+            q_bin[b] = sc2(gs, hs, ls, Ra) * iv;
             q_a += q_bin[b];
         }
     } else {

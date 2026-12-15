@@ -1160,6 +1160,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     ws.sym.brd_u_ratio =
         (ws.sym.brd.phi && objective == Objective::Binary && sample_weight.empty()) ? 1.0 : 0.0;
     ws.sym.brd_reg = objective == Objective::Regression; // MITER_EXP_BRD=regfaith
+    ws.sym.raw_task = true; // MITER_EXP_BRD=raw: scalar fits only
 
     bool ctr_active =
         ((params.max_ctr_complexity > 0 || params.max_ctr_complexity == kCtrComplexityAuto) &&
@@ -1360,6 +1361,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     prune_unused_ctr_tables(model);
 
     store_oblique_raw_moments(ds, ws, model);
+    result.raw_depth = ws.sym.raw_depth;
+    result.raw_info = ws.sym.raw_log;
     result.model = std::move(model);
     result.final_train_scores = std::move(scores);
     return result;

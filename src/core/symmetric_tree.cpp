@@ -688,6 +688,12 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.shexbp = true;
         } else if (tok == "deff") {
             cfg.deff = true;
+        } else if (tok == "raw") {
+            cfg.raw = true;
+        } else if (tok == "hub") {
+            cfg.hub = true;
+        } else if (tok == "f8") {
+            cfg.f8 = true;
         } else if (tok == "ctrnoj") {
             cfg.ctrbrd = cfg.ctrnoj = true; // ctrbrd without the J (Sidak) charge
         } else if (tok == "paircat") {
@@ -707,7 +713,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
                                         "ksmyth, welch, pbox, regfaith, catfix, "
                                         "catanova, paircat, catdf, catpool, catbin, catcomb, "
                                         "ctrbrd, ctrnoj, sbtau, shexbp, "
-                                        "deff, got " +
+                                        "deff, raw, hub, f8, got " +
                                         s);
         }
         pos = end + 1U;
@@ -780,6 +786,15 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     if (cfg.deff && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: deff needs wy (or core)");
     }
+    if (cfg.raw && !cfg.wy) {
+        throw std::invalid_argument("MITER_EXP_BRD: raw needs wy (or core)");
+    }
+    if (cfg.hub && !cfg.bp) {
+        throw std::invalid_argument("MITER_EXP_BRD: hub needs bp (or core)");
+    }
+    if (cfg.f8 && !cfg.catanova) {
+        throw std::invalid_argument("MITER_EXP_BRD: f8 needs catanova");
+    }
     if (cfg.catfix && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: catfix needs wy (or core)");
     }
@@ -831,7 +846,10 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     samp_codes.clear();
     samp_codes_stride = 0U;
     compact_trees = compact_trees_enabled();
-    const int d = (params.max_depth > 0) ? params.max_depth : default_symmetric_depth(n_rows);
+    int d = (params.max_depth > 0) ? params.max_depth : default_symmetric_depth(n_rows);
+    if (params.max_depth <= 0 && mc_k == 1U && brd_config_from_env().raw) {
+        d = std::max(d, 6); // MITER_EXP_BRD=raw: room for RELAY RAW's cap (at most 6)
+    }
     max_depth = static_cast<std::size_t>(std::clamp(d, 1, 8));
     max_level_leaves = mc_k << (max_depth - 1U);
     // Per-leaf level buffers: every (class, leaf) cell of a tree (at least the old 256).
@@ -1227,6 +1245,197 @@ void add_oob_scores_ordered_ctr(const Dataset& ds, const Tree& tree, const TreeW
 
 } // namespace
 
+// MITER_EXP_BRD=raw: a depth probe's state (SymmetricWorkspace::raw_state): the forced splits of
+// the levels above the probed one and, at the probed level, the family maxima U (axis /
+// categorical, oblique, pair; 0: none) and each family's best split.
+struct RawProbeState {
+    std::array<SymSplitChoice, 8> forced{};
+    std::array<double, 3> u{};
+    std::array<SymSplitChoice, 3> win{};
+    bool reached = false;
+};
+
+// MITER_EXP_BRD=raw: the RELAY RAW selection (see grow_symmetric_tree's use). Probes run as WY
+// shadows (maxt_in_cal: no calibration, no CTR registration, no model state) with the levels
+// above the probed one forced to the observed path's splits.
+static std::size_t raw_select(const Dataset& ds, const float* g, const float* h, const Params& params,
+                       std::size_t tree_index, TreeWorkspace& ws, std::size_t n_root, bool bagging,
+                       const CtrGrowContext* ctr_ctx) {
+    SymmetricWorkspace& sym = ws.sym;
+    const std::size_t n = ds.n_rows();
+    const std::uint32_t* rows = ws.row_indices.data();
+    const auto row_of = [&](std::size_t t) { return bagging ? rows[t] : t; };
+    std::string log = "raw";
+    if (n_root < 2U) {
+        sym.raw_log = log + " k=1 (n<2)";
+        return 1U;
+    }
+    bool constant = true;
+    double sum_h = 0.0;
+    for (std::size_t t = 0; t < n_root; ++t) {
+        constant = constant && g[row_of(t)] == g[row_of(0)];
+        sum_h += static_cast<double>(h[row_of(t)]);
+    }
+    if (constant) {
+        sym.raw_log = log + " k=1 (constant target)";
+        return 1U;
+    }
+    const auto nd = static_cast<double>(n_root);
+    const double pf = static_cast<double>(std::max<std::size_t>(ds.n_input_features(), 1U));
+    const double big_m = std::max(2.0, pf * (nd - 1.0));
+    const double capd =
+        std::floor(std::log2(std::max(1.0, nd / (2.0 * detm::log_det(big_m)))));
+    const auto cap = static_cast<std::size_t>(std::clamp(capd, 1.0, 6.0));
+    const bool is_bin = !sym.brd_reg;
+
+    auto st = std::make_shared<RawProbeState>();
+    sym.raw_state = st;
+    sym.raw_probe = true;
+    const bool saved_in_cal = sym.maxt_in_cal;
+    sym.maxt_in_cal = true;
+    std::vector<float> gp(n, 0.0F);
+    std::vector<float> hp(n, 0.0F);
+    const auto probe = [&](std::size_t level, const float* gg, const float* hh) {
+        sym.raw_level = level;
+        st->reached = false;
+        st->u = {0.0, 0.0, 0.0};
+        st->win = {};
+        (void)grow_symmetric_tree(ds, gg, hh, params, tree_index, ws, n_root, bagging, nullptr,
+                                  ctr_ctx);
+        return st->reached;
+    };
+    const auto occupied = [&](const std::vector<LeafId>& ids) {
+        std::vector<char> seen(std::size_t{1} << 16U, 0);
+        std::size_t c = 0U;
+        for (const LeafId l : ids) {
+            c += (seen[l] == 0) ? 1U : 0U;
+            seen[l] = 1;
+        }
+        return c;
+    };
+    std::vector<LeafId> ids(n_root, 0U);
+    std::vector<LeafId> next_ids;
+    const auto seed = static_cast<std::uint64_t>(params.random_state);
+    struct Lv {
+        bool ok = false;
+        int win = 0;
+        double horizon = 1.0;
+    };
+    std::vector<Lv> levels;
+    bool have_obs = probe(0U, g, h);
+    std::array<double, 3> u_obs = st->u;
+    std::array<SymSplitChoice, 3> w_obs = st->win;
+    for (std::size_t j = 0; j < cap && have_obs; ++j) {
+        const int B = (j == 0U) ? 39 : 19;
+        std::copy_n(sym.leaf_ids.data(), n_root, ids.begin());
+        // Positions grouped by parent (stable: position order within a parent).
+        std::vector<std::uint32_t> order(n_root);
+        for (std::size_t t = 0; t < n_root; ++t) {
+            order[t] = static_cast<std::uint32_t>(t);
+        }
+        std::stable_sort(order.begin(), order.end(),
+                         [&](std::uint32_t a, std::uint32_t b) { return ids[a] < ids[b]; });
+        std::vector<double> urow(static_cast<std::size_t>(B) + 1U, 0.0);
+        urow[0] = std::max({u_obs[0], u_obs[1], u_obs[2]});
+        std::vector<std::uint32_t> perm(n_root);
+        for (int b = 1; b <= B; ++b) {
+            std::uint64_t s64 = seed ^ 0x9E3779B97F4A7C15ULL * 461228ULL ^
+                                (0xBF58476D1CE4E5B9ULL * (j + 1U)) ^
+                                (0x94D049BB133111EBULL * static_cast<std::uint64_t>(b));
+            const auto next = [&s64]() {
+                s64 += 0x9E3779B97F4A7C15ULL;
+                std::uint64_t z = s64;
+                z = (z ^ (z >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+                z = (z ^ (z >> 27U)) * 0x94D049BB133111EBULL;
+                return z ^ (z >> 31U);
+            };
+            perm = order;
+            for (std::size_t a = 0; a < n_root;) {
+                std::size_t e = a;
+                while (e < n_root && ids[order[e]] == ids[order[a]]) {
+                    ++e;
+                }
+                for (std::size_t i = e - a; i > 1U; --i) {
+                    const auto k = static_cast<std::size_t>(next() % i);
+                    std::swap(perm[a + i - 1U], perm[a + k]);
+                }
+                a = e;
+            }
+            // Position order[i] takes the gradient of position perm[i] (same parent).
+            for (std::size_t i = 0; i < n_root; ++i) {
+                const std::size_t to = row_of(order[i]);
+                const std::size_t from = row_of(perm[i]);
+                gp[to] = g[from];
+                hp[to] = h[from];
+            }
+            if (probe(j, gp.data(), hp.data())) {
+                urow[static_cast<std::size_t>(b)] = std::max({st->u[0], st->u[1], st->u[2]});
+            }
+        }
+        int w = 0;
+        for (int f = 1; f < 3; ++f) {
+            if (u_obs[static_cast<std::size_t>(f)] > u_obs[static_cast<std::size_t>(w)]) {
+                w = f;
+            }
+        }
+        std::size_t rank = 0U;
+        double mean_null = 0.0;
+        for (std::size_t b = 0; b < urow.size(); ++b) {
+            rank += (urow[b] >= urow[0]) ? 1U : 0U;
+            mean_null += (b > 0U) ? urow[b] : 0.0;
+        }
+        mean_null /= static_cast<double>(B);
+        const double E = 2.0 * std::max(0.0, urow[0] - mean_null);
+        const SymSplitChoice& win = w_obs[static_cast<std::size_t>(w)];
+        bool legal = false;
+        have_obs = false;
+        if (win.valid && j < 7U) {
+            st->forced[j] = win;
+            have_obs = probe(j + 1U, g, h);
+            next_ids.assign(sym.leaf_ids.data(), sym.leaf_ids.data() + n_root);
+            legal = occupied(next_ids) > occupied(ids);
+            u_obs = st->u;
+            w_obs = st->win;
+        }
+        const bool ok = legal && E > 0.0 && static_cast<double>(rank) <= 0.05 * (B + 1);
+        const double V = is_bin ? std::min(sum_h, E) : -nd * std::expm1(-E / nd);
+        const double hz = std::ceil(std::log2(static_cast<double>(std::size_t{1} << j) +
+                                              V / detm::log_det(nd)));
+        Lv lv;
+        lv.ok = ok;
+        lv.win = w;
+        lv.horizon = std::min(static_cast<double>(cap), std::max(static_cast<double>(j + 1U), hz));
+        levels.push_back(lv);
+        char buf[160];
+        (void)std::snprintf(buf, sizeof buf, " j%zu:u0=%.4g,E=%.4g,rank=%zu/%d,win=%d,legal=%d,ok=%d",
+                            j, urow[0], E, rank, B + 1, w, legal ? 1 : 0, ok ? 1 : 0);
+        log += buf;
+        if (!ok) {
+            break;
+        }
+    }
+    sym.raw_probe = false;
+    sym.maxt_in_cal = saved_in_cal;
+    sym.raw_state.reset();
+    std::size_t m = 0U;
+    std::size_t chain = 1U;
+    for (std::size_t j = 0; j < levels.size(); ++j) {
+        if (levels[j].ok) {
+            ++m;
+            chain = std::max(chain, j + 1U + ((levels[j].win == 2) ? 1U : 0U));
+        }
+    }
+    chain = std::min(chain, cap);
+    const std::size_t reserve = (m > 0U) ? chain : std::min<std::size_t>(2U, cap);
+    const std::size_t k =
+        (m < 2U) ? reserve
+                 : std::max(reserve, static_cast<std::size_t>(levels[0].horizon));
+    char buf[96];
+    (void)std::snprintf(buf, sizeof buf, " cap=%zu m=%zu chain=%zu k=%zu", cap, m, chain, k);
+    sym.raw_log = log + buf;
+    return k;
+}
+
 Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, const Params& params_in,
                          std::size_t tree_index, TreeWorkspace& ws, std::size_t n_root,
                          bool bagging, double* train_scores, const CtrGrowContext* ctr_ctx) {
@@ -1262,7 +1471,28 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
     }
     const Params& params = b2_params ? *b2_params : params_in;
-    const std::size_t depth_limit = sym.max_depth;
+    // MITER_EXP_BRD=raw (R6, notes/astra_fix_r6/SPEC_CPP.md "Scalar depth and boosting"): before
+    // the fit's first tree, on its constant-prediction gradients, RELAY RAW picks one depth for
+    // the fit. Level j < cap: the observed level scan and B = 39 (root) / 19 within-parent
+    // permutations of (g, h) over the observed partition, each giving the family maxima U (axis /
+    // categorical, oblique, pair); u = the row maximum, rank = #{b: u_b >= u_0} (inclusive), E =
+    // 2 max(0, u_0 - mean_b u_b). The level passes iff the observed winner family's split grows
+    // the occupied leaves, E > 0 and rank <= 0.05 (B + 1); the first failure stops. chain = max(1,
+    // j + 1 + [pair] over passed j), no pass: min(2, cap); two or more: max(chain, horizon_0),
+    // horizon_0 = min(cap, max(1, ceil(log2(1 + V / ln n)))), V = min(sum h, E) (binary) or -n
+    // expm1(-E / n) (regression). cap = max(1, min(6, floor(log2(n / (2 ln max(2, p (n - 1))))))).
+    if (sym.brd.wy && sym.brd.raw && sym.raw_task && sym.raw_depth == 0U && !sym.maxt_in_cal &&
+        !sym.raw_probe && sym.mc_k == 1U) {
+        sym.raw_depth = raw_select(ds, g, h, params_in, tree_index, ws, n_root, bagging, ctr_ctx);
+    }
+    // MITER_EXP_BRD=raw: a depth probe grows to its probed level; a fit tree (not a WY shadow)
+    // grows the fit's RELAY RAW depth.
+    std::size_t depth_limit = sym.max_depth;
+    if (sym.raw_probe) {
+        depth_limit = std::min(sym.max_depth, sym.raw_level + 1U);
+    } else if (sym.brd.raw && sym.raw_depth > 0U && !sym.maxt_in_cal) {
+        depth_limit = std::min(sym.max_depth, sym.raw_depth);
+    }
     const std::uint32_t* rows = ws.row_indices.data();
     // MITER_EXP_MC=shex (core/exp_mc.hpp): mck stacked class copies of the rows; position
     // k n_per + i is row rows[k n_per + i] = i with class k's g and h. Positions map to rows
@@ -1859,6 +2089,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     double wy_best_cum = -std::numeric_limits<double>::infinity();
     int wy_streak = 0;
     std::size_t wy_grown21 = 0U; // depth at which V21 alone would have stopped (0: not yet)
+    const bool raw_fit = wy_fit && sym.brd.raw && sym.raw_depth > 0U;
     const std::size_t wy_khat =
         (wy_fit && sym.brd.ebdq)
             ? (sym.brd.ebdqw ? exp_brd::ebdqw_khat(sym.brd_wsum.data(), sym.brd_wn,
@@ -2486,6 +2717,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             in.eff_df = sym.brd.catdf;
             in.pool_df = sym.brd.catpool;
             in.comb = sym.brd.catcomb;
+            in.f8 = sym.brd.f8;
             in.lim = params.max_cat_threshold;
             exp_cat::AnovaOut o = exp_cat::cat_anova(in);
             cand = CatSplitCandidate{};
@@ -2690,7 +2922,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
             return exp_noise::log1p_det(std::max(static_cast<double>(sym.ctr_brd_j), 1.0) - 1.0);
         };
-        if (allow_ctr && n_cat_act > 0U && !(ctrbrd && in_cal)) {
+        if (allow_ctr && n_cat_act > 0U && !(ctrbrd && in_cal) && !sym.raw_probe) {
             choice.ctr = find_sym_ctr_split(
                 ds, active_cat, used_projs, leaf_ids, rows, n_root, is_contiguous, n_leaves, g_seq,
                 h_seq, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h, min_c, min_gain, params,
@@ -2721,6 +2953,10 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
         }
 
+        if (sym.raw_probe && d < sym.raw_level) {
+            // MITER_EXP_BRD=raw: a probe's levels above the probed one are the observed path's.
+            choice = static_cast<RawProbeState*>(sym.raw_state.get())->forced[d];
+        }
         if (!choice.valid) {
             break;
         }
@@ -2734,7 +2970,263 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         double wy_mbar = 0.0;    // MITER_EXP_BRD=pair: the level's m_bar and null bar, for a
         double wy_nullbar = 0.0; // seeded split's own U after the partition
         bool pair_seeded = false;
-        if (wy && in_cal) {
+        // MITER_EXP_BRD=pair / raw: the within-leaf pair screen of this level (exp_pair,
+        // exp_paircat). found: the best pair's U beats the bar H(pairs screened); ch: the seeded
+        // split, built when found or (any_u, raw's depth probe) whenever a pair was scored; u: the
+        // best pair's U (-1: none).
+        struct PairRes {
+            double u = -1.0;
+            bool found = false;
+            SymSplitChoice ch;
+        };
+        const auto pair_run = [&](bool any_u) -> PairRes {
+            PairRes res;
+            const bool pair_cat = sym.brd.paircat && ds.n_cat_features() > 0U;
+            auto& pc = sym.pair_cols;
+            if (pc.key != static_cast<const void*>(&ds) || pc.key_n != n) {
+                pc = exp_pair::Columns{};
+                pc.key = &ds;
+                pc.key_n = n;
+                std::vector<std::uint32_t> counts;
+                // Without pairall: the first 64 numeric columns in column order (the port's
+                // cap); pairall keeps every column and selects per level below.
+                for (std::size_t j = 0;
+                     j < p_num && (sym.brd.pairall || pc.feature.size() < 64U); ++j) {
+                    const std::size_t f = ds.num_feature_indices()[j];
+                    if (f >= ds.n_input_features()) {
+                        continue; // MITER_EXP_QB=dual copies: the same column
+                    }
+                    const auto& bnr = ds.binner(f);
+                    const std::uint32_t nb = bnr.num_bins;
+                    if (nb < 2U) {
+                        continue;
+                    }
+                    counts.assign(nb, 0U);
+                    std::size_t nv = 0U;
+                    const std::uint8_t* col = bins_base + f * n;
+                    for (std::size_t i = 0; i < n; ++i) {
+                        if (col[i] < nb) {
+                            ++counts[col[i]];
+                            ++nv;
+                        }
+                    }
+                    if (nv == 0U) {
+                        continue;
+                    }
+                    pc.feature.push_back(static_cast<std::uint32_t>(f));
+                    pc.med.push_back(exp_pair::median_bin(counts, nv, nb));
+                    pc.nan_bin.push_back(bnr.nan_bin());
+                }
+            }
+            exp_pair::Columns pc_sel;
+            if (sym.brd.pairall) {
+                pc_sel = exp_pair::select_columns(pc, bins_base, n, rows, is_contiguous, n_root,
+                                                  leaf_ids, n_leaves, g_seq, h_seq,
+                                                  sym.ug_phi.data(), leaf_c, min_c);
+            }
+            const exp_pair::Columns& pcs = sym.brd.pairall ? pc_sel : pc;
+            exp_pair::Seed seed =
+                exp_pair::screen(pcs, bins_base, n, rows, is_contiguous, n_root, leaf_ids,
+                                 n_leaves, g_seq, h_seq, sym.ug_phi.data(), leaf_c, min_c);
+            // MITER_EXP_BRD=paircat: the (num, cat) and (cat, cat) pairs after the (num, num)
+            // ones (a later kind must beat the best so far strictly), one bar H(all pairs).
+            exp_paircat::Result pcr;
+            if (pair_cat) {
+                exp_paircat::CatCols cc;
+                for (const std::size_t f : ds.cat_feature_indices()) {
+                    cc.feature.push_back(static_cast<std::uint32_t>(f));
+                    cc.nb.push_back(ws.layout.num_regular_bins[f]);
+                    cc.n_cats.push_back((f < sym.a1_codes.size())
+                                            ? static_cast<std::uint32_t>(sym.a1_codes[f])
+                                            : 0U);
+                }
+                const std::size_t p_nn = pcs.feature.size();
+                const double u_nn = (p_nn >= 2U) ? seed.u : -1.0;
+                pcr = exp_paircat::screen(pcs, cc, bins_base, n, rows, is_contiguous, n_root,
+                                          leaf_ids, n_leaves, g_seq, h_seq, sym.ug_phi.data(),
+                                          leaf_c, min_c, u_nn);
+                const std::size_t nn_pairs = p_nn * (p_nn >= 2U ? p_nn - 1U : 0U) / 2U;
+                const double n_pairs = static_cast<double>(nn_pairs + pcr.n_pairs);
+                const double bar = exp_brd::harmonic_H(std::max(n_pairs, 1.0));
+                const double u_best = std::max(u_nn, pcr.u);
+                seed.found = n_pairs > 0.0 && u_best > bar;
+                if (pcr.u > u_nn && !pcr.is_cat) {
+                    seed.feature = pcr.feature;
+                    seed.bin = pcr.bin;
+                }
+                if (!(pcr.u > u_nn)) {
+                    pcr.is_cat = false;
+                }
+            }
+            res.u = pair_cat ? std::max((pcs.feature.size() >= 2U) ? seed.u : -1.0, pcr.u)
+                             : seed.u;
+            res.found = seed.found;
+            const bool build = seed.found || (any_u && res.u >= 0.0);
+            if (build && pcr.is_cat) {
+                // A (cat, cat) winner: its first column split by the singular-vector median.
+                LeafBuf<double> gl(leaf_buf_n(n_leaves));
+                LeafBuf<double> hl(leaf_buf_n(n_leaves));
+                LeafBuf<double> ga(leaf_buf_n(n_leaves));
+                LeafBuf<double> ha(leaf_buf_n(n_leaves));
+                const std::uint8_t* col = bins_base + static_cast<std::size_t>(pcr.feature) * n;
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    const std::uint8_t b = col[is_contiguous ? t : rows[t]];
+                    const std::size_t l = leaf_ids[t];
+                    ga[l] += static_cast<double>(g_seq[t]);
+                    ha[l] += static_cast<double>(h_seq[t]);
+                    if (b < pcr.mask.size() && pcr.mask[b] != 0U) {
+                        gl[l] += static_cast<double>(g_seq[t]);
+                        hl[l] += static_cast<double>(h_seq[t]);
+                    }
+                }
+                const double lam2 = params.lambda_l2;
+                double pg = 0.0;
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    const double gr = ga[l] - gl[l];
+                    const double hr = ha[l] - hl[l];
+                    pg += gl[l] * gl[l] / (hl[l] + lam2) + gr * gr / (hr + lam2) -
+                          ga[l] * ga[l] / (ha[l] + lam2);
+                }
+                CatSplitCandidate cs;
+                cs.feature = pcr.feature;
+                cs.gain = pg;
+                cs.default_go_left = false;
+                for (std::size_t b = 0; b < pcr.mask.size(); ++b) {
+                    if (pcr.mask[b] != 0U) {
+                        cat_bitset_set(cs.left_bitset, static_cast<std::uint8_t>(b));
+                    }
+                }
+                cs.valid = true;
+                res.ch.cat = cs;
+                res.ch.kind = NodeKind::Categorical;
+                res.ch.gain = pg;
+                res.ch.valid = true;
+            } else if (build) {
+                LeafBuf<double> gl(leaf_buf_n(n_leaves));
+                LeafBuf<double> hl(leaf_buf_n(n_leaves));
+                LeafBuf<double> ga(leaf_buf_n(n_leaves));
+                LeafBuf<double> ha(leaf_buf_n(n_leaves));
+                const std::uint8_t* col =
+                    bins_base + static_cast<std::size_t>(seed.feature) * n;
+                const std::uint8_t nanb = ds.binner(seed.feature).nan_bin();
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    const std::uint8_t b = col[is_contiguous ? t : rows[t]];
+                    const std::size_t l = leaf_ids[t];
+                    ga[l] += static_cast<double>(g_seq[t]);
+                    ha[l] += static_cast<double>(h_seq[t]);
+                    if (b <= seed.bin || b == nanb) {
+                        gl[l] += static_cast<double>(g_seq[t]);
+                        hl[l] += static_cast<double>(h_seq[t]);
+                    }
+                }
+                const double lam2 = params.lambda_l2;
+                double pg = 0.0;
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    const double gr = ga[l] - gl[l];
+                    const double hr = ha[l] - hl[l];
+                    pg += gl[l] * gl[l] / (hl[l] + lam2) + gr * gr / (hr + lam2) -
+                          ga[l] * ga[l] / (ha[l] + lam2);
+                }
+                AxisSplitCandidate ax;
+                ax.gain = pg;
+                ax.feature = seed.feature;
+                ax.bin_idx = seed.bin;
+                ax.threshold_u16 = ds.binner(seed.feature).edges[seed.bin];
+                ax.nan_go_left = true;
+                ax.valid = true;
+                res.ch.axis = ax;
+                res.ch.kind = NodeKind::Axis;
+                res.ch.gain = pg;
+                res.ch.valid = true;
+            }
+                    return res;
+        };
+        if (wy && in_cal && sym.raw_probe) {
+            // MITER_EXP_BRD=raw (RELAY RAW's level table, scan7.kernel): at the probed level the
+            // largest U = -ln p_adj over the axis / categorical candidates and over the oblique
+            // ones (uncharged, as a WY shadow records them), the pair screen's best U, and each
+            // family's best split; then the probe stops.
+            if (d == sym.raw_level) {
+                auto* rs = static_cast<RawProbeState*>(sym.raw_state.get());
+                double bac = 0.0;
+                double bob = 0.0;
+                for (std::size_t i = 0; i < sym.brd_lps.size(); ++i) {
+                    const double u = -sym.brd_lps[i];
+                    if (sym.brd_lp_obl[i] != 0) {
+                        bob = std::max(bob, u);
+                    } else {
+                        bac = std::max(bac, u);
+                    }
+                }
+                const auto raw_lp = [&](exp_a1::Family fam, double k, double gain) {
+                    if (!(a1_nu > 0.0)) {
+                        return 0.0;
+                    }
+                    const double s_pb = a1_s_lv / pb_va;
+                    const double c = (gain / a1_nu + a1_shift) / pb_va;
+                    const double cf = std::isfinite(c) ? c : ((c > 0.0) ? 1e300 : -1e300);
+                    const double c0 = std::max(cf, 0.0);
+                    return exp_a1::log_p_adj(fam, c0, s_pb, a1_eps_at(c0), k);
+                };
+                double best_u = -std::numeric_limits<double>::infinity();
+                SymSplitChoice wac = choice;
+                wac.valid = false;
+                const auto take = [&](NodeKind kind, double u, double gain) {
+                    if (u > best_u) {
+                        best_u = u;
+                        wac.kind = kind;
+                        wac.gain = gain;
+                        wac.valid = true;
+                        return true;
+                    }
+                    return false;
+                };
+                if (choice.axis.valid) {
+                    const double k = sym.a1_codes[choice.axis.feature] - 1.0;
+                    (void)take(NodeKind::Axis,
+                               -raw_lp(exp_a1::Family::Scan, k, choice.axis.gain),
+                               choice.axis.gain);
+                }
+                const CatSplitCandidate& cat_sc = cat_av_on ? cat_plain : choice.cat;
+                if (cat_sc.valid) {
+                    const double n_cats = sym.a1_codes[cat_sc.feature];
+                    const bool oh = cat_onehot(n_cats);
+                    pb_va = pbox_va_of(cat_sc.feature);
+                    const double lp =
+                        (ebcat_pen && !oh)
+                            ? raw_lp(exp_a1::Family::Scan, ebcat_cuts(n_cats), cat_sc.gain)
+                            : raw_lp(oh ? exp_a1::Family::OneHot : exp_a1::Family::Grouped,
+                                     n_cats, cat_sc.gain);
+                    pb_va = 1.0;
+                    if (take(NodeKind::Categorical, -lp, cat_sc.gain)) {
+                        wac.cat = cat_sc;
+                    }
+                }
+                for (const CatAv& av : cat_avs) {
+                    if (take(NodeKind::Categorical, -av.lp, av.cand.gain)) {
+                        wac.cat = av.cand;
+                    }
+                }
+                rs->win = {};
+                rs->win[0] = wac;
+                if (choice.oblique.valid) {
+                    rs->win[1] = choice;
+                    rs->win[1].kind = NodeKind::Oblique;
+                    rs->win[1].gain = choice.oblique.gain;
+                }
+                double upair = 0.0;
+                if (p_num >= 2U || (sym.brd.paircat && ds.n_cat_features() > 0U)) {
+                    const PairRes pr = pair_run(true);
+                    upair = std::max(pr.u, 0.0);
+                    if (pr.ch.valid) {
+                        rs->win[2] = pr.ch;
+                    }
+                }
+                rs->u = {bac, bob, upair};
+                rs->reached = true;
+                break;
+            }
+        } else if (wy && in_cal) {
             double bac = 0.0;
             double bob = 0.0;
             for (std::size_t i = 0; i < sym.brd_lps.size(); ++i) {
@@ -2873,157 +3365,15 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 // MITER_EXP_BRD=pair: no net evidence at depth <= 2; a significant 2-way
                 // interaction inside the leaves seeds the level with its first column at the
                 // median bin and keeps the lookahead from stopping (sim_brd_v21.py:1315-1341).
-                auto& pc = sym.pair_cols;
-                if (pc.key != static_cast<const void*>(&ds) || pc.key_n != n) {
-                    pc = exp_pair::Columns{};
-                    pc.key = &ds;
-                    pc.key_n = n;
-                    std::vector<std::uint32_t> counts;
-                    // Without pairall: the first 64 numeric columns in column order (the port's
-                    // cap); pairall keeps every column and selects per level below.
-                    for (std::size_t j = 0;
-                         j < p_num && (sym.brd.pairall || pc.feature.size() < 64U); ++j) {
-                        const std::size_t f = ds.num_feature_indices()[j];
-                        if (f >= ds.n_input_features()) {
-                            continue; // MITER_EXP_QB=dual copies: the same column
-                        }
-                        const auto& bnr = ds.binner(f);
-                        const std::uint32_t nb = bnr.num_bins;
-                        if (nb < 2U) {
-                            continue;
-                        }
-                        counts.assign(nb, 0U);
-                        std::size_t nv = 0U;
-                        const std::uint8_t* col = bins_base + f * n;
-                        for (std::size_t i = 0; i < n; ++i) {
-                            if (col[i] < nb) {
-                                ++counts[col[i]];
-                                ++nv;
-                            }
-                        }
-                        if (nv == 0U) {
-                            continue;
-                        }
-                        pc.feature.push_back(static_cast<std::uint32_t>(f));
-                        pc.med.push_back(exp_pair::median_bin(counts, nv, nb));
-                        pc.nan_bin.push_back(bnr.nan_bin());
+                const PairRes pr = pair_run(false);
+                if (pr.found) {
+                    if (pr.ch.kind == NodeKind::Categorical) {
+                        choice.cat = pr.ch.cat;
+                    } else {
+                        choice.axis = pr.ch.axis;
                     }
-                }
-                exp_pair::Columns pc_sel;
-                if (sym.brd.pairall) {
-                    pc_sel = exp_pair::select_columns(pc, bins_base, n, rows, is_contiguous, n_root,
-                                                      leaf_ids, n_leaves, g_seq, h_seq,
-                                                      sym.ug_phi.data(), leaf_c, min_c);
-                }
-                const exp_pair::Columns& pcs = sym.brd.pairall ? pc_sel : pc;
-                exp_pair::Seed seed =
-                    exp_pair::screen(pcs, bins_base, n, rows, is_contiguous, n_root, leaf_ids,
-                                     n_leaves, g_seq, h_seq, sym.ug_phi.data(), leaf_c, min_c);
-                // MITER_EXP_BRD=paircat: the (num, cat) and (cat, cat) pairs after the (num, num)
-                // ones (a later kind must beat the best so far strictly), one bar H(all pairs).
-                exp_paircat::Result pcr;
-                if (pair_cat) {
-                    exp_paircat::CatCols cc;
-                    for (const std::size_t f : ds.cat_feature_indices()) {
-                        cc.feature.push_back(static_cast<std::uint32_t>(f));
-                        cc.nb.push_back(ws.layout.num_regular_bins[f]);
-                        cc.n_cats.push_back((f < sym.a1_codes.size())
-                                                ? static_cast<std::uint32_t>(sym.a1_codes[f])
-                                                : 0U);
-                    }
-                    const std::size_t p_nn = pcs.feature.size();
-                    const double u_nn = (p_nn >= 2U) ? seed.u : -1.0;
-                    pcr = exp_paircat::screen(pcs, cc, bins_base, n, rows, is_contiguous, n_root,
-                                              leaf_ids, n_leaves, g_seq, h_seq, sym.ug_phi.data(),
-                                              leaf_c, min_c, u_nn);
-                    const std::size_t nn_pairs = p_nn * (p_nn >= 2U ? p_nn - 1U : 0U) / 2U;
-                    const double n_pairs = static_cast<double>(nn_pairs + pcr.n_pairs);
-                    const double bar = exp_brd::harmonic_H(std::max(n_pairs, 1.0));
-                    const double u_best = std::max(u_nn, pcr.u);
-                    seed.found = n_pairs > 0.0 && u_best > bar;
-                    if (pcr.u > u_nn && !pcr.is_cat) {
-                        seed.feature = pcr.feature;
-                        seed.bin = pcr.bin;
-                    }
-                    if (!(pcr.u > u_nn)) {
-                        pcr.is_cat = false;
-                    }
-                }
-                if (seed.found && pcr.is_cat) {
-                    // A (cat, cat) winner: its first column split by the singular-vector median.
-                    LeafBuf<double> gl(leaf_buf_n(n_leaves));
-                    LeafBuf<double> hl(leaf_buf_n(n_leaves));
-                    LeafBuf<double> ga(leaf_buf_n(n_leaves));
-                    LeafBuf<double> ha(leaf_buf_n(n_leaves));
-                    const std::uint8_t* col = bins_base + static_cast<std::size_t>(pcr.feature) * n;
-                    for (std::size_t t = 0; t < n_root; ++t) {
-                        const std::uint8_t b = col[is_contiguous ? t : rows[t]];
-                        const std::size_t l = leaf_ids[t];
-                        ga[l] += static_cast<double>(g_seq[t]);
-                        ha[l] += static_cast<double>(h_seq[t]);
-                        if (b < pcr.mask.size() && pcr.mask[b] != 0U) {
-                            gl[l] += static_cast<double>(g_seq[t]);
-                            hl[l] += static_cast<double>(h_seq[t]);
-                        }
-                    }
-                    const double lam2 = params.lambda_l2;
-                    double pg = 0.0;
-                    for (std::size_t l = 0; l < n_leaves; ++l) {
-                        const double gr = ga[l] - gl[l];
-                        const double hr = ha[l] - hl[l];
-                        pg += gl[l] * gl[l] / (hl[l] + lam2) + gr * gr / (hr + lam2) -
-                              ga[l] * ga[l] / (ha[l] + lam2);
-                    }
-                    CatSplitCandidate cs;
-                    cs.feature = pcr.feature;
-                    cs.gain = pg;
-                    cs.default_go_left = false;
-                    for (std::size_t b = 0; b < pcr.mask.size(); ++b) {
-                        if (pcr.mask[b] != 0U) {
-                            cat_bitset_set(cs.left_bitset, static_cast<std::uint8_t>(b));
-                        }
-                    }
-                    cs.valid = true;
-                    choice.cat = cs;
-                    choice.kind = NodeKind::Categorical;
-                    choice.gain = pg;
-                    pair_seeded = true;
-                } else if (seed.found) {
-                    LeafBuf<double> gl(leaf_buf_n(n_leaves));
-                    LeafBuf<double> hl(leaf_buf_n(n_leaves));
-                    LeafBuf<double> ga(leaf_buf_n(n_leaves));
-                    LeafBuf<double> ha(leaf_buf_n(n_leaves));
-                    const std::uint8_t* col =
-                        bins_base + static_cast<std::size_t>(seed.feature) * n;
-                    const std::uint8_t nanb = ds.binner(seed.feature).nan_bin();
-                    for (std::size_t t = 0; t < n_root; ++t) {
-                        const std::uint8_t b = col[is_contiguous ? t : rows[t]];
-                        const std::size_t l = leaf_ids[t];
-                        ga[l] += static_cast<double>(g_seq[t]);
-                        ha[l] += static_cast<double>(h_seq[t]);
-                        if (b <= seed.bin || b == nanb) {
-                            gl[l] += static_cast<double>(g_seq[t]);
-                            hl[l] += static_cast<double>(h_seq[t]);
-                        }
-                    }
-                    const double lam2 = params.lambda_l2;
-                    double pg = 0.0;
-                    for (std::size_t l = 0; l < n_leaves; ++l) {
-                        const double gr = ga[l] - gl[l];
-                        const double hr = ha[l] - hl[l];
-                        pg += gl[l] * gl[l] / (hl[l] + lam2) + gr * gr / (hr + lam2) -
-                              ga[l] * ga[l] / (ha[l] + lam2);
-                    }
-                    AxisSplitCandidate ax;
-                    ax.gain = pg;
-                    ax.feature = seed.feature;
-                    ax.bin_idx = seed.bin;
-                    ax.threshold_u16 = ds.binner(seed.feature).edges[seed.bin];
-                    ax.nan_go_left = true;
-                    ax.valid = true;
-                    choice.axis = ax;
-                    choice.kind = NodeKind::Axis;
-                    choice.gain = pg;
+                    choice.kind = pr.ch.kind;
+                    choice.gain = pr.ch.gain;
                     pair_seeded = true;
                 }
             }
@@ -3486,7 +3836,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             } else {
                 ++wy_streak;
             }
-            if (wy_streak >= exp_brd::kLookahead && !pair_seeded) {
+            // MITER_EXP_BRD=raw: no lookahead stop (the fit's depth is grown in full).
+            if (wy_streak >= exp_brd::kLookahead && !pair_seeded && !raw_fit) {
                 if (wy_grown21 == 0U) {
                     wy_grown21 = d + 1U;
                 }
@@ -3571,6 +3922,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             } else {
                 keep = std::max<std::size_t>(1U, std::min(wy_khat, grown));
             }
+        }
+        if (raw_fit) {
+            keep = grown; // MITER_EXP_BRD=raw: every grown level is kept
         }
         if (keep < grown) {
             const std::size_t shift = grown - keep;
@@ -3919,6 +4273,28 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
         const int obj = (train_scores != nullptr || sym.brd_obj == 2) ? sym.brd_obj : 0;
         if (obj == 0) {
+            if (sym.brd.hub && sym.brd_reg) {
+                // MITER_EXP_BRD=hub (R6 REG.hub, SPEC_CPP.md "Scalar depth and boosting"): one
+                // Huber step from the posterior mean a, tau_l = sqrt(2 phi_l log1p(count_l)), e =
+                // -g - a; a += sum(clip(e, +-tau) - e) / (count + phi pp) for finite pp, phi > 0
+                // and nonempty leaves. Serial sums in row order.
+                LeafBuf<double> tot(leaf_buf_n(tree_cells));
+                LeafBuf<double> tau(leaf_buf_n(tree_cells));
+                for (std::size_t l = 0; l < L; ++l) {
+                    tau[l] = std::sqrt(2.0 * std::max(phi_f[l], 0.0) *
+                                       exp_noise::log1p_det(cnt[l]));
+                }
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    const LeafId l = leaf_ids[t];
+                    const double e = -static_cast<double>(g_exact[t]) - post[l];
+                    tot[l] += std::clamp(e, -tau[l], tau[l]) - e;
+                }
+                for (std::size_t l = 0; l < L; ++l) {
+                    if (std::isfinite(pp[l]) && cnt[l] > 0.0 && phi_f[l] > 0.0) {
+                        post[l] += tot[l] / (cnt[l] + phi_f[l] * pp[l]);
+                    }
+                }
+            }
             for (std::size_t l = 0; l < L; ++l) {
                 bp_vals[l] = (leaf_c[l] > 0) ? lr * post[l] : 0.0;
             }

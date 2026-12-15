@@ -34,6 +34,10 @@ struct TrainResult {
     /// classification), "auc" (MITER_EXP_ESPICK=auc), or "" when no round was chosen (no
     /// validation set or no early stopping).
     std::string best_iteration_metric;
+    /// MITER_EXP_BRD=raw (research switch, binary / regression): the fit's RELAY RAW depth (0:
+    /// not chosen) and its selection log (one line).
+    std::size_t raw_depth = 0U;
+    std::string raw_info;
 };
 
 TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const double> y,

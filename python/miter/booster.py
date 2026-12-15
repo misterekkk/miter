@@ -1104,6 +1104,10 @@ class _BaseMiterEstimator(_SklearnBase):
         self.train_loss_ = list(result.train_loss)
         self.val_loss_ = list(result.valid_loss)
         _exp_step_attributes(self, result)
+        if int(result.raw_depth) > 0:
+            # MITER_EXP_BRD=raw (research switch): the fit's RELAY RAW depth and its selection log.
+            self.raw_depth_ = int(result.raw_depth)
+            self.raw_info_ = str(result.raw_info)
         if os.environ.get("MITER_EXP_STEP", "") == "refit" and _lr_scale == 1.0:
             # Research switch: a fit still improving significantly at the round limit was limited by
             # its round budget, not by noise (Friedman 2001 sec. 5: then raise nu or M): refit once at
