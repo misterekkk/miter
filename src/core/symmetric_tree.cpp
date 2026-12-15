@@ -4442,14 +4442,34 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     tau[l] =
                         std::sqrt(2.0 * std::max(phi_f[l], 0.0) * exp_noise::log1p_det(cnt[l]));
                 }
+                // Sample weights (squared loss: g = w (F - y), h = w): the row's residual is
+                // -g / h, its precision w / phi (phi per unit weight), so its clip is tau / sqrt(w)
+                // and the step is sum w (clip(e) - e) / (sum w + phi pp). The unweighted form above
+                // mixed w (F - y) with the residual-scale a and counted rows: uniform weights 10
+                // blew the fit up (V4 triage, notes/bug_triage_v4/weights_blowup.py). Unweighted
+                // fits keep the original loop (h = 1).
+                const bool hub_w = sym.brd_w != nullptr;
+                LeafBuf<double> hsum(leaf_buf_n(tree_cells));
                 for (std::size_t t = 0; t < n_root; ++t) {
                     const LeafId l = leaf_ids[t];
-                    const double e = -static_cast<double>(g_exact[t]) - post[l];
-                    tot[l] += std::clamp(e, -tau[l], tau[l]) - e;
+                    if (!hub_w) {
+                        const double e = -static_cast<double>(g_exact[t]) - post[l];
+                        tot[l] += std::clamp(e, -tau[l], tau[l]) - e;
+                        continue;
+                    }
+                    const auto ht = static_cast<double>(h_exact[t]);
+                    if (!(ht > 0.0)) {
+                        continue;
+                    }
+                    const double e = -static_cast<double>(g_exact[t]) / ht - post[l];
+                    const double tt = tau[l] / std::sqrt(ht);
+                    tot[l] += ht * (std::clamp(e, -tt, tt) - e);
+                    hsum[l] += ht;
                 }
                 for (std::size_t l = 0; l < L; ++l) {
-                    if (std::isfinite(pp[l]) && cnt[l] > 0.0 && phi_f[l] > 0.0) {
-                        post[l] += tot[l] / (cnt[l] + phi_f[l] * pp[l]);
+                    const double info = hub_w ? hsum[l] : cnt[l];
+                    if (std::isfinite(pp[l]) && cnt[l] > 0.0 && info > 0.0 && phi_f[l] > 0.0) {
+                        post[l] += tot[l] / (info + phi_f[l] * pp[l]);
                     }
                 }
             }

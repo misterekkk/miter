@@ -65,3 +65,19 @@ def test_v4_learns_a_noise_free_regression_target(case: str) -> None:
                            early_stopping_rounds=None)
         p = m.fit(col.reshape(-1, 1), y).predict(col.reshape(-1, 1))
     assert np.sqrt(np.mean((p - y) ** 2)) < 1e-3 * (y.max() - y.min())
+
+
+# BRD=hub's Huber step mixed the weighted gradient w (F - y) with the residual-scale leaf value and counted rows:
+# uniform sample_weight 10 blew a V4 regression fit up (train RMSE 1.8e9 vs 41; notes/bug_triage_v4/weights_blowup.py).
+@pytest.mark.parametrize("lam", [0.0, 1.0])
+def test_v4_hub_step_with_sample_weights(lam: float) -> None:
+    from sklearn.datasets import load_diabetes
+
+    X, y = load_diabetes(return_X_y=True)
+    rmse = []
+    with _env():
+        for c in (1.0, 10.0):
+            m = MiterRegressor(n_estimators=100, lambda_l2=lam, n_jobs=1, random_state=0, early_stopping_rounds=None)
+            p = m.fit(X, y, sample_weight=np.full(len(y), c)).predict(X)
+            rmse.append(float(np.sqrt(np.mean((p - y) ** 2))))
+    assert rmse[1] < 1.1 * rmse[0], rmse
