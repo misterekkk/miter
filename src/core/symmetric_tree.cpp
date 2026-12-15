@@ -4242,6 +4242,13 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
             actual_depth = keep;
         }
+        if (!in_cal && grown > 0U) { // MITER_EXP_FABLE bbq (read by the booster; no effect unset)
+            double fq = 0.0;
+            for (std::size_t d = 0; d < grown; ++d) {
+                fq += wy_q[d];
+            }
+            sym.fable_q = fq / static_cast<double>(grown);
+        }
         const char* tl = std::getenv("MITER_EXP_BRD_TREE_LOG"); // NOLINT(concurrency-mt-unsafe)
         if (tl != nullptr && *tl != '\0') {
             std::FILE* fh = std::fopen(tl, "a"); // NOLINT(cppcoreguidelines-owning-memory)

@@ -1615,6 +1615,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     std::vector<float> pw_loss;
     const double pz_scale = pz_track ? pz0_loss_scale(objective, y, y_valid) : 1.0;
     // MITER_EXP_FABLE bb / gn: binary fits of the BRD phi engine without sample weights only.
+    double fable_qbar = -1.0; // MITER_EXP_FABLE bbq
     const double fable_u0 = (objective == Objective::Binary && sample_weight.empty() &&
                              params.grow_policy == GrowPolicy::Symmetric)
                                 ? ws.sym.brd_u_ratio
@@ -1637,10 +1638,25 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         // MITER_EXP_FABLE bb / gn (research hook): this tree's split search reads one posterior
         // replicate of the data (serial draws keyed by (random_state, tree): the same at any
         // thread count). The first tree stays as is (RELAY RAW picks the fit's depth there).
-        if (const auto& fb = exp_fable::cfg(); (fb.bb > 0 || fb.gn > 0.0) && fable_u0 > 0.0) {
+        if (const auto& fb = exp_fable::cfg();
+            (fb.bb > 0 || fb.gn > 0.0 || fb.bbq) && fable_u0 > 0.0) {
             if (t > 0) {
                 CounterRng frng(params.random_state, static_cast<std::uint64_t>(t), 0U, 0U, 77U);
-                if (fb.bb > 0) {
+                if (fb.bbq) {
+                    // evidence dose: a = 1 - q_bar (the last trees' mean level evidence)
+                    const double qt = std::clamp(ws.sym.fable_q < 0.0 ? 1.0 : ws.sym.fable_q, 0.0, 1.0);
+                    fable_qbar = (fable_qbar < 0.0)
+                                     ? qt
+                                     : (1.0 - params.learning_rate) * fable_qbar +
+                                           params.learning_rate * qt;
+                    const double a = 1.0 - fable_qbar;
+                    for (std::size_t i = 0; i < n; ++i) {
+                        const double w = 1.0 + a * (-std::log(frng.next_uniform01()) - 1.0);
+                        g[i] = static_cast<float>(static_cast<double>(g[i]) * w);
+                        h[i] = static_cast<float>(static_cast<double>(h[i]) * w);
+                    }
+                    ws.sym.brd_u_ratio = fable_u0 * (1.0 + a * a);
+                } else if (fb.bb > 0) {
                     for (std::size_t i = 0; i < n; ++i) {
                         double w = 0.0;
                         for (int k = 0; k < fb.bb; ++k) {

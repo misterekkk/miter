@@ -11,6 +11,10 @@
 //              the first): row weights w_i = mean of K Exp(1) draws (K = 1: Rubin 1981) multiply
 //              g and h of the grower; the nominal Var(g) / h becomes 1 + 1/K; the exact Bernoulli
 //              leaves (BRD bp) keep reading the unweighted labels
+//   bbq=1      as bb=1 with an evidence dose (exploratory): w_i = 1 + a (e_i - 1), e_i ~ Exp(1),
+//              a = 1 - q_bar, q_bar = running mean (rate = learning_rate) of the trees' mean level
+//              evidence q_d; nominal Var(g) / h becomes 1 + a^2. Clear signal (q near 1): the
+//              observed data; no clear signal (q near 0): the full Bayesian bootstrap
 //   gn=S       per-tree gradient replicate: g_i += S xi_i sqrt(h_i), xi ~ N(0, 1); nominal
 //              Var(g) / h becomes 1 + S^2
 #include <algorithm>
@@ -28,6 +32,7 @@ struct Cfg {
     double qfloor = 0.0;
     double qpow = 1.0;
     int bb = 0;
+    bool bbq = false;
     double gn = 0.0;
 };
 
@@ -61,6 +66,8 @@ inline Cfg parse() {
             c.qpow = x;
         } else if (k == "bb") {
             c.bb = static_cast<int>(x);
+        } else if (k == "bbq") {
+            c.bbq = x != 0.0;
         } else if (k == "gn") {
             c.gn = x;
         } else {

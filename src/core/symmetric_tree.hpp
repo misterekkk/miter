@@ -472,6 +472,8 @@ struct SymmetricWorkspace {
     // BRD phi: Var(g_i) / h_i at nominal dispersion (exp_noise::eb_var_phi), set by the booster:
     // 1 binary, 1/2 softmax; 0 = keep the Smyth fit (regression, sample weights, shared sketch).
     double brd_u_ratio = 0.0;
+    // MITER_EXP_FABLE bbq: mean evidence q_d over the grown levels of the last fitted tree (-1: none)
+    double fable_q = -1.0;
     // BRD stop: the last tree's root-level evidence above MAXT's bar, (gain - kappa tau_0 nu) /
     // (2 nu) (about nats); -inf when the root had no valid candidate. Under wy: the tree's largest
     // net evidence U - null_bar over the candidate winners of every level grown (test_stop_f8.py's
