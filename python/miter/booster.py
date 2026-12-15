@@ -1105,6 +1105,8 @@ class _BaseMiterEstimator(_SklearnBase):
         self.val_loss_ = list(result.valid_loss)
         _exp_step_attributes(self, result)
         self._l10 = None
+        if hasattr(self, "l10_info_"):
+            del self.l10_info_
         l10 = _l10.tokens()
         if (
             "cf2" in l10
@@ -1121,6 +1123,10 @@ class _BaseMiterEstimator(_SklearnBase):
             # MITER_EXP_BRD=raw (research switch): the fit's RELAY RAW depth and its selection log.
             self.raw_depth_ = int(result.raw_depth)
             self.raw_info_ = str(result.raw_info)
+        else:
+            for a in ("raw_depth_", "raw_info_"):
+                if hasattr(self, a):
+                    delattr(self, a)
         if os.environ.get("MITER_EXP_STEP", "") == "refit" and _lr_scale == 1.0:
             # Research switch: a fit still improving significantly at the round limit was limited by
             # its round budget, not by noise (Friedman 2001 sec. 5: then raise nu or M): refit once at
@@ -1306,6 +1312,13 @@ class _BaseMiterEstimator(_SklearnBase):
         refused for shared multiclass rounds (vector leaves), which need format 2.
         """
         model = self._check_fitted()
+        if (getattr(self, "_l10", None) or {}).get("accepted"):
+            warnings.warn(
+                "MITER_EXP_L10's kernel blend is not stored in the model file (it lives in the "
+                "estimator; pickle keeps it): the loaded model predicts with the trees only.",
+                UserWarning,
+                stacklevel=2,
+            )
         if format_version is not None and (
             isinstance(format_version, bool)
             or not isinstance(format_version, (int, np.integer))
