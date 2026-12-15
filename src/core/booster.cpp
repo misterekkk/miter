@@ -1628,6 +1628,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     double fable_lc_ema = 0.0;  //          running mean of the per-round validation gain
     double fable_lc_peak = 0.0; //          its largest value so far
     bool fable_lc_set = false;
+    double fable_g2_0 = 0.0; // sched=4: mean g^2 of the first round
+    double fable_r = 1.0;    //          mean g^2 now / that (the unexplained share)
     const double fable_u0 = (objective == Objective::Binary && sample_weight.empty() &&
                              params.grow_policy == GrowPolicy::Symmetric)
                                 ? ws.sym.brd_u_ratio
@@ -1652,6 +1654,17 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         // The first tree stays as is (RELAY RAW picks the fit's depth there). a = the dose in
         // [0, 1] of the Bayesian bootstrap weights w_i = 1 + a (e_i - 1), e_i ~ Exp(1).
         fable_type = 0;
+        if (exp_fable::cfg().sched == 4 && fable_u0 > 0.0) {
+            double s2 = 0.0;
+            for (std::size_t i = 0; i < n; ++i) {
+                s2 += static_cast<double>(g[i]) * static_cast<double>(g[i]);
+            }
+            s2 /= static_cast<double>(n);
+            if (t == 0) {
+                fable_g2_0 = s2;
+            }
+            fable_r = (fable_g2_0 > 0.0) ? std::clamp(s2 / fable_g2_0, 0.0, 1.0) : 0.0;
+        }
         if (const auto& fb = exp_fable::cfg(); fb.any() && fable_u0 > 0.0 && t > 0) {
             CounterRng frng(params.random_state, static_cast<std::uint64_t>(t), 0U, 0U, 77U);
             // model-size decay of CatBoost's random_strength: sigmoid(ln n - t lr)
@@ -1667,6 +1680,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 st = fable_qbar;
             } else if (fb.sched == 3) {
                 st = fable_lc;
+            } else if (fb.sched == 4) {
+                st = fable_r;
             }
             ws.sym.fable_sn = 0.0;
             double a = 0.0;
@@ -1708,7 +1723,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                                                std::sqrt(std::max(static_cast<double>(h[i]), 0.0)));
                 }
                 ws.sym.brd_u_ratio = fable_u0 * (1.0 + fb.gn * fb.gn);
-            } else if (fb.gnt) {
+            } else if (fb.gnt > 0.0) {
                 // CatBoost's random_strength in joint-draw form: every row's gradient gets
                 // N(0, (st rms(g))^2), rms(g) = the current gradient size
                 double sg2 = 0.0;
@@ -1717,7 +1732,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     sg2 += static_cast<double>(g[i]) * static_cast<double>(g[i]);
                     sh += static_cast<double>(h[i]);
                 }
-                const double sd = st * std::sqrt(sg2 / static_cast<double>(n));
+                const double sd = fb.gnt * st * std::sqrt(sg2 / static_cast<double>(n));
                 for (std::size_t i = 0; i < n; ++i) {
                     g[i] += static_cast<float>(sd * frng.next_normal());
                 }
