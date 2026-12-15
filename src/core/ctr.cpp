@@ -431,16 +431,18 @@ std::uint32_t CtrTrainingState::register_ctr(const CtrProjection& proj, CtrKind 
     tbl.projection = proj_idx;
     tbl.kind = kind;
     model.ctr_tables.push_back(std::move(tbl));
+    model.ctr_hash_scheme = kCtrHashSchemeCurrent; // the keys finalize_pending_ctr_tables writes
     return new_id;
 }
 
 void compute_projection_hashes(const Dataset& ds, const CtrProjection& proj,
-                               std::uint64_t* out_hashes) noexcept {
-    compute_projection_hashes(ds, std::span<const std::uint32_t>{proj.cat_features}, out_hashes);
+                               std::uint64_t* out_hashes, std::uint8_t scheme) noexcept {
+    compute_projection_hashes(ds, std::span<const std::uint32_t>{proj.cat_features}, out_hashes,
+                              scheme);
 }
 
 void compute_projection_hashes(const Dataset& ds, std::span<const std::uint32_t> cat_features,
-                               std::uint64_t* out_hashes) noexcept {
+                               std::uint64_t* out_hashes, std::uint8_t scheme) noexcept {
     const std::size_t n = ds.n_rows();
     if (cat_features.empty()) {
         std::fill_n(out_hashes, n, 0ULL);
@@ -451,7 +453,7 @@ void compute_projection_hashes(const Dataset& ds, std::span<const std::uint32_t>
         const std::size_t cf = ds.cat_sub_index(cat_features[0]);
         const std::uint32_t* hf = cat_base + cf * n;
         for (std::size_t i = 0; i < n; ++i) {
-            out_hashes[i] = static_cast<std::uint64_t>(hf[i]);
+            out_hashes[i] = ctr_hash_first(static_cast<std::uint64_t>(hf[i]), scheme);
         }
     }
     for (std::size_t k = 1U; k < cat_features.size(); ++k) {
@@ -466,7 +468,7 @@ void compute_projection_hashes(const Dataset& ds, std::span<const std::uint32_t>
 void compute_projection_hashes(const TransformedData& td,
                                const std::vector<std::size_t>& feature_to_cat_idx,
                                std::span<const std::uint32_t> cat_features,
-                               std::uint64_t* out_hashes) noexcept {
+                               std::uint64_t* out_hashes, std::uint8_t scheme) noexcept {
     const std::size_t n = td.n_rows;
     const std::uint32_t* base = td.cat_hashes_col_major.data();
     if (cat_features.empty() || base == nullptr) {
@@ -476,7 +478,7 @@ void compute_projection_hashes(const TransformedData& td,
     const std::size_t c0 = feature_to_cat_idx[cat_features[0]];
     const std::uint32_t* h0 = base + c0 * n;
     for (std::size_t i = 0; i < n; ++i) {
-        out_hashes[i] = static_cast<std::uint64_t>(h0[i]);
+        out_hashes[i] = ctr_hash_first(static_cast<std::uint64_t>(h0[i]), scheme);
     }
     for (std::size_t m = 1U; m < cat_features.size(); ++m) {
         const std::size_t cm = feature_to_cat_idx[cat_features[m]];

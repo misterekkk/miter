@@ -209,6 +209,7 @@ lignum::Model to_lignum(const Model& model, std::size_t num_iteration, bool binn
                 dst.columns[q] = static_cast<std::uint32_t>(p + feature_to_cat_idx[col]);
             }
             dst.default_value = src.default_value;
+            dst.hash_scheme = model.ctr_hash_scheme;
             dst.mask = static_cast<std::uint32_t>(src.mask);
             dst.keys = src.keys;
             dst.slots = src.slots;

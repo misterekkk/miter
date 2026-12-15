@@ -94,6 +94,7 @@ class Model:
     learning_rate: float
     n_features: int
     best_iteration: int
+    ctr_hash_scheme: int
     @property
     def n_trees(self) -> int: ...
     @property

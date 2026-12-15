@@ -705,6 +705,46 @@ TEST(CtrTest, AutoComplexityJsonAndThreadDeterminism) {
     }
 }
 
+// fix-ctr1: scheme 0 (the chain from h0) gives (a, b, c) and (c, b, a) one key; scheme 1
+// (CatBoost's chain from combine(0, h0)) keeps all 125 triples of three 5-level columns apart.
+TEST(CtrTest, HashSchemeSeparatesMirroredTriples) {
+    const std::vector<std::string> vocab = {"a", "b", "c", "d", "e"};
+    std::vector<std::int32_t> c0;
+    std::vector<std::int32_t> c1;
+    std::vector<std::int32_t> c2;
+    for (std::int32_t a = 0; a < 5; ++a) {
+        for (std::int32_t b = 0; b < 5; ++b) {
+            for (std::int32_t c = 0; c < 5; ++c) {
+                c0.push_back(a);
+                c1.push_back(b);
+                c2.push_back(c);
+            }
+        }
+    }
+    const std::size_t n = c0.size();
+    const miter::Dataset ds =
+        miter::Dataset::fit_mixed(n,
+                                  {miter::FeatureKind::Categorical, miter::FeatureKind::Categorical,
+                                   miter::FeatureKind::Categorical},
+                                  {"c0", "c1", "c2"}, {},
+                                  {miter::CategoricalColumnView{vocab, c0.data()},
+                                   miter::CategoricalColumnView{vocab, c1.data()},
+                                   miter::CategoricalColumnView{vocab, c2.data()}});
+    const std::vector<std::uint32_t> feats = {0U, 1U, 2U};
+    for (const std::uint8_t scheme : {std::uint8_t{0}, std::uint8_t{1}}) {
+        std::vector<std::uint64_t> h(n);
+        miter::compute_projection_hashes(ds, std::span<const std::uint32_t>(feats), h.data(),
+                                         scheme);
+        std::unordered_map<std::uint64_t, int> distinct;
+        for (const std::uint64_t k : h) {
+            ++distinct[k];
+        }
+        EXPECT_EQ(distinct.size(), scheme == 1U ? 125U : 75U) << int(scheme);
+    }
+    EXPECT_EQ(miter::ctr_hash_first(7U, 1U), miter::combine_cat_hash(0U, 7U));
+    EXPECT_EQ(miter::ctr_hash_first(7U, 0U), 7U);
+}
+
 } // namespace
 
 TEST(CtrTest, NoBuffersWhenNoCtrIsPossible) {

@@ -111,8 +111,11 @@ float eval_ctr_value(const Model& model, std::uint32_t ctr_id, const std::uint32
     if (proj.cat_features.empty()) {
         return tbl.default_value;
     }
-    std::uint64_t h = static_cast<std::uint64_t>(
-        cat_hashes_base[feature_to_cat_idx[proj.cat_features[0]] * cat_col_stride + row_offset]);
+    std::uint64_t h = ctr_hash_first(
+        static_cast<std::uint64_t>(
+            cat_hashes_base[feature_to_cat_idx[proj.cat_features[0]] * cat_col_stride +
+                            row_offset]),
+        model.ctr_hash_scheme);
     for (std::size_t k = 1U; k < proj.cat_features.size(); ++k) {
         const auto hf = static_cast<std::uint64_t>(
             cat_hashes_base[feature_to_cat_idx[proj.cat_features[k]] * cat_col_stride +

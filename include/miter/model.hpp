@@ -175,6 +175,10 @@ struct Model {
     std::vector<CatFeatureInfo> cat_features;
     std::vector<CtrProjection> ctr_projections;
     std::vector<CtrTable> ctr_tables;
+    /// The CTR keys' chain (core/ctr.hpp ctr_hash_first): 0 = from h0 (models saved before
+    /// fix-ctr1; a 3-column key was symmetric in its first and third column), 1 = from
+    /// combine(0, h0) as CatBoost. Fits set kCtrHashSchemeCurrent; a load keeps the file's.
+    std::uint8_t ctr_hash_scheme = 0;
     /// MITER_EXP_QB=dual: for each dual copy (features n_input_features() .. n_features - 1, in
     /// order), the input feature whose raw values it reads with its own (quantile) quantizer.
     /// Empty, and not written to JSON, without the switch.

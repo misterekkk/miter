@@ -650,6 +650,10 @@ NB_MODULE(_core, m) {
         // MITER_EXP_QB=dual: Python sees the input features only (the dual copies are internal).
         .def_prop_ro("n_features", [](const miter::Model& m) { return m.n_input_features(); })
         .def_ro("best_iteration", &miter::Model::best_iteration)
+        // fix-ctr1: the CTR key chain of the model (0: from h0, saved before; 1: from combine(0,
+        // h0)).
+        .def_prop_ro("ctr_hash_scheme",
+                     [](const miter::Model& m) { return static_cast<int>(m.ctr_hash_scheme); })
         .def_prop_ro("n_trees", [](const miter::Model& m) { return m.trees.size(); })
         .def_prop_ro("shared_rounds", [](const miter::Model& m) { return m.shared_rounds(); })
         .def_prop_ro("n_rounds", [](const miter::Model& m) { return m.n_rounds(); })

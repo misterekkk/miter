@@ -966,6 +966,10 @@ std::string write_model_json(const Model& model, int format_version) {
         }
         os << "],\n";
     }
+    if (model.ctr_hash_scheme != 0U) {
+        os << "  \"ctr_hash_scheme\": " << static_cast<unsigned int>(model.ctr_hash_scheme)
+           << ",\n";
+    }
     if (!model.ctr_tables.empty()) {
         os << "  \"ctr_tables\": [\n";
         for (std::size_t i = 0; i < model.ctr_tables.size(); ++i) {
@@ -1669,6 +1673,14 @@ Model model_from_json(std::string_view json_text) {
             }
             model.ctr_projections.push_back(std::move(proj));
         }
+    }
+    // fix-ctr1: absent in models saved before (their keys chain from h0: scheme 0).
+    if (const auto hs_it = root.find("ctr_hash_scheme"); hs_it != root.end()) {
+        const std::int64_t hs = hs_it->second.as_i64();
+        if (hs != 0 && hs != 1) {
+            throw std::runtime_error("Invalid ctr_hash_scheme in model JSON (0 or 1)");
+        }
+        model.ctr_hash_scheme = static_cast<std::uint8_t>(hs);
     }
     if (const auto ct_it = root.find("ctr_tables"); ct_it != root.end()) {
         for (const auto& tv : ct_it->second.as_array()) {

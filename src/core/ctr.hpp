@@ -25,6 +25,17 @@ inline std::uint64_t combine_cat_hash(std::uint64_t a, std::uint64_t b) noexcept
     return kCtrHashMagic * (a + kCtrHashMagic * b);
 }
 
+/// The CTR key chain's scheme (Model::ctr_hash_scheme, lignum CtrTableHeader::hash_scheme). 0: the
+/// chain starts from h0, so a 3-column key M^2 (h0 + h2) + M^3 h1 is symmetric in the first and
+/// third column ((a, b, c) and (c, b, a) shared a key; fix-ctr1). 1: it starts from
+/// combine(0, h0), as CatBoost's CalcHash. New fits use kCtrHashSchemeCurrent; a loaded model keeps
+/// the scheme it was fitted with (absent in older files: 0).
+inline constexpr std::uint8_t kCtrHashSchemeCurrent = 1U;
+
+inline std::uint64_t ctr_hash_first(std::uint64_t h0, std::uint8_t scheme) noexcept {
+    return (scheme == 1U) ? combine_cat_hash(0U, h0) : h0;
+}
+
 inline std::uint64_t ctr_slot_of(std::uint64_t key, std::uint64_t mask) noexcept {
     return (key ^ (key >> 29U)) & mask;
 }
@@ -135,17 +146,21 @@ int resolve_effective_ctr_complexity(const Dataset& ds,
                                      const Params& params, std::size_t n_classes = 1U) noexcept;
 
 // Compute projection hashes for all rows [0, n_rows) in dataset.
+// scheme: ctr_hash_first (new fits: kCtrHashSchemeCurrent).
 void compute_projection_hashes(const Dataset& ds, const CtrProjection& proj,
-                               std::uint64_t* out_hashes) noexcept;
+                               std::uint64_t* out_hashes,
+                               std::uint8_t scheme = kCtrHashSchemeCurrent) noexcept;
 
 void compute_projection_hashes(const Dataset& ds, std::span<const std::uint32_t> cat_features,
-                               std::uint64_t* out_hashes) noexcept;
+                               std::uint64_t* out_hashes,
+                               std::uint8_t scheme = kCtrHashSchemeCurrent) noexcept;
 
 // Compute projection hashes for all rows [0, td.n_rows) in TransformedData.
 void compute_projection_hashes(const TransformedData& td,
                                const std::vector<std::size_t>& feature_to_cat_idx,
                                std::span<const std::uint32_t> cat_features,
-                               std::uint64_t* out_hashes) noexcept;
+                               std::uint64_t* out_hashes,
+                               std::uint8_t scheme = kCtrHashSchemeCurrent) noexcept;
 
 // Compute online ordered CTRs into out_vals[0..n_rows) (indexed by row id) along perm.
 // For CtrKind::Counter, computes normalized log1p(count) / log1p(max_count) independent of y/perm.
