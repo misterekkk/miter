@@ -3435,6 +3435,26 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             const double m_bar =
                 sym.brd.wbar ? meff_ctr : exp_brd::storey_mbar(sym.brd_lps, meff_ctr);
             const double null_bar = cal.c_null * exp_brd::harmonic_H(m_bar);
+            if (const char* wd = std::getenv("MITER_EXP_WIDE_DIAG"); // NOLINT(concurrency-mt-unsafe)
+                wd != nullptr && *wd == '2') {
+                // Diagnostic only (notes/wide_fix_v4 item 1): the level's Storey inputs.
+                const double ms = exp_brd::storey_mbar(sym.brd_lps, meff_ctr);
+                std::size_t l05 = 0U;
+                std::size_t g50 = 0U;
+                for (const double l : sym.brd_lps) {
+                    l05 += (l <= std::log(0.05)) ? 1U : 0U;
+                    g50 += (l > std::log(0.5)) ? 1U : 0U;
+                }
+                (void)std::fprintf(stderr,
+                                   "wide_diag level: tree=%zu d=%zu n_lp=%zu meff=%.4g storey=%.4g "
+                                   "c_null=%.4g u0=%.4g frac_p<=.05=%.4f frac_p>.5=%.4f\n",
+                                   tree_index, d, sym.brd_lps.size(), meff_ctr, ms, cal.c_null,
+                                   cal.u0,
+                                   static_cast<double>(l05) /
+                                       static_cast<double>(std::max<std::size_t>(sym.brd_lps.size(), 1U)),
+                                   static_cast<double>(g50) /
+                                       static_cast<double>(std::max<std::size_t>(sym.brd_lps.size(), 1U)));
+            }
             const auto lp_of = [&](exp_a1::Family fam, double k, double gain) {
                 if (!(a1_nu > 0.0)) {
                     return 0.0;
