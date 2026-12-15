@@ -690,11 +690,22 @@ def _mc_exact(objective: Any, n_classes: int, params: Any, n_rows: int) -> bool:
     return n_classes * 2**depth <= 65536
 
 
+def _brd_tokens() -> set[str]:
+    return {t.strip() for t in os.environ.get("MITER_EXP_BRD", "").split(",")}
+
+
 def _v4_unit_prior() -> bool:
     """MITER_EXP_BRD with ``units`` (research switch: the V4 engine's leaves use the unit prior). V4 is defined
     at lambda_l2 = 1 (R2 diag 2026-12-07; owner 2026-12-16): an unset lambda_l2 of symmetric trees is 1 there,
     not 3, and the TabArena wrapper does not tune it."""
-    return "units" in {t.strip() for t in os.environ.get("MITER_EXP_BRD", "").split(",")}
+    return "units" in _brd_tokens()
+
+
+def _v4_no_lambda() -> bool:
+    """MITER_EXP_BRD with ``units`` and ``nolam`` (research switch): the engine reads no lambda_l2; every
+    statistic uses the leaves' unit prior (lambda_l2 = 1)."""
+    t = _brd_tokens()
+    return "units" in t and "nolam" in t
 
 
 def _warn_mc_noops(objective: Any, n_classes: int, params: Any, n_rows: int) -> None:
@@ -967,6 +978,16 @@ class _BaseMiterEstimator(_SklearnBase):
             if self.lambda_l2 is None
             else float(self.lambda_l2)
         )
+        if symmetric and _v4_no_lambda():
+            # MITER_EXP_BRD=nolam: the engine reads no lambda (its unit prior is lambda_l2 = 1).
+            if self.lambda_l2 is not None and float(self.lambda_l2) != 1.0:
+                warnings.warn(
+                    f"miter: lambda_l2={self.lambda_l2!r} is ignored under MITER_EXP_BRD=nolam (the V4 "
+                    "statistics use the leaves' unit prior, lambda_l2 = 1)",
+                    UserWarning,
+                    stacklevel=3,
+                )
+            p.lambda_l2 = 1.0
         p.min_gain_to_split = float(self.min_gain_to_split)
         p.max_bin = _int_param("max_bin", self.max_bin)
         p.max_cat_to_onehot = _int_param("max_cat_to_onehot", self.max_cat_to_onehot)

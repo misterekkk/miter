@@ -307,3 +307,17 @@ def test_v4_unset_lambda_is_one() -> None:
         assert a.lambda_l2_ == 1.0 and np.array_equal(a.predict(X), b.predict(X))
     with _env(MITER_EXP_BRD=""):
         assert MiterRegressor()._build_params().lambda_l2 == 3.0
+
+
+# MITER_EXP_BRD=nolam (owner 2026-12-16, a prereg arm): the V4 statistics read no lambda_l2; a set value
+# other than 1 is ignored with a warning and the fit is the lambda_l2 = 1 fit.
+def test_v4_nolam_ignores_lambda() -> None:
+    from sklearn.datasets import load_diabetes
+
+    X, y = load_diabetes(return_X_y=True)
+    kw = dict(n_estimators=30, n_jobs=1, random_state=0, early_stopping_rounds=None)
+    with _env(MITER_EXP_BRD=_V4["MITER_EXP_BRD"] + ",nolam"):
+        with pytest.warns(UserWarning, match="nolam"):
+            a = MiterRegressor(lambda_l2=5.0, **kw).fit(X, y)
+        b = MiterRegressor(**kw).fit(X, y)
+    assert a.lambda_l2_ == 1.0 and np.array_equal(a.predict(X), b.predict(X))

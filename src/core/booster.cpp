@@ -150,6 +150,12 @@ void pz0_limit(const Params& params, std::size_t rounds, std::size_t best_iter,
 /// c_unit (L_l / c_l) / (w_disp phi) in phi-divided units, i.e. c_unit L_bar in hessian units once
 /// its MAP step is put in the BP's units (F2d's fix), and phi cancels; here L_bar uses the fit's
 /// mean weight instead of each leaf's (the histograms do not carry weight sums).
+/// MITER_EXP_BRD=nolam: the multiplier of the unit prior is 1 (lambda_l2 is not read); else
+/// lambda_l2 (units: lambda_l2 = 1 is one row).
+double brd_lambda(const Params& params, const SymmetricWorkspace& sym) {
+    return sym.brd.nolam ? 1.0 : params.lambda_l2;
+}
+
 double brd_unit_info(Objective objective, std::span<const double> sample_weight) {
     double sup_h = 1.0;
     if (objective == Objective::Binary) {
@@ -767,7 +773,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         const bool brd_units = ws.sym.brd.units;
         if (brd_units) {
             round_params.lambda_l2 =
-                params.lambda_l2 * brd_unit_info(Objective::Multiclass, sample_weight);
+                brd_lambda(params, ws.sym) * brd_unit_info(Objective::Multiclass, sample_weight);
         }
         // stop: per-class trees only. A shared round grows one structure on a random projection
         // of the K gradients (fresh each round); the prototype's K per-class evidences have no
@@ -875,7 +881,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             m6_P.assign(K * n, 0.0);
             // The grower's channels have R = 1 (each scaled by 1 / R_c): smallh's R and cap
             // L = R^2 / 4, Var(g) / h = 1, lambda in units of R^2 (the prototype's lam0 = R^2).
-            m6_params.lambda_l2 = params.lambda_l2;
+            m6_params.lambda_l2 = brd_lambda(params, ws.sym);
         }
 
         for (int t = 0; t < params.n_estimators; ++t) {
@@ -1065,7 +1071,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 if (brd_units && sketch) {
                     sketch_params.emplace(rp);
                     sketch_params->lambda_l2 =
-                        params.lambda_l2 * brd_unit_info(Objective::Regression, sample_weight);
+                        brd_lambda(params, ws.sym) * brd_unit_info(Objective::Regression, sample_weight);
                 }
                 if (ws.sym.brd.wy) {
                     ws.sym.maxt_round = static_cast<std::size_t>(t); // wy's schedule: the round
@@ -1584,7 +1590,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     // ends a fit without a validation set in-currency (BrdStop).
     const bool brd_units = ws.sym.brd.units;
     if (brd_units) {
-        round_params.lambda_l2 = params.lambda_l2 * brd_unit_info(objective, sample_weight);
+        round_params.lambda_l2 = brd_lambda(params, ws.sym) * brd_unit_info(objective, sample_weight);
     }
     const bool brd_sym = params.grow_policy == GrowPolicy::Symmetric;
     BrdStop brd_stop(ws.sym.brd.stop && (!has_valid || ws.sym.brd.stopv) && brd_sym,

@@ -695,6 +695,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.hub = true;
         } else if (tok == "f8") {
             cfg.f8 = true;
+        } else if (tok == "nolam") {
+            cfg.nolam = true;
         } else if (tok == "ctrnoj") {
             cfg.ctrbrd = cfg.ctrnoj = true; // ctrbrd without the J (Sidak) charge
         } else if (tok == "paircat") {
@@ -714,7 +716,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
                                         "ksmyth, welch, pbox, regfaith, catfix, "
                                         "catanova, paircat, catdf, catpool, catbin, catcomb, "
                                         "ctrbrd, ctrnoj, sbtau, shexbp, "
-                                        "deff, raw, hub, f8, got " +
+                                        "deff, raw, hub, f8, nolam, got " +
                                         s);
         }
         pos = end + 1U;
@@ -792,6 +794,9 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     }
     if (cfg.hub && !cfg.bp) {
         throw std::invalid_argument("MITER_EXP_BRD: hub needs bp (or core)");
+    }
+    if (cfg.nolam && !cfg.units) {
+        throw std::invalid_argument("MITER_EXP_BRD: nolam needs units");
     }
     if (cfg.f8 && !cfg.catanova) {
         throw std::invalid_argument("MITER_EXP_BRD: f8 needs catanova");

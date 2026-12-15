@@ -305,4 +305,45 @@ TEST(ExpBrdRawTest, ProbeSkipsAnUnscoredPairSeed) {
     }
 }
 
+// Owner 2026-12-16 (fix/v4-triage): MITER_EXP_BRD=nolam reads no lambda_l2. Every V4 statistic uses
+// the leaves' unit prior, so a fit at lambda_l2 = 7 is the fit at lambda_l2 = 1, which without the
+// token differs from the lambda_l2 = 7 fit.
+TEST(ExpBrdNolamTest, LambdaIsNotRead) {
+    const std::string brd =
+        "units,phi,catsc,obl,core,ebdqw,oblraw,oblnan0,regfaith,oblfine,pair,"
+        "obledge,catfix,pairall,catanova,paircat,catpool,catbin,catcomb,raw,hub";
+    constexpr std::size_t n = 300U;
+    std::mt19937 rng(11);
+    std::normal_distribution<double> nd(0.0, 1.0);
+    std::vector<double> x(3U * n);
+    std::vector<double> y(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = 0; j < 3U; ++j) {
+            x[3U * i + j] = nd(rng);
+        }
+        y[i] = x[3U * i] + 0.5 * x[3U * i + 1U] * x[3U * i + 2U] + 0.5 * nd(rng);
+    }
+    const auto ds = miter::Dataset::fit_numeric(x.data(), n, 3U, false);
+    auto fit = [&](const std::string& b, double lam) {
+        const ScopedEnv env({{"MITER_EXP_UGAIN", "pq"},
+                             {"MITER_EXP_A2", "1"},
+                             {"MITER_EXP_QB", "dual"},
+                             {"MITER_EXP_SMALLH", "1"},
+                             {"MITER_EXP_BRD", b}});
+        miter::Params prm{};
+        prm.grow_policy = miter::GrowPolicy::Symmetric;
+        prm.n_estimators = 40;
+        prm.early_stopping_rounds = 0;
+        prm.n_jobs = 1;
+        prm.lambda_l2 = lam;
+        const miter::TrainResult res = miter::fit_booster(ds, miter::Objective::Regression, y, {},
+                                                          nullptr, {}, {}, prm);
+        std::vector<double> pred(n);
+        miter::Evaluator::predict_raw(res.model, x.data(), n, 3U, false, pred.data());
+        return pred;
+    };
+    EXPECT_EQ(fit(brd + ",nolam", 7.0), fit(brd, 1.0));
+    EXPECT_NE(fit(brd, 7.0), fit(brd, 1.0));
+}
+
 } // namespace

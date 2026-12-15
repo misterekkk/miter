@@ -351,12 +351,18 @@ struct SymmetricWorkspace {
         // MITER_EXP_BRD=f8 (needs catanova): the R6 F8 pooled form of the ANOVA's Q_a also for
         // squared loss (R = 0), sum_b (sum_l (g~ - h mu))^2 / H_b * (sum_l h w_l / H_b).
         bool f8 = false;
+        // MITER_EXP_BRD=nolam (needs units; owner 2026-12-16, notes/bug_triage_v4/REPORT_2.md): no
+        // lambda_l2 in the V4 statistics. Every place that reads the fit's lambda (the cut ranking
+        // G^2 / (H + lam), the level noise's rho = mean (H/2) / (H/2 + lam), the oblique scan, the
+        // MC_R6 channels) gets the unit prior the leaves use, lam_u = sup h x mean w (1 squared
+        // loss, 1/4 binary, 1/2 softmax), i.e. lambda_l2 = 1 whatever the user set.
+        bool nolam = false;
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
                    obledge || obltop || ksmyth || welch || pbox || catfix || catanova || paircat ||
                    ctrbrd || ctrnoj || catdf || catpool || catbin || catcomb || sbtau || shexbp ||
-                   deff || raw || hub || f8;
+                   deff || raw || hub || f8 || nolam;
         }
     } brd;
     // MITER_EXP_BRD=raw: the fit's RELAY RAW depth (0: not chosen) and a depth probe's state
