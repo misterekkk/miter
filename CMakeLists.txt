@@ -8,7 +8,7 @@ option(MITER_SANITIZE "Build with sanitizers (tests, not releases)" OFF)
 set(MITER_SANITIZERS "address,undefined" CACHE STRING "Sanitizers for MITER_SANITIZE")
 option(MITER_NATIVE "Tune for the build machine (-march/-mcpu=native); never enable for distributed wheels" OFF)
 set(MITER_LIGNUM_DIR "" CACHE PATH "Optional path to a local lignum checkout (overrides extern/lignum and FetchContent)")
-set(MITER_LIGNUM_TAG "v0.6.0" CACHE STRING "Git tag or ref of lignum fetched when no local checkout is provided")
+set(MITER_LIGNUM_TAG "052049dadea6c2ec9706f7bfcecbc099998439b8" CACHE STRING "Git tag or ref of lignum fetched when no local checkout is provided")
 option(MITER_BUNDLE_OPENMP "macOS: ship libomp in the wheel as a fallback for Homebrew's" OFF)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -68,11 +68,17 @@ elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/lignum/CMakeLists.txt")
 else()
     message(STATUS "miter: fetching lignum ${MITER_LIGNUM_TAG} via FetchContent")
     include(FetchContent)
+    # A shallow clone needs a branch or tag; a commit hash needs the full history.
+    if(MITER_LIGNUM_TAG MATCHES "^[0-9a-f]+$")
+        set(_miter_lignum_shallow FALSE)
+    else()
+        set(_miter_lignum_shallow TRUE)
+    endif()
     FetchContent_Declare(
         lignum
         GIT_REPOSITORY https://github.com/misterekkk/lignum.git
         GIT_TAG "${MITER_LIGNUM_TAG}"
-        GIT_SHALLOW TRUE
+        GIT_SHALLOW ${_miter_lignum_shallow}
     )
     FetchContent_MakeAvailable(lignum)
 endif()
