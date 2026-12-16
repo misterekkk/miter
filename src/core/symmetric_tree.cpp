@@ -707,6 +707,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.rawmono = true;
         } else if (tok == "rawnores") {
             cfg.rawnores = true;
+        } else if (tok == "rawmono2") {
+            cfg.rawmono2 = true;
         } else if (tok == "nominh") {
             cfg.nominh = true;
         } else if (tok == "ctrnoj") {
@@ -729,7 +731,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
                                         "catanova, paircat, catdf, catpool, catbin, catcomb, "
                                         "ctrbrd, ctrnoj, sbtau, shexbp, "
                                         "deff, raw, hub, f8, wbar, wpair, pairmt, nolam, rawmono, "
-                                        "rawnores, nominh, got " +
+                                        "rawnores, rawmono2, nominh, got " +
                                         s);
         }
         pos = end + 1U;
@@ -817,11 +819,13 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
     if (cfg.nominh && !cfg.wy) {
         throw std::invalid_argument("MITER_EXP_BRD: nominh needs wy (or core)");
     }
-    if ((cfg.rawmono || cfg.rawnores) && !cfg.raw) {
-        throw std::invalid_argument("MITER_EXP_BRD: rawmono and rawnores need raw");
+    if ((cfg.rawmono || cfg.rawnores || cfg.rawmono2) && !cfg.raw) {
+        throw std::invalid_argument("MITER_EXP_BRD: rawmono, rawnores and rawmono2 need raw");
     }
-    if (cfg.rawmono && cfg.rawnores) {
-        throw std::invalid_argument("MITER_EXP_BRD: rawmono and rawnores exclude each other");
+    if (static_cast<int>(cfg.rawmono) + static_cast<int>(cfg.rawnores) +
+            static_cast<int>(cfg.rawmono2) > 1) {
+        throw std::invalid_argument(
+            "MITER_EXP_BRD: rawmono, rawnores and rawmono2 exclude each other");
     }
     if (cfg.nolam && !cfg.units) {
         throw std::invalid_argument("MITER_EXP_BRD: nolam needs units");
@@ -1557,10 +1561,17 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
     }
     chain = std::min(chain, cap);
     // MITER_EXP_BRD=rawmono (E1): one passed level never gives a shallower tree than none.
-    // rawnores (E2): no reserve, k = chain (1 when nothing passes).
-    const std::size_t reserve = sym.brd.rawmono ? std::max(chain, std::min<std::size_t>(2U, cap))
-                                : (sym.brd.rawnores || m > 0U) ? chain
-                                                               : std::min<std::size_t>(2U, cap);
+    // rawnores (E2): no reserve, k = chain (1 when nothing passes). rawmono2 (E3): E2 when nothing
+    // passes, E1 when one level does.
+    const std::size_t two = std::min<std::size_t>(2U, cap);
+    std::size_t reserve = (m > 0U) ? chain : two; // RAW
+    if (sym.brd.rawmono) {
+        reserve = std::max(chain, two);
+    } else if (sym.brd.rawnores) {
+        reserve = chain;
+    } else if (sym.brd.rawmono2) {
+        reserve = (m == 0U) ? chain : std::max(chain, two);
+    }
     const std::size_t k =
         (m < 2U) ? reserve : std::max(reserve, static_cast<std::size_t>(levels[0].horizon));
     char buf[96];

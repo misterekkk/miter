@@ -321,3 +321,38 @@ def test_v4_nolam_ignores_lambda() -> None:
             a = MiterRegressor(lambda_l2=5.0, **kw).fit(X, y)
         b = MiterRegressor(**kw).fit(X, y)
     assert a.lambda_l2_ == 1.0 and np.array_equal(a.predict(X), b.predict(X))
+
+
+# RAW depth variants (V4 audit #5, owner 2026-12-16; prereg arms): today one passed level gives k = chain = 1 and none
+# gives the reserve min(2, cap) = 2. E1 (rawmono): k >= min(2, cap) always. E2 (rawnores): no reserve, k = chain. E3
+# (rawmono2): E2 without a pass, E1 with one. A one-step target passes the root only; pure noise passes nothing.
+@pytest.mark.parametrize(
+    ("tok", "k_step", "k_noise"), [("", 1, 2), ("rawmono", 2, 2), ("rawnores", 1, 1), ("rawmono2", 2, 1)]
+)
+def test_v4_raw_depth_variants(tok: str, k_step: int, k_noise: int) -> None:
+    import re
+
+    r = np.random.default_rng(0)
+    X = r.normal(size=(300, 4))
+    y_step = 1.5 * (X[:, 0] > 0) + r.normal(size=300)
+    r = np.random.default_rng(1000)
+    Xn, y_noise = r.normal(size=(300, 8)), r.normal(size=300)
+    brd = _V4["MITER_EXP_BRD"] + ("," + tok if tok else "")
+    with _env(MITER_EXP_BRD=brd, MITER_EXP_L10=""):
+        ks = [
+            int(
+                re.search(
+                    r"m=\d+ chain=\d+ k=(\d+)",
+                    MiterRegressor(n_estimators=1, n_jobs=1, random_state=0, early_stopping_rounds=None)
+                    .fit(XX, yy)
+                    .raw_info_,
+                ).group(1)
+            )
+            for XX, yy in ((X, y_step), (Xn, y_noise))
+        ]
+    assert ks == [k_step, k_noise]
+
+
+def test_v4_raw_depth_variants_exclude_each_other() -> None:
+    with _env(MITER_EXP_BRD=_V4["MITER_EXP_BRD"] + ",rawmono,rawmono2"), pytest.raises(Exception, match="exclude"):
+        MiterRegressor(n_estimators=1, n_jobs=1).fit(np.random.default_rng(0).normal(size=(50, 2)), np.arange(50.0))

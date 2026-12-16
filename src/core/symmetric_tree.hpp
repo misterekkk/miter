@@ -379,6 +379,10 @@ struct SymmetricWorkspace {
         // passes, k = chain = 1: the depth comes from the evidence alone, and the absence of evidence
         // is left to the leaf shrinkage (q tau^2), so a no-evidence fit is shallow and heavily shrunk.
         bool rawnores = false;
+        // MITER_EXP_BRD=rawmono2 (needs raw; owner 2026-12-16, E3 = E1 + E2): one k per fit, monotone
+        // in the passed levels, no hand-set reserve without evidence: no level passes -> k = 1 (E2);
+        // exactly one -> k = max(min(2, cap), chain) (E1); two or more -> RAW's max(chain, H0).
+        bool rawmono2 = false;
         // MITER_EXP_BRD=nominh (needs wy; V4 audit #6): no min_sum_hessian_in_leaf in the wy and
         // MC_R6 trees. One child side under the floor vetoed the candidate for the whole symmetric
         // level (every K = 3 MC_R6 tree, binary on separable data); the R6 spec has no such floor.
@@ -389,7 +393,7 @@ struct SymmetricWorkspace {
                    obledge || obltop || ksmyth || welch || pbox || catfix || catanova || paircat ||
                    ctrbrd || ctrnoj || catdf || catpool || catbin || catcomb || sbtau || shexbp ||
                    deff || raw || hub || f8 || wbar || wpair || pairmt || nolam || rawmono ||
-                   rawnores || nominh;
+                   rawnores || rawmono2 || nominh;
         }
     } brd;
     // MITER_EXP_BRD=raw: the fit's RELAY RAW depth (0: not chosen) and a depth probe's state
