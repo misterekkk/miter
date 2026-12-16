@@ -1733,11 +1733,16 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     sh += static_cast<double>(h[i]);
                 }
                 const double sd = fb.gnt * st * std::sqrt(sg2 / static_cast<double>(n));
-                for (std::size_t i = 0; i < n; ++i) {
-                    g[i] += static_cast<float>(sd * frng.next_normal());
+                if (fb.gnpart != 2) {
+                    for (std::size_t i = 0; i < n; ++i) {
+                        g[i] += static_cast<float>(sd * frng.next_normal());
+                    }
                 }
                 ws.sym.brd_u_ratio =
-                    fable_u0 * (1.0 + (sh > 0.0 ? sd * sd * static_cast<double>(n) / sh : 0.0));
+                    (fb.gnpart == 1)
+                        ? fable_u0
+                        : fable_u0 *
+                              (1.0 + (sh > 0.0 ? sd * sd * static_cast<double>(n) / sh : 0.0));
             } else if (fb.sn) {
                 ws.sym.fable_sn = st;
                 ws.sym.brd_u_ratio = fable_u0;

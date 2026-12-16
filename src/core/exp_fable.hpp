@@ -49,6 +49,10 @@ struct Cfg {
     // its peak (1 until two validation losses were seen); 4: unexplained share, mean g^2 of this
     // round / mean g^2 of the first round (1 - R^2 of the fit so far on the training rows).
     int sched = 0;
+    // gnpart: which half of gnt acts. 0: both; 1: the noise only (the nominal Var(g) / h stays, so
+    // the evidence reads the noisy gradients as data); 2: the evidence only (no noise is drawn;
+    // Var(g) / h is inflated as if it had been: a deterministic, fading evidence discount).
+    int gnpart = 0;
     bool any() const noexcept {
         return bb > 0 || gn > 0.0 || bbq || bbt || bbtq || bbv || bbvt || gnt > 0.0 || sn;
     }
@@ -99,6 +103,8 @@ inline Cfg parse() {
             c.gnt = x;
         } else if (k == "sn") {
             c.sn = x != 0.0;
+        } else if (k == "gnpart") {
+            c.gnpart = static_cast<int>(x);
         } else if (k == "sched") {
             c.sched = static_cast<int>(x);
         } else if (k == "gn") {
