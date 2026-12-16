@@ -421,9 +421,11 @@ def run(
         floor = 1e-15 * (1.0 if task == "bin" else float(np.var(y_arr)) or 1.0)
         t_trees = -float(np.mean(dc)) / sc if sc > floor else 0.0
         accepted = accepted and t_trees > 1.0
-    return dict(w_raw=float(w), w=float(w) if accepted else 0.0, r=r, t_diff=float(t_diff), accepted=accepted,
-                t_trees=float(t_trees),
-                feats=feats if accepted else None, prior=full if accepted else None, f5=f5, a=float(full.a))
+    state = dict(w_raw=float(w), w=float(w) if accepted else 0.0, r=r, t_diff=float(t_diff), accepted=accepted,
+                 feats=feats if accepted else None, prior=full if accepted else None, f5=f5, a=float(full.a))
+    if "g0" in toks:
+        state["t_trees"] = float(t_trees)
+    return state
 
 
 def apply(state: dict[str, Any], X: Any, raw: np.ndarray) -> np.ndarray:
@@ -448,7 +450,7 @@ def to_json(state: dict[str, Any]) -> str:
     out = {
         "version": _STATE_VERSION,
         "w": state["w"], "r": state["r"], "f5": bool(state["f5"]),
-        "info": {k: state[k] for k in ("w_raw", "t_diff", "accepted", "a") if k in state},
+        "info": {k: state[k] for k in ("w_raw", "t_diff", "accepted", "a", "t_trees") if k in state},
         "features": {"is_cat": f.is_cat, "med": f.med, "dicts": f.dicts},
         "prior": {
             "task": p.task, "n": p.n, "p": p.p, "a": p.a, "c": p.c, "avg": p.avg,
