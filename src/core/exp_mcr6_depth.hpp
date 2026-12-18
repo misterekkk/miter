@@ -651,6 +651,13 @@ inline std::vector<Oblique> oblique_bank(const ProbeData& pd, CounterRng& rng) {
 struct DepthOpts {
     bool log_more = false;
     int inter = 0; // 0 off, 1 dint, 2 dintc
+    // v41 occam (dgem / dloo): a level passes only if it also beats the split-search cost
+    // ln(max(2, p (n - 1))) in nats: 1 dgem = the Dirichlet-multinomial marginal log-likelihood gain
+    // (prior alpha = P0, Gemini's mcdepth_pn), 2 dloo = the leave-one-out log-likelihood gain.
+    int occam = 0;
+    // the first level the occam gate judges (dgem2 / dloo2: 2 = the main-effect level and the first
+    // interaction level stay under the permutation test alone)
+    std::size_t occam_from = 0U;
 };
 
 /// A_FISHER_PROP depth. P0: the constant initial probabilities (K); y: labels.
@@ -670,7 +677,7 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
     }
     std::size_t passes = 0U;
     bool stopped = false; // dlog: a level failed; later levels are logged only
-    const bool track = opt.log_more || opt.inter != 0; // per-draw winners kept
+    const bool track = opt.log_more || opt.inter != 0 || opt.occam != 0; // per-draw winners kept
     std::size_t int_deep = 0U;                           // inter: the deepest interacting level + 1
     std::size_t int_cnt = 0U;                            //        and the count of such levels
     ProbeResult res;
@@ -1059,7 +1066,7 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
         int w = 0;
         int rank = 0;
         double E = 0.0;
-        const bool ok = ebg_test(ztab, alpha, w, rank, E);
+        bool ok = ebg_test(ztab, alpha, w, rank, E);
         char buf[128];
         (void)std::snprintf(buf, sizeof buf, " d%zu:r=%zu,w=%d,rank=%d,E=%.3g,u=%.3g/%.3g", d, r, w,
                             rank, E, ztab[0][0], ztab[0][1]);
@@ -1239,8 +1246,10 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                     }
                     gains(rt, yi, w8p(), G, Lo);
                     iobs = inter(rt, yi, w8p());
-                    if (opt.log_more) {
+                    if (opt.log_more || opt.occam == 1) {
                         mobs = dmll(rt, yi, w8p(), false);
+                    }
+                    if (opt.log_more) {
                         mobs_j = dmll(rt, yi, w8p(), true);
                     }
                 }
@@ -1275,6 +1284,11 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                 mnull_ge += (mbest >= mobs) ? 1U : 0U;
             }
             const std::size_t irank = 1U + inull_ge;
+            if (opt.occam != 0 && ok && d >= opt.occam_from) {
+                const double tau_s = std::log(std::max(
+                    2.0, static_cast<double>(p_num + p_cat) * (static_cast<double>(n) - 1.0)));
+                ok = ((opt.occam == 1) ? mobs : Lo) > tau_s;
+            }
             int_pass = d >= 1U && iobs.parents >= 2U && iobs.stat > 0.0 &&
                        static_cast<double>(irank) <= alpha * static_cast<double>(n_perm + 1U);
             const double gn = (nn > 0.0) ? s1 / nn : 0.0;

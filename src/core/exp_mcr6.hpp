@@ -72,6 +72,9 @@ struct Config {
     bool dlog = false;
     // v41 dint / dintc: depth from the interaction tests (exp_mcr6_depth.hpp DepthOpts::inter)
     int dint = 0;
+    // v41 dgem / dloo: Occam gate on the depth probe's levels (DepthOpts::occam)
+    int occam = 0;
+    std::size_t occam_from = 0U;
 };
 
 inline Config parse_config(const char* v) {
@@ -106,6 +109,16 @@ inline Config parse_config(const char* v) {
             c.orthev = true;
         } else if (tok == "dlog") {
             c.dlog = true;
+        } else if (tok == "dgem") {
+            c.occam = 1;
+        } else if (tok == "dloo") {
+            c.occam = 2;
+        } else if (tok == "dgem2") {
+            c.occam = 1;
+            c.occam_from = 2U;
+        } else if (tok == "dloo2") {
+            c.occam = 2;
+            c.occam_from = 2U;
         } else if (tok == "dint") {
             c.dint = 1;
         } else if (tok == "dintc") {

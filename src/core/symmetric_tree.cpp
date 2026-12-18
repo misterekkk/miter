@@ -4257,6 +4257,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     break;
                 }
             }
+            if (raw_fit && sym.mcr6_tree && exp_v41::cfg().mckl && wy_streak >= exp_brd::kLookahead) {
+                break; // v41 mckl (research): V21's lookahead stop inside the fit's depth cap
+            }
         }
     }
 

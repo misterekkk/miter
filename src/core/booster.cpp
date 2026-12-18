@@ -876,6 +876,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 exp_mcr6::DepthOpts dopt;
                 dopt.log_more = mcr6.dlog;
                 dopt.inter = mcr6.dint;
+                dopt.occam = mcr6.occam;
+                dopt.occam_from = mcr6.occam_from;
                 const exp_mcr6::ProbeResult pr = exp_mcr6::fisher_depth(
                     pd, K, P0.data(), y.data(), static_cast<std::uint64_t>(params.random_state),
                     n_threads, 8U, 39U, 0.025, 8U, m6_w, dopt);
