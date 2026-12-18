@@ -1664,20 +1664,29 @@ inline std::vector<double> solve_map_coupled(std::size_t n_l, std::size_t K, con
         Qtot[act[a] * K + act[a]] += Pp[act[a]];
     }
     std::vector<double> Qp(dim * dim, 0.0);
-    for (std::size_t i = 0; i < dim; ++i) {
-        for (std::size_t j = 0; j < dim; ++j) {
-            double s = 0.0;
-            for (std::size_t a = 0; a < K; ++a) {
-                if (Br[a * dim + i] == 0.0) {
-                    continue;
-                }
+    {
+        // QtB = Qtot Br (K x dim), same summation order: O(K^3), bit-identical to the O(K^4) loop.
+        std::vector<double> QtB(K * dim, 0.0);
+        for (std::size_t a = 0; a < K; ++a) {
+            for (std::size_t j = 0; j < dim; ++j) {
                 double t = 0.0;
                 for (std::size_t b = 0; b < K; ++b) {
                     t += Qtot[a * K + b] * Br[b * dim + j];
                 }
-                s += Br[a * dim + i] * t;
+                QtB[a * dim + j] = t;
             }
-            Qp[i * dim + j] = s;
+        }
+        for (std::size_t i = 0; i < dim; ++i) {
+            for (std::size_t j = 0; j < dim; ++j) {
+                double s = 0.0;
+                for (std::size_t a = 0; a < K; ++a) {
+                    if (Br[a * dim + i] == 0.0) {
+                        continue;
+                    }
+                    s += Br[a * dim + i] * QtB[a * dim + j];
+                }
+                Qp[i * dim + j] = s;
+            }
         }
     }
     std::vector<double> b_lin(dim, 0.0);
@@ -1768,6 +1777,18 @@ inline std::vector<double> solve_map_coupled(std::size_t n_l, std::size_t K, con
         }
         std::vector<double> g(dim, 0.0);
         std::vector<double> Hm(dim * dim, 0.0);
+        // HaB = Ha Br (K x dim), each entry summed over b in the same order as before: the cached
+        // product makes the Hessian projection O(K^3) instead of O(K^4), bit-identical.
+        std::vector<double> HaB(K * dim, 0.0);
+        for (std::size_t a = 0; a < K; ++a) {
+            for (std::size_t j = 0; j < dim; ++j) {
+                double t = 0.0;
+                for (std::size_t b = 0; b < K; ++b) {
+                    t += Ha[a * K + b] * Br[b * dim + j];
+                }
+                HaB[a * dim + j] = t;
+            }
+        }
         for (std::size_t i = 0; i < dim; ++i) {
             double s = 0.0;
             for (std::size_t a = 0; a < K; ++a) {
@@ -1784,11 +1805,7 @@ inline std::vector<double> solve_map_coupled(std::size_t n_l, std::size_t K, con
                     if (Br[a * dim + i] == 0.0) {
                         continue;
                     }
-                    double t = 0.0;
-                    for (std::size_t b = 0; b < K; ++b) {
-                        t += Ha[a * K + b] * Br[b * dim + j];
-                    }
-                    hs += Br[a * dim + i] * t;
+                    hs += Br[a * dim + i] * HaB[a * dim + j];
                 }
                 Hm[i * dim + j] = hs + Qp[i * dim + j] + ((i == j) ? 1e-12 : 0.0);
             }
