@@ -4,6 +4,10 @@
 //   rawlog   RELAY RAW's depth probe keeps probing past its first failed level (up to cap) and logs,
 //            per level j >= 1, the interaction test of the level's split with the levels above it
 //            (diagnostic only: k unchanged).
+//   l10k     L10's inner fits grow the outer fit's RELAY RAW depth (python/miter/_l10.py passes it
+//            through MITER_V41_RAWK) instead of selecting their own on half the rows.
+//   ti=X     the BRD leaf posterior's interaction variances tau_int^2 (every level) times X (0: the
+//            leaves of a deep tree are additive in its levels: root + one main effect per level).
 // Helpers: the interaction (no-three-way-association) likelihood-ratio test of a parents x 2 sides
 // x K classes table (IPF fit of the [PS][PC][SC] log-linear model) and the Gaussian interaction
 // test of a parents x 2 sides layout (one common side shift vs a shift per parent).
@@ -23,6 +27,13 @@ namespace miter::exp_v41 {
 struct Cfg {
     bool on = false;
     bool rawlog = false;
+    double ti = 1.0;
+    bool ti_set = false;
+    bool l10k = false;
+    bool mckp = false;   // MCR6 trees: keep the prefix of levels with the largest cumulative net evidence
+    bool bn = false;     // Gemini's binnoise (notes/gemini_v4/DESIGN.md module 3.2), ported as a reference
+    double bn_c = 20.0;  // bnc=X: its amplitude numerator c0
+    double bn_tau = 2.0; // bnt=X: its fade time scale (in units of 1/lr rounds)
 };
 
 inline Cfg parse() {
@@ -39,6 +50,21 @@ inline Cfg parse() {
         const std::string tok = s.substr(pos, end - pos);
         if (tok == "rawlog") {
             c.rawlog = true;
+        } else if (tok == "l10k") {
+            c.l10k = true;
+        } else if (tok == "mckp") {
+            c.mckp = true;
+        } else if (tok == "bn") {
+            c.bn = true;
+        } else if (tok.rfind("bnc=", 0) == 0) {
+            c.bn = true;
+            c.bn_c = std::stod(tok.substr(4));
+        } else if (tok.rfind("bnt=", 0) == 0) {
+            c.bn = true;
+            c.bn_tau = std::stod(tok.substr(4));
+        } else if (tok.rfind("ti=", 0) == 0) {
+            c.ti = std::stod(tok.substr(3));
+            c.ti_set = true;
         } else if (!tok.empty()) {
             throw std::invalid_argument("MITER_EXP_V41: unknown token " + tok);
         }

@@ -48,6 +48,7 @@
 #include "core/exp_brd.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_noise.hpp"
+#include "core/exp_v41.hpp"
 
 namespace miter::exp_mcr6 {
 
@@ -69,6 +70,8 @@ struct Config {
     // dlog: the depth probe logs more per level and keeps probing past its first failed level
     // (diagnostic only, D unchanged; exp_mcr6_depth.hpp DepthOpts).
     bool dlog = false;
+    // v41 dint / dintc: depth from the interaction tests (exp_mcr6_depth.hpp DepthOpts::inter)
+    int dint = 0;
 };
 
 inline Config parse_config(const char* v) {
@@ -103,11 +106,15 @@ inline Config parse_config(const char* v) {
             c.orthev = true;
         } else if (tok == "dlog") {
             c.dlog = true;
+        } else if (tok == "dint") {
+            c.dint = 1;
+        } else if (tok == "dintc") {
+            c.dint = 2;
         } else if (tok == "all") {
             c.fisher = c.f3 = c.b3 = c.ipi = c.freeze = c.xmp = c.damp = c.b6 = true;
         } else {
             throw std::invalid_argument("MITER_EXP_MCR6: expected 0, all or a comma list of on, "
-                                        "fisher, f3, b3, ipi, freeze, xmp, damp, b6, orthev, dlog, got " +
+                                        "fisher, f3, b3, ipi, freeze, xmp, damp, b6, orthev, dlog, dint, dintc, got " +
                                         s);
         }
         pos = end + 1U;
@@ -2146,6 +2153,9 @@ inline std::vector<double> tree_leaves(const LeafInput& in, const Config& cfg,
         for (std::size_t k = 0; k < K; ++k) {
             lt_m2[d * K + k] = q_out[d] * tm[k];
             lt_i2[d * K + k] = q_out[d] * ti[k];
+            if (exp_v41::cfg().ti_set) { // MITER_EXP_V41=ti=X (research)
+                lt_i2[d * K + k] *= exp_v41::cfg().ti;
+            }
         }
     }
     const std::size_t Lf = std::size_t{1} << keep;

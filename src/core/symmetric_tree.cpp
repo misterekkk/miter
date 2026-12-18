@@ -4215,6 +4215,22 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 }
             }
             lv_tau(lst, fb_q, wy_tm2[d], wy_ti2[d]);
+            if (exp_v41::cfg().ti_set) { // MITER_EXP_V41=ti=X (research)
+                wy_ti2[d] *= exp_v41::cfg().ti;
+            }
+            if (const char* tl = std::getenv("MITER_V41_TILOG"); // NOLINT(concurrency-mt-unsafe)
+                tl != nullptr && *tl != '\0' && !shexbp_fit) {
+                // research log: one line per fitted level (tree, level, split parents, c_tot,
+                // c_main, c_int, q, tau_main^2, tau_int^2, nu, w_sum, w_int)
+                std::FILE* fh = std::fopen(tl, "a"); // NOLINT(cppcoreguidelines-owning-memory)
+                if (fh != nullptr) {
+                    (void)std::fprintf(fh, "%zu %zu %zu %.6g %.6g %.6g %.6g %.6g %.6g %.6g %.6g %.6g\n",
+                                       tree_index, d, lst.s_sp, lst.c_tot, lst.c_main, lst.c_int,
+                                       fb_q, wy_tm2[d], wy_ti2[d], lst.nu_leaf, lst.w_sum,
+                                       lst.w_int);
+                    (void)std::fclose(fh); // NOLINT(cppcoreguidelines-owning-memory)
+                }
+            }
             if (shexbp_fit) {
                 // MITER_EXP_BRD=shexbp: each class's own tau^2 from its own cells (Gemini's
                 // per-channel A3; the level's q_d is shared, its evidence and information not).
@@ -4321,6 +4337,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
         if (raw_fit) {
             keep = grown; // MITER_EXP_BRD=raw: every grown level is kept
+            if (sym.mcr6_tree && exp_v41::cfg().mckp) {
+                // v41 mckp (research): a multiclass tree keeps the prefix of its grown levels with
+                // the largest cumulative net evidence (per-tree pruning; at least the root level).
+                double ev = 0.0;
+                keep = exp_brd::keep_prefix(wy_dev.data(), grown, ev);
+            }
         }
         if (keep < grown) {
             const std::size_t shift = grown - keep;

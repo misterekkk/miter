@@ -17,6 +17,7 @@
 
 #include "core/ctr.hpp"
 #include "core/exp_fable.hpp"
+#include "core/exp_v41.hpp"
 #include "core/exp_keyed.hpp"
 #include "core/exp_mc.hpp"
 #include "core/exp_mcr6.hpp"
@@ -874,6 +875,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 }
                 exp_mcr6::DepthOpts dopt;
                 dopt.log_more = mcr6.dlog;
+                dopt.inter = mcr6.dint;
                 const exp_mcr6::ProbeResult pr = exp_mcr6::fisher_depth(
                     pd, K, P0.data(), y.data(), static_cast<std::uint64_t>(params.random_state),
                     n_threads, 8U, 39U, 0.025, 8U, m6_w, dopt);
@@ -1508,6 +1510,14 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
     }
     ws.sym.raw_task = true;       // MITER_EXP_BRD=raw: scalar fits only
+    if (exp_v41::cfg().l10k) {
+        // MITER_EXP_V41=l10k (research): an L10 inner fit grows the outer fit's RELAY RAW depth
+        // (set per fit by _l10.py through MITER_V41_RAWK; read here, not cached).
+        const char* rk = std::getenv("MITER_V41_RAWK"); // NOLINT(concurrency-mt-unsafe)
+        if (rk != nullptr && *rk != '\0') {
+            ws.sym.raw_depth = static_cast<std::size_t>(std::clamp(std::atoi(rk), 1, 8));
+        }
+    }
     ws.sym.keyed_raw_levels = 0U; // fit(groups=) / fit(time=): keyed lever 2 usage
     ws.sym.keyed_raw_draws = 0U;
     ws.sym.keyed_wy_cals = 0U;
@@ -1774,6 +1784,28 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             } else if (fb.sn) {
                 ws.sym.fable_sn = st;
                 ws.sym.brd_u_ratio = fable_u0;
+            } else {
+                ws.sym.brd_u_ratio = fable_u0;
+            }
+        } else if (exp_v41::cfg().bn && fable_u0 > 0.0 && t > 0) {
+            // v41 bn: Gemini's binnoise (reference port): g_i += sig_t sqrt(h_i) N(0, 1),
+            // sig_t = min(2, sqrt(c0 ln(1 + p) / sum h)) exp(-t lr / tau); evidence scale x (1 + sig_t^2).
+            double sh = 0.0;
+            for (std::size_t i = 0; i < n; ++i) {
+                sh += static_cast<double>(h[i]);
+            }
+            const auto& vc = exp_v41::cfg();
+            const double p_in = static_cast<double>(std::max<std::size_t>(ds.n_input_features(), 1U));
+            const double sig0 = std::min(2.0, std::sqrt(vc.bn_c * std::log1p(p_in) / std::max(sh, 1.0)));
+            const double sig_t = sig0 * std::exp(-static_cast<double>(t) * params.learning_rate /
+                                                 std::max(vc.bn_tau, 1e-6));
+            if (sig_t >= 1e-3) {
+                CounterRng frng(params.random_state, static_cast<std::uint64_t>(t), 0U, 0U, 77U);
+                for (std::size_t i = 0; i < n; ++i) {
+                    g[i] += static_cast<float>(sig_t * frng.next_normal() *
+                                               std::sqrt(std::max(static_cast<double>(h[i]), 0.0)));
+                }
+                ws.sym.brd_u_ratio = fable_u0 * (1.0 + sig_t * sig_t);
             } else {
                 ws.sym.brd_u_ratio = fable_u0;
             }

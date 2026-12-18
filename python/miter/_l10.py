@@ -360,6 +360,7 @@ def run(
     oof_g = np.zeros(n)
     oof_c = np.zeros(n)  # g0: the constant model fitted on the other half
     best_full = int(est.best_iteration_)
+    inner_k: list[int] = []  # MITER_EXP_V41 diagnostics: the inner fits' RAW depths
     for tr, ho in ((f_a, f_b), (f_b, f_a)):
         inner = est.__class__(**est.get_params())
         inner._l10_inner = True
@@ -374,9 +375,20 @@ def run(
                 kw["eval_set"] = eval_set
                 kw["eval_sample_weight"] = eval_sample_weight
         Xtr = _take(X, tr)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            inner.fit(Xtr, np.asarray(y_orig)[tr], categorical_feature=categorical_feature, **kw)
+        # MITER_EXP_V41=l10k (research): the inner fits grow the outer fit's RELAY RAW depth.
+        v41 = {t.strip() for t in os.environ.get("MITER_EXP_V41", "").split(",")}
+        k_out = int(getattr(est, "_v41_outer_k", 0) or 0)
+        set_k = "l10k" in v41 and k_out > 0
+        if set_k:
+            os.environ["MITER_V41_RAWK"] = str(k_out)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                inner.fit(Xtr, np.asarray(y_orig)[tr], categorical_feature=categorical_feature, **kw)
+        finally:
+            if set_k:
+                os.environ.pop("MITER_V41_RAWK", None)
+        inner_k.append(int(getattr(inner, "raw_depth_", 0) or 0))
         oof_f[ho] = inner._predict_raw(_take(X, ho))
         ytr = y_arr[tr]
         if task == "bin":
@@ -425,6 +437,8 @@ def run(
                  feats=feats if accepted else None, prior=full if accepted else None, f5=f5, a=float(full.a))
     if "g0" in toks:
         state["t_trees"] = float(t_trees)
+    if os.environ.get("MITER_EXP_V41", "") not in ("", "0"):
+        state["inner_k"] = inner_k
     return state
 
 

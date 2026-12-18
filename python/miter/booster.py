@@ -1338,6 +1338,7 @@ class _BaseMiterEstimator(_SklearnBase):
         ):
             # MITER_EXP_L10 (research switch): R6 lever 10's cross-fitted kernel blend (_l10.py).
             task = "bin" if self._objective == _core.Objective.Binary else "reg"
+            self._v41_outer_k = int(result.raw_depth)  # MITER_EXP_V41=l10k (research)
             self._l10 = _l10.run(self, task, X, y, y_arr, list(ds.is_categorical)[: _check_input_X(X, name='L10')[1]], eval_set, l10,
                                  categorical_feature=categorical_feature, eval_sample_weight=eval_sample_weight)
             self.l10_info_: dict[str, Any] = {
