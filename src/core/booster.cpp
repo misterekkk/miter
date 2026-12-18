@@ -683,9 +683,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         }
         ws.honest_min_depth = honest_min_depth;
 
+        // MITER_EXP_MCR6 grows every round's tree without a CTR context (no CTR split, no table):
+        // the CTR training state, the class targets and the validation's CTR lookup are not built.
         bool ctr_active =
             ((params.max_ctr_complexity > 0 || params.max_ctr_complexity == kCtrComplexityAuto) &&
-             ds.n_cat_features() > 0U && params.grow_policy == GrowPolicy::Symmetric);
+             ds.n_cat_features() > 0U && params.grow_policy == GrowPolicy::Symmetric && !mcr6_on);
         CtrTrainingState ctr_state;
         std::vector<double> mc_class_y;
         std::vector<double> mc_class_prior;
