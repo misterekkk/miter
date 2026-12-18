@@ -877,14 +877,21 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                 }
             }
             const double* wp = (w != nullptr) ? wlab.data() : nullptr; // the shuffle's weights
-            // Per-row residual squares for the sandwich (permuted labels).
-            std::vector<double> qrow(n * r);
-            for (std::size_t i = 0; i < n; ++i) {
-                for (std::size_t c = 0; c < r; ++c) {
-                    const double rr = gy[ylab[i] * r + c] - hc_[c] * mu[leaf[i] * r + c];
-                    qrow[i * r + c] = wt(wp, i) * rr * rr;
+            // Per-row residual squares for the sandwich (permuted labels), read only by the
+            // binary categoricals' eval_bincat: formed at the first such column of this draw.
+            std::vector<double> qrow;
+            const auto need_qrow = [&] {
+                if (!qrow.empty()) {
+                    return;
                 }
-            }
+                qrow.resize(n * r);
+                for (std::size_t i = 0; i < n; ++i) {
+                    for (std::size_t c = 0; c < r; ++c) {
+                        const double rr = gy[ylab[i] * r + c] - hc_[c] * mu[leaf[i] * r + c];
+                        qrow[i * r + c] = wt(wp, i) * rr * rr;
+                    }
+                }
+            };
             double best_ac = 0.0;
             double best_ob = 0.0;
             // Ordered numeric features.
@@ -958,6 +965,7 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                         continue;
                     }
                     if (occ == 2U) {
+                        need_qrow();
                         std::vector<double> gl(Lv * r, 0.0);
                         std::vector<double> hl(Lv * r, 0.0);
                         std::vector<double> cl(Lv, 0.0);
