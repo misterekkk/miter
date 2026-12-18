@@ -2379,8 +2379,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     int wy_streak = 0;
     std::size_t wy_grown21 = 0U; // depth at which V21 alone would have stopped (0: not yet)
     const bool raw_fit = wy_fit && (sym.brd.raw || sym.mcr6_tree) && sym.raw_depth > 0U;
+    // ebdq's K_hat (and its votes below) is read only by V21's lookahead stop and the no-evidence
+    // keep, both replaced under raw_fit (no lookahead, keep = grown); raw_fit holds for every fit
+    // tree of a fit once raw_depth is set (before the first fit tree), so the votes that would
+    // feed K_hat are never read either.
     const std::size_t wy_khat =
-        (wy_fit && sym.brd.ebdq)
+        (wy_fit && sym.brd.ebdq && !raw_fit)
             ? (sym.brd.ebdqw ? exp_brd::ebdqw_khat(sym.brd_wsum.data(), sym.brd_wn,
                                                    exp_brd::kWcntAlphaStrict, true)
                              : exp_brd::ebdq_khat(sym.brd_votes))
@@ -2449,7 +2453,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 sym.brd_k4cat =
                     exp_brd::pooled_kurtosis(n_leaves, ks, sym.ug_phi.data(), 1e-18 * sym.brd_vref);
             }
-            if (sym.brd.catbin && sh_r > 0.0) {
+            if (sym.brd.catbin && sh_r > 0.0 && ds.n_cat_features() > 0U) {
+                // (brd_k4bin is read only by catanova's ANOVA of a categorical column.)
                 // catbin (Bernoulli / softmax losses): the level's pooled kurtosis of the
                 // standardized residuals, its sign kept (balanced labels are light-tailed:
                 // kappa4 = 1 / p(1-p) - 6 < 0 at p = 1/2).
@@ -4345,7 +4350,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         const std::size_t g21 = (wy_grown21 > 0U) ? std::min(wy_grown21, grown) : grown;
         double best_ev = 0.0;
         std::size_t keep = exp_brd::keep_prefix(wy_dev.data(), g21, best_ev);
-        if (sym.brd.ebdq) {
+        if (sym.brd.ebdq && !raw_fit) {
             if (best_ev > 0.0) {
                 double vote = 0.0;
                 for (std::size_t d = 0; d < keep; ++d) {
