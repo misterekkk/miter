@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "core/det_math.hpp"
+#include "core/exp_v41.hpp"
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -1437,8 +1438,11 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
         bool ok = false;
         int win = 0;
         double horizon = 1.0;
+        bool after = false; // MITER_EXP_V41=rawlog: logged past the first failed level
     };
     std::vector<Lv> levels;
+    const bool v41_log = exp_v41::cfg().rawlog;
+    bool v41_stopped = false;
     const KeyedCtx kc = keyed_ctx(ds, n_root, sym.mc_k);
     bool have_obs = probe(0U, g, h);
     std::array<double, 3> u_obs = st->u;
@@ -1532,11 +1536,45 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
             w_obs = st->win;
         }
         const bool ok = legal && E > 0.0 && static_cast<double>(rank) <= 0.05 * (B + 1);
+        // MITER_EXP_V41=rawlog: the interaction test of level j's split with the levels above it
+        // (parents = the level's leaves, sides = its split), on the constant-start gradients.
+        exp_v41::Inter itr;
+        if (v41_log && j >= 1U && legal) { // legal implies a valid winner (win aliases w_obs)
+            const std::size_t P = std::size_t{1} << j;
+            if (is_bin) {
+                std::vector<double> tab(P * 2U * 2U, 0.0);
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    const std::size_t par = ids[t];
+                    const std::size_t side = next_ids[t] & 1U;
+                    const std::size_t yk = (g[row_of(t)] < 0.0F) ? 1U : 0U; // g = p0 - y
+                    if (par < P) {
+                        tab[(par * 2U + side) * 2U + yk] += 1.0;
+                    }
+                }
+                itr = exp_v41::threeway(tab, P, 2U);
+            } else {
+                std::vector<double> c(P * 2U, 0.0);
+                std::vector<double> s1(P * 2U, 0.0);
+                std::vector<double> s2(P * 2U, 0.0);
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    const std::size_t par = ids[t];
+                    const std::size_t side = next_ids[t] & 1U;
+                    const double yv = -static_cast<double>(g[row_of(t)]);
+                    if (par < P) {
+                        c[par * 2U + side] += 1.0;
+                        s1[par * 2U + side] += yv;
+                        s2[par * 2U + side] += yv * yv;
+                    }
+                }
+                itr = exp_v41::gauss(c, s1, s2, P);
+            }
+        }
         const double V = is_bin ? std::min(sum_h, E) : -nd * std::expm1(-E / nd);
         const double hz =
             std::ceil(std::log2(static_cast<double>(std::size_t{1} << j) + V / detm::log_det(nd)));
         Lv lv;
-        lv.ok = ok;
+        lv.ok = ok && !v41_stopped;
+        lv.after = v41_stopped;
         lv.win = w;
         lv.horizon = std::min(static_cast<double>(cap), std::max(static_cast<double>(j + 1U), hz));
         levels.push_back(lv);
@@ -1545,8 +1583,23 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
                             " j%zu:u0=%.4g,E=%.4g,rank=%zu/%d,win=%d,legal=%d,ok=%d", j, urow[0], E,
                             rank, B + 1, w, legal ? 1 : 0, ok ? 1 : 0);
         log += buf;
+        if (v41_log) {
+            unsigned mx0 = 0U;
+            unsigned mx1 = 0U;
+            for (std::size_t t = 0; t < n_root; ++t) {
+                mx0 = std::max<unsigned>(mx0, ids[t]);
+                mx1 = std::max<unsigned>(mx1, (next_ids.size() == n_root) ? next_ids[t] : 0U);
+            }
+            char b2[128];
+            (void)std::snprintf(b2, sizeof b2, ",iu=%.4g,idf=%.0f,ip=%zu,mx=%u/%u", itr.u, itr.df,
+                                itr.parents, mx0, mx1);
+            log += b2;
+        }
         if (!ok) {
-            break;
+            if (!v41_log || !legal) {
+                break;
+            }
+            v41_stopped = true;
         }
     }
     sym.raw_probe = false;
@@ -1555,7 +1608,7 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
     std::size_t m = 0U;
     std::size_t chain = 1U;
     for (std::size_t j = 0; j < levels.size(); ++j) {
-        if (levels[j].ok) {
+        if (levels[j].ok && !levels[j].after) {
             ++m;
             chain = std::max(chain, j + 1U + ((levels[j].win == 2) ? 1U : 0U));
         }

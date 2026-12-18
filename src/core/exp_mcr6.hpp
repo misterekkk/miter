@@ -65,6 +65,10 @@ struct Config {
     // log Bayes factor to the level's posterior odds, q / (q + (1 - q) e^-lbf), instead of
     // 1 - (1 - q)(1 - sbb(u, 1)), whose sbb(u, 1) >= 1/2 floored every level at 1/2 when C < K - 1.
     bool orthev = false;
+    // v41_sbx research tokens (outside "all"; unset = V4):
+    // dlog: the depth probe logs more per level and keeps probing past its first failed level
+    // (diagnostic only, D unchanged; exp_mcr6_depth.hpp DepthOpts).
+    bool dlog = false;
 };
 
 inline Config parse_config(const char* v) {
@@ -97,11 +101,13 @@ inline Config parse_config(const char* v) {
             c.b6 = true;
         } else if (tok == "orthev") {
             c.orthev = true;
+        } else if (tok == "dlog") {
+            c.dlog = true;
         } else if (tok == "all") {
             c.fisher = c.f3 = c.b3 = c.ipi = c.freeze = c.xmp = c.damp = c.b6 = true;
         } else {
             throw std::invalid_argument("MITER_EXP_MCR6: expected 0, all or a comma list of on, "
-                                        "fisher, f3, b3, ipi, freeze, xmp, damp, b6, orthev, got " +
+                                        "fisher, f3, b3, ipi, freeze, xmp, damp, b6, orthev, dlog, got " +
                                         s);
         }
         pos = end + 1U;

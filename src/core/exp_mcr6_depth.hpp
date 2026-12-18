@@ -36,6 +36,7 @@
 #include <string>
 #include <vector>
 
+#include "core/exp_v41.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_mcr6.hpp"
 #include "core/rng.hpp"
@@ -636,12 +637,22 @@ inline std::vector<Oblique> oblique_bank(const ProbeData& pd, CounterRng& rng) {
 
 } // namespace depth_detail
 
+/// v41_sbx research options of the depth probe (MITER_EXP_MCR6 tokens; default = V4).
+///   log_more (dlog): diagnostic only, D unchanged. The probe keeps growing past the first failed
+///     level (up to max_depth) and logs per level the multinomial log-likelihood gain of the chosen
+///     split (G, MLE leaves), the mean / sd of the same gain for the 39 shuffles' own best split
+///     (Gn / Gs), the leave-one-out gain (L, Ln: one pseudo-row toward the parent's / the class
+///     prior), and the occupied / split parent counts.
+struct DepthOpts {
+    bool log_more = false;
+};
+
 /// A_FISHER_PROP depth. P0: the constant initial probabilities (K); y: labels.
 inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double* P0,
                                 const double* y, std::uint64_t seed, int n_threads,
                                 std::size_t max_depth = 8U, std::size_t n_perm = 39U,
                                 double alpha = 0.025, std::size_t r_cap = 8U,
-                                const double* w = nullptr) {
+                                const double* w = nullptr, DepthOpts opt = DepthOpts{}) {
     using namespace depth_detail;
     const std::size_t n = pd.n;
     const std::size_t m = K - 1U;
@@ -652,8 +663,10 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
         yi[i] = static_cast<std::size_t>(y[i]);
     }
     std::size_t passes = 0U;
+    bool stopped = false; // dlog: a level failed; later levels are logged only
     ProbeResult res;
     std::string log = "fisher";
+    const auto w8p = [&]() { return w; };
     const std::size_t p_num = pd.num_bins.size();
     const std::size_t p_cat = pd.cat_codes.size();
     static_cast<void>(n_threads);
@@ -816,6 +829,19 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
         bool obl_has = false;
         std::vector<std::size_t> ylab(n);
         std::vector<double> wlab;
+        // dlog: every draw's family winners (axis / categorical and oblique) and its labels.
+        struct PWin {
+            int kind = -1;
+            std::size_t feat = 0U;
+            std::size_t cut = 0U;
+            std::vector<char> mask;
+            bool ob = false;
+            std::size_t ob_t = 0U;
+            std::size_t ob_cut = 0U;
+        };
+        std::vector<PWin> pwin(opt.log_more ? n_perm + 1U : 0U);
+        std::vector<std::vector<std::size_t>> plab(opt.log_more ? n_perm + 1U : 0U);
+        std::vector<std::vector<double>> pw8(opt.log_more && w != nullptr ? n_perm + 1U : 0U);
         for (std::size_t b0 = 0; b0 <= n_perm; ++b0) {
             ylab = yi;
             if (w != nullptr) {
@@ -888,6 +914,11 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                         obs_feat = j;
                         obs_cut = fb[j];
                     }
+                    if (opt.log_more) {
+                        pwin[b0].kind = 0;
+                        pwin[b0].feat = j;
+                        pwin[b0].cut = fb[j];
+                    }
                 }
             }
             // Categoricals (binary first, then multi-level, in column order).
@@ -937,6 +968,12 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                                 obs_mask.assign(nb, 0);
                                 obs_mask[first] = 1;
                             }
+                            if (opt.log_more) {
+                                pwin[b0].kind = 1;
+                                pwin[b0].feat = j;
+                                pwin[b0].mask.assign(nb, 0);
+                                pwin[b0].mask[first] = 1;
+                            }
                         }
                         continue;
                     }
@@ -954,14 +991,19 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                     }
                     double u = 0.0;
                     std::vector<char> mask;
-                    if (eval_cat_multi(S, hg.data(), hh.data(), hcn.data(), nb, u, b0 == 0U,
-                                       mask) &&
+                    if (eval_cat_multi(S, hg.data(), hh.data(), hcn.data(), nb, u,
+                                       b0 == 0U || opt.log_more, mask) &&
                         u > best_ac) {
                         best_ac = u;
                         if (b0 == 0U) {
                             obs_kind = 1;
                             obs_feat = j;
                             obs_mask = mask;
+                        }
+                        if (opt.log_more) {
+                            pwin[b0].kind = 1;
+                            pwin[b0].feat = j;
+                            pwin[b0].mask = mask;
                         }
                     }
                 }
@@ -990,9 +1032,20 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                         obl_feat = t;
                         obl_cut = bb;
                     }
+                    if (opt.log_more) {
+                        pwin[b0].ob = true;
+                        pwin[b0].ob_t = t;
+                        pwin[b0].ob_cut = bb;
+                    }
                 }
             }
             ztab[b0] = {best_ac, best_ob, 0.0};
+            if (opt.log_more) {
+                plab[b0] = ylab;
+                if (w != nullptr) {
+                    pw8[b0] = wlab;
+                }
+            }
         }
         int w = 0;
         int rank = 0;
@@ -1002,8 +1055,168 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
         (void)std::snprintf(buf, sizeof buf, " d%zu:r=%zu,w=%d,rank=%d,E=%.3g,u=%.3g/%.3g", d, r, w,
                             rank, E, ztab[0][0], ztab[0][1]);
         log += buf;
+        if (opt.log_more) {
+            // Partition of a family winner: kind 0 numeric, 1 categorical mask, 2 oblique.
+            const auto part = [&](int kind, std::size_t feat, std::size_t cut,
+                                  const std::vector<char>& mask, std::vector<std::uint8_t>& rt) {
+                rt.assign(n, 0U);
+                if (kind == 0) {
+                    const std::uint8_t* bins = pd.num_bins[feat];
+                    for (std::size_t i = 0; i < n; ++i) {
+                        rt[i] = (bins[i] > cut) ? 1U : 0U;
+                    }
+                } else if (kind == 1) {
+                    const std::uint8_t* codes = pd.cat_codes[feat];
+                    for (std::size_t i = 0; i < n; ++i) {
+                        rt[i] = (mask[codes[i]] != 0) ? 0U : 1U;
+                    }
+                } else {
+                    for (std::size_t i = 0; i < n; ++i) {
+                        rt[i] = (bank[feat].bins[i] > cut) ? 1U : 0U;
+                    }
+                }
+            };
+            // MLE and leave-one-out log-likelihood gains of a partition under labels lab.
+            const auto gains = [&](const std::vector<std::uint8_t>& rt,
+                                   const std::vector<std::size_t>& lab, const double* wp,
+                                   double& gml, double& gloo) {
+                std::vector<double> cp(Lv * K, 0.0);
+                std::vector<double> cc2(2U * Lv * K, 0.0);
+                std::vector<double> np(Lv, 0.0);
+                std::vector<double> nc(2U * Lv, 0.0);
+                for (std::size_t i = 0; i < n; ++i) {
+                    const double wi = wt(wp, i);
+                    const std::size_t c2 = 2U * leaf[i] + rt[i];
+                    cp[leaf[i] * K + lab[i]] += wi;
+                    np[leaf[i]] += wi;
+                    cc2[c2 * K + lab[i]] += wi;
+                    nc[c2] += wi;
+                }
+                gml = 0.0;
+                for (std::size_t c2 = 0; c2 < 2U * Lv; ++c2) {
+                    for (std::size_t k = 0; k < K; ++k) {
+                        const double a = cc2[c2 * K + k];
+                        if (a > 0.0) {
+                            gml += a * std::log(a / nc[c2]);
+                        }
+                    }
+                }
+                for (std::size_t l = 0; l < Lv; ++l) {
+                    for (std::size_t k = 0; k < K; ++k) {
+                        const double a = cp[l * K + k];
+                        if (a > 0.0) {
+                            gml -= a * std::log(a / np[l]);
+                        }
+                    }
+                }
+                gloo = 0.0;
+                for (std::size_t i = 0; i < n; ++i) {
+                    const double wi = wt(wp, i);
+                    const std::size_t l = leaf[i];
+                    const std::size_t c2 = 2U * l + rt[i];
+                    const std::size_t k = lab[i];
+                    const double qp = cp[l * K + k] / std::max(np[l], 1e-300);
+                    const double pc = (cc2[c2 * K + k] - wi + qp) / (nc[c2] - wi + 1.0);
+                    const double pp = (cp[l * K + k] - wi + P0[k]) / (np[l] - wi + 1.0);
+                    gloo += wi * (std::log(std::max(pc, 1e-300)) - std::log(std::max(pp, 1e-300)));
+                }
+            };
+            std::vector<std::uint8_t> rt;
+            double G = 0.0;
+            double Lo = 0.0;
+            double Gm = -1.0;
+            // Interaction (no-three-way-association) test of the partition with the parents.
+            const auto inter = [&](const std::vector<std::uint8_t>& rr,
+                                   const std::vector<std::size_t>& lab, const double* wp) {
+                std::vector<double> tab(Lv * 2U * K, 0.0);
+                for (std::size_t i = 0; i < n; ++i) {
+                    tab[(leaf[i] * 2U + rr[i]) * K + lab[i]] += wt(wp, i);
+                }
+                return exp_v41::threeway(tab, Lv, K);
+            };
+            exp_v41::Inter ibest;
+            exp_v41::Inter iobs;
+            const auto best_of = [&](std::size_t b, const std::vector<std::size_t>& lab,
+                                     const double* wp, double& gbest, double& lbest) {
+                gbest = -1.0;
+                lbest = 0.0;
+                ibest = exp_v41::Inter{};
+                const PWin& pw = pwin[b];
+                for (int f = 0; f < 2; ++f) {
+                    if (f == 0 && pw.kind < 0) {
+                        continue;
+                    }
+                    if (f == 1 && !pw.ob) {
+                        continue;
+                    }
+                    if (f == 0) {
+                        part(pw.kind, pw.feat, pw.cut, pw.mask, rt);
+                    } else {
+                        part(2, pw.ob_t, pw.ob_cut, pw.mask, rt);
+                    }
+                    double g1 = 0.0;
+                    double l1 = 0.0;
+                    gains(rt, lab, wp, g1, l1);
+                    if (g1 > gbest) {
+                        gbest = g1;
+                        lbest = l1;
+                        ibest = inter(rt, lab, wp);
+                    }
+                }
+            };
+            {
+                const PWin& pw = pwin[0];
+                const bool has = (w == 1) ? pw.ob : (pw.kind >= 0);
+                if (has) {
+                    if (w == 1) {
+                        part(2, pw.ob_t, pw.ob_cut, pw.mask, rt);
+                    } else {
+                        part(pw.kind, pw.feat, pw.cut, pw.mask, rt);
+                    }
+                    gains(rt, yi, w8p(), G, Lo);
+                    iobs = inter(rt, yi, w8p());
+                }
+                double l_unused = 0.0;
+                best_of(0U, yi, w8p(), Gm, l_unused);
+            }
+            double s1 = 0.0;
+            double s2 = 0.0;
+            double sl = 0.0;
+            double nn = 0.0;
+            double si = 0.0;
+            for (std::size_t b = 1; b <= n_perm; ++b) {
+                double gb = 0.0;
+                double lb = 0.0;
+                best_of(b, plab[b], (w8p() != nullptr) ? pw8[b].data() : nullptr, gb, lb);
+                if (gb >= 0.0) {
+                    s1 += gb;
+                    s2 += gb * gb;
+                    sl += lb;
+                    si += ibest.stat;
+                    nn += 1.0;
+                }
+            }
+            const double gn = (nn > 0.0) ? s1 / nn : 0.0;
+            const double gs = (nn > 1.0) ? std::sqrt(std::max(s2 / nn - gn * gn, 0.0) * nn / (nn - 1.0)) : 0.0;
+            const double ln = (nn > 0.0) ? sl / nn : 0.0;
+            std::size_t occ = 0U;
+            for (std::size_t l = 0; l < Lv; ++l) {
+                occ += (lc[l] > 0.0) ? 1U : 0U;
+            }
+            const double inm = (nn > 0.0) ? si / nn : 0.0;
+            char b2[300];
+            (void)std::snprintf(b2, sizeof b2,
+                                ",ok=%d,occ=%zu,G=%.5g,Gm=%.5g,Gn=%.5g,Gs=%.4g,L=%.5g,Ln=%.5g,"
+                                "I=%.5g,In=%.5g,idf=%.0f,iu=%.4g,ip=%zu",
+                                ok ? 1 : 0, occ, G, Gm, gn, gs, Lo, ln, iobs.stat, inm, iobs.df,
+                                iobs.u, iobs.parents);
+            log += b2;
+        }
         if (!ok) {
-            break;
+            if (!opt.log_more) {
+                break;
+            }
+            stopped = true;
         }
         std::vector<std::uint8_t> right(n, 0U);
         if (w == 0 && obs_kind == 0) {
@@ -1044,7 +1257,9 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
         for (std::size_t i = 0; i < n; ++i) {
             leaf[i] = (leaf[i] << 1U) | right[i];
         }
-        passes = d + 1U;
+        if (!stopped) {
+            passes = d + 1U;
+        }
     }
     res.D = std::max<std::size_t>(1U, passes);
     res.log = log;

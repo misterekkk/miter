@@ -872,9 +872,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 for (double& v : P0) {
                     v /= se;
                 }
+                exp_mcr6::DepthOpts dopt;
+                dopt.log_more = mcr6.dlog;
                 const exp_mcr6::ProbeResult pr = exp_mcr6::fisher_depth(
                     pd, K, P0.data(), y.data(), static_cast<std::uint64_t>(params.random_state),
-                    n_threads, 8U, 39U, 0.025, 8U, m6_w);
+                    n_threads, 8U, 39U, 0.025, 8U, m6_w, dopt);
                 mcr6_depth = std::min<std::size_t>(pr.D, 8U);
                 m6_log = pr.log;
             }
@@ -1628,6 +1630,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     double fable_lc_ema = 0.0;  //          running mean of the per-round validation gain
     double fable_lc_peak = 0.0; //          its largest value so far
     bool fable_lc_set = false;
+    double fable_sh0 = 0.0;  // v41 nfade=1: sum h of the first round (constant start)
     double fable_g2_0 = 0.0; // sched=4: mean g^2 of the first round
     double fable_r = 1.0;    //          mean g^2 now / that (the unexplained share)
     const double fable_u0 = (objective == Objective::Binary && sample_weight.empty() &&
@@ -1654,6 +1657,13 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         // The first tree stays as is (RELAY RAW picks the fit's depth there). a = the dose in
         // [0, 1] of the Bayesian bootstrap weights w_i = 1 + a (e_i - 1), e_i ~ Exp(1).
         fable_type = 0;
+        if (t == 0 && exp_fable::cfg().nfade == 1 && fable_u0 > 0.0) {
+            double s0 = 0.0;
+            for (std::size_t i = 0; i < n; ++i) {
+                s0 += static_cast<double>(h[i]);
+            }
+            fable_sh0 = s0;
+        }
         if (exp_fable::cfg().sched == 4 && fable_u0 > 0.0) {
             double s2 = 0.0;
             for (std::size_t i = 0; i < n; ++i) {
@@ -1668,8 +1678,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         if (const auto& fb = exp_fable::cfg(); fb.any() && fable_u0 > 0.0 && t > 0) {
             CounterRng frng(params.random_state, static_cast<std::uint64_t>(t), 0U, 0U, 77U);
             // model-size decay of CatBoost's random_strength: sigmoid(ln n - t lr)
+            // v41 nfade=1: the sample's information in unit rows (sup h = 1/4) instead of n.
+            const double n_fade = (fb.nfade == 1) ? std::max(4.0 * fable_sh0, 1.0)
+                                                  : static_cast<double>(n);
             double st = 1.0 / (1.0 + std::exp(static_cast<double>(t) * params.learning_rate -
-                                              std::log(static_cast<double>(n))));
+                                              std::log(n_fade)));
             const double qt = std::clamp(ws.sym.fable_q < 0.0 ? 1.0 : ws.sym.fable_q, 0.0, 1.0);
             fable_qbar = (fable_qbar < 0.0) ? qt
                                             : (1.0 - params.learning_rate) * fable_qbar +
@@ -1734,15 +1747,30 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 }
                 const double sd = fb.gnt * st * std::sqrt(sg2 / static_cast<double>(n));
                 if (fb.gnpart != 2) {
-                    for (std::size_t i = 0; i < n; ++i) {
-                        g[i] += static_cast<float>(sd * frng.next_normal());
+                    if (fb.gform == 1) { // v41: sd_i = gnt st |g_i|
+                        for (std::size_t i = 0; i < n; ++i) {
+                            const double gi = static_cast<double>(g[i]);
+                            g[i] = static_cast<float>(gi + fb.gnt * st * std::fabs(gi) *
+                                                               frng.next_normal());
+                        }
+                    } else if (fb.gform == 2) { // v41: sd_i = gnt st sqrt(h_i)
+                        for (std::size_t i = 0; i < n; ++i) {
+                            const double hi = std::max(static_cast<double>(h[i]), 0.0);
+                            g[i] += static_cast<float>(fb.gnt * st * std::sqrt(hi) *
+                                                       frng.next_normal());
+                        }
+                    } else {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            g[i] += static_cast<float>(sd * frng.next_normal());
+                        }
                     }
                 }
-                ws.sym.brd_u_ratio =
-                    (fb.gnpart == 1)
-                        ? fable_u0
-                        : fable_u0 *
-                              (1.0 + (sh > 0.0 ? sd * sd * static_cast<double>(n) / sh : 0.0));
+                // The added variance in units of sum h: forms 0 and 1 add gnt^2 st^2 sum g^2 in
+                // total, form 2 adds gnt^2 st^2 sum h.
+                const double add = (fb.gform == 2)
+                                       ? fb.gnt * fb.gnt * st * st
+                                       : (sh > 0.0 ? sd * sd * static_cast<double>(n) / sh : 0.0);
+                ws.sym.brd_u_ratio = (fb.gnpart == 1) ? fable_u0 : fable_u0 * (1.0 + add);
             } else if (fb.sn) {
                 ws.sym.fable_sn = st;
                 ws.sym.brd_u_ratio = fable_u0;

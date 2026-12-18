@@ -53,6 +53,16 @@ struct Cfg {
     // the evidence reads the noisy gradients as data); 2: the evidence only (no noise is drawn;
     // Var(g) / h is inflated as if it had been: a deterministic, fading evidence discount).
     int gnpart = 0;
+    // v41_sbx (research; 0 = the gnt of the V4 round):
+    // gform: the per-row form of gnt's noise. 0: sd = gnt st rms(g) for every row (homoscedastic);
+    //   1: sd_i = gnt st |g_i| (the Gaussian form of a Bayesian-bootstrap weight on the row's own
+    //   gradient: the noise of a leaf sum is gnt st sqrt(sum g^2), its sampling SD); 2: sd_i = gnt st
+    //   sqrt(h_i) (a parametric resample of the label at the current fit).
+    int gform = 0;
+    // nfade: the size in the fade sigmoid(ln N - t lr). 0: N = n (CatBoost); 1: N = the information of
+    //   the sample in unit rows, sum h_0 / sup h = 4 sum p0 (1 - p0) at the constant start (binary:
+    //   4 n pbar (1 - pbar); a rare class gives a short noisy phase).
+    int nfade = 0;
     bool any() const noexcept {
         return bb > 0 || gn > 0.0 || bbq || bbt || bbtq || bbv || bbvt || gnt > 0.0 || sn;
     }
@@ -109,6 +119,10 @@ inline Cfg parse() {
             c.sched = static_cast<int>(x);
         } else if (k == "gn") {
             c.gn = x;
+        } else if (k == "gform") {
+            c.gform = static_cast<int>(x);
+        } else if (k == "nfade") {
+            c.nfade = static_cast<int>(x);
         } else {
             throw std::invalid_argument("MITER_EXP_FABLE: unknown name " + k);
         }
