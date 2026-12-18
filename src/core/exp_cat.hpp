@@ -745,16 +745,12 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
     int best_dir = 0;
     std::size_t best_t = 0U;
     std::vector<double> gl_s(nl);
-    std::vector<double> gl_raw(nl);
     std::vector<double> hl(nl);
-    std::vector<double> ul(nl);
     std::vector<double> ll(nl);
     std::vector<std::int64_t> cl(nl);
     for (int dir = 0; dir < 2; ++dir) {
         std::fill(gl_s.begin(), gl_s.end(), 0.0);
-        std::fill(gl_raw.begin(), gl_raw.end(), 0.0);
         std::fill(hl.begin(), hl.end(), 0.0);
-        std::fill(ul.begin(), ul.end(), 0.0);
         std::fill(ll.begin(), ll.end(), 0.0);
         std::fill(cl.begin(), cl.end(), 0);
         for (std::size_t t = 0; t < lim; ++t) {
@@ -762,9 +758,7 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
             for (std::size_t l = 0; l < nl; ++l) {
                 const std::size_t i = at(l, b);
                 gl_s[l] += g_shr[i];
-                gl_raw[l] += in.hg[i];
                 hl[l] += in.hh[i];
-                ul[l] += in.hu[i];
                 ll[l] += in.hL[i];
                 cl[l] += in.hc[i];
             }
@@ -799,57 +793,78 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
             best_dir = dir;
             best_t = t;
             out.T = t_shr;
-            double t_raw = 0.0;
-            double nu = 0.0;
-            double w_sp = 0.0;
-            double w_sp2 = 0.0;
-            double c_tot = 0.0;
-            double so_z = 0.0;
-            double s_om = 0.0;
-            int s_sp = 0;
-            double h_left = 0.0;
-            for (std::size_t l = 0; l < nl; ++l) {
-                h_left += hl[l];
-                const std::int64_t cr = in.leaf_c[l] - cl[l];
-                const double hr = in.leaf_h[l] - hl[l];
-                if (!(cl[l] >= min_c && cr >= min_c && hl[l] > 1e-12 && hr > 1e-12)) {
-                    continue;
-                }
-                const double gr = in.leaf_g[l] - gl_raw[l];
-                const double ur = in.leaf_u[l] - ul[l];
-                const double lr = in.leaf_L[l] - ll[l];
-                const double tl = std::max(sc2(gl_raw[l], hl[l], ll[l], R) + sc2(gr, hr, lr, R) -
-                                               sc2(in.leaf_g[l], in.leaf_h[l], in.leaf_L[l], R),
-                                           0.0);
-                const double ql = (ul[l] * in.phi[l]) / std::max(hl[l], 1e-30);
-                const double qr = (ur * in.phi[l]) / std::max(hr, 1e-30);
-                const double nul = (hr * ql + hl[l] * qr) / std::max(in.leaf_h[l], 1e-30);
-                const double hle = sech(gl_raw[l], hl[l], ll[l], R);
-                const double hre = sech(gr, hr, lr, R);
-                const double wb = (hle * hre) / std::max(hle + hre, 1e-30);
-                const double nb_ = std::max(nul, 1e-30 * in.vref);
-                t_raw += tl;
-                nu += nul;
-                w_sp += wb;
-                w_sp2 += wb * wb;
-                c_tot += tl / nb_;
-                const double sgn =
-                    (gr / std::max(hr, 1e-30) - gl_raw[l] / std::max(hl[l], 1e-30) >= 0.0) ? 1.0
-                                                                                           : -1.0;
-                const double om = wb / nb_;
-                so_z += std::sqrt(om) * sgn * std::sqrt(std::max(tl / nb_, 0.0));
-                s_om += om;
-                ++s_sp;
-            }
-            out.T_raw = t_raw;
-            out.nu = nu;
-            out.s = s_sp;
-            out.W = w_sp;
-            out.W_int = (s_sp > 1) ? std::max(w_sp - w_sp2 / std::max(w_sp, 1e-30), 0.0) : 0.0;
-            out.c_tot = c_tot;
-            out.c_main = (s_sp > 1) ? (so_z * so_z) / std::max(s_om, 1e-30) : c_tot;
-            out.h_left = h_left;
         }
+    }
+    if (found) {
+        // The winner's raw statistics (T_raw, nu, s, W, W_int, c_tot, c_main, h_left), once: its
+        // prefix sums are formed again in the scan's order (t = 0 .. best_t), so they are the
+        // numbers the scan held when it found the winner.
+        std::vector<double> gl_raw(nl, 0.0);
+        std::vector<double> ul(nl, 0.0);
+        std::fill(hl.begin(), hl.end(), 0.0);
+        std::fill(ll.begin(), ll.end(), 0.0);
+        std::fill(cl.begin(), cl.end(), 0);
+        for (std::size_t t = 0; t <= best_t; ++t) {
+            const std::size_t b = (best_dir == 0) ? out.order[t] : out.order[c_act - 1U - t];
+            for (std::size_t l = 0; l < nl; ++l) {
+                const std::size_t i = at(l, b);
+                gl_raw[l] += in.hg[i];
+                hl[l] += in.hh[i];
+                ul[l] += in.hu[i];
+                ll[l] += in.hL[i];
+                cl[l] += in.hc[i];
+            }
+        }
+        double t_raw = 0.0;
+        double nu = 0.0;
+        double w_sp = 0.0;
+        double w_sp2 = 0.0;
+        double c_tot = 0.0;
+        double so_z = 0.0;
+        double s_om = 0.0;
+        int s_sp = 0;
+        double h_left = 0.0;
+        for (std::size_t l = 0; l < nl; ++l) {
+            h_left += hl[l];
+            const std::int64_t cr = in.leaf_c[l] - cl[l];
+            const double hr = in.leaf_h[l] - hl[l];
+            if (!(cl[l] >= min_c && cr >= min_c && hl[l] > 1e-12 && hr > 1e-12)) {
+                continue;
+            }
+            const double gr = in.leaf_g[l] - gl_raw[l];
+            const double ur = in.leaf_u[l] - ul[l];
+            const double lr = in.leaf_L[l] - ll[l];
+            const double tl = std::max(sc2(gl_raw[l], hl[l], ll[l], R) + sc2(gr, hr, lr, R) -
+                                           sc2(in.leaf_g[l], in.leaf_h[l], in.leaf_L[l], R),
+                                       0.0);
+            const double ql = (ul[l] * in.phi[l]) / std::max(hl[l], 1e-30);
+            const double qr = (ur * in.phi[l]) / std::max(hr, 1e-30);
+            const double nul = (hr * ql + hl[l] * qr) / std::max(in.leaf_h[l], 1e-30);
+            const double hle = sech(gl_raw[l], hl[l], ll[l], R);
+            const double hre = sech(gr, hr, lr, R);
+            const double wb = (hle * hre) / std::max(hle + hre, 1e-30);
+            const double nb_ = std::max(nul, 1e-30 * in.vref);
+            t_raw += tl;
+            nu += nul;
+            w_sp += wb;
+            w_sp2 += wb * wb;
+            c_tot += tl / nb_;
+            const double sgn =
+                (gr / std::max(hr, 1e-30) - gl_raw[l] / std::max(hl[l], 1e-30) >= 0.0) ? 1.0
+                                                                                       : -1.0;
+            const double om = wb / nb_;
+            so_z += std::sqrt(om) * sgn * std::sqrt(std::max(tl / nb_, 0.0));
+            s_om += om;
+            ++s_sp;
+        }
+        out.T_raw = t_raw;
+        out.nu = nu;
+        out.s = s_sp;
+        out.W = w_sp;
+        out.W_int = (s_sp > 1) ? std::max(w_sp - w_sp2 / std::max(w_sp, 1e-30), 0.0) : 0.0;
+        out.c_tot = c_tot;
+        out.c_main = (s_sp > 1) ? (so_z * so_z) / std::max(s_om, 1e-30) : c_tot;
+        out.h_left = h_left;
     }
     if (!found) {
         return out;
