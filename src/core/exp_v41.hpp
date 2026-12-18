@@ -31,7 +31,8 @@ struct Cfg {
     bool ti_set = false;
     bool l10k = false;
     bool mckp = false;   // MCR6 trees: keep the prefix of levels with the largest cumulative net evidence
-    bool mckl = false;   // + MCR6 trees stop growing after kLookahead levels without a new best cumulative evidence
+    bool mckl = false;
+    bool mckpe = false;  // mckp on the per-level net evidence pooled over trees (running mean, weight lr)   // + MCR6 trees stop growing after kLookahead levels without a new best cumulative evidence
     bool bn = false;     // Gemini's binnoise (notes/gemini_v4/DESIGN.md module 3.2), ported as a reference
     double bn_c = 20.0;  // bnc=X: its amplitude numerator c0
     double bn_tau = 2.0; // bnt=X: its fade time scale (in units of 1/lr rounds)
@@ -55,6 +56,9 @@ inline Cfg parse() {
             c.l10k = true;
         } else if (tok == "mckp") {
             c.mckp = true;
+        } else if (tok == "mckpe") {
+            c.mckp = true;
+            c.mckpe = true;
         } else if (tok == "mckl") {
             c.mckp = true;
             c.mckl = true;

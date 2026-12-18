@@ -407,6 +407,8 @@ struct SymmetricWorkspace {
     bool mcr6_tree = false;
     std::vector<double> mcr6_q;
     std::vector<char> mcr6_bincat;
+    std::vector<double> v41_dev_ema; // v41 mckpe: per-level net evidence, running mean over trees
+    std::size_t v41_dev_n = 0U;
     std::string raw_log; // the selection's levels, one line (TrainResult::raw_info)
     bool raw_probe = false;
     std::size_t raw_level = 0U;

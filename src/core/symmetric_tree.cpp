@@ -886,6 +886,8 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     samp_codes.clear();
     samp_codes_stride = 0U;
     compact_trees = compact_trees_enabled();
+    v41_dev_ema.clear(); // v41 mckpe: a fit starts its own running evidence
+    v41_dev_n = 0U;
     int d = (params.max_depth > 0) ? params.max_depth : default_symmetric_depth(n_rows);
     if (params.max_depth <= 0 && mc_k == 1U && brd_config_from_env().raw) {
         d = std::max(d, 6); // MITER_EXP_BRD=raw: room for RELAY RAW's cap (at most 6)
@@ -4344,7 +4346,22 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 // v41 mckp (research): a multiclass tree keeps the prefix of its grown levels with
                 // the largest cumulative net evidence (per-tree pruning; at least the root level).
                 double ev = 0.0;
-                keep = exp_brd::keep_prefix(wy_dev.data(), grown, ev);
+                if (exp_v41::cfg().mckpe) {
+                    // pooled over trees: running mean of each level's net evidence with the
+                    // boosting step's weight (horizon 1 / lr trees); the first tree starts it
+                    auto& em = sym.v41_dev_ema;
+                    if (em.size() < grown) {
+                        em.resize(grown, 0.0);
+                    }
+                    const double a = (sym.v41_dev_n == 0U) ? 1.0 : params.learning_rate;
+                    for (std::size_t d = 0; d < grown; ++d) {
+                        em[d] = (1.0 - a) * em[d] + a * wy_dev[d];
+                    }
+                    ++sym.v41_dev_n;
+                    keep = exp_brd::keep_prefix(em.data(), grown, ev);
+                } else {
+                    keep = exp_brd::keep_prefix(wy_dev.data(), grown, ev);
+                }
             }
         }
         if (keep < grown) {
