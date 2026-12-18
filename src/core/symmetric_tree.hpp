@@ -395,6 +395,11 @@ struct SymmetricWorkspace {
         // in the passed levels, no hand-set reserve without evidence: no level passes -> k = 1 (E2);
         // exactly one -> k = max(min(2, cap), chain) (E1); two or more -> RAW's max(chain, H0).
         bool rawmono2 = false;
+        // MITER_EXP_BRD=regcap8 (needs raw; Gemini's outside redesign, notes/gemini_v4 DESIGN.md
+        // module 4): regression fits clamp RAW's information cap floor(log2(n / (2 ln(p (n - 1)))))
+        // to [1, 8] instead of [1, 6], so only large regression sets can reach depth 7-8; the fit's
+        // max_depth gets that room when the formula exceeds 6 (smaller sets are untouched).
+        bool regcap8 = false;
         // MITER_EXP_BRD=nominh (needs wy; V4 audit #6): no min_sum_hessian_in_leaf in the wy and
         // MC_R6 trees. One child side under the floor vetoed the candidate for the whole symmetric
         // level (every K = 3 MC_R6 tree, binary on separable data); the R6 spec has no such floor.
@@ -413,6 +418,10 @@ struct SymmetricWorkspace {
     // raw_level's family maxima; raw_state holds the forced splits and the winners).
     bool raw_task = false; // set by the scalar booster (binary / regression)
     std::size_t raw_depth = 0U;
+    // RAW's depth cap clamp (prepare): 6, or under MITER_EXP_BRD=regcap8 for a regression fit
+    // (raw_reg_hint, set by the booster before prepare) min(8, the formula's cap) when above 6.
+    std::size_t raw_cap_max = 6U;
+    bool raw_reg_hint = false;
     // MITER_EXP_MCR6 (core/exp_mcr6.hpp): this tree is an MC_R6 tree on C stacked projected
     // channels (mc_k = C): full depth raw_depth (no keep rule), no grower leaves; the kept levels'
     // posterior q_d and binary-categorical flags are handed back for the class-coordinate leaves.

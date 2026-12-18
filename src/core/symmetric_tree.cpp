@@ -711,6 +711,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.rawnores = true;
         } else if (tok == "rawmono2") {
             cfg.rawmono2 = true;
+        } else if (tok == "regcap8") {
+            cfg.regcap8 = true;
         } else if (tok == "nominh") {
             cfg.nominh = true;
         } else if (tok == "ctrnoj") {
@@ -733,7 +735,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
                                         "catanova, paircat, catdf, catpool, catbin, catcomb, "
                                         "ctrbrd, ctrnoj, sbtau, shexbp, "
                                         "deff, raw, hub, f8, wbar, wpair, pairmt, nolam, rawmono, "
-                                        "rawnores, rawmono2, nominh, got " +
+                                        "rawnores, rawmono2, regcap8, nominh, got " +
                                         s);
         }
         pos = end + 1U;
@@ -889,8 +891,20 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     v41_dev_ema.clear(); // v41 mckpe: a fit starts its own running evidence
     v41_dev_n = 0U;
     int d = (params.max_depth > 0) ? params.max_depth : default_symmetric_depth(n_rows);
+    // RELAY RAW's cap clamp: 6; MITER_EXP_BRD=regcap8, regression: up to 8 by the cap's own
+    // formula on the fit's rows (raw_select's n_root <= n_rows, so its cap fits under this).
+    raw_cap_max = 6U;
+    if (brd_config_from_env().regcap8 && raw_reg_hint) {
+        const auto nd = static_cast<double>(n_rows);
+        const double pf = static_cast<double>(std::max<std::size_t>(ds.n_input_features(), 1U));
+        const double big_m = std::max(2.0, pf * (nd - 1.0));
+        const double capd =
+            std::floor(std::log2(std::max(1.0, nd / (2.0 * detm::log_det(big_m)))));
+        raw_cap_max = static_cast<std::size_t>(std::clamp(capd, 6.0, 8.0));
+    }
     if (params.max_depth <= 0 && mc_k == 1U && brd_config_from_env().raw) {
-        d = std::max(d, 6); // MITER_EXP_BRD=raw: room for RELAY RAW's cap (at most 6)
+        // MITER_EXP_BRD=raw: room for RELAY RAW's cap (at most 6; regcap8: raw_cap_max)
+        d = std::max(d, static_cast<int>(raw_cap_max));
     }
     max_depth = static_cast<std::size_t>(std::clamp(d, 1, 8));
     max_level_leaves = mc_k << (max_depth - 1U);
@@ -1412,7 +1426,8 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
     const double pf = static_cast<double>(std::max<std::size_t>(ds.n_input_features(), 1U));
     const double big_m = std::max(2.0, pf * (nd - 1.0));
     const double capd = std::floor(std::log2(std::max(1.0, nd / (2.0 * detm::log_det(big_m)))));
-    const auto cap = static_cast<std::size_t>(std::clamp(capd, 1.0, 6.0));
+    const auto cap = static_cast<std::size_t>(
+        std::clamp(capd, 1.0, static_cast<double>(sym.raw_cap_max))); // 6 unless regcap8
     const bool is_bin = !sym.brd_reg;
 
     auto st = std::make_shared<RawProbeState>();

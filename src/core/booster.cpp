@@ -1481,6 +1481,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     std::vector<float> h(n);
 
     TreeWorkspace ws;
+    ws.sym.raw_reg_hint = objective == Objective::Regression; // MITER_EXP_BRD=regcap8's room
     ws.prepare(ds, params);
     ws.honest_min_depth = honest_min_depth;
     ws.sym.sh_r = ws.sym.smallh ? smallh_loss_r(objective) : 0.0; // MITER_EXP_SMALLH
