@@ -967,11 +967,14 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
                                1048576.0,
                            use_axis_sub ? 1 : 0);
     }
+    // MITER_EXP_UGAIN's Q buffers are sized here and allocated by the first tree that reads Q
+    // (SymmetricWorkspace::ug_skip_q: a fit whose trees never read Q never allocates them).
     ug_qprev.clear();
+    ug_qprev_n = 0U;
     if (use_axis_sub) {
         prev_axis_hists.resize(prev_axis_total_bins * max_prev_leaves);
         if (ucfg.mode > 0) {
-            ug_qprev.resize(prev_axis_total_bins * max_prev_leaves);
+            ug_qprev_n = prev_axis_total_bins * max_prev_leaves;
         }
         const std::size_t max_small = n / 2U + 1U;
         small_rows.resize(max_small);
@@ -1016,16 +1019,20 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
         if (qcfg.bits > 0) {
             throw std::invalid_argument("MITER_EXP_UGAIN cannot be combined with MITER_EXP_QHIST");
         }
-        ug_qhist.resize(axis_multi_hists.size());
-        ug_qobl.resize(oblique_thread_hists.size());
+        ug_qhist_n = axis_multi_hists.size();
+        ug_qobl_n = oblique_thread_hists.size();
+        ug_g2_n = n;
         ug_proj.resize(max_threads * n);
-        ug_g2.resize(n);
     } else {
-        ug_qhist.clear();
-        ug_qobl.clear();
+        ug_qhist_n = 0U;
+        ug_qobl_n = 0U;
+        ug_g2_n = 0U;
         ug_proj.clear();
-        ug_g2.clear();
     }
+    ug_qhist.clear();
+    ug_qobl.clear();
+    ug_g2.clear();
+    ug_skip_q = false;
     ug_leaf_q = nullptr;
     ebcat = ebcat_config_from_env();
     ebcat_v_cur = -1.0;
@@ -2081,8 +2088,23 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     }
     // MITER_EXP_UGAIN: g^2 of the rows the search sees (H3's half A when honest).
     const int ug_mode = sym.ucfg.mode;
+    // Nobody reads Q in this tree (SymmetricWorkspace::ug_skip_q): with BRD phi the level's noise
+    // is H phi (d0 = inf), so g^2, the Q histograms and the levels' Q sums are dead work. Set
+    // after the shadow / probe growths above (they set their own).
+    const bool ug_skip_q =
+        ug_mode == 3 && sym.brd.phi && sym.brd_u_ratio > 0.0 && !sym.brd_reg &&
+        !sym.brd.sparsebin && sym.u2.a1 != 2 &&
+        (ds.n_cat_features() == 0U ||
+         (sym.brd.catanova && sym.brd.wy && params.max_cat_to_onehot >= 2));
+    sym.ug_skip_q = ug_skip_q;
+    if (ug_mode > 0 && !ug_skip_q) {
+        sym.ug_qhist.resize(sym.ug_qhist_n);
+        sym.ug_qprev.resize(sym.ug_qprev_n);
+        sym.ug_qobl.resize(sym.ug_qobl_n);
+        sym.ug_g2.resize(sym.ug_g2_n);
+    }
     float* ug_g2 = nullptr;
-    if (ug_mode > 0) {
+    if (ug_mode > 0 && !ug_skip_q) {
         ug_g2 = sym.ug_g2.data();
         float gmax = 0.0F;
         for (std::size_t t = 0; t < n_root; ++t) {
@@ -2232,7 +2254,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             leaf_q[leaf_ids[t]] += static_cast<double>(ug_g2[t]) * sym.ug_g2_us;
         }
     };
-    if (ug_mode > 0) {
+    if (ug_mode > 0 && !ug_skip_q) {
         ug_leaf_q_sums(mck);
     }
     // MAXT / PSEL: the level's null scale nu = s^2 * rho over its n_lv leaves. s^2 = sum_l (Q_l -
@@ -2825,7 +2847,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                            n_small, small_bit, sym, hist_f, prev_f, leaf_c);
                 }
                 HistBin* qh_f = nullptr;
-                if (ug_mode > 0) {
+                if (ug_mode > 0 && !ug_skip_q) {
                     qh_f = sym.ug_qhist.data();
                     ug_build_q(f, col, stride, qh_f);
                 }
@@ -2904,7 +2926,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 for (std::size_t gi = 0; gi < len; ++gi) {
                     const std::uint32_t f = active_num[i0 + gi];
                     HistBin* qh_f = nullptr;
-                    if (ug_mode > 0) {
+                    if (ug_mode > 0 && !ug_skip_q) {
                         qh_f = sym.ug_qhist.data() + (bufs - sym.axis_multi_hists.data()) +
                                gi * hist_cap;
                         ug_build_q(f, cols[gi], strides[gi], qh_f);
@@ -3075,7 +3097,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         continue;
                     }
                     HistBin* qh_f = nullptr;
-                    if (ug_mode > 0) {
+                    if (ug_mode > 0 && !ug_skip_q) {
                         qh_f = sym.ug_qhist.data() + tid * 4U * sym.max_level_leaves * 256U;
                         ug_build_q(f, col, nb, qh_f);
                         snd_build_q(col, nb, qh_f);
@@ -3114,7 +3136,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         continue;
                     }
                     HistBin* qh_f = nullptr;
-                    if (ug_mode > 0) {
+                    if (ug_mode > 0 && !ug_skip_q) {
                         qh_f = sym.ug_qhist.data();
                         ug_build_q(f, col, nb, qh_f);
                         snd_build_q(col, nb, qh_f);
@@ -4012,7 +4034,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     });
             }
         }
-        if (ug_mode > 0) {
+        if (ug_mode > 0 && !ug_skip_q) {
             ug_leaf_q_sums(next_leaves);
             if (ug_mode == 2 && !in_cal) {
                 // LCB of the chosen split's debiased gain D = sum_i d_i, where row i of child c

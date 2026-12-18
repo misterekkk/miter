@@ -695,7 +695,9 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
             }
         }
         LeafBuf<double> pscore(leaf_buf_n(n_leaves));
-        if (qh != nullptr) {
+        // qh == nullptr with pq: UGAIN without Q histograms (SymmetricWorkspace::ug_skip_q).
+        const bool use_ug = qh != nullptr || pq != nullptr;
+        if (use_ug) {
             ugain_parent_scores(leaf_g, leaf_h, leaf_c, leaf_q, n_leaves, lam, pscore, pq);
         } else {
             for (std::size_t l = 0; l < n_leaves; ++l) {
@@ -731,7 +733,7 @@ CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::s
             }
             double gain = 0.0;
             const bool ok =
-                (qh != nullptr)
+                use_ug
                     ? eval_multi_leaf_gain_ug(gl, hl, cl, ql, leaf_g, leaf_h, leaf_c, leaf_q,
                                               pscore, n_leaves, lam, min_h, min_c, min_gain, gain,
                                               pq, 0.0, 0.0, snd_bin ? snd_l.data() : nullptr,

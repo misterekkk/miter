@@ -700,8 +700,11 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
         return;
     }
     const double hz = 1e-12 * lh;
+    // qp == nullptr (SymmetricWorkspace::ug_skip_q): every Q is 0; only pq's child_q reads Q and
+    // with d0 = inf it does not.
+    const bool has_qp = qp != nullptr;
     const HistBin nb = check_nan ? hp[nan_bin] : HistBin{};
-    const double nq = check_nan ? qp[nan_bin].g : 0.0;
+    const double nq = (check_nan && has_qp) ? qp[nan_bin].g : 0.0;
     // ug_child_q with this leaf's fields hoisted; s = sec_h(g, h, sh_r, c sh_hc) of the side.
     const bool has_pq = pq != nullptr;
     const bool welch = has_pq && pq->welch;
@@ -764,7 +767,7 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
     bool have = false; // states hold the current prefix
     for (std::size_t b = 0U; b < T; ++b) {
         const HistBin& hb = hp[b];
-        const double qb = qp[b].g;
+        const double qb = has_qp ? qp[b].g : 0.0;
         if (!have || hist_cell_nz(hb) || qb != 0.0) {
             g += hb.g;
             h += hb.h;
@@ -789,7 +792,7 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
     }
     if (check_nan) {
         const HistBin& hb = hp[T];
-        const double qb = qp[T].g;
+        const double qb = has_qp ? qp[T].g : 0.0;
         if (!have || hist_cell_nz(hb) || qb != 0.0) {
             g += hb.g;
             h += hb.h;
@@ -827,10 +830,12 @@ struct SymScanAccum {
             std::memset(static_cast<void*>(badA), 0, T);
             std::memset(static_cast<void*>(anyA), 0, T);
         }
-        if (qh != nullptr) {
-            // MITER_EXP_UGAIN: parent_score holds the debiased parent scores.
+        if (qh != nullptr || pq != nullptr) {
+            // MITER_EXP_UGAIN: parent_score holds the debiased parent scores. qh == nullptr with
+            // pq: the Q histograms were not built (SymmetricWorkspace::ug_skip_q).
             for (std::size_t l = 0; l < n_leaves; ++l) {
-                sym_accum_leaf_ugain(fh + l * stride, qh + l * stride, T, check_nan, nan_bin,
+                sym_accum_leaf_ugain(fh + l * stride, (qh != nullptr) ? qh + l * stride : nullptr,
+                                     T, check_nan, nan_bin,
                                      leaf_g[l], leaf_h[l], leaf_c[l], leaf_q[l], parent_score[l],
                                      lam, min_h, min_c, totB, badB, anyB, totA, badA, anyA, pq, l);
             }

@@ -751,7 +751,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             }
         }
         std::vector<HistBin> qbufs[kGroup];
-        if (ug && !eb_ctr) {
+        if (ug && !eb_ctr && !sym.ug_skip_q) {
             for (std::size_t k = 0; k < ng; ++k) {
                 qbufs[k].resize(n_leaves * strides[k]);
                 ugain_build_qhist(bins[k], rows, n_root, is_contiguous, leaf_ids, sym.ug_g2.data(),
@@ -877,8 +877,10 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                         ok = raw_gain > 1e-12 * ps;
                     }
                 } else if (ug) {
-                    for (std::size_t l = 0; l < n_leaves; ++l) {
-                        ql_arr[l] += qbufs[k][l * stride + b].g;
+                    if (!qbufs[k].empty()) { // empty: ug_skip_q (Q unread, all zeros)
+                        for (std::size_t l = 0; l < n_leaves; ++l) {
+                            ql_arr[l] += qbufs[k][l * stride + b].g;
+                        }
                     }
                     ok = eval_multi_leaf_gain_ug(gl_arr, hl_arr, cl_arr, ql_arr, leaf_g, leaf_h,
                                                  leaf_c, sym.ug_leaf_q, parent_score, n_leaves, lam,

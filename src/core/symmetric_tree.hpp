@@ -205,6 +205,18 @@ struct SymmetricWorkspace {
     // during the search: ug_phi[l] = leaf l's posterior noise per unit hessian, ug_d0 the level's
     // prior degrees of freedom. ug_pq_active is false outside a pq search.
     bool ug_pq_active = false;
+    // The tree's search never reads a Q (sum of g^2): the level's noise model is BRD phi's
+    // (d0 = inf: exp_noise::child_q returns H phi without its Q argument), no Welch floor
+    // (regression only), no sparsebin sandwich, no A1 "q" scale, and every categorical column
+    // that reaches the scan is one-hot (catanova's ANOVA takes the others; the partition scan
+    // reads Q through EBCAT). Then g^2, the Q histograms and the levels' Q sums are not built
+    // (grow_symmetric_tree sets it per tree; the scanners take a null Q histogram as all zeros).
+    bool ug_skip_q = false;
+    // Sizes of the Q buffers (prepare); allocated by the first tree that reads Q.
+    std::size_t ug_qhist_n = 0U;
+    std::size_t ug_qprev_n = 0U;
+    std::size_t ug_qobl_n = 0U;
+    std::size_t ug_g2_n = 0U;
     double ug_d0 = 0.0;
     std::vector<double> ug_phi = std::vector<double>(256U, 0.0); // >= mc_k << max_depth (prepare)
     // MITER_EXP_BRD=welch: the level's leaf means G / H (the one-row Welch floor's parent mean).
