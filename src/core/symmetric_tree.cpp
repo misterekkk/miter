@@ -4641,7 +4641,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     LeafBuf<double> eb_lam(leaf_buf_n(tree_cells));
     // MITER_EXP_BRD=phi: one raw-unit phi, so Q = H phi with the raw H (UgNoise::q_raw_h).
     const bool brd_qraw = sym.brd.phi && sym.brd_u_ratio > 0.0;
-    if (a2 > 0 || sym.step_stats || sh_eb) {
+    // A2's Q and phi are read by the leaf values below only when no one overwrites them: under
+    // BRD bp (bp_fit below) every leaf value is bp's (and LOO_F is off), under MCR6 the booster
+    // replaces the grower's leaves; then only step_stats and SMALLH=eb read them.
+    const bool a2_dead = !sym.step_stats && !sh_eb &&
+                         ((wy_fit && sym.brd.bp && mck == 1U) || sym.mcr6_tree);
+    if ((a2 > 0 || sym.step_stats || sh_eb) && !a2_dead) {
         for (std::size_t t = 0; t < n_root; ++t) {
             const auto gv = static_cast<double>(g_exact[t]);
             leaf_q2[leaf_ids[t]] += gv * gv;
@@ -4714,9 +4719,18 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         LeafBuf<double> qq(leaf_buf_n(tree_cells));
         LeafBuf<double> phi_f(leaf_buf_n(tree_cells));
         LeafBuf<double> heff(leaf_buf_n(tree_cells));
-        for (std::size_t t = 0; t < n_root; ++t) {
-            const auto gv = static_cast<double>(g_exact[t]);
-            qq[leaf_ids[t]] += gv * gv;
+        // qq (sum of g^2 per leaf) feeds the Smyth fit below; with BRD phi or ksmyth only the
+        // noise-free-leaf floor reads it, and only when a leaf has phi <= 0 (computed there).
+        const bool qq_fit = !((sym.brd.phi && sym.brd_u_ratio > 0.0) ||
+                              (sym.brd.ksmyth && sym.brd_reg));
+        const auto qq_sums = [&] {
+            for (std::size_t t = 0; t < n_root; ++t) {
+                const auto gv = static_cast<double>(g_exact[t]);
+                qq[leaf_ids[t]] += gv * gv;
+            }
+        };
+        if (qq_fit) {
+            qq_sums();
         }
         for (std::size_t l = 0; l < L; ++l) {
             cnt[l] = static_cast<double>(leaf_c[l]);
@@ -4747,7 +4761,14 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         // noise-free every leaf became 0 (constant model). Such a leaf gets the tiny floor
         // 1e-12 x the tree's raw scale sum g^2 / sum h (precision ~1e12: the leaf is its own mean).
         // Leaves with phi > 0 are untouched (bit-identical fits).
-        {
+        bool zero_phi = false;
+        for (std::size_t l = 0; l < L; ++l) {
+            zero_phi = zero_phi || (!(phi_f[l] > 0.0) && leaf_c[l] > 0 && leaf_h[l] > 0.0);
+        }
+        if (zero_phi) {
+            if (!qq_fit) {
+                qq_sums();
+            }
             double q_all = 0.0;
             double h_all = 0.0;
             for (std::size_t l = 0; l < L; ++l) {
