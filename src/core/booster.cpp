@@ -1629,7 +1629,10 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     exp_step::PairedWindow pw;
     pw.init(valid_sample_weight);
     std::vector<float> pw_loss;
-    const double pz_scale = pz_track ? pz0_loss_scale(objective, y, y_valid) : 1.0;
+    // Row losses kept as float32 (PZ0's paired window, ES_MCS's picks): squared errors of a
+    // target near 2^64 overflow float32; pz0_loss_scale is a power of two (exact, 1 below 2^56).
+    const double pz_scale =
+        (pz_track || pick_mcs) ? pz0_loss_scale(objective, y, y_valid) : 1.0;
     // MITER_EXP_FABLE bb / gn: binary fits of the BRD phi engine without sample weights only.
     double fable_qbar = -1.0; // MITER_EXP_FABLE bbq
     int fable_type = 0;        // 1: the tree grown this round is a replicate tree
@@ -1909,7 +1912,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 const bool better = vloss < best_val - 1e-12;
                 if (better || mcs.due(model.trees.size())) {
                     exp_step::row_losses(objective, valid_scores.data(), valid_ds->n_rows, 0U,
-                                         y_valid, mcs_loss);
+                                         y_valid, mcs_loss, pz_scale);
                     if (better) {
                         mcs.set_best(model.trees.size(), mcs_loss);
                     }
