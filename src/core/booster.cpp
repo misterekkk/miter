@@ -23,6 +23,7 @@
 #include "core/exp_mcr6.hpp"
 #include "core/exp_mcr6_depth.hpp"
 #include "core/exp_noise.hpp"
+#include "core/exp_prof.hpp"
 #include "core/exp_step.hpp"
 #include "core/objective.hpp"
 #include "core/rng.hpp"
@@ -892,6 +893,36 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             // L = R^2 / 4, Var(g) / h = 1, lambda in units of R^2 (the prototype's lam0 = R^2).
             m6_params.lambda_l2 = brd_lambda(params, ws.sym);
         }
+        // v41_critique MITER_EXP_MCR6=stage: functional-ANOVA progressive depth escalation
+        // (1 -> 2 -> 4 -> ... -> mcr6_depth), rewinding to the best validation snapshot between
+        // stages so additive datasets stop shallow while deep-interaction datasets escalate cleanly.
+        const bool m6_stage_on = mcr6_on && mcr6.stage && has_valid && mcr6_depth > 1U;
+        std::vector<std::size_t> m6_stages;
+        if (m6_stage_on) {
+            for (std::size_t sd = 1U; sd < mcr6_depth; sd *= 2U) {
+                m6_stages.push_back(sd);
+            }
+            m6_stages.push_back(mcr6_depth);
+            ws.sym.raw_depth = m6_stages[0];
+        }
+        std::size_t m6_stage_idx = 0U;
+        std::size_t m6_best_depth = m6_stage_on ? m6_stages[0] : mcr6_depth;
+        std::vector<double> m6_best_scores;
+        std::vector<double> m6_best_valid_scores;
+        std::size_t m6_best_trees_n = 0U;
+        double m6_best_kappa = 0.0;
+        if (m6_stage_on) {
+            m6_best_scores = scores;
+            m6_best_valid_scores = valid_scores;
+            m6_best_trees_n = 0U;
+            m6_best_kappa = m6_kappa;
+        }
+        const bool prof_mc_on = exp_prof::enabled();
+        if (prof_mc_on) {
+            exp_prof::global().reset();
+        }
+        const auto prof_mc_t0 = prof_mc_on ? std::chrono::steady_clock::now()
+                                           : std::chrono::steady_clock::time_point{};
 
         for (int t = 0; t < params.n_estimators; ++t) {
             round_params.learning_rate = brd_stop.step_on() ? brd_stop.lr() : step.eta();
@@ -939,13 +970,18 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 CounterRng brng(params.random_state, static_cast<std::uint64_t>(t), 0U, 0U,
                                 kPurposeMcr6Basis);
                 exp_mcr6::BasisInfo binfo;
-                const std::vector<double> V = exp_mcr6::sample_basis(
-                    n, K, m6_P.data(), m6_Y.data(), m6_Ux.empty() ? nullptr : m6_Ux.data(), m6_dx,
-                    m6_B, static_cast<std::size_t>(t), mcr6.b3, mcr6.xmp,
-                    [&brng]() { return brng.next_normal(); }, binfo, mcr6_cmax(K), m6_w);
+                std::vector<double> V;
+                exp_mcr6::ProjStats fr;
+                {
+                    exp_prof::ScopedTimer prof_b(exp_prof::global().mcr6_basis_ns);
+                    V = exp_mcr6::sample_basis(
+                        n, K, m6_P.data(), m6_Y.data(), m6_Ux.empty() ? nullptr : m6_Ux.data(),
+                        m6_dx, m6_B, static_cast<std::size_t>(t), mcr6.b3, mcr6.xmp,
+                        [&brng]() { return brng.next_normal(); }, binfo, mcr6_cmax(K), m6_w,
+                        mcr6.cmin2 ? 2U : 1U);
+                    fr = exp_mcr6::proj_frame(n, K, m6_P.data(), y.data(), V.data(), binfo.C);
+                }
                 const std::size_t C = binfo.C;
-                const exp_mcr6::ProjStats fr =
-                    exp_mcr6::proj_frame(n, K, m6_P.data(), y.data(), V.data(), C);
                 m6_g.assign(C * n, 0.0F);
                 m6_h.assign(C * n, 0.0F);
                 for (std::size_t c = 0; c < C; ++c) {
@@ -964,8 +1000,15 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 ws.sym.sh_hcap = 0.25 * m6_wmax; // sup of a row's h (w h <= w / 4 per channel)
                 ws.sym.brd_u_ratio = 1.0;
                 ws.sym.brd_obj = 0;
-                Tree tree = grow_tree(ds, m6_g.data(), m6_h.data(), m6_params,
-                                      static_cast<std::size_t>(t) * K, ws, nullptr, nullptr);
+                Tree tree;
+                {
+                    exp_prof::ScopedTimer prof_g(exp_prof::global().grow_total_ns);
+                    tree = grow_tree(ds, m6_g.data(), m6_h.data(), m6_params,
+                                     static_cast<std::size_t>(t) * K, ws, nullptr, nullptr);
+                }
+                if (prof_mc_on) {
+                    exp_prof::global().n_trees.fetch_add(1U, std::memory_order_relaxed);
+                }
                 const std::size_t L = tree.n_leaves;
                 std::size_t keep = 0U;
                 while ((std::size_t{1} << keep) < L) {
@@ -996,8 +1039,13 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 li.kappa = m6_kappa;
                 li.w = m6_w;
                 std::vector<double> q_out;
-                const std::vector<double> raw = exp_mcr6::tree_leaves(li, mcr6, q_out);
+                std::vector<double> raw;
+                {
+                    exp_prof::ScopedTimer prof_l(exp_prof::global().mcr6_leaves_ns);
+                    raw = exp_mcr6::tree_leaves(li, mcr6, q_out);
+                }
                 if (mcr6.damp) {
+                    exp_prof::ScopedTimer prof_d(exp_prof::global().mcr6_damp_ns);
                     double Dg = 0.0;
                     double ex = 0.0;
                     exp_mcr6::damp_probe(n, K, m6_P.data(), y.data(), scores.data(), m6_path.data(),
@@ -1351,6 +1399,13 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     best_val = vloss;
                     best_iter = model.n_rounds();
                     since_best = 0;
+                    if (m6_stage_on) {
+                        m6_best_depth = m6_stages[m6_stage_idx];
+                        m6_best_scores = scores;
+                        m6_best_valid_scores = valid_scores;
+                        m6_best_trees_n = model.trees.size();
+                        m6_best_kappa = m6_kappa;
+                    }
                 } else {
                     ++since_best;
                     // MITER_EXP_MCR6: patience max(rounds, round_even(.3 best + 20)) (R3 rule)
@@ -1362,7 +1417,30 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                                        static_cast<int>(exp_mcr6::round_even(
                                            0.3 * static_cast<double>(best_iter) + 20.0)))
                             : early_stopping_patience(params, best_iter);
-                    if (params.early_stopping_rounds > 0 && since_best >= pat) {
+                    const bool is_inter_stage = m6_stage_on && (m6_stage_idx + 1U < m6_stages.size());
+                    const int eff_pat = is_inter_stage ? std::max(20, pat / 3) : pat;
+                    if (params.early_stopping_rounds > 0 && since_best >= eff_pat) {
+                        if (is_inter_stage) {
+                            scores = m6_best_scores;
+                            valid_scores = m6_best_valid_scores;
+                            model.trees.resize(m6_best_trees_n);
+                            result.valid_loss.resize(m6_best_trees_n);
+                            m6_kappa = m6_best_kappa;
+                            best_iter = model.n_rounds();
+                            since_best = 0;
+                            if (pick_mcs) {
+                                mcs.reset();
+                                exp_step::row_losses(Objective::Multiclass, valid_scores.data(),
+                                                     valid_ds->n_rows, k_classes, y_valid,
+                                                     mcs_loss);
+                                mcs.set_best(best_iter, mcs_loss);
+                                mcs.add(best_iter, mcs_loss);
+                            }
+                            ++m6_stage_idx;
+                            ws.sym.raw_depth = m6_stages[m6_stage_idx];
+                            ws.sym.brd_streams.clear();
+                            continue;
+                        }
                         break;
                     }
                 }
@@ -1412,13 +1490,23 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         store_oblique_raw_moments(ds, ws, model);
         if (mcr6_on && m6_trees > 0U) {
             // MITER_EXP_MCR6: D in raw_depth, the fit's summary in raw_info.
-            char buf[160];
+            char buf[200];
             const double nt = static_cast<double>(m6_trees);
+            const std::size_t rep_d = m6_stage_on ? m6_best_depth : mcr6_depth;
             (void)std::snprintf(
-                buf, sizeof buf, "mcr6 D=%zu C=%.4g gamma=%.4g kappa=%.4g dx=%zu trees=%zu ",
-                mcr6_depth, m6_sumC / nt, m6_sumgamma / nt, m6_sumkappa / nt, m6_dx, m6_trees);
-            result.raw_depth = mcr6_depth;
+                buf, sizeof buf, "mcr6 D=%zu capD=%zu C=%.4g gamma=%.4g kappa=%.4g dx=%zu trees=%zu stage=%d ",
+                rep_d, mcr6_depth, m6_sumC / nt, m6_sumgamma / nt, m6_sumkappa / nt, m6_dx, m6_trees,
+                m6_stage_on ? 1 : 0);
+            result.raw_depth = rep_d;
             result.raw_info = std::string(buf) + m6_log;
+        }
+        if (prof_mc_on) {
+            exp_prof::global().total_ns.store(
+                static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                               std::chrono::steady_clock::now() - prof_mc_t0)
+                                               .count()),
+                std::memory_order_relaxed);
+            exp_prof::global().report("mc");
         }
         result.model = std::move(model);
         result.final_train_scores = std::move(row_major_scores);
@@ -1626,6 +1714,17 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         ws.sym.brd_K = 1U;
         ws.sym.brd_k = 0U;
         ws.sym.brd_lunit = brd_unit_info(objective, sample_weight);
+        // v41_critique MITER_EXP_BRD=ipi_bin: unweighted binary uses p_bar (1 - p_bar) instead of 0.25.
+        if (ws.sym.brd.ipi_bin && objective == Objective::Binary && sample_weight.empty() &&
+            n > 0U) {
+            double sy = 0.0;
+            for (std::size_t i = 0; i < n; ++i) {
+                sy += y[i];
+            }
+            const double nd = static_cast<double>(n);
+            const double p_bar = std::clamp(sy / nd, 0.5 / nd, 1.0 - 0.5 / nd);
+            ws.sym.brd_lunit = p_bar * (1.0 - p_bar);
+        }
     }
     exp_step::PairedWindow pw;
     pw.init(valid_sample_weight);
@@ -1655,6 +1754,12 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                              params.grow_policy == GrowPolicy::Symmetric)
                                 ? ws.sym.brd_u_ratio
                                 : 0.0;
+    const bool prof_sc_on = exp_prof::enabled();
+    if (prof_sc_on) {
+        exp_prof::global().reset();
+    }
+    const auto prof_sc_t0 = prof_sc_on ? std::chrono::steady_clock::now()
+                                       : std::chrono::steady_clock::time_point{};
 
     for (int t = 0; t < params.n_estimators; ++t) {
         round_params.learning_rate = brd_stop.step_on() ? brd_stop.lr() : step.eta();
@@ -1675,7 +1780,8 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         // The first tree stays as is (RELAY RAW picks the fit's depth there). a = the dose in
         // [0, 1] of the Bayesian bootstrap weights w_i = 1 + a (e_i - 1), e_i ~ Exp(1).
         fable_type = 0;
-        if (t == 0 && exp_fable::cfg().nfade == 1 && fable_u0 > 0.0) {
+        if (t == 0 && (exp_fable::cfg().nfade == 1 || exp_fable::cfg().nscale == 1) &&
+            fable_u0 > 0.0) {
             double s0 = 0.0;
             for (std::size_t i = 0; i < n; ++i) {
                 s0 += static_cast<double>(h[i]);
@@ -1701,6 +1807,13 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                                                   : static_cast<double>(n);
             double st = 1.0 / (1.0 + std::exp(static_cast<double>(t) * params.learning_rate -
                                               std::log(n_fade)));
+            if (fb.nscale == 1) {
+                // v41_critique nscale=1: fixed-horizon fade with n-vanishing Fisher amplitude.
+                const double horizon_fade =
+                    1.0 / (1.0 + std::exp(static_cast<double>(t) * params.learning_rate - 4.0));
+                const double amp = 1.0 / std::sqrt(1.0 + fable_sh0 / 50.0);
+                st = horizon_fade * amp;
+            }
             const double qt = std::clamp(ws.sym.fable_q < 0.0 ? 1.0 : ws.sym.fable_q, 0.0, 1.0);
             fable_qbar = (fable_qbar < 0.0) ? qt
                                             : (1.0 - params.learning_rate) * fable_qbar +
@@ -1818,8 +1931,15 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 ws.sym.brd_u_ratio = fable_u0;
             }
         }
-        Tree tree = grow_tree(ds, g.data(), h.data(), rp, static_cast<std::size_t>(t), ws,
-                              scores.data(), ctr_active ? &ctr_ctx : nullptr);
+        Tree tree;
+        {
+            exp_prof::ScopedTimer prof_g(exp_prof::global().grow_total_ns);
+            tree = grow_tree(ds, g.data(), h.data(), rp, static_cast<std::size_t>(t), ws,
+                             scores.data(), ctr_active ? &ctr_ctx : nullptr);
+        }
+        if (prof_sc_on) {
+            exp_prof::global().n_trees.fetch_add(1U, std::memory_order_relaxed);
+        }
         const double round_sig = step_stats ? ws.sym.step_sig : 0.0;
         const double round_tot = step_stats ? ws.sym.step_tot : 0.0;
         if (ctr_active) {
@@ -1978,6 +2098,14 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     store_oblique_raw_moments(ds, ws, model);
     result.raw_depth = ws.sym.raw_depth;
     result.raw_info = ws.sym.raw_log;
+    if (prof_sc_on) {
+        exp_prof::global().total_ns.store(
+            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                           std::chrono::steady_clock::now() - prof_sc_t0)
+                                           .count()),
+            std::memory_order_relaxed);
+        exp_prof::global().report(objective == Objective::Binary ? "bin" : "reg");
+    }
     if (ds.has_keys()) {
         // fit(groups=) / fit(time=): which nulls used the projected (keyed) draws.
         const std::size_t units = ds.has_groups() ? ds.n_groups() : ds.n_eras();

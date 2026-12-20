@@ -75,6 +75,11 @@ struct Config {
     // v41 dgem / dloo: Occam gate on the depth probe's levels (DepthOpts::occam)
     int occam = 0;
     std::size_t occam_from = 0U;
+    // v41_critique prototypes (off by default):
+    // stage: functional-ANOVA progressive depth escalation (1 -> 2 -> 4 -> ... -> D_cap).
+    bool stage = false;
+    // cmin2: enforce C >= min(K - 1, 2) projected channels (fixes K = 3 C = 1 lock).
+    bool cmin2 = false;
 };
 
 inline Config parse_config(const char* v) {
@@ -123,11 +128,15 @@ inline Config parse_config(const char* v) {
             c.dint = 1;
         } else if (tok == "dintc") {
             c.dint = 2;
+        } else if (tok == "stage") {
+            c.stage = true;
+        } else if (tok == "cmin2") {
+            c.cmin2 = true;
         } else if (tok == "all") {
             c.fisher = c.f3 = c.b3 = c.ipi = c.freeze = c.xmp = c.damp = c.b6 = true;
         } else {
             throw std::invalid_argument("MITER_EXP_MCR6: expected 0, all or a comma list of on, "
-                                        "fisher, f3, b3, ipi, freeze, xmp, damp, b6, orthev, dlog, dint, dintc, got " +
+                                        "fisher, f3, b3, ipi, freeze, xmp, damp, b6, orthev, dlog, dint, dintc, stage, cmin2, got " +
                                         s);
         }
         pos = end + 1U;
@@ -852,7 +861,8 @@ template <class Normal>
 std::vector<double> sample_basis(std::size_t n, std::size_t K, const double* P, const double* Y,
                                  const double* Ux, std::size_t dx, const std::vector<double>& B,
                                  std::size_t round_idx, bool b3, bool xmp, Normal&& normal,
-                                 BasisInfo& info, std::size_t c_cap, const double* w = nullptr) {
+                                 BasisInfo& info, std::size_t c_cap, const double* w = nullptr,
+                                 std::size_t c_min = 1U) {
     const std::size_t m = K - 1U;
     // J = (P - Y) B (n x m, column-major).
     std::vector<double> J(n * m, 0.0);
@@ -1022,7 +1032,7 @@ std::vector<double> sample_basis(std::size_t n, std::size_t K, const double* P, 
             k_mp = std::min(m, std::min(n_pos, eff_rank_log(1.0, 1.0 / std::max(r_sig, 1.0))));
         }
     }
-    std::size_t C = std::min(m, std::max(r_prior, k_mp));
+    std::size_t C = std::min(m, std::max({r_prior, k_mp, c_min}));
     C = std::min(C, std::max<std::size_t>(c_cap, 1U));
     info.gamma = gamma;
     info.C = C;

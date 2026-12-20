@@ -63,6 +63,10 @@ struct Cfg {
     //   the sample in unit rows, sum h_0 / sup h = 4 sum p0 (1 - p0) at the constant start (binary:
     //   4 n pbar (1 - pbar); a rare class gives a short noisy phase).
     int nfade = 0;
+    // v41_critique nscale=1: fixed-horizon fade sigmoid(4 - t lr) with n-vanishing amplitude
+    //   1 / sqrt(1 + sum h_0 / 50), so noise shrinks with Fisher information instead of growing
+    //   with ln n.
+    int nscale = 0;
     bool any() const noexcept {
         return bb > 0 || gn > 0.0 || bbq || bbt || bbtq || bbv || bbvt || gnt > 0.0 || sn;
     }
@@ -123,6 +127,8 @@ inline Cfg parse() {
             c.gform = static_cast<int>(x);
         } else if (k == "nfade") {
             c.nfade = static_cast<int>(x);
+        } else if (k == "nscale") {
+            c.nscale = static_cast<int>(x);
         } else {
             throw std::invalid_argument("MITER_EXP_FABLE: unknown name " + k);
         }

@@ -404,13 +404,15 @@ struct SymmetricWorkspace {
         // MC_R6 trees. One child side under the floor vetoed the candidate for the whole symmetric
         // level (every K = 3 MC_R6 tree, binary on separable data); the R6 spec has no such floor.
         bool nominh = false;
+        // v41_critique ipi_bin: unweighted binary unit prior uses p_bar (1 - p_bar) instead of 0.25.
+        bool ipi_bin = false;
         [[nodiscard]] bool any() const {
             return units || phi || sparsebin || stop || mccal || catsc || obl || wy || ebdq || bp ||
                    step || ebdqw || oblkne || oblraw || obldual0 || oblnan0 || oblfine || pair ||
                    obledge || obltop || ksmyth || welch || pbox || catfix || catanova || paircat ||
                    ctrbrd || ctrnoj || catdf || catpool || catbin || catcomb || sbtau || shexbp ||
                    deff || raw || hub || f8 || wbar || wpair || pairmt || nolam || rawmono ||
-                   rawnores || rawmono2 || nominh;
+                   rawnores || rawmono2 || nominh || ipi_bin;
         }
     } brd;
     // MITER_EXP_BRD=raw: the fit's RELAY RAW depth (0: not chosen) and a depth probe's state

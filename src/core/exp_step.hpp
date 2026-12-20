@@ -106,6 +106,13 @@ public:
         best_round_ = round;
         best_ = loss;
     }
+    void reset() noexcept {
+        best_round_ = 0U;
+        stride_ = 1U;
+        best_.clear();
+        rounds_.clear();
+        cells_.clear();
+    }
     /// The kept round (0: nothing recorded).
     [[nodiscard]] std::size_t pick(std::size_t last_round) const {
         if (best_round_ == 0U || n_ == 0U) {

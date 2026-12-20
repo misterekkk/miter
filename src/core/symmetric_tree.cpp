@@ -32,6 +32,7 @@
 #include "core/exp_mc.hpp"
 #include "core/exp_noise.hpp"
 #include "core/exp_paircat.hpp"
+#include "core/exp_prof.hpp"
 #include "core/exp_sb.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_internal.hpp"
@@ -715,6 +716,8 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
             cfg.regcap8 = true;
         } else if (tok == "nominh") {
             cfg.nominh = true;
+        } else if (tok == "ipi_bin") {
+            cfg.ipi_bin = true;
         } else if (tok == "ctrnoj") {
             cfg.ctrbrd = cfg.ctrnoj = true; // ctrbrd without the J (Sidak) charge
         } else if (tok == "paircat") {
@@ -735,7 +738,7 @@ SymmetricWorkspace::BrdConfig brd_config_from_env() {
                                         "catanova, paircat, catdf, catpool, catbin, catcomb, "
                                         "ctrbrd, ctrnoj, sbtau, shexbp, "
                                         "deff, raw, hub, f8, wbar, wpair, pairmt, nolam, rawmono, "
-                                        "rawnores, rawmono2, regcap8, nominh, got " +
+                                        "rawnores, rawmono2, regcap8, nominh, ipi_bin, got " +
                                         s);
         }
         pos = end + 1U;
@@ -1793,6 +1796,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             sched == 0U || (sched % 16U == 0U && v16 > 0U && (v16 & (v16 - 1U)) == 0U &&
                             (std::countr_zero(v16) % 2) == 0);
         if (!st.calibrated || (due && sched != st.last_round)) {
+            exp_prof::ScopedTimer prof_wy(exp_prof::global().wy_shadows_ns);
             st.last_round = sched;
             sym.maxt_in_cal = true;
             std::array<std::vector<double>, 3> ac;
@@ -2787,6 +2791,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         };
 
         // 1. Axis-aligned numeric splits (bundled features first: one pass per bundle).
+        const bool prof_axis_on = exp_prof::enabled() && !sym.maxt_in_cal;
+        const auto prof_axis_t0 = prof_axis_on ? std::chrono::steady_clock::now()
+                                               : std::chrono::steady_clock::time_point{};
         if (n_num_act > 0U && !sym.efb_bundles.empty()) {
             for (std::size_t bi = 0U; bi < sym.efb_bundles.size(); ++bi) {
                 const auto& bun = sym.efb_bundles[bi];
@@ -3005,6 +3012,13 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
         }
 
+        if (prof_axis_on) {
+            exp_prof::global().axis_ns.fetch_add(
+                static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                               std::chrono::steady_clock::now() - prof_axis_t0)
+                                               .count()),
+                std::memory_order_relaxed);
+        }
         // 2. Categorical K1 splits.
         // MITER_EXP_BRD=catanova: a column with >= 3 categories (sym.a1_codes: the categories that
         // hold training rows; by column type, as the prototype's cat_multi_cols) gets the
@@ -3148,9 +3162,13 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                              sym.prev_axis_offsets[f] * sym.max_prev_leaves)
                                           : nullptr;
                     const std::uint8_t* col = bins_base + static_cast<std::size_t>(f) * n;
-                    build_sym_feature_hist(col, rows, n_root, is_contiguous, leaf_ids, g_seq, h_seq,
-                                           d, depth_limit, n_leaves, nb, allow_wave, n_threads,
-                                           n_small, small_bit, sym, hist_f, prev_f, leaf_c);
+                    {
+                        exp_prof::ScopedTimer prof_ch(exp_prof::global().cat_hist_ns);
+                        build_sym_feature_hist(col, rows, n_root, is_contiguous, leaf_ids, g_seq,
+                                               h_seq, d, depth_limit, n_leaves, nb, allow_wave,
+                                               n_threads, n_small, small_bit, sym, hist_f, prev_f,
+                                               leaf_c);
+                    }
                     if (cat_is_av(f)) {
                         av_res[idx] = cat_av_eval(f, nb, hist_f, av_cand[idx]);
                         continue;
@@ -3242,15 +3260,19 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             const bool sampled = ug_mode == 0 && !sym.brd.obl && params.oblique_sample_rows > 0 &&
                                  n_root > static_cast<std::size_t>(params.oblique_sample_rows);
             choice.oblique =
-                sampled
-                    ? find_sym_oblique_split_sampled(ds, rows, n_root, is_contiguous, leaf_ids,
-                                                     n_leaves, g_seq, h_seq, leaf_g, leaf_h, leaf_c,
-                                                     parent_score, tree_index, static_cast<int>(d),
-                                                     params, ws.oblique, sym)
-                    : find_sym_oblique_split(ds, rows, n_root, is_contiguous, leaf_ids, n_leaves,
-                                             g_seq, h_seq, leaf_g, leaf_h, leaf_c, parent_score,
-                                             tree_index, static_cast<int>(d), params, ws.oblique,
-                                             sym);
+                [&]() {
+                    exp_prof::ScopedTimer prof_ob(exp_prof::global().oblique_ns);
+                    return sampled
+                               ? find_sym_oblique_split_sampled(
+                                     ds, rows, n_root, is_contiguous, leaf_ids, n_leaves, g_seq,
+                                     h_seq, leaf_g, leaf_h, leaf_c, parent_score, tree_index,
+                                     static_cast<int>(d), params, ws.oblique, sym)
+                               : find_sym_oblique_split(ds, rows, n_root, is_contiguous, leaf_ids,
+                                                        n_leaves, g_seq, h_seq, leaf_g, leaf_h,
+                                                        leaf_c, parent_score, tree_index,
+                                                        static_cast<int>(d), params, ws.oblique,
+                                                        sym);
+                }();
             const double ob_score =
                 choice.oblique.valid
                     ? choice.oblique.gain -
@@ -3279,12 +3301,15 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             return exp_noise::log1p_det(std::max(static_cast<double>(sym.ctr_brd_j), 1.0) - 1.0);
         };
         if (allow_ctr && n_cat_act > 0U && !(ctrbrd && in_cal) && !sym.raw_probe) {
-            choice.ctr = find_sym_ctr_split(
-                ds, active_cat, used_projs, leaf_ids, rows, n_root, is_contiguous, n_leaves, g_seq,
-                h_seq, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h, min_c, min_gain, params,
-                tree_index, d, depth_limit, n_small,
-                (d >= 1U && sym.use_axis_sub) ? small_bit.data() : nullptr, n_threads, sym,
-                *ctr_ctx);
+            {
+                exp_prof::ScopedTimer prof_ctr(exp_prof::global().ctr_ns);
+                choice.ctr = find_sym_ctr_split(
+                    ds, active_cat, used_projs, leaf_ids, rows, n_root, is_contiguous, n_leaves,
+                    g_seq, h_seq, leaf_g, leaf_h, leaf_c, parent_score, lam, min_h, min_c, min_gain,
+                    params, tree_index, d, depth_limit, n_small,
+                    (d >= 1U && sym.use_axis_sub) ? small_bit.data() : nullptr, n_threads, sym,
+                    *ctr_ctx);
+            }
             double ctr_score = 0.0;
             if (choice.ctr.valid && ctrbrd) {
                 const double lnj = ctr_ln_j();
@@ -3338,6 +3363,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         // MITER_EXP_BRD=pairmt: the screen on the fit's threads (0: the sequential path).
         const int pair_nt = sym.brd.pairmt ? std::max(n_threads, 1) : 0;
         const auto pair_run = [&](bool any_u) -> PairRes {
+            exp_prof::ScopedTimer prof_pr(exp_prof::global().pair_ns);
             PairRes res;
             // #57 (V4 triage): the pair screens' z statistics are scale-free, but their floors on
             // contrast variances (exp_pair / exp_paircat, 1e-18) are in y units: the gradients and
@@ -4917,6 +4943,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             const double alpha = (obj == 2) ? 2.0 : 1.0;
             const double kk_d = static_cast<double>(sym.brd_K);
             const double alpha_step = (obj == 2 && sym.brd_K > 1U) ? kk_d / (kk_d - 1.0) : alpha;
+            exp_prof::ScopedTimer prof_bp(exp_prof::global().leaf_bp_newton_ns);
             for (std::size_t l = 0; l < L; ++l) {
                 if (leaf_c[l] <= 0) {
                     continue;
@@ -4924,6 +4951,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 if (!std::isfinite(pp[l])) {
                     bp_vals[l] = lr * (alpha / alpha_step) * post[l];
                     continue;
+                }
+                if (exp_prof::enabled()) {
+                    exp_prof::global().bp_newton_leaves.fetch_add(1U, std::memory_order_relaxed);
                 }
                 const std::size_t a = start[l];
                 const std::size_t m = start[l + 1U] - a;

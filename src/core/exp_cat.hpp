@@ -54,6 +54,7 @@
 
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_noise.hpp"
+#include "core/exp_prof.hpp"
 
 namespace miter::exp_cat {
 
@@ -289,6 +290,10 @@ inline double combine_lp(double df_a, double va, double qa, double df_t, double 
     if (!(lm < 0.0)) {
         return std::min(0.0, lm + kLn2);
     }
+    exp_prof::ScopedTimer prof_t(exp_prof::global().cat_comb_ns);
+    if (exp_prof::enabled()) {
+        ++exp_prof::global().cat_comb_calls;
+    }
     const double r = comb_r(df_a, va, qa, lp1, df_t, vt, qt, lp2);
     if (r < 0.0) {
         return std::min(0.0, lm + kLn2);
@@ -302,6 +307,10 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in);
 /// are read as zeros whatever the caller's buffer holds there (the engine's histogram build never
 /// writes an empty leaf's cells, so they hold stale, thread-count dependent values; issue #36).
 inline AnovaOut cat_anova(const AnovaIn& in) {
+    exp_prof::ScopedTimer prof_t(exp_prof::global().cat_anova_ns);
+    if (exp_prof::enabled()) {
+        ++exp_prof::global().cat_anova_calls;
+    }
     const std::size_t nl = in.n_leaves;
     const std::size_t nb = in.nb;
     bool dirty = false;
