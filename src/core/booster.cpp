@@ -1093,6 +1093,7 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 li.pi = &m6_pi;
                 li.kappa = m6_kappa;
                 li.w = m6_w;
+                li.n_threads = n_threads;
                 std::vector<double> q_out;
                 std::vector<double> raw;
                 {

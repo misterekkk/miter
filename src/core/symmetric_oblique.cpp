@@ -17,11 +17,14 @@
 
 #if defined(__aarch64__) && !defined(MITER_NO_NEON)
 #include <arm_neon.h>
+#elif defined(__AVX2__) && !defined(MITER_NO_AVX2)
+#include <immintrin.h>
 #endif
 
 #include "core/categorical.hpp"
 #include "core/exp_fast.hpp"
 #include "core/rng.hpp"
+#include "core/simd_math.hpp"
 #include "core/symmetric_internal.hpp"
 #include "core/tree_learner.hpp"
 #include "data/quantizer.hpp"
@@ -210,6 +213,22 @@ void sym_oblique_pass2_bins(const std::int16_t* codes, std::size_t n_rows,
                 for (; i + 4U <= len; i += 4U) {
                     const uint32x4_t d = vsubq_u32(vreinterpretq_u32_s32(vld1q_s32(pm + i)), vpmin);
                     store_4bytes_u32(bins + i, neon_bin4_u32(d, vM_lo, vM, vR_lo, vR, v1));
+                }
+            }
+#elif defined(__AVX2__) && !defined(MITER_NO_AVX2)
+            if (bdiv.range32 != 0U) {
+                const __m256i vpmin = _mm256_set1_epi32(static_cast<int>(pmin_u32));
+                const __m256i vM = _mm256_set1_epi32(static_cast<int>(bdiv.mul32));
+                const __m256i vR = _mm256_set1_epi32(static_cast<int>(bdiv.range32));
+                alignas(32) std::uint32_t tmp8[8];
+                for (; i + 8U <= len; i += 8U) {
+                    const __m256i vp = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(pm + i));
+                    const __m256i d = _mm256_sub_epi32(vp, vpmin);
+                    const __m256i b = simd_math::avx2_bin8_u32(d, vM, vR);
+                    _mm256_store_si256(reinterpret_cast<__m256i*>(tmp8), b);
+                    for (std::size_t q = 0U; q < 8U; ++q) {
+                        bins[i + q] = static_cast<std::uint8_t>(tmp8[q]);
+                    }
                 }
             }
 #endif
@@ -628,6 +647,74 @@ void qsym_oblique_pass2_group(std::size_t G, const std::int16_t* codes, std::siz
     }
 }
 
+void scan_sym_oblique_hist_f32(const SymmetricWorkspace::HistBinF32* hist, std::size_t n_leaves,
+                               const double* leaf_g, const double* leaf_h,
+                               const std::int32_t* leaf_c, const double* parent_score, double lam,
+                               double min_h, std::int32_t min_c, double min_gain,
+                               std::int64_t pmin, std::int64_t range, bool check_nan,
+                               double& best_gain, std::int64_t& best_thr, bool& best_nan_left,
+                               bool& found, const double* leaf_q, const std::int64_t* qedges,
+                               const UgNoise* pq, bool regq) noexcept {
+    constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
+    constexpr std::size_t kT = static_cast<std::size_t>(kObliqueBins - 1);
+    constexpr std::size_t kNanBin = static_cast<std::size_t>(kObliqueBins);
+    SymScanAccum acc;
+    acc.run_f32(hist, kStride, n_leaves, kT, kNanBin, check_nan, leaf_g, leaf_h, leaf_c,
+                parent_score, lam, min_h, min_c, leaf_q, pq, regq);
+    if (!check_nan) {
+        int best_b = -1;
+        for (int b = 0; b < kObliqueBins - 1; ++b) {
+            if (!acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain && acc.totB[b] > best_gain) {
+                best_gain = acc.totB[b];
+                best_thr = (qedges != nullptr) ? qedges[b] : oblique_bin_threshold(pmin, range, b);
+                best_b = b;
+                found = true;
+            }
+        }
+        if (best_b >= 0) {
+            double total_h_all = 0.0;
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                total_h_all += leaf_h[l];
+            }
+            double cum_hl = 0.0;
+            for (int b = 0; b <= best_b; ++b) {
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    if (leaf_c[l] > 0) {
+                        const auto& cell = hist[l * kStride + static_cast<std::size_t>(b)];
+                        const double hv =
+                            regq ? static_cast<double>(cell.c) : static_cast<double>(cell.h);
+                        if (hv != 0.0) {
+                            cum_hl += hv;
+                        }
+                    }
+                }
+            }
+            best_nan_left = (cum_hl >= (total_h_all - cum_hl));
+        }
+    } else {
+        for (int b = 0; b < kObliqueBins - 1; ++b) {
+            if (!acc.badA[b] && acc.anyA[b] && acc.totA[b] > min_gain && acc.totA[b] > best_gain) {
+                best_gain = acc.totA[b];
+                best_thr = (qedges != nullptr) ? qedges[b] : oblique_bin_threshold(pmin, range, b);
+                best_nan_left = true;
+                found = true;
+            }
+            if (!acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain && acc.totB[b] > best_gain) {
+                best_gain = acc.totB[b];
+                best_thr = (qedges != nullptr) ? qedges[b] : oblique_bin_threshold(pmin, range, b);
+                best_nan_left = false;
+                found = true;
+            }
+        }
+        if (!acc.badB[kT] && acc.anyB[kT] && acc.totB[kT] > min_gain && acc.totB[kT] > best_gain) {
+            best_gain = acc.totB[kT];
+            best_thr = pmin + range;
+            best_nan_left = false;
+            found = true;
+        }
+    }
+}
+
 void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const double* leaf_g,
                            const double* leaf_h, const std::int32_t* leaf_c,
                            const double* parent_score, double lam, double min_h, std::int32_t min_c,
@@ -851,11 +938,19 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             if (n_act == 0U) {
                 continue;
             }
+            const bool direct_f32 =
+                exp_fast::cfg().light && sym.f32hist_active && !sym.q_int &&
+                !sym.obl_pool_hists_f32.empty() && (!sym.unit_h || sym.regq_active) &&
+                sym.obl_pool_hists_f32.size() >= sym.obl_pool_hists.size() &&
+                (!use_sub_cfg || sym.obl_pool_prev_f32.size() >= sym.obl_pool_prev.size()) &&
+                (sym.regq_active || (sym.ucfg.mode > 0 && sym.ug_skip_q && pq != nullptr &&
+                                     !pq->welch && pq->q_raw_h && pq->phi != nullptr &&
+                                     pq->sh_r > 0.0));
             build_obl_pool_hist_group(n_act, cols, strides, hist_fs, prev_fs, leaf_rows, n_root,
                                       is_contiguous, leaf_ids, g_seq, h_seq,
                                       static_cast<std::size_t>(level), depth_limit, n_leaves,
                                       n_small, small_bit, sym, leaf_c, use_sub_cfg,
-                                      sym.regq_active);
+                                      sym.regq_active, direct_f32);
             for (std::size_t ai = 0; ai < n_act; ++ai) {
                 const std::size_t j = active_map[ai];
                 const auto& pc = sym.obl_pool_cands[j];
@@ -864,10 +959,19 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                 bool nl = true;
                 bool found = false;
                 const bool use_qe = sym.obl_qbins || sym.brd.obl;
-                scan_sym_oblique_hist(hist_fs[ai], n_leaves, leaf_g, leaf_h, leaf_c, parent_score,
-                                      lam, min_h, min_c, min_gain, pc.pmin, pc.range, pc.has_nan,
-                                      cg, thr, nl, found, nullptr, leaf_q,
-                                      use_qe ? pc.qe : nullptr, pq, sym.regq_active);
+                if (direct_f32) {
+                    const auto* f32h = sym.obl_pool_hists_f32.data() +
+                                       (hist_fs[ai] - sym.obl_pool_hists.data());
+                    scan_sym_oblique_hist_f32(f32h, n_leaves, leaf_g, leaf_h, leaf_c, parent_score,
+                                              lam, min_h, min_c, min_gain, pc.pmin, pc.range,
+                                              pc.has_nan, cg, thr, nl, found, leaf_q,
+                                              use_qe ? pc.qe : nullptr, pq, sym.regq_active);
+                } else {
+                    scan_sym_oblique_hist(hist_fs[ai], n_leaves, leaf_g, leaf_h, leaf_c,
+                                          parent_score, lam, min_h, min_c, min_gain, pc.pmin,
+                                          pc.range, pc.has_nan, cg, thr, nl, found, nullptr, leaf_q,
+                                          use_qe ? pc.qe : nullptr, pq, sym.regq_active);
+                }
                 if (found) {
                     ObliqueSplitCandidate& cand = cands[j];
                     cand.gain = cg;

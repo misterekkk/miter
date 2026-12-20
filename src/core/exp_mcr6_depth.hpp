@@ -87,7 +87,326 @@ struct LevelStats {
     std::vector<double> ph; // r (one phi per channel)
     std::vector<double> R;  // r
     std::vector<double> w;  // r channel weights
+    std::vector<double> hc; // r constant hessians (light mode avoids redundant hh array)
 };
+
+/// Fast exact twin of eval_ordered without the redundant hh array: hh[(l*nb+b)*r+c] == hc[l*nb+b] * S.hc[c].
+/// Uses thread_local scratch and incremental per-leaf caching so leaves with zero count in bin b are skipped.
+inline bool eval_ordered_light(const LevelStats& S, const double* hg, const double* hc,
+                               std::size_t nb, std::size_t& best_b, double& u) {
+    const std::size_t r = S.r;
+    const std::size_t Lv = S.Lv;
+    if (nb < 2U) {
+        return false;
+    }
+    thread_local std::vector<double> cg;
+    thread_local std::vector<double> cc;
+    thread_local std::vector<double> leaf_tsel;
+    thread_local std::vector<double> leaf_nusel;
+    thread_local std::vector<double> leaf_v2;
+    thread_local std::vector<std::uint8_t> leaf_any;
+    thread_local std::vector<double> shp;
+    cg.assign(Lv * r, 0.0);
+    cc.assign(Lv, 0.0);
+    leaf_tsel.assign(Lv, 0.0);
+    leaf_nusel.assign(Lv, 0.0);
+    leaf_v2.assign(Lv, 0.0);
+    leaf_any.assign(Lv, 0U);
+    shp.resize(Lv * r);
+    for (std::size_t l = 0; l < Lv; ++l) {
+        for (std::size_t c = 0; c < r; ++c) {
+            const double R = S.R[c];
+            const double lam0 = R * R;
+            const double lh = S.lh[l * r + c];
+            shp[l * r + c] = lh / (lh + lam0);
+        }
+    }
+    double Tsel = 0.0;
+    double nusel = 0.0;
+    double v2 = 0.0;
+    std::size_t n_any = 0U;
+    double best_score = -std::numeric_limits<double>::infinity();
+    bool best_pos = false;
+    std::size_t k_active = 0U;
+    bool found = false;
+    best_b = 0U;
+    for (std::size_t b = 0; b + 1U < nb; ++b) {
+        for (std::size_t l = 0; l < Lv; ++l) {
+            const double dw = hc[l * nb + b];
+            if (dw == 0.0) {
+                continue;
+            }
+            cc[l] += dw;
+            const double* hgp = hg + (l * nb + b) * r;
+            double* cgp = cg.data() + l * r;
+            for (std::size_t c = 0; c < r; ++c) {
+                cgp[c] += hgp[c];
+            }
+            if (!(S.lc[l] >= 2.0)) {
+                continue;
+            }
+            const double cl = cc[l];
+            const double cr = S.lc[l] - cl;
+            double lt = 0.0;
+            double lnu = 0.0;
+            double lv2 = 0.0;
+            std::uint8_t lany = 0U;
+            if (cl >= 1.0 && cr >= 1.0) {
+                for (std::size_t c = 0; c < r; ++c) {
+                    const double hcc = S.hc[c];
+                    const double hl = cl * hcc;
+                    const double lh = S.lh[l * r + c];
+                    const double hr = lh - hl;
+                    if (!(hl > 1e-12 && hr > 1e-12)) {
+                        continue;
+                    }
+                    lany = 1U;
+                    const double gl = cgp[c];
+                    const double gr = S.lg[l * r + c] - gl;
+                    const double R = S.R[c];
+                    const double Lrow = 0.25 * R * R;
+                    const double lam0 = R * R;
+                    const double tl = sc2(gl, hl, cl * Lrow, R);
+                    const double tr = sc2(gr, hr, cr * Lrow, R);
+                    const double shl = hl / (hl + lam0);
+                    const double shr = hr / (hr + lam0);
+                    const double shpp = shp[l * r + c];
+                    const double nu = S.ph[c];
+                    lt += S.w[c] * std::max(shl * tl + shr * tr - shpp * S.tp[l * r + c], 0.0);
+                    const double ns = S.w[c] * nu * std::max(shl + shr - shpp, 0.0);
+                    lnu += ns;
+                    lv2 += ns * ns;
+                }
+            }
+            leaf_tsel[l] = lt;
+            leaf_nusel[l] = lnu;
+            leaf_v2[l] = lv2;
+            leaf_any[l] = lany;
+        }
+        // Recompute totals fresh over l = 0..Lv-1 for bit-identical summation order with eval_ordered.
+        Tsel = 0.0;
+        nusel = 0.0;
+        v2 = 0.0;
+        n_any = 0U;
+        for (std::size_t l = 0; l < Lv; ++l) {
+            Tsel += leaf_tsel[l];
+            nusel += leaf_nusel[l];
+            v2 += leaf_v2[l];
+            n_any += static_cast<std::size_t>(leaf_any[l]);
+        }
+        if (n_any == 0U) {
+            continue;
+        }
+        ++k_active;
+        const double ex = Tsel - nusel;
+        const bool pos = ex > 0.0;
+        const double score =
+            pos ? 0.5 * ex * ex / std::max(Tsel, 1e-30) : ex / std::sqrt(std::max(2.0 * v2, 1e-30));
+        if (!found || (pos && !best_pos) || (pos == best_pos && score > best_score)) {
+            found = true;
+            best_pos = pos;
+            best_score = score;
+            best_b = b;
+        }
+    }
+    if (!found) {
+        return false;
+    }
+    std::fill(cg.begin(), cg.end(), 0.0);
+    std::fill(cc.begin(), cc.end(), 0.0);
+    for (std::size_t b = 0; b <= best_b; ++b) {
+        for (std::size_t l = 0; l < Lv; ++l) {
+            const double dw = hc[l * nb + b];
+            if (dw == 0.0) {
+                continue;
+            }
+            cc[l] += dw;
+            const double* hgp = hg + (l * nb + b) * r;
+            double* cgp = cg.data() + l * r;
+            for (std::size_t c = 0; c < r; ++c) {
+                cgp[c] += hgp[c];
+            }
+        }
+    }
+    double q = 0.0;
+    double sw = 0.0;
+    double sw2 = 0.0;
+    for (std::size_t l = 0; l < Lv; ++l) {
+        if (!(S.lc[l] >= 2.0)) {
+            continue;
+        }
+        const double cl = cc[l];
+        const double cr = S.lc[l] - cl;
+        if (!(cl >= 1.0 && cr >= 1.0)) {
+            continue;
+        }
+        for (std::size_t c = 0; c < r; ++c) {
+            const double hcc = S.hc[c];
+            const double hl = cl * hcc;
+            const double hr = S.lh[l * r + c] - hl;
+            if (!(hl > 1e-12 && hr > 1e-12)) {
+                continue;
+            }
+            const double gl = cg[l * r + c];
+            const double gr = S.lg[l * r + c] - gl;
+            const double R = S.R[c];
+            const double Lrow = 0.25 * R * R;
+            const double gain = std::max(
+                sc2(gl, hl, cl * Lrow, R) + sc2(gr, hr, cr * Lrow, R) - S.tp[l * r + c], 0.0);
+            q += S.w[c] * gain / std::max(S.ph[c], 1e-30);
+            sw += S.w[c];
+            sw2 += S.w[c] * S.w[c];
+        }
+    }
+    const double lp =
+        std::min(0.0, satt_logsf(q, sw, 2.0 * sw2) + std::log(static_cast<double>(k_active)));
+    u = -lp;
+    return true;
+}
+
+/// Multi-level categorical omnibus (light version: no redundant hh array).
+inline bool eval_cat_multi_light(const LevelStats& S, const double* hg, const double* hc,
+                                 std::size_t nb, double& u, bool want_mask,
+                                 std::vector<char>& mask) {
+    const std::size_t r = S.r;
+    const std::size_t Lv = S.Lv;
+    std::vector<double> catc(nb, 0.0);
+    for (std::size_t l = 0; l < Lv; ++l) {
+        for (std::size_t b = 0; b < nb; ++b) {
+            catc[b] += hc[l * nb + b];
+        }
+    }
+    std::size_t n_pres = 0U;
+    for (std::size_t b = 0; b < nb; ++b) {
+        n_pres += (catc[b] > 0.0) ? 1U : 0U;
+    }
+    if (n_pres < 2U) {
+        return false;
+    }
+    double cw = 0.0;
+    double mw = 0.0;
+    double vw = 0.0;
+    bool any = false;
+    for (std::size_t l = 0; l < Lv; ++l) {
+        if (!(S.lc[l] >= 2.0)) {
+            continue;
+        }
+        for (std::size_t c = 0; c < r; ++c) {
+            const double R = S.R[c];
+            const double Lrow = 0.25 * R * R;
+            const double hcc = S.hc[c];
+            double nact = 0.0;
+            double tsum = 0.0;
+            for (std::size_t b = 0; b < nb; ++b) {
+                const double cb = hc[l * nb + b];
+                const double hb = cb * hcc;
+                if (cb >= 1.0 && hb > 1e-12) {
+                    nact += 1.0;
+                    tsum += sc2(hg[(l * nb + b) * r + c], hb, cb * Lrow, R);
+                }
+            }
+            if (nact < 2.0) {
+                continue;
+            }
+            any = true;
+            const double t = std::max(tsum - S.tp[l * r + c], 0.0);
+            const double ratio = t / std::max(S.ph[c], 1e-30);
+            cw += S.w[c] * ratio;
+            mw += S.w[c] * (nact - 1.0);
+            vw += 2.0 * S.w[c] * S.w[c] * (nact - 1.0);
+        }
+    }
+    if (!any) {
+        return false;
+    }
+    u = -satt_logsf(cw, mw, vw);
+    if (!want_mask) {
+        return true;
+    }
+    std::vector<std::size_t> pres;
+    for (std::size_t b = 0; b < nb; ++b) {
+        if (catc[b] > 0.0) {
+            pres.push_back(b);
+        }
+    }
+    const std::size_t mp = pres.size();
+    std::vector<double> mu(mp * r, 0.0);
+    for (std::size_t q = 0; q < mp; ++q) {
+        for (std::size_t c = 0; c < r; ++c) {
+            double G = 0.0;
+            double C = 0.0;
+            for (std::size_t l = 0; l < Lv; ++l) {
+                G += hg[(l * nb + pres[q]) * r + c];
+                C += hc[l * nb + pres[q]];
+            }
+            mu[q * r + c] = G / std::max(C * S.hc[c], 1e-12) * std::sqrt(S.w[c]);
+        }
+    }
+    std::vector<double> key(mp, 0.0);
+    if (r == 1U) {
+        for (std::size_t q = 0; q < mp; ++q) {
+            key[q] = mu[q];
+        }
+    } else {
+        for (std::size_t c = 0; c < r; ++c) {
+            double m = 0.0;
+            for (std::size_t q = 0; q < mp; ++q) {
+                m += mu[q * r + c];
+            }
+            m /= static_cast<double>(mp);
+            for (std::size_t q = 0; q < mp; ++q) {
+                mu[q * r + c] -= m;
+            }
+        }
+        std::vector<double> A(r * r, 0.0);
+        for (std::size_t a = 0; a < r; ++a) {
+            for (std::size_t b = 0; b < r; ++b) {
+                double s = 0.0;
+                for (std::size_t q = 0; q < mp; ++q) {
+                    s += mu[q * r + a] * mu[q * r + b];
+                }
+                A[a * r + b] = s;
+            }
+        }
+        std::vector<double> ew;
+        std::vector<double> eV;
+        eigh(r, A, ew, eV);
+        for (std::size_t q = 0; q < mp; ++q) {
+            double s = 0.0;
+            for (std::size_t c = 0; c < r; ++c) {
+                s += mu[q * r + c] * eV[c * r + (r - 1U)];
+            }
+            key[q] = s;
+        }
+    }
+    std::vector<std::size_t> ord(mp);
+    for (std::size_t q = 0; q < mp; ++q) {
+        ord[q] = q;
+    }
+    std::stable_sort(ord.begin(), ord.end(),
+                     [&](std::size_t a, std::size_t b) { return key[a] < key[b]; });
+    std::vector<double> og(Lv * mp * r);
+    std::vector<double> oc(Lv * mp);
+    for (std::size_t l = 0; l < Lv; ++l) {
+        for (std::size_t q = 0; q < mp; ++q) {
+            const std::size_t b = pres[ord[q]];
+            oc[l * mp + q] = hc[l * nb + b];
+            for (std::size_t c = 0; c < r; ++c) {
+                og[(l * mp + q) * r + c] = hg[(l * nb + b) * r + c];
+            }
+        }
+    }
+    std::size_t bb = 0U;
+    double uu = 0.0;
+    if (!eval_ordered_light(S, og.data(), oc.data(), mp, bb, uu)) {
+        return false;
+    }
+    mask.assign(nb, 0);
+    for (std::size_t q = 0; q <= bb; ++q) {
+        mask[pres[ord[q]]] = 1;
+    }
+    return true;
+}
 
 /// The ordered evaluator (mc_r5._weighted_eval_ordered_ctot with B5) on histograms hg, hh (Lv x nb
 /// x r) and hc (Lv x nb): best cut index b and u = -ln p; false without a valid cut.
@@ -787,6 +1106,7 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                 gy[k * r + c] = pv - V[k * r + c];
             }
         }
+        S.hc = hc_;
         // Level statistics (permutation-invariant within parents).
         S.lg.assign(Lv * r, 0.0);
         S.lh.assign(Lv * r, 0.0);
@@ -860,10 +1180,22 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
         std::vector<PWin> pwin(track ? n_perm + 1U : 0U);
         std::vector<std::vector<std::size_t>> plab(track ? n_perm + 1U : 0U);
         std::vector<std::vector<double>> pw8(track && w != nullptr ? n_perm + 1U : 0U);
-        for (std::size_t b0 = 0; b0 <= n_perm; ++b0) {
-            ylab = yi;
+        const bool light = exp_fast::cfg().light;
+        const bool early_dloo =
+            light && opt.occam == 2 && d >= opt.occam_from && !opt.log_more && opt.inter == 0;
+        const double tau_s_dloo =
+            (early_dloo ? (exp_stat_hp::cfg().on ? exp_stat_hp::cfg().dfcost : 1.0) *
+                              std::log(std::max(2.0, static_cast<double>(p_num + p_cat) *
+                                                         (static_cast<double>(n) - 1.0)))
+                        : 0.0);
+        const bool par_perms = light && n_threads > 1 && n * p_num < 20000U;
+        static_cast<void>(par_perms);
+        bool dloo_skip = false;
+        auto run_draw = [&](std::size_t b0) {
+            std::vector<std::size_t> ylab_l(yi);
+            std::vector<double> wlab_l;
             if (w != nullptr) {
-                wlab.assign(w, w + n);
+                wlab_l.assign(w, w + n);
             }
             if (b0 != 0U) {
                 CounterRng prng(seed, 461231U, d, b0, kPurposeDepthPerm);
@@ -871,16 +1203,14 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                     const auto& rl = rows_of[l];
                     for (std::size_t j = rl.size(); j > 1U; --j) {
                         const auto t = static_cast<std::size_t>(prng.next_u64() % j);
-                        std::swap(ylab[rl[j - 1U]], ylab[rl[t]]);
+                        std::swap(ylab_l[rl[j - 1U]], ylab_l[rl[t]]);
                         if (w != nullptr) {
-                            std::swap(wlab[rl[j - 1U]], wlab[rl[t]]);
+                            std::swap(wlab_l[rl[j - 1U]], wlab_l[rl[t]]);
                         }
                     }
                 }
             }
-            const double* wp = (w != nullptr) ? wlab.data() : nullptr; // the shuffle's weights
-            // Per-row residual squares for the sandwich (permuted labels), read only by the
-            // binary categoricals' eval_bincat: formed at the first such column of this draw.
+            const double* wp = (w != nullptr) ? wlab_l.data() : nullptr;
             std::vector<double> qrow;
             const auto need_qrow = [&] {
                 if (!qrow.empty()) {
@@ -889,20 +1219,19 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                 qrow.resize(n * r);
                 for (std::size_t i = 0; i < n; ++i) {
                     for (std::size_t c = 0; c < r; ++c) {
-                        const double rr = gy[ylab[i] * r + c] - hc_[c] * mu[leaf[i] * r + c];
+                        const double rr = gy[ylab_l[i] * r + c] - hc_[c] * mu[leaf[i] * r + c];
                         qrow[i * r + c] = wt(wp, i) * rr * rr;
                     }
                 }
             };
             double best_ac = 0.0;
             double best_ob = 0.0;
-            // Ordered numeric features.
             std::vector<double> fu(p_num, 0.0);
             std::vector<std::size_t> fb(p_num, 0U);
             std::vector<char> fok(p_num, 0);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1)                                                      \
-    num_threads(n_threads) if (n_threads > 1 && n * p_num >= 20000U)
+    num_threads(n_threads) if (!par_perms && n_threads > 1 && n * p_num >= 20000U)
 #endif
             for (std::ptrdiff_t js = 0; js < static_cast<std::ptrdiff_t>(p_num); ++js) {
                 const auto j = static_cast<std::size_t>(js);
@@ -910,25 +1239,49 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                 if (nb < 2U) {
                     continue;
                 }
-                std::vector<double> hg(Lv * nb * r, 0.0);
-                std::vector<double> hh(Lv * nb * r, 0.0);
-                std::vector<double> hcn(Lv * nb, 0.0);
-                const std::uint8_t* bins = pd.num_bins[j];
-                for (std::size_t i = 0; i < n; ++i) {
-                    const std::size_t cell = leaf[i] * nb + bins[i];
-                    const double wi = wt(wp, i);
-                    hcn[cell] += wi;
-                    for (std::size_t c = 0; c < r; ++c) {
-                        hg[cell * r + c] += wi * gy[ylab[i] * r + c];
-                        hh[cell * r + c] += wi * hc_[c];
+                if (light) {
+                    thread_local std::vector<double> thg, thcn;
+                    thg.assign(Lv * nb * r, 0.0);
+                    thcn.assign(Lv * nb, 0.0);
+                    const std::uint8_t* bins = pd.num_bins[j];
+                    for (std::size_t i = 0; i < n; ++i) {
+                        const std::size_t cell = leaf[i] * nb + bins[i];
+                        const double wi = wt(wp, i);
+                        thcn[cell] += wi;
+                        const double* gyp = gy.data() + ylab_l[i] * r;
+                        double* hgp = thg.data() + cell * r;
+                        for (std::size_t c = 0; c < r; ++c) {
+                            hgp[c] += wi * gyp[c];
+                        }
                     }
-                }
-                std::size_t bb = 0U;
-                double u = 0.0;
-                if (eval_ordered(S, hg.data(), hh.data(), hcn.data(), nb, bb, u)) {
-                    fu[j] = u;
-                    fb[j] = bb;
-                    fok[j] = 1;
+                    std::size_t bb = 0U;
+                    double u = 0.0;
+                    if (eval_ordered_light(S, thg.data(), thcn.data(), nb, bb, u)) {
+                        fu[j] = u;
+                        fb[j] = bb;
+                        fok[j] = 1;
+                    }
+                } else {
+                    std::vector<double> hg(Lv * nb * r, 0.0);
+                    std::vector<double> hh(Lv * nb * r, 0.0);
+                    std::vector<double> hcn(Lv * nb, 0.0);
+                    const std::uint8_t* bins = pd.num_bins[j];
+                    for (std::size_t i = 0; i < n; ++i) {
+                        const std::size_t cell = leaf[i] * nb + bins[i];
+                        const double wi = wt(wp, i);
+                        hcn[cell] += wi;
+                        for (std::size_t c = 0; c < r; ++c) {
+                            hg[cell * r + c] += wi * gy[ylab_l[i] * r + c];
+                            hh[cell * r + c] += wi * hc_[c];
+                        }
+                    }
+                    std::size_t bb = 0U;
+                    double u = 0.0;
+                    if (eval_ordered(S, hg.data(), hh.data(), hcn.data(), nb, bb, u)) {
+                        fu[j] = u;
+                        fb[j] = bb;
+                        fok[j] = 1;
+                    }
                 }
             }
             for (std::size_t j = 0; j < p_num; ++j) {
@@ -946,7 +1299,6 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                     }
                 }
             }
-            // Categoricals (binary first, then multi-level, in column order).
             for (int pass = 0; pass < 2; ++pass) {
                 for (std::size_t j = 0; j < p_cat; ++j) {
                     const auto nb = static_cast<std::size_t>(pd.cat_nb[j]);
@@ -979,7 +1331,7 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                             const double wi = wt(wp, i);
                             cl[leaf[i]] += wi;
                             for (std::size_t c = 0; c < r; ++c) {
-                                gl[leaf[i] * r + c] += wi * gy[ylab[i] * r + c];
+                                gl[leaf[i] * r + c] += wi * gy[ylab_l[i] * r + c];
                                 hl[leaf[i] * r + c] += wi * hc_[c];
                                 ql[leaf[i] * r + c] += qrow[i * r + c];
                             }
@@ -1003,23 +1355,42 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                         }
                         continue;
                     }
-                    std::vector<double> hg(Lv * nb * r, 0.0);
-                    std::vector<double> hh(Lv * nb * r, 0.0);
-                    std::vector<double> hcn(Lv * nb, 0.0);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        const std::size_t cell = leaf[i] * nb + codes[i];
-                        const double wi = wt(wp, i);
-                        hcn[cell] += wi;
-                        for (std::size_t c = 0; c < r; ++c) {
-                            hg[cell * r + c] += wi * gy[ylab[i] * r + c];
-                            hh[cell * r + c] += wi * hc_[c];
-                        }
-                    }
                     double u = 0.0;
                     std::vector<char> mask;
-                    if (eval_cat_multi(S, hg.data(), hh.data(), hcn.data(), nb, u,
-                                       b0 == 0U || track, mask) &&
-                        u > best_ac) {
+                    bool ok_mc = false;
+                    if (light) {
+                        thread_local std::vector<double> thg, thcn;
+                        thg.assign(Lv * nb * r, 0.0);
+                        thcn.assign(Lv * nb, 0.0);
+                        for (std::size_t i = 0; i < n; ++i) {
+                            const std::size_t cell = leaf[i] * nb + codes[i];
+                            const double wi = wt(wp, i);
+                            thcn[cell] += wi;
+                            const double* gyp = gy.data() + ylab_l[i] * r;
+                            double* hgp = thg.data() + cell * r;
+                            for (std::size_t c = 0; c < r; ++c) {
+                                hgp[c] += wi * gyp[c];
+                            }
+                        }
+                        ok_mc = eval_cat_multi_light(S, thg.data(), thcn.data(), nb, u,
+                                                     b0 == 0U || track, mask);
+                    } else {
+                        std::vector<double> hg(Lv * nb * r, 0.0);
+                        std::vector<double> hh(Lv * nb * r, 0.0);
+                        std::vector<double> hcn(Lv * nb, 0.0);
+                        for (std::size_t i = 0; i < n; ++i) {
+                            const std::size_t cell = leaf[i] * nb + codes[i];
+                            const double wi = wt(wp, i);
+                            hcn[cell] += wi;
+                            for (std::size_t c = 0; c < r; ++c) {
+                                hg[cell * r + c] += wi * gy[ylab_l[i] * r + c];
+                                hh[cell * r + c] += wi * hc_[c];
+                            }
+                        }
+                        ok_mc = eval_cat_multi(S, hg.data(), hh.data(), hcn.data(), nb, u,
+                                               b0 == 0U || track, mask);
+                    }
+                    if (ok_mc && u > best_ac) {
                         best_ac = u;
                         if (b0 == 0U) {
                             obs_kind = 1;
@@ -1035,43 +1406,169 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
                 }
             }
             // Oblique bank.
-            for (std::size_t t = 0; t < bank.size(); ++t) {
-                const std::size_t nb = bank[t].nb;
-                std::vector<double> hg(Lv * nb * r, 0.0);
-                std::vector<double> hh(Lv * nb * r, 0.0);
-                std::vector<double> hcn(Lv * nb, 0.0);
-                for (std::size_t i = 0; i < n; ++i) {
-                    const std::size_t cell = leaf[i] * nb + bank[t].bins[i];
-                    const double wi = wt(wp, i);
-                    hcn[cell] += wi;
-                    for (std::size_t c = 0; c < r; ++c) {
-                        hg[cell * r + c] += wi * gy[ylab[i] * r + c];
-                        hh[cell * r + c] += wi * hc_[c];
+            const std::size_t nbk = bank.size();
+            if (light && nbk > 0U) {
+                std::vector<double> ou(nbk, 0.0);
+                std::vector<std::size_t> obb(nbk, 0U);
+                std::vector<char> ook(nbk, 0);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 1)                                                      \
+    num_threads(n_threads) if (!par_perms && n_threads > 1 && n * nbk >= 10000U)
+#endif
+                for (std::ptrdiff_t ts = 0; ts < static_cast<std::ptrdiff_t>(nbk); ++ts) {
+                    const auto t = static_cast<std::size_t>(ts);
+                    const std::size_t nb = bank[t].nb;
+                    thread_local std::vector<double> thg, thcn;
+                    thg.assign(Lv * nb * r, 0.0);
+                    thcn.assign(Lv * nb, 0.0);
+                    const std::uint8_t* bbins = bank[t].bins.data();
+                    for (std::size_t i = 0; i < n; ++i) {
+                        const std::size_t cell = leaf[i] * nb + bbins[i];
+                        const double wi = wt(wp, i);
+                        thcn[cell] += wi;
+                        const double* gyp = gy.data() + ylab_l[i] * r;
+                        double* hgp = thg.data() + cell * r;
+                        for (std::size_t c = 0; c < r; ++c) {
+                            hgp[c] += wi * gyp[c];
+                        }
+                    }
+                    std::size_t bb = 0U;
+                    double u = 0.0;
+                    if (eval_ordered_light(S, thg.data(), thcn.data(), nb, bb, u)) {
+                        ou[t] = u;
+                        obb[t] = bb;
+                        ook[t] = 1;
                     }
                 }
-                std::size_t bb = 0U;
-                double u = 0.0;
-                if (eval_ordered(S, hg.data(), hh.data(), hcn.data(), nb, bb, u) && u > best_ob) {
-                    best_ob = u;
-                    if (b0 == 0U) {
-                        obl_has = true;
-                        obl_feat = t;
-                        obl_cut = bb;
+                for (std::size_t t = 0; t < nbk; ++t) {
+                    if (ook[t] != 0 && ou[t] > best_ob) {
+                        best_ob = ou[t];
+                        if (b0 == 0U) {
+                            obl_has = true;
+                            obl_feat = t;
+                            obl_cut = obb[t];
+                        }
+                        if (track) {
+                            pwin[b0].ob = true;
+                            pwin[b0].ob_t = t;
+                            pwin[b0].ob_cut = obb[t];
+                        }
                     }
-                    if (track) {
-                        pwin[b0].ob = true;
-                        pwin[b0].ob_t = t;
-                        pwin[b0].ob_cut = bb;
+                }
+            } else {
+                for (std::size_t t = 0; t < nbk; ++t) {
+                    const std::size_t nb = bank[t].nb;
+                    std::vector<double> hg(Lv * nb * r, 0.0);
+                    std::vector<double> hh(Lv * nb * r, 0.0);
+                    std::vector<double> hcn(Lv * nb, 0.0);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        const std::size_t cell = leaf[i] * nb + bank[t].bins[i];
+                        const double wi = wt(wp, i);
+                        hcn[cell] += wi;
+                        for (std::size_t c = 0; c < r; ++c) {
+                            hg[cell * r + c] += wi * gy[ylab_l[i] * r + c];
+                            hh[cell * r + c] += wi * hc_[c];
+                        }
+                    }
+                    std::size_t bb = 0U;
+                    double u = 0.0;
+                    if (eval_ordered(S, hg.data(), hh.data(), hcn.data(), nb, bb, u) &&
+                        u > best_ob) {
+                        best_ob = u;
+                        if (b0 == 0U) {
+                            obl_has = true;
+                            obl_feat = t;
+                            obl_cut = bb;
+                        }
+                        if (track) {
+                            pwin[b0].ob = true;
+                            pwin[b0].ob_t = t;
+                            pwin[b0].ob_cut = bb;
+                        }
                     }
                 }
             }
             ztab[b0] = {best_ac, best_ob, 0.0};
             if (track) {
-                plab[b0] = ylab;
+                plab[b0] = std::move(ylab_l);
                 if (w != nullptr) {
-                    pw8[b0] = wlab;
+                    pw8[b0] = std::move(wlab_l);
                 }
             }
+        };
+        run_draw(0U);
+        if (early_dloo) {
+            // Exact early-skip: if neither observed family winner beats tau_s, ok is guaranteed false.
+            const auto loo_of = [&](int kind, std::size_t feat, std::size_t cut,
+                                    const std::vector<char>& mask) {
+                std::vector<std::uint8_t> rt(n, 0U);
+                if (kind == 0) {
+                    const std::uint8_t* bins = pd.num_bins[feat];
+                    for (std::size_t i = 0; i < n; ++i) {
+                        rt[i] = (bins[i] > cut) ? 1U : 0U;
+                    }
+                } else if (kind == 1) {
+                    const std::uint8_t* codes = pd.cat_codes[feat];
+                    for (std::size_t i = 0; i < n; ++i) {
+                        rt[i] = (mask[codes[i]] != 0) ? 0U : 1U;
+                    }
+                } else {
+                    for (std::size_t i = 0; i < n; ++i) {
+                        rt[i] = (bank[feat].bins[i] > cut) ? 1U : 0U;
+                    }
+                }
+                std::vector<double> cp(Lv * K, 0.0);
+                std::vector<double> cc2(2U * Lv * K, 0.0);
+                std::vector<double> npv(Lv, 0.0);
+                std::vector<double> ncv(2U * Lv, 0.0);
+                for (std::size_t i = 0; i < n; ++i) {
+                    const double wi = wt(w8p(), i);
+                    const std::size_t c2 = 2U * leaf[i] + rt[i];
+                    cp[leaf[i] * K + yi[i]] += wi;
+                    npv[leaf[i]] += wi;
+                    cc2[c2 * K + yi[i]] += wi;
+                    ncv[c2] += wi;
+                }
+                double gloo = 0.0;
+                for (std::size_t i = 0; i < n; ++i) {
+                    const double wi = wt(w8p(), i);
+                    const std::size_t l = leaf[i];
+                    const std::size_t c2 = 2U * l + rt[i];
+                    const std::size_t k = yi[i];
+                    const double qp = cp[l * K + k] / std::max(npv[l], 1e-300);
+                    const double pc = (cc2[c2 * K + k] - wi + qp) / (ncv[c2] - wi + 1.0);
+                    const double pp = (cp[l * K + k] - wi + P0[k]) / (npv[l] - wi + 1.0);
+                    gloo += wi * (std::log(std::max(pc, 1e-300)) - std::log(std::max(pp, 1e-300)));
+                }
+                return gloo;
+            };
+            const PWin& pw0 = pwin[0];
+            bool any_pass = false;
+            if (pw0.kind >= 0 && loo_of(pw0.kind, pw0.feat, pw0.cut, pw0.mask) > tau_s_dloo) {
+                any_pass = true;
+            }
+            if (!any_pass && pw0.ob && loo_of(2, pw0.ob_t, pw0.ob_cut, pw0.mask) > tau_s_dloo) {
+                any_pass = true;
+            }
+            if (!any_pass) {
+                dloo_skip = true;
+            }
+        }
+        if (!dloo_skip) {
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 1) num_threads(n_threads) if (par_perms)
+#endif
+            for (std::ptrdiff_t b0s = 1; b0s <= static_cast<std::ptrdiff_t>(n_perm); ++b0s) {
+                run_draw(static_cast<std::size_t>(b0s));
+            }
+        }
+        if (dloo_skip) {
+            char buf_s[128];
+            (void)std::snprintf(buf_s, sizeof buf_s,
+                                " d%zu:r=%zu,dloo_skip=1,u=%.3g/%.3g", d, r, ztab[0][0],
+                                ztab[0][1]);
+            log += buf_s;
+            break;
         }
         int w = 0;
         int rank = 0;

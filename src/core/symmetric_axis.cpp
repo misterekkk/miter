@@ -15,6 +15,8 @@
 
 #if defined(__aarch64__) && !defined(MITER_NO_NEON)
 #include <arm_neon.h>
+#elif defined(__AVX2__) && !defined(MITER_NO_AVX2)
+#include <immintrin.h>
 #endif
 
 #include "core/categorical.hpp"
@@ -583,11 +585,158 @@ void reconstruct_sym_hist_from_small(HistBin* hist_f, const HistBin* prev_f,
             const float64x2_t vph = vld1q_f64(&ph.g);
             vst1q_f64(&dst_large[b].g, vsubq_f64(vph, vsh));
             dst_large[b].c = ph.c - sh.c;
+#elif defined(__AVX2__) && !defined(MITER_NO_AVX2)
+            const __m128d vsh = _mm_loadu_pd(&sh.g);
+            const __m128d vph = _mm_loadu_pd(&ph.g);
+            _mm_storeu_pd(&dst_large[b].g, _mm_sub_pd(vph, vsh));
+            dst_large[b].c = ph.c - sh.c;
 #else
             dst_large[b] = HistBin{ph.g - sh.g, ph.h - sh.h, ph.c - sh.c};
 #endif
         }
     }
+}
+
+AxisSplitCandidate scan_sym_axis_feature_f32(
+    const Dataset& ds, std::uint32_t f, std::uint16_t nb, bool has_nan, std::size_t n_leaves,
+    const SymmetricWorkspace::HistBinF32* fh, const double* leaf_g, const double* leaf_h,
+    const std::int32_t* leaf_c, const double* parent_score, double total_h, double lam,
+    double min_h, std::int32_t min_c, double min_gain, const Params& params, std::size_t tree_index,
+    int level, double gain_floor, const double* leaf_q, const UgNoise* pq, bool regq) noexcept {
+    AxisSplitCandidate cand;
+    if (nb < 2U && !has_nan) {
+        return cand;
+    }
+    const std::size_t stride = static_cast<std::size_t>(nb) + (has_nan ? 1U : 0U);
+    const auto& edges = ds.binner(f).edges;
+    std::int32_t total_c_nan = 0;
+    if (has_nan) {
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            if (leaf_c[l] > 0) {
+                total_c_nan += fh[l * stride + nb].c;
+            }
+        }
+    }
+    const bool active_nan = has_nan && (total_c_nan > 0);
+    if (nb < 2U && !active_nan) {
+        return cand;
+    }
+    if (static_cast<std::size_t>(nb) > SymScanAccum::kMaxBins - 1U) {
+        return cand;
+    }
+    const std::size_t T = (nb > 0U) ? static_cast<std::size_t>(nb - 1U) : 0U;
+    SymScanAccum acc;
+    acc.run_f32(fh, stride, n_leaves, T, nb, active_nan, leaf_g, leaf_h, leaf_c, parent_score, lam,
+                min_h, min_c, leaf_q, pq, regq);
+    if (params.extra_trees) {
+        struct Pos {
+            double gain;
+            std::uint16_t bin;
+            bool nan_left;
+            bool final_nan;
+        };
+        std::array<Pos, 257> pos{};
+        std::size_t nv = 0U;
+        if (!active_nan) {
+            double cum_hl = 0.0;
+            for (std::uint16_t b = 0; b + 1U < nb; ++b) {
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    if (leaf_c[l] > 0) {
+                        const auto& cell = fh[l * stride + b];
+                        cum_hl += regq ? static_cast<double>(cell.c) : static_cast<double>(cell.h);
+                    }
+                }
+                if (!acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain) {
+                    pos[nv++] = Pos{acc.totB[b], b, (cum_hl >= (total_h - cum_hl)), false};
+                }
+            }
+        } else {
+            for (std::uint16_t b = 0; b + 1U < nb; ++b) {
+                const bool ok_a = !acc.badA[b] && acc.anyA[b] && acc.totA[b] > min_gain;
+                const bool ok_b = !acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain;
+                if (ok_a && (!ok_b || acc.totA[b] >= acc.totB[b])) {
+                    pos[nv++] = Pos{acc.totA[b], b, true, false};
+                } else if (ok_b) {
+                    pos[nv++] = Pos{acc.totB[b], b, false, false};
+                }
+            }
+            if (nb >= 1U && !acc.badB[T] && acc.anyB[T] && acc.totB[T] > min_gain) {
+                pos[nv++] = Pos{acc.totB[T], static_cast<std::uint16_t>(T), false, true};
+            }
+        }
+        if (nv == 0U) {
+            return cand;
+        }
+        CounterRng rng(params.random_state, static_cast<std::uint64_t>(tree_index),
+                       static_cast<std::uint64_t>(level), static_cast<std::uint64_t>(f),
+                       kPurposeExtraTrees);
+        const Pos& chosen = pos[static_cast<std::size_t>(rng.next_u64() % nv)];
+        cand.gain = chosen.gain;
+        cand.feature = f;
+        cand.bin_idx = static_cast<std::uint8_t>(chosen.bin);
+        cand.threshold_u16 = chosen.final_nan ? kQ16NanCode : edges[chosen.bin];
+        cand.nan_go_left = chosen.nan_left;
+        cand.valid = true;
+        return cand;
+    }
+    if (!active_nan) {
+        int best_b = -1;
+        for (std::uint16_t b = 0; b + 1U < nb; ++b) {
+            if (!acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain && acc.totB[b] > cand.gain) {
+                cand.gain = acc.totB[b];
+                cand.feature = f;
+                cand.bin_idx = static_cast<std::uint8_t>(b);
+                cand.threshold_u16 = edges[b];
+                cand.valid = true;
+                best_b = static_cast<int>(b);
+            }
+        }
+        if (best_b >= 0 && cand.gain > gain_floor) {
+            double cum_hl = 0.0;
+            for (int b = 0; b <= best_b; ++b) {
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    if (leaf_c[l] > 0) {
+                        const auto& cell = fh[l * stride + static_cast<std::size_t>(b)];
+                        const double hv =
+                            regq ? static_cast<double>(cell.c) : static_cast<double>(cell.h);
+                        if (hv != 0.0) {
+                            cum_hl += hv;
+                        }
+                    }
+                }
+            }
+            cand.nan_go_left = (cum_hl >= (total_h - cum_hl));
+        }
+    } else {
+        for (std::uint16_t b = 0; b + 1U < nb; ++b) {
+            if (!acc.badA[b] && acc.anyA[b] && acc.totA[b] > min_gain && acc.totA[b] > cand.gain) {
+                cand.gain = acc.totA[b];
+                cand.feature = f;
+                cand.bin_idx = static_cast<std::uint8_t>(b);
+                cand.threshold_u16 = edges[b];
+                cand.nan_go_left = true;
+                cand.valid = true;
+            }
+            if (!acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain && acc.totB[b] > cand.gain) {
+                cand.gain = acc.totB[b];
+                cand.feature = f;
+                cand.bin_idx = static_cast<std::uint8_t>(b);
+                cand.threshold_u16 = edges[b];
+                cand.nan_go_left = false;
+                cand.valid = true;
+            }
+        }
+        if (nb >= 1U && !acc.badB[T] && acc.anyB[T] && acc.totB[T] > min_gain &&
+            acc.totB[T] > cand.gain) {
+            cand.gain = acc.totB[T];
+            cand.feature = f;
+            cand.bin_idx = static_cast<std::uint8_t>(T);
+            cand.threshold_u16 = kQ16NanCode;
+            cand.nan_go_left = false;
+            cand.valid = true;
+        }
+    }
+    return cand;
 }
 
 AxisSplitCandidate
@@ -1466,7 +1615,7 @@ void build_sym_feature_hist_group(std::size_t n_feat, const std::uint8_t* const*
                                   std::size_t depth_limit, std::size_t n_leaves,
                                   std::size_t n_small, const std::uint8_t* small_bit,
                                   SymmetricWorkspace& sym, const std::int32_t* leaf_c,
-                                  bool regq) noexcept {
+                                  bool regq, bool skip_conv) noexcept {
     const bool use_sub = sym.use_axis_sub && (d >= 1U);
     const std::size_t n_pairs = n_leaves / 2U;
     const bool empty_leaves = any_empty_leaf(leaf_c, n_leaves);
@@ -1651,8 +1800,10 @@ void build_sym_feature_hist_group(std::size_t n_feat, const std::uint8_t* const*
                 }
             }
         }
-        for (std::size_t gi = 0; gi < n_feat; ++gi) {
-            f32_to_hist(fh[gi], hist_fs[gi], n_leaves, strides[gi], leaf_c, uh);
+        if (!skip_conv) {
+            for (std::size_t gi = 0; gi < n_feat; ++gi) {
+                f32_to_hist(fh[gi], hist_fs[gi], n_leaves, strides[gi], leaf_c, uh);
+            }
         }
         return;
     }
@@ -1921,7 +2072,8 @@ void build_obl_pool_hist_group(std::size_t n_feat, const std::uint8_t* const* co
                                const float* g_seq, const float* h_seq, std::size_t d,
                                std::size_t depth_limit, std::size_t n_leaves, std::size_t n_small,
                                const std::uint8_t* small_bit, SymmetricWorkspace& sym,
-                               const std::int32_t* leaf_c, bool use_sub_cfg, bool regq) noexcept {
+                               const std::int32_t* leaf_c, bool use_sub_cfg, bool regq,
+                               bool skip_conv) noexcept {
     const bool use_sub = use_sub_cfg && (d >= 1U);
     const std::size_t n_pairs = n_leaves / 2U;
     const bool empty_leaves = any_empty_leaf(leaf_c, n_leaves);
@@ -2108,8 +2260,10 @@ void build_obl_pool_hist_group(std::size_t n_feat, const std::uint8_t* const* co
                 }
             }
         }
-        for (std::size_t gi = 0; gi < n_feat; ++gi) {
-            f32_to_hist(fh[gi], hist_fs[gi], n_leaves, strides[gi], leaf_c, uh);
+        if (!skip_conv) {
+            for (std::size_t gi = 0; gi < n_feat; ++gi) {
+                f32_to_hist(fh[gi], hist_fs[gi], n_leaves, strides[gi], leaf_c, uh);
+            }
         }
         return;
     }

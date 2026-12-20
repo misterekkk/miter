@@ -3271,6 +3271,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             }
             const std::size_t hist_cap = sym.max_level_leaves * 256U;
             std::vector<AxisSplitCandidate> cand_res(n_num_act);
+            const bool axis_direct_f32 =
+                exp_fast::cfg().light && sym.f32hist_active && !sym.q_int &&
+                !sym.axis_hists_f32.empty() && (!sym.unit_h || regq_active) &&
+                (regq_active || (ug_mode > 0 && ug_skip_q && pqp != nullptr && !pqp->welch &&
+                                 pqp->q_raw_h && pqp->phi != nullptr && pqp->sh_r > 0.0));
             const auto run_group = [&](std::size_t gidx, HistBin* bufs,
                                        double floor_gain) noexcept {
                 const std::size_t i0 = groups[gidx].first;
@@ -3291,6 +3296,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                          sym.prev_axis_offsets[f] * sym.max_prev_leaves)
                                       : nullptr;
                 }
+                const bool use_direct = axis_direct_f32 && !is_efb(active_num[i0]);
                 if (is_efb(active_num[i0])) {
                     expand_efb_member(sym, active_num[i0], strides[0], n_leaves, leaf_g, leaf_h,
                                       leaf_c, hist_fs[0]);
@@ -3298,7 +3304,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     build_sym_feature_hist_group(
                         len, cols, strides, hist_fs, prev_fs, rows, n_root, is_contiguous, leaf_ids,
                         g_seq, h_seq, d, depth_limit, n_leaves, n_small, small_bit, sym, leaf_c,
-                        regq_active);
+                        regq_active, use_direct);
                 }
                 for (std::size_t gi = 0; gi < len; ++gi) {
                     const std::uint32_t f = active_num[i0 + gi];
@@ -3308,11 +3314,22 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                gi * hist_cap;
                         ug_build_q(f, cols[gi], strides[gi], qh_f);
                     }
-                    const AxisSplitCandidate c = scan_sym_axis_feature(
-                        ds, f, ws.layout.num_regular_bins[f], ws.layout.has_nan[f] != 0U, n_leaves,
-                        hist_fs[gi], leaf_g, leaf_h, leaf_c, parent_score, total_h, lam, min_h,
-                        min_c, min_gain, params, tree_index, static_cast<int>(d), floor_gain, qh_f,
-                        ug_lq, pqp, regq_active);
+                    const AxisSplitCandidate c =
+                        use_direct
+                            ? scan_sym_axis_feature_f32(
+                                  ds, f, ws.layout.num_regular_bins[f],
+                                  ws.layout.has_nan[f] != 0U, n_leaves,
+                                  sym.axis_hists_f32.data() +
+                                      (hist_fs[gi] - sym.axis_multi_hists.data()),
+                                  leaf_g, leaf_h, leaf_c, parent_score, total_h, lam, min_h, min_c,
+                                  min_gain, params, tree_index, static_cast<int>(d), floor_gain,
+                                  ug_lq, pqp, regq_active)
+                            : scan_sym_axis_feature(
+                                  ds, f, ws.layout.num_regular_bins[f],
+                                  ws.layout.has_nan[f] != 0U, n_leaves, hist_fs[gi], leaf_g, leaf_h,
+                                  leaf_c, parent_score, total_h, lam, min_h, min_c, min_gain,
+                                  params, tree_index, static_cast<int>(d), floor_gain, qh_f, ug_lq,
+                                  pqp, regq_active);
                     cand_res[i0 + gi] = c;
                     if (!par && !rank_fam && !(fable_sn > 0.0) && c.valid && c.gain > floor_gain) {
                         floor_gain = c.gain;
@@ -3340,12 +3357,54 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     floor_gain = run_group(gidx, sym.axis_multi_hists.data(), floor_gain);
                 }
             }
-            for (const AxisSplitCandidate& c : cand_res) {
-                if (c.valid) {
-                    const double sc = fable_sc(c.gain - axis_pen(c.feature, c.gain), c.feature);
-                    if (sc > axis_score) {
-                        choice.axis = c;
-                        axis_score = sc;
+            if (exp_fast::cfg().light && wy && (in_cal || (sym.raw_probe && d == sym.raw_level)) &&
+                a1 > 0 && a1 != 3 && !(fable_sn > 0.0)) {
+                // Exact pruning: -log_p_adj(Scan, c, s, eps(c), k) is strictly monotone in gain
+                // for fixed k, and wy_shadows / raw_select only need max(-lp) over axis features.
+                std::array<std::int64_t, 256> best_idx;
+                best_idx.fill(-1);
+                for (std::size_t idx = 0U; idx < cand_res.size(); ++idx) {
+                    const AxisSplitCandidate& c = cand_res[idx];
+                    if (!c.valid) {
+                        continue;
+                    }
+                    const auto kd = sym.a1_codes[c.feature] - 1.0;
+                    const std::int64_t ki =
+                        (kd >= 0.0 && kd < 256.0 && std::floor(kd) == kd)
+                            ? static_cast<std::int64_t>(kd)
+                            : -1;
+                    if (ki < 0) {
+                        const double sc = c.gain - axis_pen(c.feature, c.gain);
+                        if (sc > axis_score) {
+                            choice.axis = c;
+                            axis_score = sc;
+                        }
+                        continue;
+                    }
+                    const auto ku = static_cast<std::size_t>(ki);
+                    if (best_idx[ku] < 0 || c.gain > cand_res[static_cast<std::size_t>(best_idx[ku])].gain) {
+                        best_idx[ku] = static_cast<std::int64_t>(idx);
+                    }
+                }
+                for (std::size_t ku = 0U; ku < 256U; ++ku) {
+                    if (best_idx[ku] >= 0) {
+                        const AxisSplitCandidate& c =
+                            cand_res[static_cast<std::size_t>(best_idx[ku])];
+                        const double sc = c.gain - axis_pen(c.feature, c.gain);
+                        if (sc > axis_score) {
+                            choice.axis = c;
+                            axis_score = sc;
+                        }
+                    }
+                }
+            } else {
+                for (const AxisSplitCandidate& c : cand_res) {
+                    if (c.valid) {
+                        const double sc = fable_sc(c.gain - axis_pen(c.feature, c.gain), c.feature);
+                        if (sc > axis_score) {
+                            choice.axis = c;
+                            axis_score = sc;
+                        }
                     }
                 }
             }

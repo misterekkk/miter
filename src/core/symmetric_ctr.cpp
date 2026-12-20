@@ -58,6 +58,246 @@ struct CtrScoreJob {
 // both children, so the trend's part of the gain is scored by the unbiased (beta^2 - v / Sxx) S^2
 // (1 / H_L + 1 / H_R): a slope indistinguishable from 0 earns nothing. There is no early exit at
 // tau2 = 0: the bins then sit on the line and only the (charged) trend can split.
+template <typename BinT>
+double ebcat_tau2_trend_t(const BinT* fh, std::size_t n_leaves, std::size_t stride, std::size_t nb,
+                          const std::int32_t* leaf_c, const double* x, const double* v_leaf,
+                          double* m_out, double* beta_out, double* xbar_out,
+                          double* sxx_out) noexcept {
+    double q_dl = 0.0;
+    double df = 0.0;
+    double w_sum = 0.0;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        m_out[l] = 0.0;
+        beta_out[l] = 0.0;
+        xbar_out[l] = 0.0;
+        sxx_out[l] = 0.0;
+        if (leaf_c != nullptr && leaf_c[l] <= 0) {
+            continue;
+        }
+        const BinT* lb = fh + l * stride;
+        double gl = 0.0;
+        double hl = 0.0;
+        double hx = 0.0;
+        double h2 = 0.0;
+        int used = 0;
+        for (std::size_t b = 0; b < nb; ++b) {
+            const double hv = static_cast<double>(lb[b].h);
+            if (lb[b].c > 0 && hv > 0.0) {
+                gl += static_cast<double>(lb[b].g);
+                hl += hv;
+                hx += hv * x[b];
+                h2 += hv * hv;
+                ++used;
+            }
+        }
+        if (used == 0 || !(hl > 0.0)) {
+            continue;
+        }
+        const double m = gl / hl;
+        const double xbar = hx / hl;
+        double sxx = 0.0;
+        double sxy = 0.0;
+        double h2dx2 = 0.0;
+        for (std::size_t b = 0; b < nb; ++b) {
+            const double hv = static_cast<double>(lb[b].h);
+            if (lb[b].c > 0 && hv > 0.0) {
+                const double dx = x[b] - xbar;
+                sxx += hv * dx * dx;
+                sxy += dx * (static_cast<double>(lb[b].g) - hv * m);
+                h2dx2 += hv * hv * dx * dx;
+            }
+        }
+        const bool line = used >= 2 && sxx > 0.0 && std::isfinite(sxx);
+        const double beta = line ? sxy / sxx : 0.0;
+        m_out[l] = m;
+        beta_out[l] = beta;
+        xbar_out[l] = xbar;
+        sxx_out[l] = line ? sxx : 0.0;
+        const double vl = v_leaf[l];
+        if (!(vl > 0.0) || !std::isfinite(vl)) {
+            continue;
+        }
+        double dl = 0.0;
+        for (std::size_t b = 0; b < nb; ++b) {
+            const double hv = static_cast<double>(lb[b].h);
+            if (lb[b].c > 0 && hv > 0.0) {
+                const double r = static_cast<double>(lb[b].g) / hv - m - beta * (x[b] - xbar);
+                dl += hv * r * r;
+            }
+        }
+        const double wl = hl - h2 / hl - (line ? h2dx2 / sxx : 0.0);
+        q_dl += dl / vl;
+        df += static_cast<double>(used - (line ? 2 : 1));
+        w_sum += std::max(wl, 0.0) / vl;
+    }
+    if (!(w_sum > 0.0)) {
+        return 0.0;
+    }
+    const double tau2 = (q_dl - df) / w_sum;
+    return (tau2 > 0.0 && std::isfinite(tau2)) ? tau2 : 0.0;
+}
+
+template <typename BinT>
+CtrSplitCandidate score_ctr_job_trend_t(const BinT* hist_f, std::size_t stride, std::uint16_t nb,
+                                        const float* borders, std::size_t n_leaves,
+                                        const double* leaf_h, const std::int32_t* leaf_c,
+                                        const double* eb_v, bool ug, double lam, double min_h,
+                                        std::int32_t min_c, double min_gain, double denom,
+                                        const CtrScoreJob& job, const CtrProjection& proj) {
+    CtrSplitCandidate cand;
+    if (nb == 0U || stride != static_cast<std::size_t>(nb) + 1U) {
+        return cand;
+    }
+    std::array<double, 256> xb{};
+    for (std::size_t b = 0; b < stride; ++b) {
+        if (nb == 1U) {
+            xb[b] = static_cast<double>(b);
+        } else if (b == 0U) {
+            const double b0 = borders[0];
+            xb[b] = b0 - 0.5 * (static_cast<double>(borders[1]) - b0);
+        } else if (b == nb) {
+            const double bl = borders[nb - 1U];
+            xb[b] = bl + 0.5 * (bl - static_cast<double>(borders[nb - 2U]));
+        } else {
+            xb[b] = 0.5 * (static_cast<double>(borders[b - 1U]) + static_cast<double>(borders[b]));
+        }
+    }
+    LeafBuf<double> m(leaf_buf_n(n_leaves));
+    LeafBuf<double> beta(leaf_buf_n(n_leaves));
+    LeafBuf<double> xbar(leaf_buf_n(n_leaves));
+    LeafBuf<double> sxx(leaf_buf_n(n_leaves));
+    const double tau2 = ebcat_tau2_trend_t<BinT>(hist_f, n_leaves, stride, stride, leaf_c,
+                                                 xb.data(), eb_v, m, beta, xbar, sxx);
+    thread_local std::vector<double> tls_sg, tls_pv;
+    const std::size_t cells = n_leaves * stride;
+    tls_sg.resize(cells);
+    tls_pv.resize(cells);
+    LeafBuf<double> lg(leaf_buf_n(n_leaves));
+    LeafBuf<double> lq(leaf_buf_n(n_leaves));
+    LeafBuf<double> ps(leaf_buf_n(n_leaves));
+    double ps_abs = 0.0;
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        lg[l] = 0.0;
+        lq[l] = 0.0;
+        ps[l] = 0.0;
+        if (leaf_c[l] <= 0) {
+            continue;
+        }
+        const double vl = eb_v[l];
+        const bool pos_v = vl > 0.0;
+        const double ml = m[l];
+        const double bl = beta[l];
+        const double xl = xbar[l];
+        const BinT* hp = hist_f + l * stride;
+        double* sgp = tls_sg.data() + l * stride;
+        double* pvp = tls_pv.data() + l * stride;
+        double gl_tot = 0.0;
+        double ql_tot = 0.0;
+        for (std::size_t b = 0; b < stride; ++b) {
+            const BinT& hb = hp[b];
+            if (hb.c > 0) {
+                const double gv = static_cast<double>(hb.g);
+                const double hv = static_cast<double>(hb.h);
+                const double sv =
+                    pos_v ? ebcat_shrunk_g(gv, hv, ml + bl * (xb[b] - xl), tau2, vl) : gv;
+                const double pv = (ug && pos_v) ? ebcat_post_var(hv, tau2, vl) : 0.0;
+                sgp[b] = sv;
+                pvp[b] = pv;
+                gl_tot += sv;
+                ql_tot -= pv;
+            } else {
+                sgp[b] = 0.0;
+                pvp[b] = 0.0;
+            }
+        }
+        lg[l] = gl_tot;
+        lq[l] = ql_tot;
+        if ((leaf_h[l] + lam) > 0.0) {
+            ps[l] = (gl_tot * gl_tot - ql_tot) / (leaf_h[l] + lam);
+        }
+        ps_abs += std::fabs(ps[l]);
+    }
+    LeafBuf<double> gl(leaf_buf_n(n_leaves));
+    LeafBuf<double> hl(leaf_buf_n(n_leaves));
+    LeafBuf<double> ql(leaf_buf_n(n_leaves));
+    LeafBuf<double> sl(leaf_buf_n(n_leaves));
+    LeafBuf<std::int32_t> cl(leaf_buf_n(n_leaves));
+    std::memset(gl.data(), 0, n_leaves * sizeof(double));
+    std::memset(hl.data(), 0, n_leaves * sizeof(double));
+    std::memset(ql.data(), 0, n_leaves * sizeof(double));
+    std::memset(sl.data(), 0, n_leaves * sizeof(double));
+    std::memset(cl.data(), 0, n_leaves * sizeof(std::int32_t));
+    const double gain_floor_ps = 1e-12 * ps_abs;
+    for (std::uint16_t b = 0U; b < nb; ++b) {
+        const double xbb = xb[b];
+        double gain = 0.0;
+        bool any = false;
+        bool bad = false;
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            const BinT& hb = hist_f[l * stride + b];
+            if (leaf_c[l] > 0 && hb.c > 0) {
+                const double hv = static_cast<double>(hb.h);
+                gl[l] += tls_sg[l * stride + b];
+                if (ug) {
+                    ql[l] -= tls_pv[l * stride + b];
+                }
+                if (hv > 0.0) {
+                    sl[l] += hv * (xbb - xbar[l]);
+                }
+                hl[l] += hv;
+                cl[l] += hb.c;
+            }
+            if (bad || leaf_c[l] <= 1) {
+                continue;
+            }
+            const std::int32_t c_l = cl[l];
+            const std::int32_t c_r = leaf_c[l] - c_l;
+            if (c_l <= 0 || c_r <= 0) {
+                continue;
+            }
+            if (c_l < min_c || c_r < min_c) {
+                bad = true;
+                continue;
+            }
+            const double h_l = hl[l];
+            const double h_r = leaf_h[l] - h_l;
+            if (h_l < min_h || h_r < min_h) {
+                if (h_l <= 0.0 || h_r <= 1e-12 * leaf_h[l]) {
+                    continue;
+                }
+                bad = true;
+                continue;
+            }
+            const double g_l = gl[l];
+            const double g_r = lg[l] - g_l;
+            const double q_l = ql[l];
+            const double q_r = lq[l] - q_l;
+            const double charge =
+                (sxx[l] > 0.0 && eb_v[l] > 0.0) ? eb_v[l] * sl[l] * sl[l] / sxx[l] : 0.0;
+            gain += (g_l * g_l - q_l - charge) / (h_l + lam) +
+                    (g_r * g_r - q_r - charge) / (h_r + lam) - ps[l];
+            any = true;
+        }
+        if (bad || !any || !(gain > min_gain) || !(gain > gain_floor_ps)) {
+            continue;
+        }
+        const double scored_gain = gain / denom;
+        if (scored_gain > min_gain && (!cand.valid || scored_gain > cand.gain)) {
+            cand.valid = true;
+            cand.gain = scored_gain;
+            cand.kind = job.kind;
+            cand.prior_id = job.prior_id;
+            cand.prior_value = job.prior_value;
+            cand.bin_idx = static_cast<std::uint8_t>(b);
+            cand.threshold = borders[b];
+        }
+    }
+    if (cand.valid) {
+        cand.proj = proj;
+    }
+    return cand;
+}
+
 CtrSplitCandidate score_ctr_job_trend(const HistBin* hist_f, std::size_t stride, std::uint16_t nb,
                                       const float* borders, std::size_t n_leaves,
                                       const double* leaf_h, const std::int32_t* leaf_c,
@@ -1077,7 +1317,10 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             const auto nb = static_cast<std::uint16_t>(col.borders.size());
             const std::size_t stride = strides[k];
             const HistBin* hist_f = hists[k];
-            if (use_f32_ctr) {
+            const bool direct_f32_trend =
+                exp_fast::cfg().light && use_f32_ctr && sym.ebcat.ctr && sym.ebcat_v_cur >= 0.0 &&
+                sym.ebcat.ctr_trend && !(sign_gate && job.kind == CtrKind::TargetMean);
+            if (use_f32_ctr && !direct_f32_trend) {
                 const std::size_t nbins = n_leaves * stride;
                 tls_conv.resize(nbins);
                 const SymmetricWorkspace::HistBinF32* src = hists_f32[k];
@@ -1114,12 +1357,18 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             // tau2 = 0: no evidence that the CTR bins differ, no candidate from this job.
             const bool eb = eb_ctr;
             if (eb && sym.ebcat.ctr_trend) {
-                job_results[ji] = score_ctr_job_trend(hist_f, stride, nb, col.borders.data(),
-                                                      n_leaves, leaf_h, leaf_c, eb_v, ug, lam,
-                                                      min_h, min_c, min_gain, denom, job, proj);
-                if (sign_gate && job.kind == CtrKind::TargetMean && job_results[ji].valid &&
-                    bounced(job_results[ji], hist_f, stride)) {
-                    job_results[ji] = CtrSplitCandidate{};
+                if (direct_f32_trend) {
+                    job_results[ji] = score_ctr_job_trend_t<SymmetricWorkspace::HistBinF32>(
+                        hists_f32[k], stride, nb, col.borders.data(), n_leaves, leaf_h, leaf_c,
+                        eb_v, ug, lam, min_h, min_c, min_gain, denom, job, proj);
+                } else {
+                    job_results[ji] = score_ctr_job_trend(hist_f, stride, nb, col.borders.data(),
+                                                          n_leaves, leaf_h, leaf_c, eb_v, ug, lam,
+                                                          min_h, min_c, min_gain, denom, job, proj);
+                    if (sign_gate && job.kind == CtrKind::TargetMean && job_results[ji].valid &&
+                        bounced(job_results[ji], hist_f, stride)) {
+                        job_results[ji] = CtrSplitCandidate{};
+                    }
                 }
                 continue;
             }

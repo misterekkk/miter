@@ -25,8 +25,11 @@
 //   ctrfix    auto CTR complexity when max_ctr_complexity==2 + remove double EB shrinkage
 //   ctrfix_eb remove double EB shrinkage in CTR only (keep max_ctr_complexity as-is)
 //   hsfix     exact unbiased Inv-chi2 posterior mean + preserved tau_int_hier in exp_brd.hpp
+//   light     cross-platform SIMD (NEON/AVX2) + exact algorithmic speedups in fisher_depth,
+//             mcr6_leaves, direct HistBinF32 scan, sparse-leaf skip, and wy_shadows a1_pen pruning
 //   turbo     enables all,rawfast,f32hist,ctrfast,pairfast2
 //   turbo2    enables turbo,rawb39,ctrfast2
+//   turbo3    enables turbo,ctrfast2,rawcent,light
 //   notrend   disable ctr=trend even if set in MITER_EXP_EBCAT (for ablation)
 
 #include <algorithm>
@@ -56,6 +59,7 @@ struct Cfg {
     bool ctrfix = false;
     bool ctrfix_eb = false;
     bool hsfix = false;
+    bool light = false;
 };
 
 inline Cfg parse() {
@@ -100,6 +104,23 @@ inline Cfg parse() {
             c.pairfast2 = true;
             c.rawb39 = true;
             c.ctrfast2 = true;
+        } else if (tok == "turbo3") {
+            c.on = true;
+            c.catfast = true;
+            c.pairfast = true;
+            c.pairgate = true;
+            c.oblpool = true;
+            c.axisfast = true;
+            c.rawfast = true;
+            c.f32hist = true;
+            c.ctrfast = true;
+            c.pairfast2 = true;
+            c.ctrfast2 = true;
+            c.rawcent = true;
+            c.light = true;
+        } else if (tok == "light") {
+            c.on = true;
+            c.light = true;
         } else if (tok == "rawb39") {
             c.on = true;
             c.rawb39 = true;
