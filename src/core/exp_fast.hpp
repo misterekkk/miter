@@ -13,6 +13,13 @@
 //   oblsmart  with oblpool: past-tree gain-guided half of oblique subspace for p_elig > 20
 //   axisfast  NEON 2-lane log1p_det/sec_h specialized ug_skip_q scan, fused reg Q in HistBin::h,
 //             prev_sets=1 when ug_skip_q, MCR6 oblique dedup, direct strided obledge sampling
+//   rawfast   skip dead split searches at forced levels in raw_select, exact rank early-stop,
+//             and safe pair tail skip
+//   f32hist   12-byte HistBinF32 (float g, float h, int32 c) for axis/cat/oblpool histograms
+//             + Pade [2/2] fast NEON sec_h for x <= 1.0
+//   ctrfast   cached trend shrinkage & fast ug_skip_q scan in symmetric_ctr.cpp
+//   pairfast2 single-pass fused (cat,cat) accumulation + 1-pass exp_pair::select_columns
+//   turbo     enables all,rawfast,f32hist,ctrfast,pairfast2
 //   notrend   disable ctr=trend even if set in MITER_EXP_EBCAT (for ablation)
 
 #include <algorithm>
@@ -32,6 +39,10 @@ struct Cfg {
     bool oblsmart = false;
     bool axisfast = false;
     bool notrend = false;
+    bool rawfast = false;
+    bool f32hist = false;
+    bool ctrfast = false;
+    bool pairfast2 = false;
 };
 
 inline Cfg parse() {
@@ -52,6 +63,29 @@ inline Cfg parse() {
             c.pairgate = true;
             c.oblpool = true;
             c.axisfast = true;
+        } else if (tok == "turbo") {
+            c.on = true;
+            c.catfast = true;
+            c.pairfast = true;
+            c.pairgate = true;
+            c.oblpool = true;
+            c.axisfast = true;
+            c.rawfast = true;
+            c.f32hist = true;
+            c.ctrfast = true;
+            c.pairfast2 = true;
+        } else if (tok == "rawfast") {
+            c.on = true;
+            c.rawfast = true;
+        } else if (tok == "f32hist") {
+            c.on = true;
+            c.f32hist = true;
+        } else if (tok == "ctrfast") {
+            c.on = true;
+            c.ctrfast = true;
+        } else if (tok == "pairfast2") {
+            c.on = true;
+            c.pairfast2 = true;
         } else if (tok == "catfast") {
             c.on = true;
             c.catfast = true;

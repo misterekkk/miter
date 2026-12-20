@@ -555,7 +555,9 @@ std::size_t mcr6_cmax(std::size_t K) {
 TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const double> y,
                         std::span<const double> sample_weight, const TransformedData* valid_ds,
                         std::span<const double> y_valid,
-                        std::span<const double> valid_sample_weight, const Params& params) {
+                        std::span<const double> valid_sample_weight, const Params& params,
+                        std::span<const double> init_score,
+                        std::span<const double> init_score_valid) {
     validate_params(params);
     const int honest_min_depth = resolve_honest_min_depth(params, objective, ds.n_rows());
     if (y.size() != ds.n_rows()) {
@@ -592,8 +594,20 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         model.objective = Objective::Multiclass;
         model.init_score = 0.0;
         model.n_classes = k_classes;
-        model.init_scores =
-            compute_multiclass_init_scores(y, sample_weight, k_classes, params.n_jobs);
+        const bool has_init = !init_score.empty();
+        if (has_init && init_score.size() != K * n) {
+            throw std::invalid_argument("Multiclass init_score must have length n_rows * n_classes");
+        }
+        if (has_init && has_valid && init_score_valid.size() != K * valid_ds->n_rows) {
+            throw std::invalid_argument(
+                "Multiclass init_score_valid must have length n_valid * n_classes");
+        }
+        if (has_init) {
+            model.init_scores.assign(K, 0.0);
+        } else {
+            model.init_scores =
+                compute_multiclass_init_scores(y, sample_weight, k_classes, params.n_jobs);
+        }
         model.learning_rate = params.learning_rate;
         model.n_features = p;
         model.params = params;
@@ -622,15 +636,33 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
 
         std::vector<double> scores(K * n);
         std::vector<double> valid_scores(has_valid ? K * valid_ds->n_rows : 0U);
-        for (std::size_t k = 0; k < K; ++k) {
-            std::fill(scores.begin() + static_cast<std::ptrdiff_t>(k * n),
-                      scores.begin() + static_cast<std::ptrdiff_t>((k + 1U) * n),
-                      model.init_scores[k]);
+        if (has_init) {
+            // Row-major (n, K) -> class-major (K, n)
+            for (std::size_t i = 0; i < n; ++i) {
+                for (std::size_t k = 0; k < K; ++k) {
+                    scores[k * n + i] = init_score[i * K + k];
+                }
+            }
             if (has_valid) {
-                std::fill(valid_scores.begin() + static_cast<std::ptrdiff_t>(k * valid_ds->n_rows),
-                          valid_scores.begin() +
-                              static_cast<std::ptrdiff_t>((k + 1U) * valid_ds->n_rows),
+                const std::size_t nv = valid_ds->n_rows;
+                for (std::size_t i = 0; i < nv; ++i) {
+                    for (std::size_t k = 0; k < K; ++k) {
+                        valid_scores[k * nv + i] = init_score_valid[i * K + k];
+                    }
+                }
+            }
+        } else {
+            for (std::size_t k = 0; k < K; ++k) {
+                std::fill(scores.begin() + static_cast<std::ptrdiff_t>(k * n),
+                          scores.begin() + static_cast<std::ptrdiff_t>((k + 1U) * n),
                           model.init_scores[k]);
+                if (has_valid) {
+                    std::fill(valid_scores.begin() +
+                                  static_cast<std::ptrdiff_t>(k * valid_ds->n_rows),
+                              valid_scores.begin() +
+                                  static_cast<std::ptrdiff_t>((k + 1U) * valid_ds->n_rows),
+                              model.init_scores[k]);
+                }
             }
         }
         std::vector<float> g(K * n);
@@ -864,18 +896,40 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                             : exp_mcr6::sketch_r5(n, cols, m6_dx, 64U, m6_w);
             if (mcr6.fisher && params.max_depth <= 0) {
                 // An explicit max_depth is the fit's D (V4 audit: fisher ignored it silently).
-                std::vector<double> P0(K);
-                double mx = -std::numeric_limits<double>::infinity();
-                for (std::size_t k = 0; k < K; ++k) {
-                    mx = std::max(mx, model.init_scores[k]);
-                }
-                double se = 0.0;
-                for (std::size_t k = 0; k < K; ++k) {
-                    P0[k] = std::exp(model.init_scores[k] - mx);
-                    se += P0[k];
-                }
-                for (double& v : P0) {
-                    v /= se;
+                // When per-row init_score is supplied, use the average initial softmax probability
+                // for fisher_depth so the depth probe stays calibrated to the prior!
+                std::vector<double> P0(K, 0.0);
+                if (has_init) {
+                    for (std::size_t i = 0; i < n; ++i) {
+                        double mx = -std::numeric_limits<double>::infinity();
+                        for (std::size_t k = 0; k < K; ++k) {
+                            mx = std::max(mx, scores[k * n + i]);
+                        }
+                        double se = 0.0;
+                        for (std::size_t k = 0; k < K; ++k) {
+                            se += std::exp(scores[k * n + i] - mx);
+                        }
+                        for (std::size_t k = 0; k < K; ++k) {
+                            P0[k] += std::exp(scores[k * n + i] - mx) / se;
+                        }
+                    }
+                    const double inv_n = 1.0 / static_cast<double>(std::max<std::size_t>(n, 1U));
+                    for (double& v : P0) {
+                        v *= inv_n;
+                    }
+                } else {
+                    double mx = -std::numeric_limits<double>::infinity();
+                    for (std::size_t k = 0; k < K; ++k) {
+                        mx = std::max(mx, model.init_scores[k]);
+                    }
+                    double se = 0.0;
+                    for (std::size_t k = 0; k < K; ++k) {
+                        P0[k] = std::exp(model.init_scores[k] - mx);
+                        se += P0[k];
+                    }
+                    for (double& v : P0) {
+                        v /= se;
+                    }
                 }
                 exp_mcr6::DepthOpts dopt;
                 dopt.log_more = mcr6.dlog;
@@ -1537,7 +1591,15 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
     Model model;
     model.miter_version = std::string(version());
     model.objective = objective;
-    model.init_score = compute_init_score(objective, y, sample_weight, params.n_jobs);
+    const bool has_init = !init_score.empty();
+    if (has_init && init_score.size() != n) {
+        throw std::invalid_argument("init_score length must match dataset n_rows");
+    }
+    if (has_init && has_valid && init_score_valid.size() != valid_ds->n_rows) {
+        throw std::invalid_argument("init_score_valid length must match validation n_rows");
+    }
+    model.init_score =
+        has_init ? 0.0 : compute_init_score(objective, y, sample_weight, params.n_jobs);
     model.learning_rate = params.learning_rate;
     model.n_features = p;
     model.params = params;
@@ -1564,8 +1626,14 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         model.cat_features[f].categories = ds.cat_encoder(f).categories;
     }
 
-    std::vector<double> scores(n, model.init_score);
-    std::vector<double> valid_scores(has_valid ? valid_ds->n_rows : 0U, model.init_score);
+    std::vector<double> scores =
+        has_init ? std::vector<double>(init_score.begin(), init_score.end())
+                 : std::vector<double>(n, model.init_score);
+    std::vector<double> valid_scores =
+        has_valid
+            ? (has_init ? std::vector<double>(init_score_valid.begin(), init_score_valid.end())
+                        : std::vector<double>(valid_ds->n_rows, model.init_score))
+            : std::vector<double>{};
     std::vector<float> g(n);
     std::vector<float> h(n);
 

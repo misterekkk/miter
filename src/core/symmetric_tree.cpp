@@ -932,6 +932,11 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     multi_hists.resize(max_threads * 4U * max_level_leaves *
                        (static_cast<std::size_t>(kObliqueBins) + 1U));
     axis_multi_hists.resize(max_threads * 4U * max_level_leaves * 256U);
+    if (exp_fast::cfg().f32hist) {
+        axis_hists_f32.resize(axis_multi_hists.size());
+    } else {
+        axis_hists_f32.clear();
+    }
     const std::size_t wave_slots = (max_chunks > 1U) ? std::min(max_chunks, kWaveChunks) : 0U;
     wave_hists.resize(wave_slots * max_level_leaves * 256U);
 
@@ -995,6 +1000,11 @@ void SymmetricWorkspace::prepare(const Dataset& ds, const Params& params) {
     ug_qprev_n = 0U;
     if (use_axis_sub) {
         prev_axis_hists.resize(prev_axis_total_bins * max_prev_leaves);
+        if (exp_fast::cfg().f32hist) {
+            prev_hists_f32.resize(prev_axis_hists.size());
+        } else {
+            prev_hists_f32.clear();
+        }
         if (ucfg.mode > 0) {
             ug_qprev_n = prev_axis_total_bins * max_prev_leaves;
         }
@@ -1403,6 +1413,10 @@ struct RawProbeState {
     std::array<double, 3> u{};
     std::array<SymSplitChoice, 3> win{};
     bool reached = false;
+    // MITER_EXP_FAST=rawfast: skip pair in null perms when u0 is far above H(n_pairs) or cannot
+    // affect an already-lost rank check.
+    double raw_u0_target = -1.0;
+    bool raw_skip_pair_null = false;
 };
 
 // MITER_EXP_BRD=raw: the RELAY RAW selection (see grow_symmetric_tree's use). Probes run as WY
@@ -1476,11 +1490,26 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
     const bool v41_log = exp_v41::cfg().rawlog;
     bool v41_stopped = false;
     const KeyedCtx kc = keyed_ctx(ds, n_root, sym.mc_k);
+    const double raw_alpha =
+        !exp_stat_hp::cfg().on
+            ? 0.05
+            : ((exp_stat_hp::cfg().dfcost < 0.75) ? 0.12
+               : (exp_stat_hp::cfg().dfcost > 1.25) ? 0.025
+                                                    : 0.05);
+    const bool raw_fast = exp_fast::cfg().rawfast;
+    const std::size_t rf_pnum = ds.n_num_features();
+    const std::size_t rf_pcat = sym.brd.paircat ? ds.n_cat_features() : 0U;
+    const std::size_t rf_npairs =
+        (rf_pnum >= 2U ? rf_pnum * (rf_pnum - 1U) / 2U : 0U) +
+        rf_pcat * (rf_pnum + (rf_pcat >= 2U ? (rf_pcat - 1U) / 2U : 0U));
+    const double rf_hp = exp_brd::harmonic_H(std::max<double>(static_cast<double>(rf_npairs), 1.0));
     bool have_obs = probe(0U, g, h);
     std::array<double, 3> u_obs = st->u;
     std::array<SymSplitChoice, 3> w_obs = st->win;
     for (std::size_t j = 0; j < cap && have_obs; ++j) {
         const int B = (j == 0U) ? 39 : 19;
+        const std::size_t max_rank =
+            static_cast<std::size_t>(std::floor(raw_alpha * static_cast<double>(B + 1)));
         std::copy_n(sym.leaf_ids.data(), n_root, ids.begin());
         // Positions grouped by parent (stable: position order within a parent).
         std::vector<std::uint32_t> order(n_root);
@@ -1491,6 +1520,7 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
                          [&](std::uint32_t a, std::uint32_t b) { return ids[a] < ids[b]; });
         std::vector<double> urow(static_cast<std::size_t>(B) + 1U, 0.0);
         urow[0] = std::max({u_obs[0], u_obs[1], u_obs[2]});
+        std::size_t rank_so_far = 1U;
         std::vector<std::uint32_t> perm(n_root);
         // fit(groups=) / fit(time=): the level's projected null (group signs / era blocks, every
         // parent's G kept) replaces the within-parent permutations; the observed draw is unchanged.
@@ -1501,6 +1531,10 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
             sym.keyed_block = pn->block_length();
         }
         for (int b = 1; b <= B; ++b) {
+            if (raw_fast) {
+                st->raw_u0_target = (j >= 1U) ? urow[0] : -1.0;
+                st->raw_skip_pair_null = (urow[0] > rf_hp + 18.0) && (j >= 1U || b > 5);
+            }
             std::uint64_t s64 = seed ^ 0x9E3779B97F4A7C15ULL * 461228ULL ^
                                 (0xBF58476D1CE4E5B9ULL * (j + 1U)) ^
                                 (0x94D049BB133111EBULL * static_cast<std::uint64_t>(b));
@@ -1516,6 +1550,12 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
                 ++sym.keyed_raw_draws;
                 if (probe(j, gp.data(), hp.data())) {
                     urow[static_cast<std::size_t>(b)] = std::max({st->u[0], st->u[1], st->u[2]});
+                    if (urow[static_cast<std::size_t>(b)] >= urow[0]) {
+                        ++rank_so_far;
+                        if (raw_fast && j >= 1U && rank_so_far > max_rank) {
+                            break;
+                        }
+                    }
                 }
                 continue;
             }
@@ -1540,8 +1580,16 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
             }
             if (probe(j, gp.data(), hp.data())) {
                 urow[static_cast<std::size_t>(b)] = std::max({st->u[0], st->u[1], st->u[2]});
+                if (urow[static_cast<std::size_t>(b)] >= urow[0]) {
+                    ++rank_so_far;
+                    if (raw_fast && j >= 1U && rank_so_far > max_rank) {
+                        break;
+                    }
+                }
             }
         }
+        st->raw_u0_target = -1.0;
+        st->raw_skip_pair_null = false;
         int w = 0;
         for (int f = 1; f < 3; ++f) {
             if (u_obs[static_cast<std::size_t>(f)] > u_obs[static_cast<std::size_t>(w)]) {
@@ -1567,12 +1615,6 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
             u_obs = st->u;
             w_obs = st->win;
         }
-        const double raw_alpha =
-            !exp_stat_hp::cfg().on
-                ? 0.05
-                : ((exp_stat_hp::cfg().dfcost < 0.75) ? 0.12
-                   : (exp_stat_hp::cfg().dfcost > 1.25) ? 0.025
-                                                        : 0.05);
         const bool ok = legal && E > 0.0 && static_cast<double>(rank) <= raw_alpha * (B + 1);
         // MITER_EXP_V41=rawlog: the interaction test of level j's split with the levels above it
         // (parents = the level's leaves, sides = its split), on the constant-start gradients.
@@ -2135,6 +2177,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                              sym.unit_h && sym.brd_reg && sym.sh_r == 0.0 &&
                              ds.n_num_features() > 1U;
     sym.regq_active = regq_active;
+    sym.f32hist_active = exp_fast::cfg().f32hist && !sym.axis_hists_f32.empty() &&
+                         std::isfinite(sym.brd_vref) && sym.brd_vref < 1e25;
     sym.obl_pool_ready = false;
     const bool need_qbuf = ug_mode > 0 && !ug_skip_q &&
                            (!regq_active || !exp_fast::cfg().oblpool || ds.n_cat_features() > 0U);
@@ -2452,6 +2496,158 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         if (n_root < 2U) {
             break;
         }
+        // MITER_EXP_FAST=rawfast: fast-forward forced levels in raw_select probes without running
+        // throwaway axis/cat/oblique/CTR searches!
+        if (exp_fast::cfg().rawfast && sym.raw_probe && d < sym.raw_level) {
+            const SymSplitChoice fc = static_cast<RawProbeState*>(sym.raw_state.get())->forced[d];
+            if (!fc.valid) {
+                break;
+            }
+            const std::size_t next_leaves = (mck << d) * 2U;
+            if (fc.kind == NodeKind::Axis) {
+                const std::uint8_t* col = bins_base + static_cast<std::size_t>(fc.axis.feature) * n;
+                const auto& binner = ds.binner(fc.axis.feature);
+                const std::uint8_t thr_bin = fc.axis.bin_idx;
+                if (!binner.has_nan) {
+                    advance_sym_leaves(fc, leaf_ids, n_root, next_leaves, params.n_jobs, sym, g_seq,
+                                       h_seq, leaf_g, leaf_h, leaf_c,
+                                       [col, rows, is_contiguous, thr_bin](std::size_t t) noexcept {
+                                           return col[is_contiguous ? t : rows[t]] <= thr_bin;
+                                       });
+                } else {
+                    const std::uint8_t nan_bin = binner.nan_bin();
+                    const bool nan_left = fc.axis.nan_go_left;
+                    advance_sym_leaves(
+                        fc, leaf_ids, n_root, next_leaves, params.n_jobs, sym, g_seq, h_seq,
+                        leaf_g, leaf_h, leaf_c,
+                        [col, rows, is_contiguous, thr_bin, nan_bin,
+                         nan_left](std::size_t t) noexcept {
+                            const std::uint8_t b = col[is_contiguous ? t : rows[t]];
+                            return (b == nan_bin) ? nan_left : (b <= thr_bin);
+                        });
+                }
+            } else if (fc.kind == NodeKind::Categorical) {
+                const std::uint8_t* col = bins_base + static_cast<std::size_t>(fc.cat.feature) * n;
+                const CatBitset bs = fc.cat.left_bitset;
+                advance_sym_leaves(fc, leaf_ids, n_root, next_leaves, params.n_jobs, sym, g_seq,
+                                   h_seq, leaf_g, leaf_h, leaf_c,
+                                   [col, rows, is_contiguous, &bs](std::size_t t) noexcept {
+                                       return cat_bitset_test(bs,
+                                                              col[is_contiguous ? t : rows[t]]);
+                                   });
+            } else {
+                const auto& ob = fc.oblique;
+                if (ob.fine) {
+                    const std::int32_t* fcp = ds.fine_codes();
+                    const std::int32_t* f0 = fcp + static_cast<std::size_t>(ob.num_indices[0]) * n;
+                    const std::int32_t* f1 = fcp + static_cast<std::size_t>(ob.num_indices[1]) * n;
+                    const std::int32_t* f2 =
+                        (ob.k == 3U) ? (fcp + static_cast<std::size_t>(ob.num_indices[2]) * n) : f0;
+                    Node nd;
+                    nd.oblique_k = ob.k;
+                    nd.nan_go_left = ob.nan_go_left;
+                    nd.oblique_fine = true;
+                    nd.oblique_nan_fill = ob.nan_fill;
+                    nd.oblique_threshold_i64 = ob.threshold;
+                    for (std::uint8_t q = 0; q < ob.k; ++q) {
+                        nd.oblique_weights[q] = ob.weights[q];
+                        nd.oblique_fill[q] = ob.fill[q];
+                    }
+                    advance_sym_leaves(
+                        fc, leaf_ids, n_root, next_leaves, params.n_jobs, sym, g_seq, h_seq,
+                        leaf_g, leaf_h, leaf_c,
+                        [f0, f1, f2, rows, is_contiguous, nd](std::size_t t) noexcept {
+                            const std::size_t idx = is_contiguous ? t : rows[t];
+                            const std::int32_t cs[3] = {f0[idx], f1[idx], f2[idx]};
+                            return oblique_fine_goes_left(nd, cs);
+                        });
+                } else if (ob.k <= 3U) {
+                    const std::int16_t* c0 =
+                        codes_base + static_cast<std::size_t>(ob.num_indices[0]) * n;
+                    const std::int16_t* c1 =
+                        codes_base + static_cast<std::size_t>(ob.num_indices[1]) * n;
+                    const std::int16_t* c2 =
+                        (ob.k == 3U) ? (codes_base + static_cast<std::size_t>(ob.num_indices[2]) * n)
+                                     : c0;
+                    const std::int32_t w0 = ob.weights[0];
+                    const std::int32_t w1 = ob.weights[1];
+                    const std::int32_t w2 = (ob.k == 3U) ? ob.weights[2] : 0;
+                    const auto thr = static_cast<std::int32_t>(ob.threshold);
+                    const bool nan_left = ob.nan_go_left;
+                    if (ob.nan_fill) {
+                        Node nd;
+                        nd.oblique_k = ob.k;
+                        nd.nan_go_left = nan_left;
+                        nd.threshold_i32 = thr;
+                        for (std::uint8_t q = 0; q < ob.k; ++q) {
+                            nd.oblique_weights[q] = ob.weights[q];
+                            nd.oblique_fill[q] = ob.fill[q];
+                        }
+                        advance_sym_leaves(
+                            fc, leaf_ids, n_root, next_leaves, params.n_jobs, sym, g_seq, h_seq,
+                            leaf_g, leaf_h, leaf_c,
+                            [c0, c1, c2, rows, is_contiguous, nd](std::size_t t) noexcept {
+                                const std::size_t idx = is_contiguous ? t : rows[t];
+                                const std::int16_t cs[3] = {c0[idx], c1[idx], c2[idx]};
+                                return oblique_fill_goes_left(nd, cs);
+                            });
+                    } else {
+                        advance_sym_leaves(
+                            fc, leaf_ids, n_root, next_leaves, params.n_jobs, sym, g_seq, h_seq,
+                            leaf_g, leaf_h, leaf_c,
+                            [c0, c1, c2, rows, is_contiguous, w0, w1, w2, thr,
+                             nan_left](std::size_t t) noexcept {
+                                const std::size_t idx = is_contiguous ? t : rows[t];
+                                const std::int16_t x0 = c0[idx];
+                                const std::int16_t x1 = c1[idx];
+                                const std::int16_t x2 = c2[idx];
+                                if (x0 == kQ16SignedNanCode || x1 == kQ16SignedNanCode ||
+                                    x2 == kQ16SignedNanCode) {
+                                    return nan_left;
+                                }
+                                return (w0 * x0 + w1 * x1 + w2 * x2) < thr;
+                            });
+                    }
+                } else {
+                    const std::int64_t thr = ob.threshold;
+                    const bool nan_left = ob.nan_go_left;
+                    advance_sym_leaves(
+                        fc, leaf_ids, n_root, next_leaves, params.n_jobs, sym, g_seq, h_seq,
+                        leaf_g, leaf_h, leaf_c,
+                        [codes_base, n, rows, is_contiguous, &ob, thr,
+                         nan_left](std::size_t t) noexcept {
+                            const std::size_t idx = is_contiguous ? t : rows[t];
+                            std::int64_t acc = 0;
+                            for (std::uint8_t q = 0; q < ob.k; ++q) {
+                                const std::int16_t x =
+                                    codes_base[static_cast<std::size_t>(ob.num_indices[q]) * n +
+                                               idx];
+                                if (x == kQ16SignedNanCode) {
+                                    return nan_left;
+                                }
+                                acc += static_cast<std::int64_t>(ob.weights[q]) *
+                                       static_cast<std::int64_t>(x);
+                            }
+                            return acc < thr;
+                        });
+                }
+            }
+            if (d + 1U == sym.raw_level && ug_mode > 0 && !ug_skip_q) {
+                ug_leaf_q_sums(next_leaves);
+            }
+            continue;
+        }
+        struct RawSubGuard {
+            bool& flag;
+            bool saved;
+            explicit RawSubGuard(bool& f, bool disable) : flag(f), saved(f) {
+                if (disable) {
+                    flag = false;
+                }
+            }
+            ~RawSubGuard() { flag = saved; }
+        } raw_sub_guard(sym.use_axis_sub,
+                        exp_fast::cfg().rawfast && sym.raw_probe && d == sym.raw_level);
         if (wy) {
             sym.brd_lps.clear();
             sym.brd_lp_obl.clear();
@@ -3355,6 +3551,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
 
         // 3. Oblique R_uni splits.
         const bool allow_oblique =
+            !(exp_stat_hp::cfg().on && exp_stat_hp::cfg().noobl) &&
             (params.m_mult > 0) &&
             (params.oblique_max_depth < 0 || static_cast<int>(d) <= params.oblique_max_depth) &&
             (ws.oblique.cur_m > 0U);
@@ -3769,7 +3966,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     rs->win[1].gain = choice.oblique.gain;
                 }
                 double upair = 0.0;
-                if (p_num >= 2U || (sym.brd.paircat && ds.n_cat_features() > 0U)) {
+                const bool rf_skip_pair =
+                    exp_fast::cfg().rawfast &&
+                    (d >= 3U || rs->raw_skip_pair_null ||
+                     (rs->raw_u0_target > 0.0 && std::max(bac, bob) >= rs->raw_u0_target));
+                if (!rf_skip_pair && (p_num >= 2U || (sym.brd.paircat && ds.n_cat_features() > 0U))) {
                     const PairRes pr = pair_run(true);
                     upair = std::max(pr.u, 0.0);
                     if (pr.ch.valid) {

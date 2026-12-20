@@ -16,6 +16,7 @@
 #endif
 
 #include "core/categorical.hpp"
+#include "core/exp_fast.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_internal.hpp"
 #include "core/tree_learner.hpp"
@@ -89,6 +90,135 @@ CtrSplitCandidate score_ctr_job_trend(const HistBin* hist_f, std::size_t stride,
     LeafBuf<double> sxx(leaf_buf_n(n_leaves));
     const double tau2 = ebcat_tau2_trend(hist_f, n_leaves, stride, stride, leaf_c, xb.data(), eb_v,
                                          m, beta, xbar, sxx);
+    if (exp_fast::cfg().ctrfast) {
+        // Cache shrunk_g and post_var once per (l, b) so the parent sum and scan loop never
+        // recompute ebcat_shrunk_g / ebcat_post_var (exact math, zero approximation).
+        thread_local std::vector<double> tls_sg, tls_pv;
+        const std::size_t cells = n_leaves * stride;
+        tls_sg.resize(cells);
+        tls_pv.resize(cells);
+        LeafBuf<double> lg(leaf_buf_n(n_leaves));
+        LeafBuf<double> lq(leaf_buf_n(n_leaves));
+        LeafBuf<double> ps(leaf_buf_n(n_leaves));
+        double ps_abs = 0.0;
+        for (std::size_t l = 0; l < n_leaves; ++l) {
+            lg[l] = 0.0;
+            lq[l] = 0.0;
+            ps[l] = 0.0;
+            if (leaf_c[l] <= 0) {
+                continue;
+            }
+            const double vl = eb_v[l];
+            const bool pos_v = vl > 0.0;
+            const double ml = m[l];
+            const double bl = beta[l];
+            const double xl = xbar[l];
+            const HistBin* hp = hist_f + l * stride;
+            double* sgp = tls_sg.data() + l * stride;
+            double* pvp = tls_pv.data() + l * stride;
+            double gl_tot = 0.0;
+            double ql_tot = 0.0;
+            for (std::size_t b = 0; b < stride; ++b) {
+                const HistBin& hb = hp[b];
+                if (hb.c > 0) {
+                    const double sv =
+                        pos_v ? ebcat_shrunk_g(hb.g, hb.h, ml + bl * (xb[b] - xl), tau2, vl) : hb.g;
+                    const double pv = (ug && pos_v) ? ebcat_post_var(hb.h, tau2, vl) : 0.0;
+                    sgp[b] = sv;
+                    pvp[b] = pv;
+                    gl_tot += sv;
+                    ql_tot -= pv;
+                } else {
+                    sgp[b] = 0.0;
+                    pvp[b] = 0.0;
+                }
+            }
+            lg[l] = gl_tot;
+            lq[l] = ql_tot;
+            if ((leaf_h[l] + lam) > 0.0) {
+                ps[l] = (gl_tot * gl_tot - ql_tot) / (leaf_h[l] + lam);
+            }
+            ps_abs += std::fabs(ps[l]);
+        }
+        LeafBuf<double> gl(leaf_buf_n(n_leaves));
+        LeafBuf<double> hl(leaf_buf_n(n_leaves));
+        LeafBuf<double> ql(leaf_buf_n(n_leaves));
+        LeafBuf<double> sl(leaf_buf_n(n_leaves));
+        LeafBuf<std::int32_t> cl(leaf_buf_n(n_leaves));
+        std::memset(gl.data(), 0, n_leaves * sizeof(double));
+        std::memset(hl.data(), 0, n_leaves * sizeof(double));
+        std::memset(ql.data(), 0, n_leaves * sizeof(double));
+        std::memset(sl.data(), 0, n_leaves * sizeof(double));
+        std::memset(cl.data(), 0, n_leaves * sizeof(std::int32_t));
+        const double gain_floor_ps = 1e-12 * ps_abs;
+        for (std::uint16_t b = 0U; b < nb; ++b) {
+            const double xbb = xb[b];
+            double gain = 0.0;
+            bool any = false;
+            bool bad = false;
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                const HistBin& hb = hist_f[l * stride + b];
+                if (leaf_c[l] > 0 && hb.c > 0) {
+                    gl[l] += tls_sg[l * stride + b];
+                    if (ug) {
+                        ql[l] -= tls_pv[l * stride + b];
+                    }
+                    if (hb.h > 0.0) {
+                        sl[l] += hb.h * (xbb - xbar[l]);
+                    }
+                }
+                hl[l] += hb.h;
+                cl[l] += hb.c;
+                if (bad) {
+                    continue;
+                }
+                const std::int32_t c_l = cl[l];
+                const std::int32_t c_r = leaf_c[l] - c_l;
+                if (c_l <= 0 || c_r <= 0) {
+                    continue;
+                }
+                if (c_l < min_c || c_r < min_c) {
+                    bad = true;
+                    continue;
+                }
+                const double h_l = hl[l];
+                const double h_r = leaf_h[l] - h_l;
+                if (h_l < min_h || h_r < min_h) {
+                    if (h_l <= 0.0 || h_r <= 1e-12 * leaf_h[l]) {
+                        continue;
+                    }
+                    bad = true;
+                    continue;
+                }
+                const double g_l = gl[l];
+                const double g_r = lg[l] - g_l;
+                const double q_l = ql[l];
+                const double q_r = lq[l] - q_l;
+                const double charge =
+                    (sxx[l] > 0.0 && eb_v[l] > 0.0) ? eb_v[l] * sl[l] * sl[l] / sxx[l] : 0.0;
+                gain += (g_l * g_l - q_l - charge) / (h_l + lam) +
+                        (g_r * g_r - q_r - charge) / (h_r + lam) - ps[l];
+                any = true;
+            }
+            if (bad || !any || !(gain > min_gain) || !(gain > gain_floor_ps)) {
+                continue;
+            }
+            const double scored_gain = gain / denom;
+            if (scored_gain > min_gain && (!cand.valid || scored_gain > cand.gain)) {
+                cand.valid = true;
+                cand.gain = scored_gain;
+                cand.kind = job.kind;
+                cand.prior_id = job.prior_id;
+                cand.prior_value = job.prior_value;
+                cand.bin_idx = static_cast<std::uint8_t>(b);
+                cand.threshold = borders[b];
+            }
+        }
+        if (cand.valid) {
+            cand.proj = proj;
+        }
+        return cand;
+    }
     // A leaf without a positive noise variance keeps its sums (no shrinkage, no charge).
     const auto shrunk = [&](std::size_t l, std::size_t b, const HistBin& hb) {
         return (eb_v[l] > 0.0)

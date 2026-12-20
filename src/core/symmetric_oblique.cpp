@@ -770,6 +770,7 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
     // on the n_rows unique rows (deduplicating MCR6 C channels automatically!).
     const bool obl_pool_mode = exp_fast::cfg().oblpool && sym.ucfg.mode > 0 &&
                                codes_override == nullptr &&
+                               !(exp_fast::cfg().rawfast && sym.raw_probe) &&
                                (sym.ug_skip_q || sym.regq_active) && !sym.brd.obltop;
     const bool obl_r4_reuse =
         exp_fast::cfg().oblr4 && obl_pool_mode && level == 0 && !sym.maxt_in_cal &&
@@ -1202,8 +1203,14 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
         sym.obl_pool_cands.assign(m, SymmetricWorkspace::OblPoolCand{});
         sym.obl_pool_codes.resize(m * n_rows);
         sym.obl_pool_hists.resize(sym.max_threads * 4U * hist_cap);
+        if (exp_fast::cfg().f32hist) {
+            sym.obl_pool_hists_f32.resize(sym.obl_pool_hists.size());
+        }
         if (can_sub) {
             sym.obl_pool_prev.resize(m * prev_cap);
+            if (exp_fast::cfg().f32hist) {
+                sym.obl_pool_prev_f32.resize(sym.obl_pool_prev.size());
+            }
         }
         sym.obl_pool_use_sub = can_sub;
         const bool use_qe = sym.obl_qbins || sym.brd.obl;

@@ -6,6 +6,8 @@
 //   cunit=X  multiplies leaf pseudo-observation prior precision across ALL 3 branches; default 1.0
 //   dfcost=X complexity penalty multiplier in RAW & MCR6 dloo2 (aic=0.5, auto=1.0, bic=1.5); default 1.0
 //   noise=X  multiplies Fisher-scaled NH1 (gnt) split exploration amplitude S; default 1.0
+//   hsnu=X   Student-t / Horseshoe local-global leaf interaction posterior df (>2.0; 0=off)
+//   noobl=1  disable oblique splits (for geometric diversity in statistical HPO/stacking)
 
 #include <algorithm>
 #include <cstdlib>
@@ -20,6 +22,8 @@ struct Cfg {
     double cunit = 1.0;
     double dfcost = 1.0;
     double noise = 1.0;
+    double hs_nu = 0.0;
+    bool noobl = false;
 };
 
 inline Cfg parse() {
@@ -56,6 +60,10 @@ inline Cfg parse() {
                 }
             } else if (k == "noise") {
                 c.noise = std::stod(val);
+            } else if (k == "hsnu") {
+                c.hs_nu = std::stod(val);
+            } else if (k == "noobl") {
+                c.noobl = (val == "1" || val == "true" || val == "on");
             } else {
                 throw std::invalid_argument("MITER_EXP_STAT_HP: unknown key " + k);
             }

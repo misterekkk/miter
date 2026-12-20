@@ -387,6 +387,204 @@ inline Result screen_fast(const exp_pair::Columns& num, const CatCols& cats,
             std::size_t nb1 = 0U, nb2 = 0U;
         };
         std::vector<CcCand> cc_res(pairs.size());
+        const bool fuse_cc = exp_fast::cfg().pairfast2 && (!mt || pairs.size() < 4U) && cs.size() >= 2U;
+        if (fuse_cc) {
+            // Single-pass fused (cat, cat): sweep each leaf's rows ONCE per outer ai,
+            // accumulating AoS Cell{g, u, q} for all bi > ai simultaneously (L1d-hot).
+            struct Cell {
+                double g;
+                double u;
+                double q;
+            };
+            std::vector<std::size_t> pair_idx_base(cs.size(), 0U);
+            std::size_t cur_pi = 0U;
+            for (std::size_t ai = 0; ai < cs.size(); ++ai) {
+                pair_idx_base[ai] = cur_pi;
+                cur_pi += (cs.size() - 1U - ai);
+            }
+            const std::size_t np = pairs.size();
+            std::vector<std::vector<double>> g_pools(np), v_pools(np);
+            std::vector<double> q_tots(np, 0.0), df_tots(np, 0.0);
+            for (std::size_t pi = 0; pi < np; ++pi) {
+                const std::size_t nc2 = cats.nb[cs[pairs[pi].ai]] * cats.nb[cs[pairs[pi].bi]];
+                g_pools[pi].assign(nc2, 0.0);
+                v_pools[pi].assign(nc2, 0.0);
+            }
+            std::vector<std::size_t> c2_col(cs.size()), c2_nb(cs.size()), c2_off(cs.size());
+            std::vector<Cell> cells;
+            std::vector<double> rv, cv, rg, cg;
+            for (std::size_t ai = 0; ai + 1U < cs.size(); ++ai) {
+                const std::size_t c1 = cs_ci[ai];
+                const std::size_t nb1 = cats.nb[cs[ai]];
+                const std::size_t nbi = cs.size() - 1U - ai;
+                std::size_t row_stride = 0U;
+                for (std::size_t k = 0; k < nbi; ++k) {
+                    const std::size_t bi = ai + 1U + k;
+                    c2_col[k] = cs_ci[bi];
+                    c2_nb[k] = cats.nb[cs[bi]];
+                    c2_off[k] = row_stride;
+                    row_stride += c2_nb[k];
+                }
+                cells.resize(nb1 * row_stride);
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    const auto& ld = ldata_p[l];
+                    const std::size_t m = ld.rl.size();
+                    if (m == 0U) {
+                        continue;
+                    }
+                    std::fill(cells.begin(), cells.end(), Cell{0.0, 0.0, 0.0});
+                    const std::uint8_t* cm = ld.cat_mat.data();
+                    for (std::size_t r = 0; r < m; ++r) {
+                        const std::uint8_t* row = cm + r * n_cc_cols;
+                        Cell* base = cells.data() + static_cast<std::size_t>(row[c1]) * row_stride;
+                        const double gv = ld.gr[r];
+                        const double uv = ld.ur[r];
+                        const double qv = ld.qr[r];
+                        for (std::size_t k = 0; k < nbi; ++k) {
+                            Cell& c = base[c2_off[k] + row[c2_col[k]]];
+                            c.g += gv;
+                            c.u += uv;
+                            c.q += qv;
+                        }
+                    }
+                    const double phi_l = phi[l];
+                    for (std::size_t k = 0; k < nbi; ++k) {
+                        const std::size_t pi = pair_idx_base[ai] + k;
+                        const std::size_t nb2 = c2_nb[k];
+                        const std::size_t off = c2_off[k];
+                        double* g_pool = g_pools[pi].data();
+                        double* v_pool = v_pools[pi].data();
+                        rv.assign(nb1, 0.0);
+                        cv.assign(nb2, 0.0);
+                        rg.assign(nb1, 0.0);
+                        cg.assign(nb2, 0.0);
+                        double tv = 0.0;
+                        double tg = 0.0;
+                        int n_act = 0;
+                        for (std::size_t a = 0; a < nb1; ++a) {
+                            const Cell* cr = cells.data() + a * row_stride + off;
+                            for (std::size_t b = 0; b < nb2; ++b) {
+                                const std::size_t i = a * nb2 + b;
+                                const double ga = cr[b].g;
+                                const double va = std::max(phi_l * cr[b].u, cr[b].q);
+                                g_pool[i] += ga;
+                                v_pool[i] += va;
+                                if (va > 1e-18) {
+                                    ++n_act;
+                                }
+                                rv[a] += va;
+                                cv[b] += va;
+                                rg[a] += ga;
+                                cg[b] += ga;
+                                tv += va;
+                                tg += ga;
+                            }
+                        }
+                        if (n_act < 4 || tv <= 1e-18) {
+                            continue;
+                        }
+                        const double gm = tg / tv;
+                        int r_eff = 0;
+                        int c_eff = 0;
+                        for (std::size_t a = 0; a < nb1; ++a) {
+                            r_eff += (rv[a] > 1e-18) ? 1 : 0;
+                        }
+                        for (std::size_t b = 0; b < nb2; ++b) {
+                            c_eff += (cv[b] > 1e-18) ? 1 : 0;
+                        }
+                        const int df_l = std::max(n_act - r_eff - c_eff + 1, 0);
+                        if (df_l < 1) {
+                            continue;
+                        }
+                        double q = 0.0;
+                        for (std::size_t a = 0; a < nb1; ++a) {
+                            const double rm = (rv[a] > 1e-18) ? rg[a] / std::max(rv[a], 1e-30) : 0.0;
+                            const Cell* cr = cells.data() + a * row_stride + off;
+                            for (std::size_t b = 0; b < nb2; ++b) {
+                                const double va = std::max(phi_l * cr[b].u, cr[b].q);
+                                if (va > 1e-18) {
+                                    const double cmv =
+                                        (cv[b] > 1e-18) ? cg[b] / std::max(cv[b], 1e-30) : 0.0;
+                                    const double res = cr[b].g - va * (rm + cmv - gm);
+                                    q += res * res / std::max(va, 1e-30);
+                                }
+                            }
+                        }
+                        q_tots[pi] += q;
+                        df_tots[pi] += static_cast<double>(df_l);
+                    }
+                }
+            }
+            for (std::size_t pi = 0; pi < np; ++pi) {
+                const std::size_t ai = pairs[pi].ai;
+                const std::size_t bi = pairs[pi].bi;
+                const std::uint32_t f1 = cats.feature[cs[ai]];
+                const std::size_t nb1 = cats.nb[cs[ai]];
+                const std::size_t nb2 = cats.nb[cs[bi]];
+                const auto& g_pool = g_pools[pi];
+                const auto& v_pool = v_pools[pi];
+                rv.assign(nb1, 0.0);
+                cv.assign(nb2, 0.0);
+                rg.assign(nb1, 0.0);
+                cg.assign(nb2, 0.0);
+                double tvp = 0.0;
+                double tgp = 0.0;
+                int n_actp = 0;
+                for (std::size_t a = 0; a < nb1; ++a) {
+                    for (std::size_t b = 0; b < nb2; ++b) {
+                        const std::size_t i = a * nb2 + b;
+                        rv[a] += v_pool[i];
+                        cv[b] += v_pool[i];
+                        rg[a] += g_pool[i];
+                        cg[b] += g_pool[i];
+                        tvp += v_pool[i];
+                        tgp += g_pool[i];
+                        n_actp += (v_pool[i] > 1e-18) ? 1 : 0;
+                    }
+                }
+                int r_effp = 0;
+                int c_effp = 0;
+                for (std::size_t a = 0; a < nb1; ++a) {
+                    r_effp += (rv[a] > 1e-18) ? 1 : 0;
+                }
+                for (std::size_t b = 0; b < nb2; ++b) {
+                    c_effp += (cv[b] > 1e-18) ? 1 : 0;
+                }
+                const double df_m = (tvp > 1e-18)
+                                        ? static_cast<double>(std::max(n_actp - r_effp - c_effp + 1, 0))
+                                        : 0.0;
+                double q_m = 0.0;
+                if (df_m >= 1.0) {
+                    const double gmp = tgp / tvp;
+                    for (std::size_t a = 0; a < nb1; ++a) {
+                        const double rm = (rv[a] > 1e-18) ? rg[a] / std::max(rv[a], 1e-30) : 0.0;
+                        for (std::size_t b = 0; b < nb2; ++b) {
+                            const std::size_t i = a * nb2 + b;
+                            if (v_pool[i] > 1e-18) {
+                                const double cmv =
+                                    (cv[b] > 1e-18) ? cg[b] / std::max(cv[b], 1e-30) : 0.0;
+                                const double res = g_pool[i] - v_pool[i] * (rm + cmv - gmp);
+                                q_m += res * res / std::max(v_pool[i], 1e-30);
+                            }
+                        }
+                    }
+                }
+                if (df_tots[pi] < 1.0 && df_m < 1.0) {
+                    continue;
+                }
+                const double up = u_of(df_m, q_m, df_tots[pi], q_tots[pi]);
+                if (df_m >= 1.0 && up > best_u) {
+                    cc_res[pi].valid = true;
+                    cc_res[pi].up = up;
+                    cc_res[pi].f1 = f1;
+                    cc_res[pi].nb1 = nb1;
+                    cc_res[pi].nb2 = nb2;
+                    cc_res[pi].g_pool = g_pool;
+                    cc_res[pi].v_pool = v_pool;
+                    cc_res[pi].rv = rv;
+                }
+            }
+        } else {
 #pragma omp parallel for schedule(dynamic, 1) num_threads(nt) if (mt && pairs.size() >= 4U)
         for (std::ptrdiff_t pis = 0; pis < static_cast<std::ptrdiff_t>(pairs.size()); ++pis) {
             const auto pi = static_cast<std::size_t>(pis);
@@ -548,6 +746,7 @@ inline Result screen_fast(const exp_pair::Columns& num, const CatCols& cats,
                 cc_res[pi].v_pool = v_pool;
                 cc_res[pi].rv = rv;
             }
+        }
         }
         // Only compute SVD mask for the winning (cat, cat) pair!
         for (const auto& c : cc_res) {

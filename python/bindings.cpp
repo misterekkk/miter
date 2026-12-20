@@ -309,7 +309,9 @@ miter::TrainResult fit_booster_py(const miter::Dataset& ds, miter::Objective obj
                                   const miter::TransformedData* valid_ds,
                                   std::optional<F64Vec> y_valid,
                                   std::optional<F64Vec> valid_sample_weight,
-                                  const miter::Params& params) {
+                                  const miter::Params& params,
+                                  std::optional<F64Vec> init_score,
+                                  std::optional<F64Vec> init_score_valid) {
     const std::span<const double> y_span(y.data(), y.shape(0));
     const std::span<const double> w_span =
         sample_weight ? std::span<const double>(sample_weight->data(), sample_weight->shape(0))
@@ -321,9 +323,17 @@ miter::TrainResult fit_booster_py(const miter::Dataset& ds, miter::Objective obj
         valid_sample_weight
             ? std::span<const double>(valid_sample_weight->data(), valid_sample_weight->shape(0))
             : std::span<const double>{};
+    const std::span<const double> is_span =
+        init_score ? std::span<const double>(init_score->data(), init_score->shape(0))
+                   : std::span<const double>{};
+    const std::span<const double> isv_span =
+        init_score_valid
+            ? std::span<const double>(init_score_valid->data(), init_score_valid->shape(0))
+            : std::span<const double>{};
 
     nb::gil_scoped_release release;
-    return miter::fit_booster(ds, obj, y_span, w_span, valid_ds, yv_span, wv_span, params);
+    return miter::fit_booster(ds, obj, y_span, w_span, valid_ds, yv_span, wv_span, params, is_span,
+                              isv_span);
 }
 
 miter::TrainResult fit_axis_booster_py(const miter::Dataset& ds, miter::Objective obj,
@@ -335,7 +345,7 @@ miter::TrainResult fit_axis_booster_py(const miter::Dataset& ds, miter::Objectiv
     miter::Params ax = params;
     ax.m_mult = 0;
     return fit_booster_py(ds, obj, y, std::move(sample_weight), valid_ds, std::move(y_valid),
-                          std::move(valid_sample_weight), ax);
+                          std::move(valid_sample_weight), ax, std::nullopt, std::nullopt);
 }
 
 /// Threads for a prediction: the caller's n_jobs (the estimator's current value) when given,
@@ -862,7 +872,8 @@ NB_MODULE(_core, m) {
     m.def("fit_booster", &fit_booster_py, nb::arg("ds"), nb::arg("objective"), nb::arg("y"),
           nb::arg("sample_weight") = nb::none(), nb::arg("valid_ds") = nb::none(),
           nb::arg("y_valid") = nb::none(), nb::arg("valid_sample_weight") = nb::none(),
-          nb::arg("params"));
+          nb::arg("params"), nb::arg("init_score") = nb::none(),
+          nb::arg("init_score_valid") = nb::none());
 
     m.def("fit_axis_booster", &fit_axis_booster_py, nb::arg("ds"), nb::arg("objective"),
           nb::arg("y"), nb::arg("sample_weight") = nb::none(), nb::arg("valid_ds") = nb::none(),

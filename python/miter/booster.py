@@ -1124,6 +1124,8 @@ class _BaseMiterEstimator(_SklearnBase):
         categorical_feature: str | Sequence[int | str] | None = "infer",
         groups: Any = None,
         time_key: Any = None,
+        init_score: Any = None,
+        eval_init_score: Sequence[Any] | None = None,
         _lr_scale: float = 1.0,
         _time_limit: float | None = None,
     ) -> _core.TrainResult:
@@ -1286,6 +1288,14 @@ class _BaseMiterEstimator(_SklearnBase):
                     n_rows,
                 )
             _warn_mc_noops(self._objective, n_cls, params, n_rows)
+        is_arr = (
+            None
+            if init_score is None
+            else np.ascontiguousarray(np.asarray(init_score, dtype=np.float64).ravel())
+        )
+        isv_arr = None
+        if eval_init_score is not None and len(eval_init_score) > 0:
+            isv_arr = np.ascontiguousarray(np.asarray(eval_init_score[0], dtype=np.float64).ravel())
         result = _core.fit_booster(
             ds._inner,
             self._objective,
@@ -1295,6 +1305,8 @@ class _BaseMiterEstimator(_SklearnBase):
             y_val_arr,
             w_holdout,
             params,
+            is_arr,
+            isv_arr,
         )
         self._model = result.model
         # The parameters the model file cannot give back otherwise ("auto" settings and the like),
@@ -1762,6 +1774,8 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
         categorical_feature: str | Sequence[int | str] | None = "infer",
         groups: Any = None,
         time: Any = None,
+        init_score: Any = None,
+        eval_init_score: Sequence[Any] | None = None,
     ) -> MiterRegressor:
         self._fit_impl(
             X,
@@ -1772,6 +1786,8 @@ class MiterRegressor(_RegressorMixin, _BaseMiterEstimator):
             categorical_feature=categorical_feature,
             groups=groups,
             time_key=time,
+            init_score=init_score,
+            eval_init_score=eval_init_score,
         )
         return self
 
@@ -1862,6 +1878,8 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
         categorical_feature: str | Sequence[int | str] | None = "infer",
         groups: Any = None,
         time: Any = None,
+        init_score: Any = None,
+        eval_init_score: Sequence[Any] | None = None,
     ) -> MiterClassifier:
         self._fit_impl(
             X,
@@ -1872,6 +1890,8 @@ class MiterClassifier(_ClassifierMixin, _BaseMiterEstimator):
             categorical_feature=categorical_feature,
             groups=groups,
             time_key=time,
+            init_score=init_score,
+            eval_init_score=eval_init_score,
         )
         # The class labels go into the model file, so that load_model restores classes_.
         labels = _class_labels_to_text(np.asarray(self.classes_))

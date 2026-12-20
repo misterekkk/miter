@@ -729,12 +729,26 @@ inline void sec_h_pair_neon(double gl, double hl, double capl, double gr, double
     const float64x2_t hv = {hl, hr};
     const float64x2_t r_g = vmulq_f64(vdupq_n_f64(sh_r), gv);
     const float64x2_t xv = vdivq_f64(r_g, hv);
-    const float64x2_t lg = log1p_det_x2(xv);
-    float64x2_t sv = vdivq_f64(r_g, lg);
-    const uint64x2_t nz = vcgtq_f64(xv, vdupq_n_f64(0.0));
-    sv = vbslq_f64(nz, sv, hv);
+    float64x2_t sv;
+    if (exp_fast::cfg().f32hist &&
+        std::max(vgetq_lane_f64(xv, 0), vgetq_lane_f64(xv, 1)) <= 1.0) {
+        // Pade [2/2] rational approximation for x / log1p(x) on [0, 1]:
+        //   (1 + 1.2 x + 0.3 x^2) / (1 + 0.7 x + x^2 / 30), max rel error < 0.027%.
+        const float64x2_t one = vdupq_n_f64(1.0);
+        const float64x2_t num = vfmaq_f64(one, xv, vfmaq_f64(vdupq_n_f64(1.2), xv, vdupq_n_f64(0.3)));
+        const float64x2_t den =
+            vfmaq_f64(one, xv, vfmaq_f64(vdupq_n_f64(0.7), xv, vdupq_n_f64(1.0 / 30.0)));
+        sv = vmulq_f64(hv, vdivq_f64(num, den));
+        const uint64x2_t nz = vcgtq_f64(xv, vdupq_n_f64(0.0));
+        sv = vbslq_f64(nz, sv, hv);
+    } else {
+        const float64x2_t lg = log1p_det_x2(xv);
+        sv = vdivq_f64(r_g, lg);
+        const uint64x2_t nz = vcgtq_f64(xv, vdupq_n_f64(0.0));
+        sv = vbslq_f64(nz, sv, hv);
+    }
     const float64x2_t capv = {capl, capr};
-    const uint64x2_t over = vcgtq_f64(sv, capv);
+    const uint64x2_t over = vcgeq_f64(sv, capv);
     const float64x2_t capped = vmaxq_f64(capv, hv);
     sv = vbslq_f64(over, capped, sv);
     sl_out = vgetq_lane_f64(sv, 0);

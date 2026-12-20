@@ -708,13 +708,73 @@ inline Columns select_columns(const Columns& cols, const std::uint8_t* bins, std
     std::vector<std::int32_t> scnt(p, 0);
     // One column's main-effect contrast in leaf l (gm: the leaf's mean gradient); the sums over
     // the leaves go into zsum[j] / scnt[j] in leaf order.
+    const bool one_pass = exp_fast::cfg().pairfast2;
+    std::vector<double> gms(n_leaves, 0.0);
+    std::vector<double> tus(one_pass ? n_leaves : 0U, 0.0);
+    std::vector<double> tqs(one_pass ? n_leaves : 0U, 0.0);
+    for (std::size_t l = 0; l < n_leaves; ++l) {
+        const auto& rl = lr[l];
+        if (rl.empty()) {
+            continue;
+        }
+        const auto nl = static_cast<double>(rl.size());
+        double gm = 0.0;
+        for (const std::uint32_t t : rl) {
+            gm += static_cast<double>(g[t]);
+        }
+        gm /= nl;
+        gms[l] = gm;
+        if (one_pass) {
+            double tu = 0.0;
+            double tq = 0.0;
+            for (const std::uint32_t t : rl) {
+                const double gl = static_cast<double>(g[t]) - gm;
+                tu += static_cast<double>(u[t]);
+                tq += gl * gl;
+            }
+            tus[l] = tu;
+            tqs[l] = tq;
+        }
+    }
     const auto col_leaf = [&](std::size_t l, std::size_t j, double gm) {
         const auto& rl = lr[l];
         const auto nl = static_cast<double>(rl.size());
+        const std::uint8_t* col = bins + static_cast<std::size_t>(cols.feature[j]) * n;
+        const std::uint8_t med = cols.med[j];
+        const std::uint8_t nanb = cols.nan_bin[j];
+        if (one_pass) {
+            // Exact algebraic 1-pass contrast (m = 2*(x - q), sum g~ = 0):
+            //   c  = 2 * mg_pos
+            //   vm = 4 * ((1 - 2q) * mu_pos + q^2 * tu_l)
+            //   vs = 4 * ((1 - 2q) * mq_pos + q^2 * tq_l)
+            std::size_t npos = 0U;
+            double mg_pos = 0.0;
+            double mu_pos = 0.0;
+            double mq_pos = 0.0;
+            for (const std::uint32_t t : rl) {
+                const std::uint8_t b = col[is_contiguous ? t : rows[t]];
+                if (b > med && b != nanb) {
+                    const double gl = static_cast<double>(g[t]) - gm;
+                    ++npos;
+                    mg_pos += gl;
+                    mu_pos += static_cast<double>(u[t]);
+                    mq_pos += gl * gl;
+                }
+            }
+            const double q = static_cast<double>(npos) / nl;
+            const double alpha = 1.0 - 2.0 * q;
+            const double beta = q * q;
+            const double c = 2.0 * mg_pos;
+            const double vm = 4.0 * (alpha * mu_pos + beta * tus[l]);
+            const double vs = 4.0 * (alpha * mq_pos + beta * tqs[l]);
+            const double v = std::max(phi[l] * vm, vs);
+            if (v > 1e-18) {
+                zsum[j] += c * c / std::max(v, 1e-30);
+                ++scnt[j];
+            }
+            return;
+        }
         {
-            const std::uint8_t* col = bins + static_cast<std::size_t>(cols.feature[j]) * n;
-            const std::uint8_t med = cols.med[j];
-            const std::uint8_t nanb = cols.nan_bin[j];
             std::int64_t ssum = 0;
             for (const std::uint32_t t : rl) {
                 const std::uint8_t b = col[is_contiguous ? t : rows[t]];
@@ -739,19 +799,6 @@ inline Columns select_columns(const Columns& cols, const std::uint8_t* bins, std
             }
         }
     };
-    std::vector<double> gms(n_leaves, 0.0);
-    for (std::size_t l = 0; l < n_leaves; ++l) {
-        const auto& rl = lr[l];
-        if (rl.empty()) {
-            continue;
-        }
-        const auto nl = static_cast<double>(rl.size());
-        double gm = 0.0;
-        for (const std::uint32_t t : rl) {
-            gm += static_cast<double>(g[t]);
-        }
-        gms[l] = gm / nl;
-    }
     if (n_threads > 0) {
         // MITER_EXP_BRD=pairmt: the columns over the threads, each column's leaves in order.
 #pragma omp parallel for schedule(dynamic, 8) num_threads(n_threads)

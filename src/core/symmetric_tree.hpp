@@ -261,6 +261,18 @@ struct SymmetricWorkspace {
     // MITER_EXP_FAST=axisfast: fused regression Q (sum g^2) inside HistBin::h.
     bool regq_active = false;
     std::vector<double> regq_small_g; // unused placeholder (uses small_g directly)
+    // MITER_EXP_FAST=f32hist: 12-byte compact HistBinF32 buffers (2x smaller than 24B HistBin).
+    struct HistBinF32 {
+        float g = 0.0F;
+        float h = 0.0F;
+        std::int32_t c = 0;
+    };
+    static_assert(sizeof(HistBinF32) == 12U, "HistBinF32 must be 12 bytes");
+    std::vector<HistBinF32> axis_hists_f32;
+    std::vector<HistBinF32> prev_hists_f32;
+    std::vector<HistBinF32> obl_pool_hists_f32;
+    std::vector<HistBinF32> obl_pool_prev_f32;
+    bool f32hist_active = false;
     // MITER_EXP_SMALLH (research switch, off by default; needs MITER_EXP_UGAIN=pq): every
     // estimate that uses a unit's hessian sum H as its information uses the secant information
     // exp_noise::sec_h(G, H, sh_r) instead (leaf values, the debiased gains and their pooled Q,

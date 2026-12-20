@@ -47,7 +47,9 @@ struct TrainResult {
 TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const double> y,
                         std::span<const double> sample_weight, const TransformedData* valid_ds,
                         std::span<const double> y_valid,
-                        std::span<const double> valid_sample_weight, const Params& params);
+                        std::span<const double> valid_sample_weight, const Params& params,
+                        std::span<const double> init_score = {},
+                        std::span<const double> init_score_valid = {});
 
 TrainResult fit_axis_booster(const Dataset& ds, Objective objective, std::span<const double> y,
                              std::span<const double> sample_weight, const TransformedData* valid_ds,

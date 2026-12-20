@@ -37,6 +37,7 @@
 #include "core/det_math.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_noise.hpp"
+#include "core/exp_stat_hp.hpp"
 #include "core/leaf_id.hpp"
 
 namespace miter::exp_brd {
@@ -374,7 +375,8 @@ inline void solve_and_invert(const double* A, const double* b, std::size_t n, do
 // The prototype's _tree_bp_multi_rhs.
 inline void tree_bp_multi_rhs(std::size_t K, const double* lam, const double* rhs, std::size_t M,
                               double tau_root2, const double* tau_int2, double* prior_prec,
-                              double* prior_nat, double* post_mean) {
+                              double* prior_nat, double* post_mean,
+                              const double* tau_leaf2 = nullptr) {
     const std::size_t L = std::size_t{1} << K;
     constexpr double kInf = std::numeric_limits<double>::infinity();
     std::vector<std::vector<double>> up_l(K + 1U);
@@ -400,10 +402,35 @@ inline void tree_bp_multi_rhs(std::size_t K, const double* lam, const double* rh
             }
         }
     };
+    const auto pass_edge_leaf = [M](std::vector<double>& l, std::vector<double>& e,
+                                    const double* t2_arr) {
+        for (std::size_t i = 0; i < l.size(); ++i) {
+            const double t2 = t2_arr[i];
+            if (!(t2 > 0.0)) {
+                continue;
+            }
+            if (std::isinf(l[i])) {
+                l[i] = 1.0 / t2;
+                for (std::size_t j = 0; j < M; ++j) {
+                    e[i * M + j] = 0.0;
+                }
+            } else {
+                const double den = 1.0 + t2 * l[i];
+                l[i] /= den;
+                for (std::size_t j = 0; j < M; ++j) {
+                    e[i * M + j] /= den;
+                }
+            }
+        }
+    };
     for (std::size_t d = K; d-- > 0U;) {
         std::vector<double> l = up_l[d + 1U];
         std::vector<double> e = up_e[d + 1U];
-        pass_edge(l, e, tau_int2[d]);
+        if (tau_leaf2 != nullptr && d + 1U == K) {
+            pass_edge_leaf(l, e, tau_leaf2);
+        } else {
+            pass_edge(l, e, tau_int2[d]);
+        }
         const std::size_t nl = std::size_t{1} << d;
         up_l[d].assign(nl, 0.0);
         up_e[d].assign(nl * M, 0.0);
@@ -419,7 +446,11 @@ inline void tree_bp_multi_rhs(std::size_t K, const double* lam, const double* rh
     for (std::size_t d = 0; d < K; ++d) {
         std::vector<double> ml = up_l[d + 1U];
         std::vector<double> me = up_e[d + 1U];
-        pass_edge(ml, me, tau_int2[d]);
+        if (tau_leaf2 != nullptr && d + 1U == K) {
+            pass_edge_leaf(ml, me, tau_leaf2);
+        } else {
+            pass_edge(ml, me, tau_int2[d]);
+        }
         const std::size_t nl = std::size_t{1} << d;
         std::vector<double> cl(2U * nl);
         std::vector<double> ce(2U * nl * M);
@@ -431,7 +462,11 @@ inline void tree_bp_multi_rhs(std::size_t K, const double* lam, const double* rh
                 ce[(2U * i + 1U) * M + j] = dn_e[i * M + j] + me[(2U * i) * M + j];
             }
         }
-        pass_edge(cl, ce, tau_int2[d]);
+        if (tau_leaf2 != nullptr && d + 1U == K) {
+            pass_edge_leaf(cl, ce, tau_leaf2);
+        } else {
+            pass_edge(cl, ce, tau_int2[d]);
+        }
         dn_l = std::move(cl);
         dn_e = std::move(ce);
     }
@@ -573,7 +608,115 @@ inline void tree_posterior(std::size_t K, const double* G, const double* H, cons
             post_raw[l] = pmean[l];
         }
     };
-    if (!has_int) {
+    // Local-Global Student-t_nu / Empirical-Bayes Horseshoe interaction posterior
+    // (MITER_EXP_STAT_HP=hsnu=X, X > 2.0): lets isolated corner interactions pass at full strength
+    // while shrinking noisy interaction leaves onto the additive tree mu_add(l).
+    const double hs_nu = exp_stat_hp::cfg().on ? exp_stat_hp::cfg().hs_nu : 0.0;
+    std::vector<double> tau_int_hier;
+    std::vector<double> tau_leaf2;
+    const double* ti_use = tau_int2;
+    const double* tl_use = nullptr;
+    bool has_int_eff = has_int;
+    if (hs_nu > 2.0 && K >= 2U) {
+        std::vector<double> mu_add(L, 0.0);
+        std::vector<double> v_add(L, 0.0);
+        if (na > 0U) {
+            std::vector<double> Mm0(na * na, 0.0);
+            std::vector<double> rhs0(na, 0.0);
+            for (std::size_t a = 0; a < na; ++a) {
+                for (std::size_t b = 0; b < na; ++b) {
+                    double s = 0.0;
+                    for (std::size_t l = 0; l < L; ++l) {
+                        s += sa(l, a) * lam_obs[l] * sa(l, b);
+                    }
+                    Mm0[a * na + b] = s + ((a == b) ? 1.0 / dvar[act[a]] : 0.0);
+                }
+                double r = 0.0;
+                for (std::size_t l = 0; l < L; ++l) {
+                    r += sa(l, a) * eta_obs[l];
+                }
+                rhs0[a] = r;
+            }
+            std::vector<double> alpha0(na);
+            std::vector<double> Minv0(na * na);
+            solve_and_invert(Mm0.data(), rhs0.data(), na, alpha0.data(), Minv0.data());
+            for (std::size_t l = 0; l < L; ++l) {
+                double m = 0.0;
+                double v = 0.0;
+                for (std::size_t a = 0; a < na; ++a) {
+                    m += sa(l, a) * alpha0[a];
+                    double t = 0.0;
+                    for (std::size_t b = 0; b < na; ++b) {
+                        t += sa(l, b) * Minv0[b * na + a];
+                    }
+                    v += t * sa(l, a);
+                }
+                mu_add[l] = m;
+                v_add[l] = v;
+            }
+        }
+        double tau_tot2 = 0.0;
+        for (std::size_t d = 0; d < K; ++d) {
+            tau_tot2 += std::max(tau_int2[d], 0.0);
+        }
+        if (has_int && tau_tot2 > v_eps18) {
+            const double scale = (hs_nu - 2.0) / hs_nu;
+            const double s0_2 = scale * tau_tot2;
+            tau_leaf2.assign(L, 0.0);
+            tau_int_hier.assign(K, 0.0);
+            for (std::size_t d = 0; d + 1U < K; ++d) {
+                tau_int_hier[d] = scale * tau_int2[d];
+            }
+            for (std::size_t l = 0; l < L; ++l) {
+                if (valid[l] == 0 || !(lam_obs[l] > 0.0)) {
+                    tau_leaf2[l] = s0_2;
+                    continue;
+                }
+                const double r_l = (eta_obs[l] / lam_obs[l]) - mu_add[l];
+                const double sig2_l = (1.0 / lam_obs[l]) + v_add[l];
+                double lam_l2 = tau_tot2;
+                const double lo_cap = 0.05 * s0_2;
+                const double hi_cap = 25.0 * std::max(tau_tot2, sig2_l);
+                for (int it = 0; it < 3; ++it) {
+                    const double den = lam_l2 + sig2_l;
+                    if (!(den > v_eps30)) {
+                        break;
+                    }
+                    const double v_post_l = (lam_l2 * sig2_l) / den;
+                    const double m_post_l = (lam_l2 / den) * r_l;
+                    const double e_d2 = m_post_l * m_post_l + v_post_l;
+                    lam_l2 = std::clamp((hs_nu * s0_2 + e_d2) / (hs_nu + 1.0), lo_cap, hi_cap);
+                }
+                tau_leaf2[l] = lam_l2;
+            }
+            ti_use = tau_int_hier.data();
+            tl_use = tau_leaf2.data();
+            has_int_eff = true;
+        } else {
+            const double thr_loc = 2.0 * detm::log_det(static_cast<double>(L)) + 2.0;
+            bool any_corner = false;
+            tau_leaf2.assign(L, 0.0);
+            for (std::size_t l = 0; l < L; ++l) {
+                if (valid[l] == 0 || !(lam_obs[l] > 0.0)) {
+                    continue;
+                }
+                const double r_l = (eta_obs[l] / lam_obs[l]) - mu_add[l];
+                const double sig2_l = (1.0 / lam_obs[l]) + v_add[l];
+                const double z2_l = (sig2_l > v_eps30) ? (r_l * r_l / sig2_l) : 0.0;
+                if (z2_l > thr_loc) {
+                    tau_leaf2[l] = std::max(0.0, r_l * r_l - thr_loc * sig2_l);
+                    any_corner = true;
+                }
+            }
+            if (any_corner) {
+                tau_int_hier.assign(K, 0.0);
+                ti_use = tau_int_hier.data();
+                tl_use = tau_leaf2.data();
+                has_int_eff = true;
+            }
+        }
+    }
+    if (!has_int_eff) {
         std::vector<double> Mm(na * na, 0.0);
         std::vector<double> rhs(na, 0.0);
         for (std::size_t a = 0; a < na; ++a) {
@@ -615,8 +758,8 @@ inline void tree_posterior(std::size_t K, const double* G, const double* H, cons
     }
     if (na == 0U) {
         std::vector<double> pn(L);
-        tree_bp_multi_rhs(K, lam_obs.data(), eta_obs.data(), 1U, 0.0, tau_int2, pp_raw.data(),
-                          pn.data(), post_raw.data());
+        tree_bp_multi_rhs(K, lam_obs.data(), eta_obs.data(), 1U, 0.0, ti_use, pp_raw.data(),
+                          pn.data(), post_raw.data(), tl_use);
         for (std::size_t l = 0; l < L; ++l) {
             pm_raw[l] = (std::isfinite(pp_raw[l]) && pp_raw[l] > 0.0) ? pn[l] / pp_raw[l] : 0.0;
         }
@@ -634,8 +777,8 @@ inline void tree_posterior(std::size_t K, const double* G, const double* H, cons
     std::vector<double> pp_int(L);
     std::vector<double> pn_int(L * Mc);
     std::vector<double> Z(L * Mc);
-    tree_bp_multi_rhs(K, lam_obs.data(), rhs_all.data(), Mc, 0.0, tau_int2, pp_int.data(),
-                      pn_int.data(), Z.data());
+    tree_bp_multi_rhs(K, lam_obs.data(), rhs_all.data(), Mc, 0.0, ti_use, pp_int.data(),
+                      pn_int.data(), Z.data(), tl_use);
     const auto zs = [&](std::size_t l, std::size_t a) { return Z[l * Mc + 1U + a]; };
     std::vector<double> Mm(na * na, 0.0);
     std::vector<double> rhs(na, 0.0);
