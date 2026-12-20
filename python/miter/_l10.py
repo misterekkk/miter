@@ -30,7 +30,8 @@ import numpy as np
 _TOKENS = ("cf2", "b1", "b2", "f1", "f5")
 # Research tokens outside "all" (prereg arms): g0 = the trees' own gate (V4 audit #2, notes/bug_triage_v4/REPORT_2.md).
 # mc = multiclass Laplace-kernel blend; ard = tree-gain ARD feature-weighted kernel blend (chosen vs uniform by OOF loss).
-_EXTRA = ("g0", "mc", "ard")
+# valgate = reject L10 blend if blended predictions do not beat outer tree-only predictions on eval_set[0].
+_EXTRA = ("g0", "mc", "ard", "valgate")
 N_CAP = 1000
 LR_INNER = 0.15
 
@@ -651,6 +652,46 @@ def run(
             num_weights=aw_full[0] if aw_full is not None else None,
             cat_weights=aw_full[1] if aw_full is not None else None,
         )
+    val_tree_loss: float | None = None
+    val_blend_loss: float | None = None
+    valgate_rejected = False
+    if accepted and "valgate" in toks and eval_set and len(eval_set) >= 1:
+        X_va, y_va_raw = eval_set[0]
+        if X_va is not None and y_va_raw is not None and len(y_va_raw) > 0:
+            raw_va = np.asarray(est._predict_raw(X_va), dtype=np.float64)
+            xn_va, xc_va = feats.transform(X_va, unknown_own=f5)
+            assert full is not None
+            g_va = np.asarray(full.predict(xn_va, xc_va), dtype=np.float64)
+            blend_va = raw_va + float(w) * float(r) * (g_va - raw_va)
+            y_va_in = np.asarray(y_va_raw)
+            w_va: np.ndarray | None = None
+            if eval_sample_weight is not None and len(eval_sample_weight) >= 1 and eval_sample_weight[0] is not None:
+                w_va = np.asarray(eval_sample_weight[0], dtype=np.float64)
+            if task == "reg":
+                y_va = y_va_in.astype(np.float64)
+                mask = np.isfinite(y_va)
+            else:
+                cmap = {c: i for i, c in enumerate(est.classes_)}
+                y_va = np.array([cmap.get(v, -1) for v in y_va_in], dtype=np.int64)
+                mask = y_va >= 0
+                if task == "bin":
+                    y_va = y_va.astype(np.float64)
+            if bool(np.any(mask)):
+                lt = _row_loss(task, y_va[mask], raw_va[mask])
+                lb = _row_loss(task, y_va[mask], blend_va[mask])
+                if w_va is not None and len(w_va) == len(mask):
+                    wm = np.clip(w_va[mask], 0.0, np.inf)
+                    wsum = float(np.sum(wm))
+                    if wsum > 0.0:
+                        val_tree_loss = float(np.sum(wm * lt) / wsum)
+                        val_blend_loss = float(np.sum(wm * lb) / wsum)
+                if val_tree_loss is None:
+                    val_tree_loss = float(np.mean(lt))
+                    val_blend_loss = float(np.mean(lb))
+                if not np.isfinite(val_blend_loss) or val_blend_loss >= val_tree_loss:
+                    accepted = False
+                    valgate_rejected = True
+                    full = None
     state: dict[str, Any] = dict(
         w_raw=float(w), w=float(w) if accepted else 0.0, r=r, t_diff=float(t_diff), accepted=accepted,
         feats=feats if accepted else None, prior=full, f5=f5, a=float(full.a) if full is not None else 0.0,
@@ -659,6 +700,11 @@ def run(
         state["ard_used"] = bool(ard_used)
     if "g0" in toks:
         state["t_trees"] = float(t_trees)
+    if "valgate" in toks:
+        state["valgate_rejected"] = bool(valgate_rejected)
+        if val_tree_loss is not None and val_blend_loss is not None:
+            state["val_tree_loss"] = float(val_tree_loss)
+            state["val_blend_loss"] = float(val_blend_loss)
     if os.environ.get("MITER_EXP_V41", "") not in ("", "0"):
         state["inner_k"] = inner_k
     return state
@@ -698,7 +744,7 @@ def to_json(state: dict[str, Any]) -> str:
     out = {
         "version": _STATE_VERSION,
         "w": state["w"], "r": state["r"], "f5": bool(state["f5"]),
-        "info": {k: state[k] for k in ("w_raw", "t_diff", "accepted", "a", "t_trees", "ard_used") if k in state},
+        "info": {k: state[k] for k in ("w_raw", "t_diff", "accepted", "a", "t_trees", "ard_used", "valgate_rejected", "val_tree_loss", "val_blend_loss") if k in state},
         "features": {"is_cat": f.is_cat, "med": f.med, "dicts": f.dicts},
         "prior": prior_d,
     }

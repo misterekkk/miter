@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "core/det_math.hpp"
+#include "core/exp_fast.hpp"
 #include "core/rng.hpp"
 #include "util/threading.hpp"
 
@@ -262,14 +263,15 @@ std::size_t CtrCacheKeyHash::operator()(const CtrCacheKey& k) const noexcept {
 int resolve_effective_ctr_complexity(const Dataset& ds,
                                      const std::vector<std::size_t>& cat_cardinalities,
                                      const Params& params, std::size_t n_classes) noexcept {
-    if (params.max_ctr_complexity >= 0) {
+    const bool auto_override = exp_fast::cfg().ctrfix && params.max_ctr_complexity == 2;
+    if (params.max_ctr_complexity >= 0 && !auto_override) {
         if (params.max_ctr_complexity > 1 && params.ctr_combo_min_rows > 0 &&
             ds.n_rows() < static_cast<std::size_t>(params.ctr_combo_min_rows)) {
             return 1;
         }
         return params.max_ctr_complexity;
     }
-    if (params.max_ctr_complexity != kCtrComplexityAuto) {
+    if (params.max_ctr_complexity != kCtrComplexityAuto && !auto_override) {
         return 0;
     }
     const std::size_t p_cat = ds.n_cat_features();

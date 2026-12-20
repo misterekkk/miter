@@ -21,6 +21,10 @@
 //   pairfast2 single-pass fused (cat,cat) accumulation + 1-pass exp_pair::select_columns
 //   rawb39    use B=39 (rank <= 2/40, same alpha=0.05) at all levels j >= 0 in raw_select
 //   ctrfast2  compact max_stride f32 CTR histograms + flat prev/cur storage (L1-friendly)
+//   rawcent   leaf-centered post-parent Newton residuals inside raw_select for j >= 1
+//   ctrfix    auto CTR complexity when max_ctr_complexity==2 + remove double EB shrinkage
+//   ctrfix_eb remove double EB shrinkage in CTR only (keep max_ctr_complexity as-is)
+//   hsfix     exact unbiased Inv-chi2 posterior mean + preserved tau_int_hier in exp_brd.hpp
 //   turbo     enables all,rawfast,f32hist,ctrfast,pairfast2
 //   turbo2    enables turbo,rawb39,ctrfast2
 //   notrend   disable ctr=trend even if set in MITER_EXP_EBCAT (for ablation)
@@ -48,6 +52,10 @@ struct Cfg {
     bool pairfast2 = false;
     bool rawb39 = false;
     bool ctrfast2 = false;
+    bool rawcent = false;
+    bool ctrfix = false;
+    bool ctrfix_eb = false;
+    bool hsfix = false;
 };
 
 inline Cfg parse() {
@@ -98,6 +106,18 @@ inline Cfg parse() {
         } else if (tok == "ctrfast2") {
             c.on = true;
             c.ctrfast2 = true;
+        } else if (tok == "rawcent") {
+            c.on = true;
+            c.rawcent = true;
+        } else if (tok == "ctrfix") {
+            c.on = true;
+            c.ctrfix = true;
+        } else if (tok == "ctrfix_eb") {
+            c.on = true;
+            c.ctrfix_eb = true;
+        } else if (tok == "hsfix") {
+            c.on = true;
+            c.hsfix = true;
         } else if (tok == "rawfast") {
             c.on = true;
             c.rawfast = true;

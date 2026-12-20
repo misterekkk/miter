@@ -1089,7 +1089,9 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             }
 
             double denom = 1.0;
-            const double reg = params.ctr_model_size_reg;
+            const bool skip_size_reg =
+                (exp_fast::cfg().ctrfix || exp_fast::cfg().ctrfix_eb) && eb_ctr;
+            const double reg = skip_size_reg ? 0.0 : params.ctr_model_size_reg;
             if (reg > 0.0) {
                 const double nd = static_cast<double>(std::max<std::size_t>(n, 1U));
                 const double frac_u = static_cast<double>(n_uniq) / nd;

@@ -1417,6 +1417,7 @@ struct RawProbeState {
     // affect an already-lost rank check.
     double raw_u0_target = -1.0;
     bool raw_skip_pair_null = false;
+    bool ids_only = false;
 };
 
 // MITER_EXP_BRD=raw: the RELAY RAW selection (see grow_symmetric_tree's use). Probes run as WY
@@ -1497,6 +1498,93 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
                : (exp_stat_hp::cfg().dfcost > 1.25) ? 0.025
                                                     : 0.05);
     const bool raw_fast = exp_fast::cfg().rawfast;
+    const bool raw_cent = exp_fast::cfg().rawcent;
+    const float* gc = g;
+    const float* hc = h;
+    std::vector<float> gc_buf(raw_cent ? n : 0U, 0.0F);
+    std::vector<float> hc_buf(raw_cent ? n : 0.0F);
+    const auto build_centered_gh = [&](const std::vector<LeafId>& leaf_ids_cur,
+                                       std::size_t n_leaves_cur) {
+        if (is_bin) {
+            double s_pos = 0.0;
+            double s_neg = 0.0;
+            std::size_t c_pos = 0U;
+            std::size_t c_neg = 0U;
+            for (std::size_t t = 0; t < n_root; ++t) {
+                const std::size_t r = row_of(t);
+                const double gr = static_cast<double>(g[r]);
+                const double hr = static_cast<double>(h[r]);
+                if (hr > 0.0 && gr < 0.0) {
+                    s_pos += -hr / gr;
+                    ++c_pos;
+                } else if (hr > 0.0 && gr > 0.0) {
+                    s_neg += 1.0 - hr / gr;
+                    ++c_neg;
+                }
+            }
+            if (c_pos > 0U && c_neg > 0U) {
+                const double p0_pos = s_pos / static_cast<double>(c_pos);
+                const double p0_neg = s_neg / static_cast<double>(c_neg);
+                if (p0_pos > 0.0 && p0_pos < 1.0 && std::abs(p0_pos - p0_neg) < 1e-3) {
+                    const double p0 = 0.5 * (p0_pos + p0_neg);
+                    const double inv_v0 = 1.0 / (p0 * (1.0 - p0));
+                    std::vector<double> w_tot(n_leaves_cur, 0.0);
+                    std::vector<double> w_pos(n_leaves_cur, 0.0);
+                    double w_sum = 0.0;
+                    for (std::size_t t = 0; t < n_root; ++t) {
+                        const std::size_t r = row_of(t);
+                        const std::size_t l = leaf_ids_cur[t];
+                        const double wi = static_cast<double>(h[r]) * inv_v0;
+                        w_sum += wi;
+                        if (l < n_leaves_cur) {
+                            w_tot[l] += wi;
+                            if (g[r] < 0.0F) {
+                                w_pos[l] += wi;
+                            }
+                        }
+                    }
+                    const double w_bar = w_sum / static_cast<double>(std::max<std::size_t>(n_root, 1U));
+                    for (std::size_t t = 0; t < n_root; ++t) {
+                        const std::size_t r = row_of(t);
+                        const std::size_t l = leaf_ids_cur[t];
+                        const double wi = static_cast<double>(h[r]) * inv_v0;
+                        if (l >= n_leaves_cur || w_tot[l] <= 0.0) {
+                            gc_buf[r] = 0.0F;
+                            hc_buf[r] = h[r];
+                        } else if (w_pos[l] <= 0.0 || w_pos[l] >= w_tot[l]) {
+                            const double pj = (w_pos[l] + 0.5 * w_bar) / (w_tot[l] + w_bar);
+                            gc_buf[r] = 0.0F;
+                            hc_buf[r] = static_cast<float>(wi * pj * (1.0 - pj));
+                        } else {
+                            const double pl = w_pos[l] / w_tot[l];
+                            const double yi = (g[r] < 0.0F) ? 1.0 : 0.0;
+                            gc_buf[r] = static_cast<float>(wi * (pl - yi));
+                            hc_buf[r] = static_cast<float>(wi * pl * (1.0 - pl));
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+        std::vector<double> sg(n_leaves_cur, 0.0);
+        std::vector<double> sh(n_leaves_cur, 0.0);
+        for (std::size_t t = 0; t < n_root; ++t) {
+            const std::size_t r = row_of(t);
+            const std::size_t l = leaf_ids_cur[t];
+            if (l < n_leaves_cur) {
+                sg[l] += static_cast<double>(g[r]);
+                sh[l] += static_cast<double>(h[r]);
+            }
+        }
+        for (std::size_t t = 0; t < n_root; ++t) {
+            const std::size_t r = row_of(t);
+            const std::size_t l = leaf_ids_cur[t];
+            const double mu_l = (l < n_leaves_cur && sh[l] > 1e-12) ? (sg[l] / sh[l]) : 0.0;
+            gc_buf[r] = static_cast<float>(static_cast<double>(g[r]) -
+                                           static_cast<double>(h[r]) * mu_l);
+            hc_buf[r] = h[r];
+        }
+    };
     const std::size_t rf_pnum = ds.n_num_features();
     const std::size_t rf_pcat = sym.brd.paircat ? ds.n_cat_features() : 0U;
     const std::size_t rf_npairs =
@@ -1526,11 +1614,13 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
         // parent's G kept) replaces the within-parent permutations; the observed draw is unchanged.
         std::optional<exp_keyed::ProjectedNull> pn;
         if (kc.active) {
-            pn.emplace(keyed_prepare(kc, g, h, ids.data(), n_root, rows, bagging));
+            pn.emplace(keyed_prepare(kc, gc, hc, ids.data(), n_root, rows, bagging));
             ++sym.keyed_raw_levels;
             sym.keyed_block = pn->block_length();
         }
+        int b_done = 0;
         for (int b = 1; b <= B; ++b) {
+            ++b_done;
             if (raw_fast) {
                 st->raw_u0_target = (j >= 1U) ? urow[0] : -1.0;
                 st->raw_skip_pair_null = (urow[0] > rf_hp + 18.0) && (j >= 1U || b > 5);
@@ -1546,7 +1636,7 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
                 return z ^ (z >> 31U);
             };
             if (pn) {
-                keyed_draw(*pn, s64, h, n_root, rows, bagging, gp.data(), hp.data());
+                keyed_draw(*pn, s64, hc, n_root, rows, bagging, gp.data(), hp.data());
                 ++sym.keyed_raw_draws;
                 if (probe(j, gp.data(), hp.data())) {
                     urow[static_cast<std::size_t>(b)] = std::max({st->u[0], st->u[1], st->u[2]});
@@ -1575,8 +1665,8 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
             for (std::size_t i = 0; i < n_root; ++i) {
                 const std::size_t to = row_of(order[i]);
                 const std::size_t from = row_of(perm[i]);
-                gp[to] = g[from];
-                hp[to] = h[from];
+                gp[to] = gc[from];
+                hp[to] = hc[from];
             }
             if (probe(j, gp.data(), hp.data())) {
                 urow[static_cast<std::size_t>(b)] = std::max({st->u[0], st->u[1], st->u[2]});
@@ -1602,18 +1692,35 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
             rank += (urow[b] >= urow[0]) ? 1U : 0U;
             mean_null += (b > 0U) ? urow[b] : 0.0;
         }
-        mean_null /= static_cast<double>(B);
+        mean_null /= static_cast<double>((raw_fast || raw_cent) ? std::max(b_done, 1) : B);
         const double E = 2.0 * std::max(0.0, urow[0] - mean_null);
         const SymSplitChoice& win = w_obs[static_cast<std::size_t>(w)];
         bool legal = false;
         have_obs = false;
         if (win.valid && j < 7U) {
-            st->forced[j] = win;
-            have_obs = probe(j + 1U, g, h);
-            next_ids.assign(sym.leaf_ids.data(), sym.leaf_ids.data() + n_root);
-            legal = occupied(next_ids) > occupied(ids);
-            u_obs = st->u;
-            w_obs = st->win;
+            if (raw_cent) {
+                st->forced[j] = win;
+                st->ids_only = true;
+                (void)probe(j + 1U, g, h);
+                st->ids_only = false;
+                next_ids.assign(sym.leaf_ids.data(), sym.leaf_ids.data() + n_root);
+                legal = occupied(next_ids) > occupied(ids);
+                if (legal) {
+                    build_centered_gh(next_ids, std::size_t{1} << (j + 1U));
+                    gc = gc_buf.data();
+                    hc = hc_buf.data();
+                    have_obs = probe(j + 1U, gc, hc);
+                    u_obs = st->u;
+                    w_obs = st->win;
+                }
+            } else {
+                st->forced[j] = win;
+                have_obs = probe(j + 1U, g, h);
+                next_ids.assign(sym.leaf_ids.data(), sym.leaf_ids.data() + n_root);
+                legal = occupied(next_ids) > occupied(ids);
+                u_obs = st->u;
+                w_obs = st->win;
+            }
         }
         const bool ok = legal && E > 0.0 && static_cast<double>(rank) <= raw_alpha * (B + 1);
         // MITER_EXP_V41=rawlog: the interaction test of level j's split with the levels above it
@@ -2496,9 +2603,15 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         if (n_root < 2U) {
             break;
         }
+        const bool raw_ids_only =
+            sym.raw_probe && static_cast<RawProbeState*>(sym.raw_state.get())->ids_only;
+        if (raw_ids_only && d == sym.raw_level) {
+            static_cast<RawProbeState*>(sym.raw_state.get())->reached = true;
+            break;
+        }
         // MITER_EXP_FAST=rawfast: fast-forward forced levels in raw_select probes without running
         // throwaway axis/cat/oblique/CTR searches!
-        if (exp_fast::cfg().rawfast && sym.raw_probe && d < sym.raw_level) {
+        if ((exp_fast::cfg().rawfast || raw_ids_only) && sym.raw_probe && d < sym.raw_level) {
             const SymSplitChoice fc = static_cast<RawProbeState*>(sym.raw_state.get())->forced[d];
             if (!fc.valid) {
                 break;
@@ -2632,7 +2745,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         });
                 }
             }
-            if (d + 1U == sym.raw_level && ug_mode > 0 && !ug_skip_q) {
+            if (d + 1U == sym.raw_level && ug_mode > 0 && !ug_skip_q && !raw_ids_only) {
                 ug_leaf_q_sums(next_leaves);
             }
             continue;
@@ -4072,7 +4185,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 if (is_cat && sym.brd.catfix) {
                     // MITER_EXP_BRD=catfix: a grouped categorical's (shrunken) signal; one-hot
                     // categoricals come here as ordered families (is_cat = false).
-                    risk = 0.5 * q * q * std::max(gain, 0.0);
+                    const double sr_cat = std::max(std::max(gain, 0.0) - pen, 0.0);
+                    risk = 0.5 * q * q * sr_cat;
                 } else if (is_cat) {
                     risk = 0.5 * q * q * std::max(t, 0.0);
                 } else {
@@ -4119,6 +4233,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 consider(NodeKind::Oblique, lp, choice.oblique.gain, false, 2.0 * lt_ob * a1_nu,
                          0xFFFFFFF0ULL);
             }
+            const bool ctr_eb_cat =
+                (exp_fast::cfg().ctrfix || exp_fast::cfg().ctrfix_eb) && sym.ebcat.ctr &&
+                sym.brd.catfix;
             if (choice.ctr.valid && ctrbrd) {
                 const double lnj = ctr_ln_j();
                 consider(
@@ -4126,12 +4243,12 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                     exp_a1::log_sidak(lp_of(exp_a1::Family::Scan,
                                             static_cast<double>(sym.ctr_brd_k), choice.ctr.gain),
                                       lnj),
-                    choice.ctr.gain, false, 2.0 * lnj * a1_nu, 0xFFFFFFF1ULL);
+                    choice.ctr.gain, ctr_eb_cat, 2.0 * lnj * a1_nu, 0xFFFFFFF1ULL);
             } else if (choice.ctr.valid) {
                 consider(NodeKind::Ctr,
                          lp_of(exp_a1::Family::Scan, static_cast<double>(params.ctr_max_borders),
                                choice.ctr.gain),
-                         choice.ctr.gain, false, 0.0, 0xFFFFFFF1ULL);
+                         choice.ctr.gain, ctr_eb_cat, 0.0, 0xFFFFFFF1ULL);
             }
             choice.kind = best_kind;
             if (cat_av_on && best_kind == NodeKind::Categorical) {

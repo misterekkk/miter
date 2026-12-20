@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "core/det_math.hpp"
+#include "core/exp_fast.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_noise.hpp"
 #include "core/exp_stat_hp.hpp"
@@ -659,7 +660,61 @@ inline void tree_posterior(std::size_t K, const double* G, const double* H, cons
         for (std::size_t d = 0; d < K; ++d) {
             tau_tot2 += std::max(tau_int2[d], 0.0);
         }
-        if (has_int && tau_tot2 > v_eps18) {
+        if (has_int && tau_tot2 > v_eps18 && exp_fast::cfg().hsfix) {
+            const double scale = (hs_nu - 2.0) / hs_nu;
+            tau_leaf2.assign(L, 0.0);
+            tau_int_hier.assign(K, 0.0);
+            double v_hier = 0.0;
+            for (std::size_t d = 0; d + 1U < K; ++d) {
+                tau_int_hier[d] = tau_int2[d];
+                v_hier += std::max(tau_int2[d], 0.0);
+            }
+            const double tau_leaf_base = std::max(tau_int2[K - 1U], 0.0);
+            bool any_leaf = false;
+            if (tau_leaf_base > v_eps18) {
+                const double s0_2 = scale * tau_leaf_base;
+                const double lo_cap = 0.05 * s0_2;
+                for (std::size_t l = 0; l < L; ++l) {
+                    if (valid[l] == 0 || !(lam_obs[l] > 0.0)) {
+                        tau_leaf2[l] = tau_leaf_base;
+                        continue;
+                    }
+                    const double r_l = (eta_obs[l] / lam_obs[l]) - mu_add[l];
+                    const double sig2_l = (1.0 / lam_obs[l]) + v_add[l] + v_hier;
+                    double lam_l2 = tau_leaf_base;
+                    const double hi_cap = 25.0 * std::max(tau_tot2, sig2_l);
+                    for (int it = 0; it < 3; ++it) {
+                        const double den = lam_l2 + sig2_l;
+                        if (!(den > v_eps30)) {
+                            break;
+                        }
+                        const double v_post_l = (lam_l2 * sig2_l) / den;
+                        const double m_post_l = (lam_l2 / den) * r_l;
+                        const double e_d2 = m_post_l * m_post_l + v_post_l;
+                        lam_l2 = std::clamp((hs_nu * s0_2 + e_d2) / (hs_nu - 1.0), lo_cap, hi_cap);
+                    }
+                    tau_leaf2[l] = lam_l2;
+                }
+                any_leaf = true;
+            } else {
+                const double thr_loc = 2.0 * detm::log_det(static_cast<double>(L)) + 2.0;
+                for (std::size_t l = 0; l < L; ++l) {
+                    if (valid[l] == 0 || !(lam_obs[l] > 0.0)) {
+                        continue;
+                    }
+                    const double r_l = (eta_obs[l] / lam_obs[l]) - mu_add[l];
+                    const double sig2_l = (1.0 / lam_obs[l]) + v_add[l] + tau_tot2;
+                    const double z2_l = (sig2_l > v_eps30) ? (r_l * r_l / sig2_l) : 0.0;
+                    if (z2_l > thr_loc) {
+                        tau_leaf2[l] = std::max(0.0, r_l * r_l - thr_loc * sig2_l);
+                        any_leaf = true;
+                    }
+                }
+            }
+            ti_use = tau_int_hier.data();
+            tl_use = any_leaf ? tau_leaf2.data() : nullptr;
+            has_int_eff = true;
+        } else if (has_int && tau_tot2 > v_eps18) {
             const double scale = (hs_nu - 2.0) / hs_nu;
             const double s0_2 = scale * tau_tot2;
             tau_leaf2.assign(L, 0.0);
