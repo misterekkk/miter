@@ -27,6 +27,7 @@
 #include "core/exp_cat.hpp"
 #include "core/exp_deff.hpp"
 #include "core/exp_fable.hpp"
+#include "core/exp_fast.hpp"
 #include "core/exp_keyed.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_mc.hpp"
@@ -34,6 +35,7 @@
 #include "core/exp_paircat.hpp"
 #include "core/exp_prof.hpp"
 #include "core/exp_sb.hpp"
+#include "core/exp_stat_hp.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_internal.hpp"
 #include "core/tree_learner.hpp"
@@ -539,6 +541,9 @@ SymmetricWorkspace::EbcatConfig ebcat_config_from_env() {
                                         s);
         }
         pos = end + 1U;
+    }
+    if (exp_fast::cfg().notrend) {
+        cfg.ctr_trend = false;
     }
     return cfg;
 }
@@ -1562,7 +1567,13 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
             u_obs = st->u;
             w_obs = st->win;
         }
-        const bool ok = legal && E > 0.0 && static_cast<double>(rank) <= 0.05 * (B + 1);
+        const double raw_alpha =
+            !exp_stat_hp::cfg().on
+                ? 0.05
+                : ((exp_stat_hp::cfg().dfcost < 0.75) ? 0.12
+                   : (exp_stat_hp::cfg().dfcost > 1.25) ? 0.025
+                                                        : 0.05);
+        const bool ok = legal && E > 0.0 && static_cast<double>(rank) <= raw_alpha * (B + 1);
         // MITER_EXP_V41=rawlog: the interaction test of level j's split with the levels above it
         // (parents = the level's leaves, sides = its split), on the constant-start gradients.
         exp_v41::Inter itr;
@@ -1597,8 +1608,10 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
             }
         }
         const double V = is_bin ? std::min(sum_h, E) : -nd * std::expm1(-E / nd);
+        const double df_h = exp_stat_hp::cfg().on ? exp_stat_hp::cfg().dfcost : 1.0;
         const double hz =
-            std::ceil(std::log2(static_cast<double>(std::size_t{1} << j) + V / detm::log_det(nd)));
+            std::ceil(std::log2(static_cast<double>(std::size_t{1} << j) +
+                                V / (df_h * detm::log_det(nd))));
         Lv lv;
         lv.ok = ok && !v41_stopped;
         lv.after = v41_stopped;
@@ -2116,14 +2129,23 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         (ds.n_cat_features() == 0U ||
          (sym.brd.catanova && sym.brd.wy && params.max_cat_to_onehot >= 2));
     sym.ug_skip_q = ug_skip_q;
-    if (ug_mode > 0 && !ug_skip_q) {
+    // MITER_EXP_FAST=axisfast: fuse regression Q (sum g^2) directly into HistBin::h on unweighted
+    // regression fits so numeric & oblique histograms build in ONE 4-way grouped pass.
+    const bool regq_active = exp_fast::cfg().axisfast && ug_mode > 0 && !ug_skip_q &&
+                             sym.unit_h && sym.brd_reg && sym.sh_r == 0.0 &&
+                             ds.n_num_features() > 1U;
+    sym.regq_active = regq_active;
+    sym.obl_pool_ready = false;
+    const bool need_qbuf = ug_mode > 0 && !ug_skip_q &&
+                           (!regq_active || !exp_fast::cfg().oblpool || ds.n_cat_features() > 0U);
+    if (need_qbuf) {
         sym.ug_qhist.resize(sym.ug_qhist_n);
         sym.ug_qprev.resize(sym.ug_qprev_n);
         sym.ug_qobl.resize(sym.ug_qobl_n);
         sym.ug_g2.resize(sym.ug_g2_n);
     }
     float* ug_g2 = nullptr;
-    if (ug_mode > 0 && !ug_skip_q) {
+    if (need_qbuf) {
         ug_g2 = sym.ug_g2.data();
         float gmax = 0.0F;
         for (std::size_t t = 0; t < n_root; ++t) {
@@ -2269,8 +2291,15 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     std::fill(sym.ug_leaf_q_buf.begin(), sym.ug_leaf_q_buf.end(), 0.0);
     auto ug_leaf_q_sums = [&](std::size_t n_lv) {
         std::fill(leaf_q, leaf_q + n_lv, 0.0);
-        for (std::size_t t = 0; t < n_root; ++t) {
-            leaf_q[leaf_ids[t]] += static_cast<double>(ug_g2[t]) * sym.ug_g2_us;
+        if (ug_g2 != nullptr) {
+            for (std::size_t t = 0; t < n_root; ++t) {
+                leaf_q[leaf_ids[t]] += static_cast<double>(ug_g2[t]) * sym.ug_g2_us;
+            }
+        } else {
+            for (std::size_t t = 0; t < n_root; ++t) {
+                const double gv = static_cast<double>(g_seq[t]);
+                leaf_q[leaf_ids[t]] += gv * gv;
+            }
         }
     };
     if (ug_mode > 0 && !ug_skip_q) {
@@ -2382,6 +2411,17 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
     // variances of its main effect and of the interactions below it; the root's variance.
     std::array<double, 8> wy_dev{};
     // MITER_EXP_BRD_TREE_LOG only: per level 0 = no pair screen, 1 = screened, 2 = pair-seeded.
+    if (!in_cal && !sym.raw_probe && tree_index == 0U) {
+        sym.pair_miss_streak = 0U;
+        sym.pair_skip_left = 0U;
+        sym.obl_feat_gain.assign(ds.n_num_features(), 0.0);
+        sym.obl_pool_valid_across = false;
+    }
+    bool pair_tried_this_tree = false;
+    bool pair_hit_this_tree = false;
+    const bool pair_skip_this_tree =
+        exp_fast::cfg().pairgate && !in_cal && !sym.raw_probe && tree_index >= 3U &&
+        sym.pair_skip_left > 0U;
     std::array<int, 8> wy_pairf{};
     std::array<double, 8> wy_q{};
     std::array<double, 8> wy_tm2{};
@@ -2948,12 +2988,13 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 } else {
                     build_sym_feature_hist_group(
                         len, cols, strides, hist_fs, prev_fs, rows, n_root, is_contiguous, leaf_ids,
-                        g_seq, h_seq, d, depth_limit, n_leaves, n_small, small_bit, sym, leaf_c);
+                        g_seq, h_seq, d, depth_limit, n_leaves, n_small, small_bit, sym, leaf_c,
+                        regq_active);
                 }
                 for (std::size_t gi = 0; gi < len; ++gi) {
                     const std::uint32_t f = active_num[i0 + gi];
                     HistBin* qh_f = nullptr;
-                    if (ug_mode > 0 && !ug_skip_q) {
+                    if (ug_mode > 0 && !ug_skip_q && !regq_active) {
                         qh_f = sym.ug_qhist.data() + (bufs - sym.axis_multi_hists.data()) +
                                gi * hist_cap;
                         ug_build_q(f, cols[gi], strides[gi], qh_f);
@@ -2962,7 +3003,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                         ds, f, ws.layout.num_regular_bins[f], ws.layout.has_nan[f] != 0U, n_leaves,
                         hist_fs[gi], leaf_g, leaf_h, leaf_c, parent_score, total_h, lam, min_h,
                         min_c, min_gain, params, tree_index, static_cast<int>(d), floor_gain, qh_f,
-                        ug_lq, pqp);
+                        ug_lq, pqp, regq_active);
                     cand_res[i0 + gi] = c;
                     if (!par && !rank_fam && !(fable_sn > 0.0) && c.valid && c.gain > floor_gain) {
                         floor_gain = c.gain;
@@ -3031,23 +3072,55 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         const auto cat_av_eval = [&](std::uint32_t f, std::uint16_t nb, const HistBin* fh,
                                      CatSplitCandidate& cand) {
             const std::size_t m = n_leaves * nb;
-            std::vector<double> hg(m);
-            std::vector<double> hh(m);
-            std::vector<double> hl(m);
-            std::vector<std::int32_t> hc(m);
-            std::vector<std::int64_t> tc(nb, 0);
-            for (std::size_t i = 0; i < m; ++i) {
-                // An empty leaf's cells are never written by the histogram build (subtraction
-                // and zeroing skip leaves without rows), so they hold whatever the buffer held
-                // before (thread-count dependent); the ANOVA reads every leaf: zeros there.
-                if (leaf_c[i / nb] <= 0) {
-                    continue;
+            const bool cf = exp_fast::cfg().catfast;
+            thread_local std::vector<double> tls_hg, tls_hh, tls_hl;
+            thread_local std::vector<std::int32_t> tls_hc;
+            thread_local std::vector<std::int64_t> tls_tc;
+            std::vector<double> loc_hg, loc_hh, loc_hl;
+            std::vector<std::int32_t> loc_hc;
+            std::vector<std::int64_t> loc_tc;
+            auto& hg = cf ? tls_hg : loc_hg;
+            auto& hh = cf ? tls_hh : loc_hh;
+            auto& hl = cf ? tls_hl : loc_hl;
+            auto& hc = cf ? tls_hc : loc_hc;
+            auto& tc = cf ? tls_tc : loc_tc;
+            hg.resize(m);
+            hh.resize(m);
+            hl.resize(m);
+            hc.resize(m);
+            tc.assign(nb, 0);
+            if (cf) {
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    const std::size_t off = l * nb;
+                    if (leaf_c[l] <= 0) {
+                        std::fill_n(hg.data() + off, nb, 0.0);
+                        std::fill_n(hh.data() + off, nb, 0.0);
+                        std::fill_n(hl.data() + off, nb, 0.0);
+                        std::fill_n(hc.data() + off, nb, 0);
+                        continue;
+                    }
+                    for (std::size_t b = 0; b < nb; ++b) {
+                        const std::size_t i = off + b;
+                        hg[i] = fh[i].g;
+                        hh[i] = fh[i].h;
+                        hc[i] = fh[i].c;
+                        hl[i] = static_cast<double>(fh[i].c) * sh_hc;
+                        tc[b] += fh[i].c;
+                    }
                 }
-                hg[i] = fh[i].g;
-                hh[i] = fh[i].h;
-                hc[i] = fh[i].c;
-                hl[i] = static_cast<double>(fh[i].c) * sh_hc;
-                tc[i % nb] += fh[i].c;
+            } else {
+                for (std::size_t i = 0; i < m; ++i) {
+                    if (leaf_c[i / nb] <= 0) {
+                        hg[i] = hh[i] = hl[i] = 0.0;
+                        hc[i] = 0;
+                        continue;
+                    }
+                    hg[i] = fh[i].g;
+                    hh[i] = fh[i].h;
+                    hc[i] = fh[i].c;
+                    hl[i] = static_cast<double>(fh[i].c) * sh_hc;
+                    tc[i % nb] += fh[i].c;
+                }
             }
             LeafBuf<double> ll(leaf_buf_n(n_leaves));
             for (std::size_t l = 0; l < n_leaves; ++l) {
@@ -3071,8 +3144,6 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             in.R = sh_r;
             in.min_c = std::max<std::int32_t>(min_c, 1);
             in.use_svd = !in_cal; // the prototype's shadows order by alpha only
-            // catbin: the score test for the Bernoulli / softmax family (R > 0); squared loss keeps
-            // catpool as is (its test is already the score form).
             in.score = sym.brd.catbin && sh_r > 0.0;
             in.kappa4 =
                 in.score ? sym.brd_k4bin : ((sym.brd.pbox && sym.brd_reg) ? sym.brd_k4cat : 0.0);
@@ -3081,7 +3152,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             in.comb = sym.brd.catcomb;
             in.f8 = sym.brd.f8;
             in.lim = params.max_cat_threshold;
-            exp_cat::AnovaOut o = exp_cat::cat_anova(in);
+            exp_cat::AnovaOut o = cf ? exp_cat::cat_anova_clean(in) : exp_cat::cat_anova(in);
             cand = CatSplitCandidate{};
             if (!o.none && !o.gated) {
                 cand.feature = f;
@@ -3148,6 +3219,62 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                             choice.cat = c;
                             cat_score = sc;
                             fable_cat_real = sc_r;
+                        }
+                    }
+                }
+            } else if (exp_fast::cfg().catfast && n_cat_act > 1U) {
+                // 4-way grouped categorical histogram build (one row sweep per 4 cat columns).
+                constexpr std::size_t kCatGrp = 4U;
+                const std::size_t hist_cap = sym.max_level_leaves * 256U;
+                for (std::size_t i0 = 0; i0 < n_cat_act; i0 += kCatGrp) {
+                    const std::size_t len = std::min(kCatGrp, n_cat_act - i0);
+                    const std::uint8_t* cols[kCatGrp] = {};
+                    std::size_t strides[kCatGrp] = {};
+                    HistBin* hist_fs[kCatGrp] = {};
+                    HistBin* prev_fs[kCatGrp] = {};
+                    for (std::size_t gi = 0; gi < len; ++gi) {
+                        const std::uint32_t f = active_cat[i0 + gi];
+                        strides[gi] = ws.layout.num_regular_bins[f];
+                        cols[gi] = bins_base + static_cast<std::size_t>(f) * n;
+                        hist_fs[gi] = sym.axis_multi_hists.data() + gi * hist_cap;
+                        prev_fs[gi] = sym.use_axis_sub
+                                          ? (sym.prev_axis_hists.data() +
+                                             sym.prev_axis_offsets[f] * sym.max_prev_leaves)
+                                          : nullptr;
+                    }
+                    {
+                        exp_prof::ScopedTimer prof_ch(exp_prof::global().cat_hist_ns);
+                        build_sym_feature_hist_group(len, cols, strides, hist_fs, prev_fs, rows,
+                                                     n_root, is_contiguous, leaf_ids, g_seq, h_seq,
+                                                     d, depth_limit, n_leaves, n_small, small_bit,
+                                                     sym, leaf_c, false);
+                    }
+                    for (std::size_t gi = 0; gi < len; ++gi) {
+                        const std::size_t idx = i0 + gi;
+                        const std::uint32_t f = active_cat[idx];
+                        const auto nb = static_cast<std::uint16_t>(strides[gi]);
+                        if (cat_is_av(f)) {
+                            av_res[idx] = cat_av_eval(f, nb, hist_fs[gi], av_cand[idx]);
+                            continue;
+                        }
+                        HistBin* qh_f = nullptr;
+                        if (ug_mode > 0 && !ug_skip_q) {
+                            qh_f = sym.ug_qhist.data() + gi * hist_cap;
+                            ug_build_q(f, cols[gi], nb, qh_f);
+                            snd_build_q(cols[gi], nb, qh_f);
+                        }
+                        const CatSplitCandidate c = scan_sym_cat_feature(
+                            f, nb, n_leaves, hist_fs[gi], leaf_g, leaf_h, leaf_c, total_h, lam,
+                            min_h, min_c, min_gain, params, qh_f, ug_lq, ebcat_v, pqp,
+                            sym.ebcat.smooth, mck);
+                        if (c.valid) {
+                            const double sc_r = c.gain - cat_pen(f, c.gain);
+                            const double sc = fable_sc(sc_r, f);
+                            if (sc > cat_score) {
+                                choice.cat = c;
+                                cat_score = sc;
+                                fable_cat_real = sc_r;
+                            }
                         }
                     }
                 }
@@ -3271,7 +3398,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                                                         n_leaves, g_seq, h_seq, leaf_g, leaf_h,
                                                         leaf_c, parent_score, tree_index,
                                                         static_cast<int>(d), params, ws.oblique,
-                                                        sym);
+                                                        sym, nullptr, 0U, depth_limit, n_small,
+                                                        small_bit);
                 }();
             const double ob_score =
                 choice.oblique.valid
@@ -3453,7 +3581,7 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 const double u_nn = (p_nn >= 2U) ? seed.u : -1.0;
                 pcr = exp_paircat::screen(pcs, cc, bins_base, n, rows, is_contiguous, n_root,
                                           leaf_ids, n_leaves, g_pair, h_seq, phi_pair, leaf_c,
-                                          min_c, u_nn);
+                                          min_c, u_nn, pair_nt);
                 const std::size_t nn_pairs = p_nn * (p_nn >= 2U ? p_nn - 1U : 0U) / 2U;
                 const double n_pairs = static_cast<double>(nn_pairs + pcr.n_pairs);
                 const double bar = exp_brd::harmonic_H(std::max(n_pairs, 1.0));
@@ -3691,7 +3819,9 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             // sampling noise of the p-value list as signal and lowers the bar on pure noise.
             const double m_bar =
                 sym.brd.wbar ? meff_ctr : exp_brd::storey_mbar(sym.brd_lps, meff_ctr);
-            const double null_bar = cal.c_null * exp_brd::harmonic_H(m_bar);
+            const double qbar_mult = exp_stat_hp::cfg().on ? exp_stat_hp::cfg().qbar : 1.0;
+            const double m_bar_q = std::max(1.0, m_bar * qbar_mult);
+            const double null_bar = qbar_mult * cal.c_null * exp_brd::harmonic_H(m_bar);
             if (const char* wd =
                     std::getenv("MITER_EXP_WIDE_DIAG"); // NOLINT(concurrency-mt-unsafe)
                 wd != nullptr && *wd == '2') {
@@ -3812,17 +3942,19 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                           : (best_kind == NodeKind::Oblique)     ? choice.oblique.gain
                                                                  : choice.ctr.gain;
             wy_u = best_u;
-            wy_qd = exp_brd::sbb_q(best_u, m_bar);
+            wy_qd = exp_brd::sbb_q(best_u, m_bar_q);
             wy_devd = best_u - null_bar;
             wy_mbar = m_bar;
             wy_nullbar = null_bar;
             const bool pair_cat = sym.brd.paircat && ds.n_cat_features() > 0U;
-            if (sym.brd.pair && d + 2U <= depth_limit && d <= 2U && wy_devd <= 0.0 &&
-                (p_num >= 2U || pair_cat)) {
+            if (sym.brd.pair && !pair_skip_this_tree && d + 2U <= depth_limit && d <= 2U &&
+                wy_devd <= 0.0 && (p_num >= 2U || pair_cat)) {
                 // MITER_EXP_BRD=pair: no net evidence at depth <= 2; a significant 2-way
                 // interaction inside the leaves seeds the level with its first column at the
                 // median bin and keeps the lookahead from stopping (sim_brd_v21.py:1315-1341).
                 const PairRes pr = pair_run(false);
+                pair_tried_this_tree = true;
+                pair_hit_this_tree = pair_hit_this_tree || pr.found;
                 wy_pairf[d] = pr.found ? 2 : 1;
                 if (pr.found) {
                     if (pr.ch.kind == NodeKind::Categorical) {
@@ -4496,6 +4628,53 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
         }
     }
 
+    // MITER_EXP_FAST=pairgate: update backoff state once per real tree.
+    if (exp_fast::cfg().pairgate && !in_cal && !sym.raw_probe) {
+        if (pair_skip_this_tree) {
+            if (sym.pair_skip_left > 0U) {
+                --sym.pair_skip_left;
+            }
+        } else if (pair_tried_this_tree) {
+            if (pair_hit_this_tree) {
+                sym.pair_miss_streak = 0U;
+                sym.pair_skip_left = 0U;
+            } else {
+                ++sym.pair_miss_streak;
+                if (sym.pair_miss_streak >= 3U) {
+                    const std::size_t sh = std::min<std::size_t>(5U, (sym.pair_miss_streak - 3U) / 2U);
+                    sym.pair_skip_left = std::min<std::size_t>(32U, std::size_t{1} << sh) - 1U;
+                }
+            }
+        }
+    }
+    // MITER_EXP_FAST=oblsmart: update past-tree cumulative feature gain AFTER tree completes.
+    if (exp_fast::cfg().oblsmart && !in_cal && !sym.raw_probe && !sym.obl_feat_gain.empty()) {
+        const auto& elig = ws.oblique.eligible_features;
+        for (std::size_t d = 0U; d < actual_depth; ++d) {
+            const SymSplitChoice& sp = level_splits[d];
+            const double g_add = std::max(sp.gain, 0.0);
+            if (sp.kind == NodeKind::Axis) {
+                for (std::size_t e = 0; e < elig.size(); ++e) {
+                    if (elig[e] == sp.axis.feature && e < sym.obl_feat_gain.size()) {
+                        sym.obl_feat_gain[e] += g_add;
+                        break;
+                    }
+                }
+            } else if (sp.kind == NodeKind::Oblique && sp.oblique.k > 0U) {
+                const double share = g_add / static_cast<double>(sp.oblique.k);
+                for (std::uint8_t q = 0; q < sp.oblique.k; ++q) {
+                    const std::uint32_t ff = sp.oblique.features[q];
+                    for (std::size_t e = 0; e < elig.size(); ++e) {
+                        if (elig[e] == ff && e < sym.obl_feat_gain.size()) {
+                            sym.obl_feat_gain[e] += share;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // MITER_EXP_OBLW=w: the kept levels' winners add to their features' history (not in shadows).
     if (!in_cal && (sym.oblw & 1) != 0) {
         for (std::size_t d = 0U; d < actual_depth; ++d) {
@@ -4840,9 +5019,11 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
             if (K == 0U && !(r2 > 0.0)) {
                 std::fill_n(pp.data() + o, per, std::numeric_limits<double>::infinity());
             } else {
+                const double c_unit_eff =
+                    exp_fable::cfg().cunit * (exp_stat_hp::cfg().on ? exp_stat_hp::cfg().cunit : 1.0);
                 exp_brd::tree_posterior(K, leaf_g.data() + o, leaf_h.data() + o, heff.data() + o,
                                         phi_f.data() + o, cnt.data() + o, sym.brd_lunit,
-                                        exp_fable::cfg().cunit, r2, tm, ti, pm.data() + o,
+                                        c_unit_eff, r2, tm, ti, pm.data() + o,
                                         pp.data() + o, post.data() + o, 0, sym.brd_vref);
             }
         }

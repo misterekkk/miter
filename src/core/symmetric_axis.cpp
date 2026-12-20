@@ -180,6 +180,46 @@ void build_axis_hist_multi(const std::uint8_t* const* cols, const std::uint32_t*
     }
 }
 
+// Fused regression Q builder: dst.g += g, dst.h += g*g, dst.c += 1 (true hessian is double(c)).
+template <std::size_t G>
+void build_axis_hist_multi_regq(const std::uint8_t* const* cols, const std::uint32_t* leaf_rows,
+                                std::size_t n_root, bool is_contiguous, const LeafId* leaf_ids,
+                                const std::size_t* strides, const float* g_seq,
+                                HistBin* const* hists) noexcept {
+    for (std::size_t t = 0; t < n_root; ++t) {
+        const std::size_t r = is_contiguous ? t : leaf_rows[t];
+        const std::size_t l = leaf_ids[t];
+        const double gv = static_cast<double>(g_seq[t]);
+        const double qv = gv * gv;
+        for (std::size_t gi = 0; gi < G; ++gi) {
+            HistBin& dst = hists[gi][l * strides[gi] + cols[gi][r]];
+            dst.g += gv;
+            dst.h += qv;
+            dst.c += 1;
+        }
+    }
+}
+
+template <std::size_t G>
+void build_axis_hist_small_pairs_multi_regq(const std::uint8_t* const* cols,
+                                            const std::uint32_t* small_rows,
+                                            const LeafId* small_pairs, const float* small_g,
+                                            std::size_t n_small, const std::size_t* strides,
+                                            HistBin* const* hists) noexcept {
+    for (std::size_t s = 0; s < n_small; ++s) {
+        const std::size_t r = small_rows[s];
+        const std::size_t pr = small_pairs[s];
+        const double gv = static_cast<double>(small_g[s]);
+        const double qv = gv * gv;
+        for (std::size_t gi = 0; gi < G; ++gi) {
+            HistBin& dst = hists[gi][pr * strides[gi] + cols[gi][r]];
+            dst.g += gv;
+            dst.h += qv;
+            dst.c += 1;
+        }
+    }
+}
+
 template <std::size_t G, bool UnitH>
 void build_axis_hist_small_pairs_multi(const std::uint8_t* const* cols,
                                        const std::uint32_t* small_rows, const LeafId* small_pairs,
@@ -395,7 +435,8 @@ scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std::uint16_t nb, bool
                       const double* leaf_h, const std::int32_t* leaf_c, const double* parent_score,
                       double total_h, double lam, double min_h, std::int32_t min_c, double min_gain,
                       const Params& params, std::size_t tree_index, int level, double gain_floor,
-                      const HistBin* qh, const double* leaf_q, const UgNoise* pq) noexcept {
+                      const HistBin* qh, const double* leaf_q, const UgNoise* pq,
+                      bool regq) noexcept {
     AxisSplitCandidate cand;
     if (nb < 2U && !has_nan) {
         return cand;
@@ -422,7 +463,7 @@ scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std::uint16_t nb, bool
     const std::size_t T = (nb > 0U) ? static_cast<std::size_t>(nb - 1U) : 0U;
     SymScanAccum acc;
     acc.run(fh, stride, n_leaves, T, nb, active_nan, leaf_g, leaf_h, leaf_c, parent_score, lam,
-            min_h, min_c, qh, leaf_q, pq);
+            min_h, min_c, qh, leaf_q, pq, regq);
 
     if (params.extra_trees) {
         struct Pos {
@@ -438,7 +479,8 @@ scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std::uint16_t nb, bool
             for (std::uint16_t b = 0; b + 1U < nb; ++b) {
                 for (std::size_t l = 0; l < n_leaves; ++l) {
                     if (leaf_c[l] > 0) {
-                        cum_hl += fh[l * stride + b].h;
+                        const HistBin& cell = fh[l * stride + b];
+                        cum_hl += regq ? static_cast<double>(cell.c) : cell.h;
                     }
                 }
                 if (!acc.badB[b] && acc.anyB[b] && acc.totB[b] > min_gain) {
@@ -492,7 +534,8 @@ scan_sym_axis_feature(const Dataset& ds, std::uint32_t f, std::uint16_t nb, bool
             for (int b = 0; b <= best_b; ++b) {
                 for (std::size_t l = 0; l < n_leaves; ++l) {
                     if (leaf_c[l] > 0) {
-                        const double hv = fh[l * stride + static_cast<std::size_t>(b)].h;
+                        const HistBin& cell = fh[l * stride + static_cast<std::size_t>(b)];
+                        const double hv = regq ? static_cast<double>(cell.c) : cell.h;
                         if (hv != 0.0) {
                             cum_hl += hv;
                         }
@@ -1261,10 +1304,96 @@ void build_sym_feature_hist_group(std::size_t n_feat, const std::uint8_t* const*
                                   const float* g_seq, const float* h_seq, std::size_t d,
                                   std::size_t depth_limit, std::size_t n_leaves,
                                   std::size_t n_small, const std::uint8_t* small_bit,
-                                  SymmetricWorkspace& sym, const std::int32_t* leaf_c) noexcept {
+                                  SymmetricWorkspace& sym, const std::int32_t* leaf_c,
+                                  bool regq) noexcept {
     const bool use_sub = sym.use_axis_sub && (d >= 1U);
     const std::size_t n_pairs = n_leaves / 2U;
     const bool empty_leaves = any_empty_leaf(leaf_c, n_leaves);
+    if (regq) {
+        if (!use_sub || !empty_leaves) {
+            const std::size_t l_cnt = use_sub ? n_pairs : n_leaves;
+            for (std::size_t gi = 0; gi < n_feat; ++gi) {
+                zero_active_leaves(hist_fs[gi], l_cnt, strides[gi], use_sub ? nullptr : leaf_c);
+            }
+        } else {
+            for (std::size_t gi = 0; gi < n_feat; ++gi) {
+                const std::size_t st = strides[gi];
+                for (std::size_t p = 0; p < n_pairs; ++p) {
+                    if (leaf_c[2U * p + small_bit[p]] > 0) {
+                        std::memset(static_cast<void*>(hist_fs[gi] + p * st), 0,
+                                    st * sizeof(HistBin));
+                    }
+                }
+            }
+        }
+        if (!use_sub) {
+            switch (n_feat) {
+            case 4U:
+                build_axis_hist_multi_regq<4U>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                               strides, g_seq, hist_fs);
+                break;
+            case 3U:
+                build_axis_hist_multi_regq<3U>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                               strides, g_seq, hist_fs);
+                break;
+            case 2U:
+                build_axis_hist_multi_regq<2U>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                               strides, g_seq, hist_fs);
+                break;
+            default:
+                build_axis_hist_multi_regq<1U>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                               strides, g_seq, hist_fs);
+                break;
+            }
+        } else {
+            const std::uint32_t* s_rows = sym.small_rows.data();
+            const LeafId* s_pairs = sym.small_pairs.data();
+            const float* sg = sym.small_g.data();
+            switch (n_feat) {
+            case 4U:
+                build_axis_hist_small_pairs_multi_regq<4U>(cols, s_rows, s_pairs, sg, n_small,
+                                                           strides, hist_fs);
+                break;
+            case 3U:
+                build_axis_hist_small_pairs_multi_regq<3U>(cols, s_rows, s_pairs, sg, n_small,
+                                                           strides, hist_fs);
+                break;
+            case 2U:
+                build_axis_hist_small_pairs_multi_regq<2U>(cols, s_rows, s_pairs, sg, n_small,
+                                                           strides, hist_fs);
+                break;
+            default:
+                build_axis_hist_small_pairs_multi_regq<1U>(cols, s_rows, s_pairs, sg, n_small,
+                                                           strides, hist_fs);
+                break;
+            }
+            for (std::size_t gi = 0; gi < n_feat; ++gi) {
+                reconstruct_sym_hist_from_small(hist_fs[gi], prev_fs[gi], small_bit, n_pairs,
+                                                strides[gi], leaf_c);
+            }
+        }
+        if (sym.use_axis_sub && (d + 1U < depth_limit)) {
+            if (!empty_leaves) {
+                for (std::size_t gi = 0; gi < n_feat; ++gi) {
+                    std::memcpy(static_cast<void*>(prev_fs[gi]),
+                                static_cast<const void*>(hist_fs[gi]),
+                                n_leaves * strides[gi] * sizeof(HistBin));
+                }
+            } else {
+                for (std::size_t gi = 0; gi < n_feat; ++gi) {
+                    const std::size_t st = strides[gi];
+                    for (std::size_t l = 0; l < n_leaves; ++l) {
+                        if (leaf_c[l] > 0) {
+                            std::memcpy(static_cast<void*>(prev_fs[gi] + l * st),
+                                        static_cast<const void*>(hist_fs[gi] + l * st),
+                                        st * sizeof(HistBin));
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
     if (sym.q_int) {
         // Integer kernels on quantized gradients (MITER_EXP_QHIST): the QBin twins of hist_fs /
         // prev_fs sit at the same offsets in q_axis / q_prev.
@@ -1418,6 +1547,180 @@ void build_sym_feature_hist_group(std::size_t n_feat, const std::uint8_t* const*
         }
     }
     if (sym.use_axis_sub && (d + 1U < depth_limit)) {
+        if (!empty_leaves) {
+            for (std::size_t gi = 0; gi < n_feat; ++gi) {
+                std::memcpy(static_cast<void*>(prev_fs[gi]), static_cast<const void*>(hist_fs[gi]),
+                            n_leaves * strides[gi] * sizeof(HistBin));
+            }
+        } else {
+            for (std::size_t gi = 0; gi < n_feat; ++gi) {
+                const std::size_t st = strides[gi];
+                for (std::size_t l = 0; l < n_leaves; ++l) {
+                    if (leaf_c[l] > 0) {
+                        std::memcpy(static_cast<void*>(prev_fs[gi] + l * st),
+                                    static_cast<const void*>(hist_fs[gi] + l * st),
+                                    st * sizeof(HistBin));
+                    }
+                }
+            }
+        }
+    }
+}
+
+void build_obl_pool_hist_group(std::size_t n_feat, const std::uint8_t* const* cols,
+                               const std::size_t* strides, HistBin* const* hist_fs,
+                               HistBin* const* prev_fs, const std::uint32_t* rows,
+                               std::size_t n_root, bool is_contiguous, const LeafId* leaf_ids,
+                               const float* g_seq, const float* h_seq, std::size_t d,
+                               std::size_t depth_limit, std::size_t n_leaves, std::size_t n_small,
+                               const std::uint8_t* small_bit, SymmetricWorkspace& sym,
+                               const std::int32_t* leaf_c, bool use_sub_cfg, bool regq) noexcept {
+    const bool use_sub = use_sub_cfg && (d >= 1U);
+    const std::size_t n_pairs = n_leaves / 2U;
+    const bool empty_leaves = any_empty_leaf(leaf_c, n_leaves);
+    if (!use_sub || !empty_leaves) {
+        const std::size_t l_cnt = use_sub ? n_pairs : n_leaves;
+        for (std::size_t gi = 0; gi < n_feat; ++gi) {
+            zero_active_leaves(hist_fs[gi], l_cnt, strides[gi], use_sub ? nullptr : leaf_c);
+        }
+    } else {
+        for (std::size_t gi = 0; gi < n_feat; ++gi) {
+            const std::size_t st = strides[gi];
+            for (std::size_t p = 0; p < n_pairs; ++p) {
+                if (leaf_c[2U * p + small_bit[p]] > 0) {
+                    std::memset(static_cast<void*>(hist_fs[gi] + p * st), 0, st * sizeof(HistBin));
+                }
+            }
+        }
+    }
+    if (!use_sub) {
+        if (regq) {
+            switch (n_feat) {
+            case 4U:
+                build_axis_hist_multi_regq<4U>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                               strides, g_seq, hist_fs);
+                break;
+            case 3U:
+                build_axis_hist_multi_regq<3U>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                               strides, g_seq, hist_fs);
+                break;
+            case 2U:
+                build_axis_hist_multi_regq<2U>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                               strides, g_seq, hist_fs);
+                break;
+            default:
+                build_axis_hist_multi_regq<1U>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                               strides, g_seq, hist_fs);
+                break;
+            }
+        } else if (sym.unit_h) {
+            switch (n_feat) {
+            case 4U:
+                build_axis_hist_multi<4U, true>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                                strides, g_seq, h_seq, n_leaves, hist_fs);
+                break;
+            case 3U:
+                build_axis_hist_multi<3U, true>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                                strides, g_seq, h_seq, n_leaves, hist_fs);
+                break;
+            case 2U:
+                build_axis_hist_multi<2U, true>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                                strides, g_seq, h_seq, n_leaves, hist_fs);
+                break;
+            default:
+                build_axis_hist_multi<1U, true>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                                strides, g_seq, h_seq, n_leaves, hist_fs);
+                break;
+            }
+        } else {
+            switch (n_feat) {
+            case 4U:
+                build_axis_hist_multi<4U, false>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                                 strides, g_seq, h_seq, n_leaves, hist_fs);
+                break;
+            case 3U:
+                build_axis_hist_multi<3U, false>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                                 strides, g_seq, h_seq, n_leaves, hist_fs);
+                break;
+            case 2U:
+                build_axis_hist_multi<2U, false>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                                 strides, g_seq, h_seq, n_leaves, hist_fs);
+                break;
+            default:
+                build_axis_hist_multi<1U, false>(cols, rows, n_root, is_contiguous, leaf_ids,
+                                                 strides, g_seq, h_seq, n_leaves, hist_fs);
+                break;
+            }
+        }
+    } else {
+        const std::uint32_t* s_rows = sym.small_rows.data();
+        const LeafId* s_pairs = sym.small_pairs.data();
+        const float* sg = sym.small_g.data();
+        const float* sh = sym.small_h.data();
+        if (regq) {
+            switch (n_feat) {
+            case 4U:
+                build_axis_hist_small_pairs_multi_regq<4U>(cols, s_rows, s_pairs, sg, n_small,
+                                                           strides, hist_fs);
+                break;
+            case 3U:
+                build_axis_hist_small_pairs_multi_regq<3U>(cols, s_rows, s_pairs, sg, n_small,
+                                                           strides, hist_fs);
+                break;
+            case 2U:
+                build_axis_hist_small_pairs_multi_regq<2U>(cols, s_rows, s_pairs, sg, n_small,
+                                                           strides, hist_fs);
+                break;
+            default:
+                build_axis_hist_small_pairs_multi_regq<1U>(cols, s_rows, s_pairs, sg, n_small,
+                                                           strides, hist_fs);
+                break;
+            }
+        } else if (sym.unit_h) {
+            switch (n_feat) {
+            case 4U:
+                build_axis_hist_small_pairs_multi<4U, true>(cols, s_rows, s_pairs, sg, sh, n_small,
+                                                            n_pairs, strides, hist_fs);
+                break;
+            case 3U:
+                build_axis_hist_small_pairs_multi<3U, true>(cols, s_rows, s_pairs, sg, sh, n_small,
+                                                            n_pairs, strides, hist_fs);
+                break;
+            case 2U:
+                build_axis_hist_small_pairs_multi<2U, true>(cols, s_rows, s_pairs, sg, sh, n_small,
+                                                            n_pairs, strides, hist_fs);
+                break;
+            default:
+                build_axis_hist_small_pairs_multi<1U, true>(cols, s_rows, s_pairs, sg, sh, n_small,
+                                                            n_pairs, strides, hist_fs);
+                break;
+            }
+        } else {
+            switch (n_feat) {
+            case 4U:
+                build_axis_hist_small_pairs_multi<4U, false>(cols, s_rows, s_pairs, sg, sh, n_small,
+                                                             n_pairs, strides, hist_fs);
+                break;
+            case 3U:
+                build_axis_hist_small_pairs_multi<3U, false>(cols, s_rows, s_pairs, sg, sh, n_small,
+                                                             n_pairs, strides, hist_fs);
+                break;
+            case 2U:
+                build_axis_hist_small_pairs_multi<2U, false>(cols, s_rows, s_pairs, sg, sh, n_small,
+                                                             n_pairs, strides, hist_fs);
+                break;
+            default:
+                build_axis_hist_small_pairs_multi<1U, false>(cols, s_rows, s_pairs, sg, sh, n_small,
+                                                             n_pairs, strides, hist_fs);
+                break;
+            }
+        }
+        for (std::size_t gi = 0; gi < n_feat; ++gi) {
+            reconstruct_sym_hist_from_small(hist_fs[gi], prev_fs[gi], small_bit, n_pairs,
+                                            strides[gi], leaf_c);
+        }
+    }
+    if (use_sub_cfg && (d + 1U < depth_limit)) {
         if (!empty_leaves) {
             for (std::size_t gi = 0; gi < n_feat; ++gi) {
                 std::memcpy(static_cast<void*>(prev_fs[gi]), static_cast<const void*>(hist_fs[gi]),

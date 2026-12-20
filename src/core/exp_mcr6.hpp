@@ -47,6 +47,7 @@
 #include "core/det_math.hpp"
 #include "core/exp_brd.hpp"
 #include "core/exp_lookelsewhere.hpp"
+#include "core/exp_stat_hp.hpp"
 #include "core/exp_noise.hpp"
 #include "core/exp_v41.hpp"
 
@@ -2260,7 +2261,10 @@ inline std::vector<double> tree_leaves(const LeafInput& in, const Config& cfg,
                     const bool valid = H[l] > 0.0 && ph[l] > 0.0 && He[l] > 0.0 && leaf_c[l] > 0.0;
                     const double lam_obs = valid ? He[l] / ph[l] : 0.0;
                     const double eta = valid ? -G[l] / ph[l] : 0.0;
-                    const double lu = valid ? lam_obs / std::max(leaf_c[l], 1.0) : 0.0;
+                    const double lu =
+                        valid ? (exp_stat_hp::cfg().on ? exp_stat_hp::cfg().cunit : 1.0) *
+                                    lam_obs / std::max(leaf_c[l], 1.0)
+                              : 0.0;
                     const bool fin = std::isfinite(b[l]);
                     const double ppf = fin ? b[l] : 0.0;
                     const double ppt = fin ? ppf + lu : std::numeric_limits<double>::infinity();
@@ -2294,10 +2298,11 @@ inline std::vector<double> tree_leaves(const LeafInput& in, const Config& cfg,
     }
     std::vector<double> Ipi(K * K, 0.0);
     if (cfg.ipi) {
+        const double cu = exp_stat_hp::cfg().on ? exp_stat_hp::cfg().cunit : 1.0;
         const std::vector<double>& pi = *in.pi;
         for (std::size_t a = 0; a < K; ++a) {
             for (std::size_t b = 0; b < K; ++b) {
-                Ipi[a * K + b] = ((a == b) ? pi[a] : 0.0) - pi[a] * pi[b];
+                Ipi[a * K + b] = cu * (((a == b) ? pi[a] : 0.0) - pi[a] * pi[b]);
             }
         }
     }

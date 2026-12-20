@@ -18,6 +18,7 @@
 #include "core/categorical.hpp"
 #include "core/ctr.hpp"
 #include "core/exp_brd.hpp"
+#include "core/exp_fast.hpp"
 #include "core/exp_noise.hpp"
 #include "core/histogram.hpp"
 #include "core/leaf_id.hpp"
@@ -682,6 +683,277 @@ inline void sym_accum_leaf_dual_with_nan(const HistBin* __restrict hp, const His
 // positions [0, T) or, with check_nan, [0, T]; A: NaN rows left, positions [0, T)). qp is the
 // leaf's Q histogram (.g = sum of g^2), lq the leaf's Q, ps its debiased parent score.
 // Speed (brd-speed, bit-identical to the plain per-bin evaluation): a bin with no rows (all of
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+// Exact 2-lane NEON translation of detm::log1p_det for finite x >= 0 (portable scalar fallback below).
+inline float64x2_t log1p_det_x2(float64x2_t x) noexcept {
+    // u = 1 + x; normalize u = m * 2^k with m in [sqrt(0.5), sqrt(2))
+    const float64x2_t one = vdupq_n_f64(1.0);
+    const float64x2_t u = vaddq_f64(one, x);
+    // Extract IEEE-754 exponent and mantissa bits.
+    const uint64x2_t ui = vreinterpretq_u64_f64(u);
+    const uint64x2_t exp_mask = vdupq_n_u64(0x7FF0000000000000ULL);
+    const uint64x2_t mant_mask = vdupq_n_u64(0x000FFFFFFFFFFFFFULL);
+    const uint64x2_t exp_one = vdupq_n_u64(0x3FF0000000000000ULL);
+    const int64x2_t k0 = vsubq_s64(vreinterpretq_s64_u64(vshrq_n_u64(ui, 52)), vdupq_n_s64(1023));
+    float64x2_t m = vreinterpretq_f64_u64(vorrq_u64(vandq_u64(ui, mant_mask), exp_one));
+    // If m >= sqrt(2), divide m by 2 and add 1 to k.
+    const uint64x2_t big = vcgeq_f64(m, vdupq_n_f64(1.41421356237309504880));
+    m = vbslq_f64(big, vmulq_f64(m, vdupq_n_f64(0.5)), m);
+    const int64x2_t k = vaddq_s64(k0, vbslq_s64(big, vdupq_n_s64(1), vdupq_n_s64(0)));
+    // log(m) = 2 * s * (1 + s^2/3 + s^4/5 + ... + s^22/23) with s = (m - 1) / (m + 1)
+    const float64x2_t s = vdivq_f64(vsubq_f64(m, one), vaddq_f64(m, one));
+    const float64x2_t s2 = vmulq_f64(s, s);
+    const float64x2_t s4 = vmulq_f64(s2, s2);
+    const float64x2_t p01 = vfmaq_f64(vdupq_n_f64(1.0), s2, vdupq_n_f64(1.0 / 3.0));
+    const float64x2_t p23 = vfmaq_f64(vdupq_n_f64(1.0 / 5.0), s2, vdupq_n_f64(1.0 / 7.0));
+    const float64x2_t p45 = vfmaq_f64(vdupq_n_f64(1.0 / 9.0), s2, vdupq_n_f64(1.0 / 11.0));
+    const float64x2_t p67 = vfmaq_f64(vdupq_n_f64(1.0 / 13.0), s2, vdupq_n_f64(1.0 / 15.0));
+    const float64x2_t p89 = vfmaq_f64(vdupq_n_f64(1.0 / 17.0), s2, vdupq_n_f64(1.0 / 19.0));
+    const float64x2_t pab = vfmaq_f64(vdupq_n_f64(1.0 / 21.0), s2, vdupq_n_f64(1.0 / 23.0));
+    const float64x2_t q0 = vfmaq_f64(p01, s4, p23);
+    const float64x2_t q1 = vfmaq_f64(p45, s4, p67);
+    const float64x2_t q2 = vfmaq_f64(p89, s4, pab);
+    const float64x2_t s8 = vmulq_f64(s4, s4);
+    const float64x2_t poly = vfmaq_f64(vfmaq_f64(q0, s8, q1), vmulq_f64(s8, s8), q2);
+    const float64x2_t log_m = vmulq_f64(vaddq_f64(s, s), poly);
+    const float64x2_t corr = vdivq_f64(vsubq_f64(x, vsubq_f64(u, one)), u);
+    const float64x2_t ln2 = vdupq_n_f64(0.69314718055994530942);
+    // Avoid unused warning for exp_mask.
+    (void)exp_mask;
+    return vaddq_f64(vfmaq_f64(log_m, vcvtq_f64_s64(k), ln2), corr);
+}
+
+inline void sec_h_pair_neon(double gl, double hl, double capl, double gr, double hr, double capr,
+                            double sh_r, double& sl_out, double& sr_out) noexcept {
+    const float64x2_t gv = {std::fabs(gl), std::fabs(gr)};
+    const float64x2_t hv = {hl, hr};
+    const float64x2_t r_g = vmulq_f64(vdupq_n_f64(sh_r), gv);
+    const float64x2_t xv = vdivq_f64(r_g, hv);
+    const float64x2_t lg = log1p_det_x2(xv);
+    float64x2_t sv = vdivq_f64(r_g, lg);
+    const uint64x2_t nz = vcgtq_f64(xv, vdupq_n_f64(0.0));
+    sv = vbslq_f64(nz, sv, hv);
+    const float64x2_t capv = {capl, capr};
+    const uint64x2_t over = vcgtq_f64(sv, capv);
+    const float64x2_t capped = vmaxq_f64(capv, hv);
+    sv = vbslq_f64(over, capped, sv);
+    sl_out = vgetq_lane_f64(sv, 0);
+    sr_out = vgetq_lane_f64(sv, 1);
+}
+#endif
+
+// Specialized fast leaf scan for Binary/MCR6 (ug_skip_q == true, q_raw_h == true, !welch, sh_r > 0)
+// and fused regression Q (regq == true, sh_r == 0).
+inline void sym_accum_leaf_ugain_skipq_fast(const HistBin* __restrict hp, std::size_t T,
+                                            bool check_nan, std::size_t nan_bin, double lg,
+                                            double lh, std::int32_t lc, double ps, double lam,
+                                            double min_h, std::int32_t min_c, double* __restrict totB,
+                                            std::uint8_t* __restrict badB,
+                                            std::uint8_t* __restrict anyB, double* __restrict totA,
+                                            std::uint8_t* __restrict badA,
+                                            std::uint8_t* __restrict anyA, double phi_l,
+                                            double sh_r, double sh_hc) noexcept {
+    if (lc <= 1) {
+        return;
+    }
+    const double hz = 1e-12 * lh;
+    const HistBin nb = check_nan ? hp[nan_bin] : HistBin{};
+    const bool nan_live = check_nan && hist_cell_nz(nb);
+    auto eval_state = [&](double gv, double hv, std::int32_t cv,
+                          double& term_out) noexcept -> std::uint8_t {
+        const std::int32_t cr = lc - cv;
+        if (cv <= 0 || cr <= 0) {
+            return 0U;
+        }
+        if (cv < min_c || cr < min_c) {
+            return 2U;
+        }
+        const double hr = lh - hv;
+        if (hv < min_h || hr < min_h) {
+            return (hv <= 0.0 || hr <= hz) ? 0U : 2U;
+        }
+        if (sym_unregularized_empty_side(hv, hr, hz, lam, min_h)) {
+            return 0U;
+        }
+        const double gr = lg - gv;
+        double sl = hv;
+        double sr = hr;
+#if defined(__aarch64__) && !defined(MITER_NO_NEON)
+        if (sh_hc > 0.0 && gv != 0.0 && gr != 0.0 && std::isfinite(gv) && std::isfinite(gr)) {
+            sec_h_pair_neon(gv, hv, static_cast<double>(cv) * sh_hc, gr, hr,
+                            static_cast<double>(cr) * sh_hc, sh_r, sl, sr);
+        } else
+#endif
+        {
+            sl = exp_noise::sec_h(gv, hv, sh_r, static_cast<double>(cv) * sh_hc);
+            sr = exp_noise::sec_h(gr, hr, sh_r, static_cast<double>(cr) * sh_hc);
+        }
+        term_out = (gv * gv - hv * phi_l) / (sl + lam) + (gr * gr - hr * phi_l) / (sr + lam) - ps;
+        return 1U;
+    };
+    auto put = [](std::uint8_t st, double term, double* tot, std::uint8_t* bad, std::uint8_t* any,
+                  std::size_t b) noexcept {
+        if (st == 1U) {
+            tot[b] += term;
+            any[b] = 1U;
+        } else if (st == 2U) {
+            bad[b] = 1U;
+        }
+    };
+    double g = 0.0;
+    double h = 0.0;
+    std::int32_t c = 0;
+    double termB = 0.0;
+    double termA = 0.0;
+    std::uint8_t stB = 0U;
+    std::uint8_t stA = 0U;
+    bool have = false;
+    for (std::size_t b = 0U; b < T; ++b) {
+        const HistBin& hb = hp[b];
+        if (!have || hist_cell_nz(hb)) {
+            g += hb.g;
+            h += hb.h;
+            c += hb.c;
+            if (lc - c <= 0) {
+                return;
+            }
+            stB = eval_state(g, h, c, termB);
+            if (nan_live) {
+                stA = eval_state(g + nb.g, h + nb.h, c + nb.c, termA);
+            } else {
+                stA = stB;
+                termA = termB;
+            }
+            have = true;
+        }
+        put(stB, termB, totB, badB, anyB, b);
+        if (check_nan) {
+            put(stA, termA, totA, badA, anyA, b);
+        }
+    }
+    if (check_nan) {
+        const HistBin& hb = hp[T];
+        if (!have || hist_cell_nz(hb)) {
+            g += hb.g;
+            h += hb.h;
+            c += hb.c;
+            if (lc - c <= 0) {
+                return;
+            }
+            stB = eval_state(g, h, c, termB);
+        }
+        put(stB, termB, totB, badB, anyB, T);
+    }
+}
+
+// Fast leaf scan for fused regression Q (hp[b].h holds sum g^2, true hessian = double(hp[b].c)).
+inline void sym_accum_leaf_ugain_regq(const HistBin* __restrict hp, std::size_t T, bool check_nan,
+                                      std::size_t nan_bin, double lg, double lh, std::int32_t lc,
+                                      double lq, double ps, double lam, double min_h,
+                                      std::int32_t min_c, double* __restrict totB,
+                                      std::uint8_t* __restrict badB, std::uint8_t* __restrict anyB,
+                                      double* __restrict totA, std::uint8_t* __restrict badA,
+                                      std::uint8_t* __restrict anyA, const UgNoise* pq,
+                                      std::size_t leaf) noexcept {
+    if (lc <= 1) {
+        return;
+    }
+    const double hz = 1e-12 * lh;
+    const HistBin nb = check_nan ? hp[nan_bin] : HistBin{};
+    const double nq = check_nan ? nb.h : 0.0;
+    const double nh = check_nan ? static_cast<double>(nb.c) : 0.0;
+    const bool has_pq = pq != nullptr;
+    const bool welch = has_pq && pq->welch;
+    const double phi_l = (has_pq && pq->phi != nullptr) ? pq->phi[leaf] : 0.0;
+    const double d0 = has_pq ? pq->d0 : 0.0;
+    const double mu_l = (welch && pq->mu != nullptr) ? pq->mu[leaf] : 0.0;
+    auto child_q = [&](double gv, double hv, std::int32_t cv, double qv) noexcept -> double {
+        if (!has_pq) {
+            return qv;
+        }
+        const double cd = static_cast<double>(cv);
+        const double qm = exp_noise::child_q(phi_l, d0, gv, hv, cd, qv);
+        return welch ? std::max(qm, exp_brd::welch_floor_q(gv, hv, cd, qv, mu_l)) : qm;
+    };
+    auto eval_state = [&](double gv, double hv, std::int32_t cv, double qv,
+                          double& term_out) noexcept -> std::uint8_t {
+        const std::int32_t cr = lc - cv;
+        if (cv <= 0 || cr <= 0) {
+            return 0U;
+        }
+        if (cv < min_c || cr < min_c) {
+            return 2U;
+        }
+        const double hr = lh - hv;
+        if (hv < min_h || hr < min_h) {
+            return (hv <= 0.0 || hr <= hz) ? 0U : 2U;
+        }
+        if (sym_unregularized_empty_side(hv, hr, hz, lam, min_h)) {
+            return 0U;
+        }
+        const double gr = lg - gv;
+        const double qv2 = child_q(gv, hv, cv, qv);
+        const double qr = child_q(gr, hr, cr, lq - qv);
+        term_out = (gv * gv - qv2) / (hv + lam) + (gr * gr - qr) / (hr + lam) - ps;
+        return 1U;
+    };
+    auto put = [](std::uint8_t st, double term, double* tot, std::uint8_t* bad, std::uint8_t* any,
+                  std::size_t b) noexcept {
+        if (st == 1U) {
+            tot[b] += term;
+            any[b] = 1U;
+        } else if (st == 2U) {
+            bad[b] = 1U;
+        }
+    };
+    const bool nan_live = check_nan && (nb.g != 0.0 || nb.h != 0.0 || nb.c != 0);
+    double g = 0.0;
+    double q = 0.0;
+    std::int32_t c = 0;
+    double termB = 0.0;
+    double termA = 0.0;
+    std::uint8_t stB = 0U;
+    std::uint8_t stA = 0U;
+    bool have = false;
+    for (std::size_t b = 0U; b < T; ++b) {
+        const HistBin& hb = hp[b];
+        if (!have || hb.g != 0.0 || hb.h != 0.0 || hb.c != 0) {
+            g += hb.g;
+            q += hb.h;
+            c += hb.c;
+            if (lc - c <= 0) {
+                return;
+            }
+            const double h = static_cast<double>(c);
+            stB = eval_state(g, h, c, q, termB);
+            if (nan_live) {
+                stA = eval_state(g + nb.g, h + nh, c + nb.c, q + nq, termA);
+            } else {
+                stA = stB;
+                termA = termB;
+            }
+            have = true;
+        }
+        put(stB, termB, totB, badB, anyB, b);
+        if (check_nan) {
+            put(stA, termA, totA, badA, anyA, b);
+        }
+    }
+    if (check_nan) {
+        const HistBin& hb = hp[T];
+        if (!have || hb.g != 0.0 || hb.h != 0.0 || hb.c != 0) {
+            g += hb.g;
+            q += hb.h;
+            c += hb.c;
+            if (lc - c <= 0) {
+                return;
+            }
+            stB = eval_state(g, static_cast<double>(c), c, q, termB);
+        }
+        put(stB, termB, totB, badB, anyB, T);
+    }
+}
+
 // g, h, c and Q zero) leaves the prefix sums unchanged, so its states and terms are the previous
 // bin's and are not evaluated again; a leaf with an empty NaN bin has A = B (the NaN-left sums
 // equal the NaN-right ones); each side's secant information sec_h is computed once and shared by
@@ -694,6 +966,13 @@ inline void sym_accum_leaf_ugain(const HistBin* __restrict hp, const HistBin* __
                                  double* __restrict totA, std::uint8_t* __restrict badA,
                                  std::uint8_t* __restrict anyA, const UgNoise* pq = nullptr,
                                  std::size_t leaf = 0U) noexcept {
+    if (exp_fast::cfg().axisfast && qp == nullptr && pq != nullptr && !pq->welch && pq->q_raw_h &&
+        pq->phi != nullptr && pq->sh_r > 0.0) {
+        sym_accum_leaf_ugain_skipq_fast(hp, T, check_nan, nan_bin, lg, lh, lc, ps, lam, min_h,
+                                        min_c, totB, badB, anyB, totA, badA, anyA, pq->phi[leaf],
+                                        pq->sh_r, pq->sh_hcap);
+        return;
+    }
     const double sh_r = (pq != nullptr) ? pq->sh_r : 0.0;
     const double sh_hc = (pq != nullptr) ? pq->sh_hcap : 0.0;
     if (lc <= 1) {
@@ -820,7 +1099,7 @@ struct SymScanAccum {
              std::size_t nan_bin, bool check_nan, const double* leaf_g, const double* leaf_h,
              const std::int32_t* leaf_c, const double* parent_score, double lam, double min_h,
              std::int32_t min_c, const HistBin* qh = nullptr, const double* leaf_q = nullptr,
-             const UgNoise* pq = nullptr) noexcept {
+             const UgNoise* pq = nullptr, bool regq = false) noexcept {
         const std::size_t nB = check_nan ? (T + 1U) : T;
         std::memset(static_cast<void*>(totB), 0, nB * sizeof(double));
         std::memset(static_cast<void*>(badB), 0, nB);
@@ -829,6 +1108,14 @@ struct SymScanAccum {
             std::memset(static_cast<void*>(totA), 0, T * sizeof(double));
             std::memset(static_cast<void*>(badA), 0, T);
             std::memset(static_cast<void*>(anyA), 0, T);
+        }
+        if (regq) {
+            for (std::size_t l = 0; l < n_leaves; ++l) {
+                sym_accum_leaf_ugain_regq(fh + l * stride, T, check_nan, nan_bin, leaf_g[l],
+                                          leaf_h[l], leaf_c[l], leaf_q[l], parent_score[l], lam,
+                                          min_h, min_c, totB, badB, anyB, totA, badA, anyA, pq, l);
+            }
+            return;
         }
         if (qh != nullptr || pq != nullptr) {
             // MITER_EXP_UGAIN: parent_score holds the debiased parent scores. qh == nullptr with
@@ -914,7 +1201,7 @@ AxisSplitCandidate scan_sym_axis_feature(
     const double* parent_score, double total_h, double lam, double min_h, std::int32_t min_c,
     double min_gain, const Params& params, std::size_t tree_index, int level,
     double gain_floor = -std::numeric_limits<double>::infinity(), const HistBin* qh = nullptr,
-    const double* leaf_q = nullptr, const UgNoise* pq = nullptr) noexcept;
+    const double* leaf_q = nullptr, const UgNoise* pq = nullptr, bool regq = false) noexcept;
 
 CatSplitCandidate scan_sym_cat_feature(std::uint32_t f, std::uint16_t nb, std::size_t n_leaves,
                                        const HistBin* fh, const double* leaf_g,
@@ -945,7 +1232,8 @@ ObliqueSplitCandidate find_sym_oblique_split(
     const double* leaf_g, const double* leaf_h, const std::int32_t* leaf_c,
     const double* parent_score, std::size_t tree_index, int level, const Params& params,
     ObliqueScratch& scratch, SymmetricWorkspace& sym, const std::int16_t* codes_override = nullptr,
-    std::size_t n_rows_override = 0U) noexcept;
+    std::size_t n_rows_override = 0U, std::size_t depth_limit = 0U, std::size_t n_small = 0U,
+    const std::uint8_t* small_bit = nullptr) noexcept;
 
 ObliqueSplitCandidate find_sym_oblique_split_sampled(
     const Dataset& ds, const std::uint32_t* rows, std::size_t n_root, bool is_contiguous,
@@ -971,7 +1259,18 @@ void build_sym_feature_hist_group(std::size_t n_feat, const std::uint8_t* const*
                                   std::size_t depth_limit, std::size_t n_leaves,
                                   std::size_t n_small, const std::uint8_t* small_bit,
                                   SymmetricWorkspace& sym,
-                                  const std::int32_t* leaf_c = nullptr) noexcept;
+                                  const std::int32_t* leaf_c = nullptr,
+                                  bool regq = false) noexcept;
+
+// Per-tree oblique pool: 1..4 uint8_t binned code columns using dedicated obl_pool buffers.
+void build_obl_pool_hist_group(std::size_t n_feat, const std::uint8_t* const* cols,
+                               const std::size_t* strides, HistBin* const* hist_fs,
+                               HistBin* const* prev_fs, const std::uint32_t* rows,
+                               std::size_t n_root, bool is_contiguous, const LeafId* leaf_ids,
+                               const float* g_seq, const float* h_seq, std::size_t d,
+                               std::size_t depth_limit, std::size_t n_leaves, std::size_t n_small,
+                               const std::uint8_t* small_bit, SymmetricWorkspace& sym,
+                               const std::int32_t* leaf_c, bool use_sub, bool regq) noexcept;
 
 // Histograms per task (4, 2 or 1) when n_tasks histograms are spread over nt threads: the largest
 // group that does not raise the per-thread work, i.e. rounds(g) * g <= rounds(1), where

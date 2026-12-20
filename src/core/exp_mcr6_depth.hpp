@@ -38,7 +38,9 @@
 
 #include "core/exp_v41.hpp"
 #include "core/exp_lookelsewhere.hpp"
+#include "core/exp_fast.hpp"
 #include "core/exp_mcr6.hpp"
+#include "core/exp_stat_hp.hpp"
 #include "core/rng.hpp"
 
 namespace miter::exp_mcr6 {
@@ -1293,7 +1295,8 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
             }
             const std::size_t irank = 1U + inull_ge;
             if (opt.occam != 0 && ok && d >= opt.occam_from) {
-                const double tau_s = std::log(std::max(
+                double df_mult = exp_stat_hp::cfg().on ? exp_stat_hp::cfg().dfcost : 1.0;
+                const double tau_s = df_mult * std::log(std::max(
                     2.0, static_cast<double>(p_num + p_cat) * (static_cast<double>(n) - 1.0)));
                 ok = ((opt.occam == 1) ? mobs : Lo) > tau_s;
             }

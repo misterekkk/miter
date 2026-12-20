@@ -52,6 +52,7 @@
 #include <numeric>
 #include <vector>
 
+#include "core/exp_fast.hpp"
 #include "core/exp_lookelsewhere.hpp"
 #include "core/exp_noise.hpp"
 #include "core/exp_prof.hpp"
@@ -183,9 +184,44 @@ inline constexpr double kCombGlW[kCombNgl] = {
 // threshold; |r - adaptive quadrature| <= 5e-5 on 300 random configurations, notes/catcomb).
 inline constexpr double kCombKsd = 4.0;
 
+// 12-point Gauss-Legendre nodes and weights on [0, 1] for MITER_EXP_FAST=catfast.
+inline constexpr int kCombNgl12 = 12;
+inline constexpr double kCombGlU12[kCombNgl12] = {
+    0.0092196828766403782, 0.047941371814762601, 0.11504866290284765, 0.20634102285669126,
+    0.31608425050090994,   0.43738329574426554,  0.56261670425573451, 0.68391574949909006,
+    0.79365897714330869,   0.88495133709715235,  0.95205862818523745, 0.99078031712335957};
+inline constexpr double kCombGlW12[kCombNgl12] = {
+    0.02358766819325564, 0.05346966299765938, 0.08003916427167318, 0.10158371336153295,
+    0.11674626826917744, 0.12457352290670148, 0.12457352290670148, 0.11674626826917744,
+    0.10158371336153295, 0.08003916427167318, 0.05346966299765938, 0.02358766819325564};
+
 inline double log_chi2_pdf(double dof, double c) noexcept {
     const double a = 0.5 * dof;
     return -0.5 * c + (a - 1.0) * detm::log_det(c) - a * kLn2 - detm::lgamma_det(a);
+}
+
+inline double log_chi2_pdf_pre(double a, double norm_c, double c) noexcept {
+    return -0.5 * c + (a - 1.0) * detm::log_det(c) - norm_c;
+}
+
+/// Returns true if [lm, min(0, lm + ln 2)] straddles any Storey threshold (0.01, 0.05, 0.10, 0.25,
+/// 0.50). When gated (tau_a2 == 0 && tau_g2 == 0), combine_lp only changes Storey counts or a
+/// near-best candidate's -ln p.
+inline bool straddles_storey(double lm) noexcept {
+    static constexpr double kThr[5] = {
+        -4.60517018598809137, // ln(0.01)
+        -2.99573227355399099, // ln(0.05)
+        -2.30258509299404568, // ln(0.10)
+        -1.38629436111989062, // ln(0.25)
+        -0.69314718055994531, // ln(0.50)
+    };
+    const double hi = std::min(0.0, lm + kLn2);
+    for (int i = 0; i < 5; ++i) {
+        if (lm <= kThr[i] && kThr[i] <= hi) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// c with ln P(chi2_dof > c) = lp (lp < 0): bracket by doubling, then Newton on ln sf kept inside
@@ -224,7 +260,7 @@ inline double chi2_isf_log(double dof, double lp) noexcept {
 
 /// r of the nested model (see above); a negative value: the model does not apply.
 inline double comb_r(double df_a, double va, double qa, double lp1, double df_t, double vt,
-                     double qt, double lp2) noexcept {
+                     double qt, double lp2, bool fast = false) noexcept {
     const double lm = std::min(lp1, lp2);
     const double df_y = df_t - df_a;
     if (!(df_y > 0.0)) {
@@ -248,15 +284,21 @@ inline double comb_r(double df_a, double va, double qa, double lp1, double df_t,
     // int_{a1}^{b1} f_ka(x) P(Y >= b - va x) dx / p_m in the main test's chi-square units: the bulk
     // [a1, c] on plain Gauss-Legendre, the tail [c, b1] after x = c - ln(1 - u E) / lam (takes out
     // the density's exponential decay at its log-slope lam at c, the slowest rate beyond c).
+    const double ha = 0.5 * ka;
+    const double norm_a = ha * kLn2 + detm::lgamma_det(ha);
     const auto g = [&](double x) {
-        return detm::exp_det(log_chi2_pdf(ka, x) - lm + exp_a1::log_chi2_sf(ky, (b - va * x) / vy));
+        const double lpdf = fast ? log_chi2_pdf_pre(ha, norm_a, x) : log_chi2_pdf(ka, x);
+        return detm::exp_det(lpdf - lm + exp_a1::log_chi2_sf(ky, (b - va * x) / vy));
     };
+    const int ngl = fast ? kCombNgl12 : kCombNgl;
+    const double* gl_u = fast ? kCombGlU12 : kCombGlU;
+    const double* gl_w = fast ? kCombGlW12 : kCombGlW;
     const double mode = std::max(ka - 2.0, 0.0);
     const double c = std::min(b1, std::max(a1, mode + kCombKsd * std::sqrt(2.0 * ka)));
     if (c > a1) {
         double s = 0.0;
-        for (int i = 0; i < kCombNgl; ++i) {
-            s += kCombGlW[i] * g(a1 + (c - a1) * kCombGlU[i]);
+        for (int i = 0; i < ngl; ++i) {
+            s += gl_w[i] * g(a1 + (c - a1) * gl_u[i]);
         }
         r += s * (c - a1);
     }
@@ -264,22 +306,19 @@ inline double comb_r(double df_a, double va, double qa, double lp1, double df_t,
         const double lam = (ka > 2.0) ? 0.5 - (0.5 * ka - 1.0) / c : 0.5;
         const double e = -detm::expm1_det(-lam * (b1 - c));
         double s = 0.0;
-        for (int i = 0; i < kCombNgl; ++i) {
-            const double q = 1.0 - kCombGlU[i] * e;
+        for (int i = 0; i < ngl; ++i) {
+            const double q = 1.0 - gl_u[i] * e;
             const double x = c - detm::log_det(q) / lam;
-            s += kCombGlW[i] * g(x) * (e / (q * lam));
+            s += gl_w[i] * g(x) * (e / (q * lam));
         }
         r += s;
     }
     return std::min(std::max(r, 0.0), 1.0);
 }
 
-/// catanova's lp from the main test (df_a, va, qa) and the joint test (df_t, vt, qt), the joint
-/// test present. comb = false: today's Bonferroni min(0, min(lp_main, lp_all) + ln 2).
-inline double combine_lp(double df_a, double va, double qa, double df_t, double vt, double qt,
-                         bool comb) noexcept {
-    const double lp1 = (df_a > 0.0) ? exp_a1::log_chi2_sf(df_a / va, qa / va) : 0.0;
-    const double lp2 = exp_a1::log_chi2_sf(df_t / vt, qt / vt);
+/// catanova's lp from precomputed (lp1, lp2) or computed on demand.
+inline double combine_lp_pre(double df_a, double va, double qa, double lp1, double df_t, double vt,
+                             double qt, double lp2, bool comb, bool gated = false) noexcept {
     const double lm = std::min(lp1, lp2);
     if (!comb) {
         return std::min(0.0, lm + kLn2);
@@ -290,18 +329,64 @@ inline double combine_lp(double df_a, double va, double qa, double df_t, double 
     if (!(lm < 0.0)) {
         return std::min(0.0, lm + kLn2);
     }
+    const bool fast = exp_fast::cfg().catfast;
+    if (fast && gated && !straddles_storey(lm)) {
+        // When gated (tau_a2 == 0 && tau_g2 == 0), the column cannot be selected for splitting;
+        // if [lm, min(0, lm + ln 2)] does not straddle any Storey threshold, the exact ln(2-r)
+        // offset cannot change Storey counts (only max_u could differ slightly if this gated col
+        // were the global winner; guard very strong gated signals lm < -6.0 just in case).
+        if (lm > -6.0) {
+            return std::min(0.0, lm + kLn2);
+        }
+    }
     exp_prof::ScopedTimer prof_t(exp_prof::global().cat_comb_ns);
     if (exp_prof::enabled()) {
         ++exp_prof::global().cat_comb_calls;
     }
-    const double r = comb_r(df_a, va, qa, lp1, df_t, vt, qt, lp2);
+    const double r = comb_r(df_a, va, qa, lp1, df_t, vt, qt, lp2, fast);
     if (r < 0.0) {
         return std::min(0.0, lm + kLn2);
     }
     return std::min(0.0, lm + detm::log_det(2.0 - r));
 }
 
+/// catanova's lp from the main test (df_a, va, qa) and the joint test (df_t, vt, qt), the joint
+/// test present. comb = false: today's Bonferroni min(0, min(lp_main, lp_all) + ln 2).
+inline double combine_lp(double df_a, double va, double qa, double df_t, double vt, double qt,
+                         bool comb) noexcept {
+    const double lp1 = (df_a > 0.0) ? exp_a1::log_chi2_sf(df_a / va, qa / va) : 0.0;
+    const double lp2 = exp_a1::log_chi2_sf(df_t / vt, qt / vt);
+    return combine_lp_pre(df_a, va, qa, lp1, df_t, vt, qt, lp2, comb, false);
+}
+
+struct CatAnovaScratch {
+    std::vector<std::int64_t> tot_c;
+    std::vector<std::uint16_t> used;
+    std::vector<double> m_l, alpha_leaf, inv_v;
+    std::vector<double> g_cent, hh_dl;
+    std::vector<double> w_cat, g_cat;
+    std::vector<std::uint8_t> act;
+    std::vector<double> q_bin, alpha_hat;
+    std::vector<std::uint8_t> valid;
+    std::vector<int> u_cnt;
+    std::vector<double> n_cell, n_cat;
+    std::vector<double> g_shr, lg_shr;
+    std::vector<double> key, rm, cn, v, uv, vn;
+    std::vector<std::size_t> idx;
+    std::vector<double> gl_s, hl, ll, gl_raw, ul;
+    std::vector<std::int64_t> cl;
+};
+
 inline AnovaOut cat_anova_impl(const AnovaIn& in);
+
+/// Fast entry when caller already guarantees empty leaves (leaf_c <= 0) are zeroed.
+inline AnovaOut cat_anova_clean(const AnovaIn& in) {
+    exp_prof::ScopedTimer prof_t(exp_prof::global().cat_anova_ns);
+    if (exp_prof::enabled()) {
+        ++exp_prof::global().cat_anova_calls;
+    }
+    return cat_anova_impl(in);
+}
 
 /// The ANOVA over the leaves' cells. A leaf without rows (leaf_c <= 0) carries nothing: its cells
 /// are read as zeros whatever the caller's buffer holds there (the engine's histogram build never
@@ -363,13 +448,22 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
     // raw hessian, i.e. at R = 0 (for R = 0 nothing changes); the partition gain keeps R.
     const double Ra = in.score ? 0.0 : R;
     const auto at = [nb](std::size_t l, std::size_t b) { return l * nb + b; };
-    std::vector<std::int64_t> tot_c(nb, 0);
+    const bool fast_s = exp_fast::cfg().catfast;
+    thread_local CatAnovaScratch tls_sc;
+    CatAnovaScratch local_sc;
+    CatAnovaScratch& sc = fast_s ? tls_sc : local_sc;
+    auto& tot_c = sc.tot_c;
+    tot_c.assign(nb, 0);
     for (std::size_t l = 0; l < nl; ++l) {
+        if (fast_s && in.leaf_c[l] <= 0) {
+            continue;
+        }
         for (std::size_t b = 0; b < nb; ++b) {
             tot_c[b] += in.hc[at(l, b)];
         }
     }
-    std::vector<std::uint16_t> used;
+    auto& used = sc.used;
+    used.clear();
     for (std::size_t b = 0; b < nb; ++b) {
         if (tot_c[b] > 0) {
             used.push_back(static_cast<std::uint16_t>(b));
@@ -379,9 +473,12 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
     if (c_act < 2U) {
         return out;
     }
-    std::vector<double> m_l(nl);
-    std::vector<double> alpha_leaf(nl);
-    std::vector<double> inv_v(nl);
+    auto& m_l = sc.m_l;
+    auto& alpha_leaf = sc.alpha_leaf;
+    auto& inv_v = sc.inv_v;
+    m_l.resize(nl);
+    alpha_leaf.resize(nl);
+    inv_v.resize(nl);
     for (std::size_t l = 0; l < nl; ++l) {
         m_l[l] = (in.leaf_h[l] > 0.0) ? in.leaf_g[l] / std::max(in.leaf_h[l], 1e-30) : 0.0;
         alpha_leaf[l] = (in.leaf_u[l] > 0.0 && in.leaf_h[l] > 0.0)
@@ -390,9 +487,16 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
         inv_v[l] = (in.phi[l] > 0.0) ? alpha_leaf[l] / std::max(in.phi[l], 1e-30 * in.vref) : 0.0;
     }
     const std::size_t nc = nl * nb;
-    std::vector<double> g_cent(nc);
-    std::vector<double> hh_dl(nc);
+    auto& g_cent = sc.g_cent;
+    auto& hh_dl = sc.hh_dl;
+    g_cent.resize(nc);
+    hh_dl.resize(nc);
     for (std::size_t l = 0; l < nl; ++l) {
+        if (fast_s && in.leaf_c[l] <= 0) {
+            std::fill_n(g_cent.data() + l * nb, nb, 0.0);
+            std::fill_n(hh_dl.data() + l * nb, nb, 0.0);
+            continue;
+        }
         for (std::size_t b = 0; b < nb; ++b) {
             const std::size_t i = at(l, b);
             g_cent[i] = in.hg[i] - in.hh[i] * m_l[l];
@@ -404,15 +508,21 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
             }
         }
     }
-    std::vector<double> w_cat(nb, 0.0);
-    std::vector<double> g_cat(nb, 0.0);
+    auto& w_cat = sc.w_cat;
+    auto& g_cat = sc.g_cat;
+    w_cat.assign(nb, 0.0);
+    g_cat.assign(nb, 0.0);
     for (std::size_t l = 0; l < nl; ++l) {
+        if (fast_s && in.leaf_c[l] <= 0) {
+            continue;
+        }
         for (std::size_t b = 0; b < nb; ++b) {
             w_cat[b] += hh_dl[at(l, b)] * inv_v[l];
             g_cat[b] += g_cent[at(l, b)] * inv_v[l];
         }
     }
-    std::vector<std::uint8_t> act(nb, 0U);
+    auto& act = sc.act;
+    act.assign(nb, 0U);
     int c_eff = 0;
     double sum_w = 0.0;
     double sum_g = 0.0;
@@ -433,7 +543,8 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
     out.c_eff = c_eff;
     const double mu_a = sum_g / sum_w;
     double q_a = 0.0;
-    std::vector<double> q_bin(nb, 0.0); // catdf: each bin's share of Q_a
+    auto& q_bin = sc.q_bin;
+    q_bin.assign(nb, 0.0); // catdf: each bin's share of Q_a
     if (Ra > 0.0 || in.f8) {
         // Fix A2: each bin's exact self-concordant 2LL about the weighted mean (f8: also the
         // quadratic G^2 / H at Ra = 0).
@@ -468,7 +579,8 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
     const double denom_a = sum_w - sum_w2 / sum_w;
     const double tau_a2 =
         (denom_a > 0.0) ? std::max(0.0, (q_a - (static_cast<double>(c_eff) - 1.0)) / denom_a) : 0.0;
-    std::vector<double> alpha_hat(nb, 0.0);
+    auto& alpha_hat = sc.alpha_hat;
+    alpha_hat.assign(nb, 0.0);
     for (std::size_t b = 0; b < nb; ++b) {
         if (act[b] != 0U) {
             const double ba = (tau_a2 * w_cat[b]) / std::max(tau_a2 * w_cat[b] + 1.0, 1e-30);
@@ -495,9 +607,11 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
     double tau_g2 = 0.0;
     double q_g = 0.0;
     double df_g = 0.0;
-    std::vector<std::uint8_t> valid(nc, 0U);
+    auto& valid = sc.valid;
+    valid.assign(nc, 0U);
     if (nl > 1U) {
-        std::vector<int> u_cnt(nl, 0);
+        auto& u_cnt = sc.u_cnt;
+        u_cnt.assign(nl, 0);
         bool any_l = false;
         for (std::size_t l = 0; l < nl; ++l) {
             for (std::size_t b = 0; b < nb; ++b) {
@@ -583,9 +697,15 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
     double lp = 0.0;
     if (in.kappa4 > 0.0 || in.score) {
         // Pitman-Box: Var_H0(Q) = 2 df + kappa4 (sum 1 / n_c - (2 C - 1) / N).
-        std::vector<double> n_cell(nc);
-        std::vector<double> n_cat(nb, 0.0);
+        auto& n_cell = sc.n_cell;
+        auto& n_cat = sc.n_cat;
+        n_cell.resize(nc);
+        n_cat.assign(nb, 0.0);
         for (std::size_t l = 0; l < nl; ++l) {
+            if (fast_s && in.leaf_c[l] <= 0) {
+                std::fill_n(n_cell.data() + l * nb, nb, 0.0);
+                continue;
+            }
             for (std::size_t b = 0; b < nb; ++b) {
                 const std::size_t i = at(l, b);
                 // catbin: cell sizes in rows (the Pitman-Box term kappa4 / n_c is a cell's
@@ -633,7 +753,8 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
             const double vt = std::max(
                 1.0 + in.kappa4 * std::max(inv_nt, 0.0) / std::max(2.0 * df_tot, 1e-12), kVaMin);
             const double lp_all = exp_a1::log_chi2_sf(df_tot / vt, q_tot / vt);
-            lp = in.comb ? combine_lp(df_a, va, q_a_t, df_tot, vt, q_tot, true)
+            lp = in.comb ? combine_lp_pre(df_a, va, q_a_t, lp_main, df_tot, vt, q_tot, lp_all, true,
+                                          tau_a2 <= 0.0 && tau_g2 <= 0.0)
                          : std::min(0.0, std::min(lp_main, lp_all) + kLn2);
         } else {
             lp = lp_main;
@@ -642,7 +763,8 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
         const double lp_main = (df_a > 0.0) ? exp_a1::log_chi2_sf(df_a, q_a_t) : 0.0;
         if (df_g >= 1.0) {
             const double lp_all = exp_a1::log_chi2_sf(df_tot, q_tot);
-            lp = in.comb ? combine_lp(df_a, 1.0, q_a_t, df_tot, 1.0, q_tot, true)
+            lp = in.comb ? combine_lp_pre(df_a, 1.0, q_a_t, lp_main, df_tot, 1.0, q_tot, lp_all,
+                                          true, tau_a2 <= 0.0 && tau_g2 <= 0.0)
                          : std::min(0.0, std::min(lp_main, lp_all) + kLn2);
         } else {
             lp = lp_main;
@@ -658,9 +780,14 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
         return out;
     }
     // Shrunk cells.
-    std::vector<double> g_shr(nc, 0.0);
-    std::vector<double> lg_shr(nl, 0.0);
+    auto& g_shr = sc.g_shr;
+    auto& lg_shr = sc.lg_shr;
+    g_shr.assign(nc, 0.0);
+    lg_shr.assign(nl, 0.0);
     for (std::size_t l = 0; l < nl; ++l) {
+        if (fast_s && in.leaf_c[l] <= 0) {
+            continue;
+        }
         for (std::size_t b = 0; b < nb; ++b) {
             const std::size_t i = at(l, b);
             const double base = in.hh[i] * (m_l[l] + alpha_hat[b]);
@@ -672,11 +799,14 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
         }
     }
     // Order of the used bins.
-    std::vector<double> key(c_act);
+    auto& key = sc.key;
+    key.resize(c_act);
     if (in.use_svd && tau_a2 <= 1e-15 * in.vref && tau_g2 > 0.0 && nl > 1U) {
         out.svd = true;
-        std::vector<double> rm(nl * c_act);
-        std::vector<double> cn(c_act, 0.0);
+        auto& rm = sc.rm;
+        auto& cn = sc.cn;
+        rm.resize(nl * c_act);
+        cn.assign(c_act, 0.0);
         for (std::size_t l = 0; l < nl; ++l) {
             const double ml = lg_shr[l] / std::max(in.leaf_h[l], 1e-30);
             for (std::size_t k = 0; k < c_act; ++k) {
@@ -697,10 +827,13 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
                 k0 = k;
             }
         }
-        std::vector<double> v(c_act, 0.0);
+        auto& v = sc.v;
+        v.assign(c_act, 0.0);
         v[k0] = 1.0;
-        std::vector<double> uv(nl);
-        std::vector<double> vn(c_act);
+        auto& uv = sc.uv;
+        auto& vn = sc.vn;
+        uv.resize(nl);
+        vn.resize(c_act);
         for (int it = 0; it < 5; ++it) {
             double un = 0.0;
             for (std::size_t l = 0; l < nl; ++l) {
@@ -738,7 +871,8 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
             key[k] = alpha_hat[used[k]];
         }
     }
-    std::vector<std::size_t> idx(c_act);
+    auto& idx = sc.idx;
+    idx.resize(c_act);
     std::iota(idx.begin(), idx.end(), std::size_t{0});
     std::stable_sort(idx.begin(), idx.end(),
                      [&key](std::size_t a, std::size_t b) { return key[a] < key[b]; });
@@ -753,10 +887,14 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
     bool found = false;
     int best_dir = 0;
     std::size_t best_t = 0U;
-    std::vector<double> gl_s(nl);
-    std::vector<double> hl(nl);
-    std::vector<double> ll(nl);
-    std::vector<std::int64_t> cl(nl);
+    auto& gl_s = sc.gl_s;
+    auto& hl = sc.hl;
+    auto& ll = sc.ll;
+    auto& cl = sc.cl;
+    gl_s.resize(nl);
+    hl.resize(nl);
+    ll.resize(nl);
+    cl.resize(nl);
     for (int dir = 0; dir < 2; ++dir) {
         std::fill(gl_s.begin(), gl_s.end(), 0.0);
         std::fill(hl.begin(), hl.end(), 0.0);
@@ -808,8 +946,10 @@ inline AnovaOut cat_anova_impl(const AnovaIn& in) {
         // The winner's raw statistics (T_raw, nu, s, W, W_int, c_tot, c_main, h_left), once: its
         // prefix sums are formed again in the scan's order (t = 0 .. best_t), so they are the
         // numbers the scan held when it found the winner.
-        std::vector<double> gl_raw(nl, 0.0);
-        std::vector<double> ul(nl, 0.0);
+        auto& gl_raw = sc.gl_raw;
+        auto& ul = sc.ul;
+        gl_raw.assign(nl, 0.0);
+        ul.assign(nl, 0.0);
         std::fill(hl.begin(), hl.end(), 0.0);
         std::fill(ll.begin(), ll.end(), 0.0);
         std::fill(cl.begin(), cl.end(), 0);

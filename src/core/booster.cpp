@@ -17,6 +17,7 @@
 
 #include "core/ctr.hpp"
 #include "core/exp_fable.hpp"
+#include "core/exp_stat_hp.hpp"
 #include "core/exp_v41.hpp"
 #include "core/exp_keyed.hpp"
 #include "core/exp_mc.hpp"
@@ -1813,6 +1814,9 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     1.0 / (1.0 + std::exp(static_cast<double>(t) * params.learning_rate - 4.0));
                 const double amp = 1.0 / std::sqrt(1.0 + fable_sh0 / 50.0);
                 st = horizon_fade * amp;
+            }
+            if (exp_stat_hp::cfg().on) {
+                st *= exp_stat_hp::cfg().noise;
             }
             const double qt = std::clamp(ws.sym.fable_q < 0.0 ? 1.0 : ws.sym.fable_q, 0.0, 1.0);
             fable_qbar = (fable_qbar < 0.0) ? qt

@@ -231,6 +231,36 @@ struct SymmetricWorkspace {
     double brd_k4cat = 0.0;
     // MITER_EXP_BRD=catbin: the level's pooled within-leaf excess kurtosis, sign kept.
     double brd_k4bin = 0.0;
+    // MITER_EXP_FAST=pairgate: adaptive backoff across trees when pair_run(false) misses repeatedly.
+    std::size_t pair_miss_streak = 0U;
+    std::size_t pair_skip_left = 0U;
+    // MITER_EXP_FAST=oblpool / oblsmart: per-tree binned oblique projection pool + past-tree gain.
+    struct OblPoolCand {
+        std::uint8_t k = 0U;
+        std::uint32_t features[3] = {};
+        std::uint32_t num_indices[3] = {};
+        std::int16_t weights[3] = {};
+        std::int16_t fill[3] = {};
+        bool nan_fill = false;
+        bool fine = false;
+        std::uint32_t n_cuts = 0U;
+        std::int64_t pmin = 0;
+        std::int64_t range = 1;
+        std::int64_t qe[64] = {};
+        bool has_nan = false;
+    };
+    std::vector<OblPoolCand> obl_pool_cands;
+    std::vector<std::uint8_t> obl_pool_codes; // m * n (unique rows)
+    std::vector<HistBin> obl_pool_hists;      // m * max_level_leaves * 65 (for subtraction)
+    std::vector<HistBin> obl_pool_prev;       // m * max_prev_leaves * 65
+    std::vector<double> obl_feat_gain;        // p_num cumulative past-tree feature gain (oblsmart)
+    bool obl_pool_ready = false;
+    bool obl_pool_use_sub = false;
+    std::size_t obl_pool_tree = 0U;
+    bool obl_pool_valid_across = false;
+    // MITER_EXP_FAST=axisfast: fused regression Q (sum g^2) inside HistBin::h.
+    bool regq_active = false;
+    std::vector<double> regq_small_g; // unused placeholder (uses small_g directly)
     // MITER_EXP_SMALLH (research switch, off by default; needs MITER_EXP_UGAIN=pq): every
     // estimate that uses a unit's hessian sum H as its information uses the secant information
     // exp_noise::sec_h(G, H, sh_r) instead (leaf values, the debiased gains and their pooled Q,

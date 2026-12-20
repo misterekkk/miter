@@ -20,6 +20,7 @@
 #endif
 
 #include "core/categorical.hpp"
+#include "core/exp_fast.hpp"
 #include "core/rng.hpp"
 #include "core/symmetric_internal.hpp"
 #include "core/tree_learner.hpp"
@@ -633,14 +634,14 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
                            double min_gain, std::int64_t pmin, std::int64_t range, bool check_nan,
                            double& best_gain, std::int64_t& best_thr, bool& best_nan_left,
                            bool& found, const HistBin* qh = nullptr, const double* leaf_q = nullptr,
-                           const std::int64_t* qedges = nullptr,
-                           const UgNoise* pq = nullptr) noexcept {
+                           const std::int64_t* qedges = nullptr, const UgNoise* pq = nullptr,
+                           bool regq = false) noexcept {
     constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
     constexpr std::size_t kT = static_cast<std::size_t>(kObliqueBins - 1);
     constexpr std::size_t kNanBin = static_cast<std::size_t>(kObliqueBins);
     SymScanAccum acc;
     acc.run(hist, kStride, n_leaves, kT, kNanBin, check_nan, leaf_g, leaf_h, leaf_c, parent_score,
-            lam, min_h, min_c, qh, leaf_q, pq);
+            lam, min_h, min_c, qh, leaf_q, pq, regq);
 
     if (!check_nan) {
         int best_b = -1;
@@ -661,7 +662,8 @@ void scan_sym_oblique_hist(const HistBin* hist, std::size_t n_leaves, const doub
             for (int b = 0; b <= best_b; ++b) {
                 for (std::size_t l = 0; l < n_leaves; ++l) {
                     if (leaf_c[l] > 0) {
-                        const double hv = hist[l * kStride + static_cast<std::size_t>(b)].h;
+                        const HistBin& cell = hist[l * kStride + static_cast<std::size_t>(b)];
+                        const double hv = regq ? static_cast<double>(cell.c) : cell.h;
                         if (hv != 0.0) {
                             cum_hl += hv;
                         }
@@ -740,7 +742,9 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
                        const double* leaf_h, const std::int32_t* leaf_c, const double* parent_score,
                        std::size_t tree_index, int level, const Params& params,
                        ObliqueScratch& scratch, SymmetricWorkspace& sym,
-                       const std::int16_t* codes_override, std::size_t n_rows_override) noexcept {
+                       const std::int16_t* codes_override, std::size_t n_rows_override,
+                       std::size_t depth_limit, std::size_t n_small,
+                       const std::uint8_t* small_bit) noexcept {
     ObliqueSplitCandidate best;
     const std::size_t p_elig = scratch.eligible_features.size();
     if (params.m_mult <= 0 || p_elig < 2U || scratch.cur_m == 0U || n_root < 2U) {
@@ -760,6 +764,138 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
     bool all_k_le3 = true;
     bool any_has_nan = false;
     std::size_t n_used = 0U;
+
+    // MITER_EXP_FAST=oblpool / oblsmart: per-tree binned oblique projection pool + 4-way hist &
+    // subtraction across all levels. At level == 0, project and bin each of the m candidates once
+    // on the n_rows unique rows (deduplicating MCR6 C channels automatically!).
+    const bool obl_pool_mode = exp_fast::cfg().oblpool && sym.ucfg.mode > 0 &&
+                               codes_override == nullptr &&
+                               (sym.ug_skip_q || sym.regq_active) && !sym.brd.obltop;
+    const bool obl_r4_reuse =
+        exp_fast::cfg().oblr4 && obl_pool_mode && level == 0 && !sym.maxt_in_cal &&
+        !sym.raw_probe && sym.obl_pool_valid_across &&
+        !sym.obl_pool_cands.empty() && sym.obl_pool_codes.size() == sym.obl_pool_cands.size() * n_rows &&
+        tree_index > sym.obl_pool_tree && (tree_index < sym.obl_pool_tree + 4U);
+    const bool obl_smart_mode =
+        exp_fast::cfg().oblsmart && obl_pool_mode && tree_index >= 3U && p_elig > 20U &&
+        sym.obl_feat_gain.size() >= p_elig;
+    std::vector<double> smart_cum;
+    if (obl_smart_mode && level == 0) {
+        smart_cum.resize(p_elig);
+        double gsum = 0.0;
+        for (std::size_t e = 0; e < p_elig; ++e) {
+            gsum += sym.obl_feat_gain[e];
+        }
+        const double eps = std::max(gsum / static_cast<double>(p_elig), 1e-6);
+        double acc = 0.0;
+        for (std::size_t e = 0; e < p_elig; ++e) {
+            acc += sym.obl_feat_gain[e] + eps;
+            smart_cum[e] = acc;
+        }
+    }
+    if (obl_pool_mode && (level > 0 || obl_r4_reuse) && (sym.obl_pool_ready || obl_r4_reuse)) {
+        sym.obl_pool_ready = true;
+        // Reuse the pool built at level 0 of this tree (or within 4 trees under oblr4).
+        const double lam = params.lambda_l2;
+        const double min_h = params.min_sum_hessian_in_leaf;
+        const std::int32_t min_c = params.min_data_in_leaf;
+        const double min_gain = params.min_gain_to_split;
+        const int n_threads =
+            std::min(resolve_num_threads(params.n_jobs), static_cast<int>(sym.max_threads));
+        constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
+        const std::size_t hist_cap = sym.max_level_leaves * kStride;
+        const std::size_t prev_cap = sym.max_prev_leaves * kStride;
+        const std::size_t m_pool = sym.obl_pool_cands.size();
+        const UgNoise pq_lv = ug_noise_of(sym);
+        const UgNoise* pq = (pq_lv.phi != nullptr) ? &pq_lv : nullptr;
+        const double* leaf_q = sym.ug_leaf_q;
+        std::vector<ObliqueSplitCandidate> cands(m_pool);
+        const std::size_t n_groups = (m_pool + 3U) / 4U;
+        const bool par = (n_threads > 1) && (m_pool >= 2U) && (n_root * m_pool >= 32768U);
+        const bool use_sub_cfg = sym.obl_pool_use_sub && small_bit != nullptr && depth_limit > 0U &&
+                                 (level > 0 || !obl_r4_reuse ||
+                                  (sym.max_prev_leaves > 0U && depth_limit > 1U &&
+                                   sym.obl_pool_prev.size() ==
+                                       m_pool * sym.max_prev_leaves * kStride));
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 1) num_threads(n_threads) if (par)
+#endif
+        for (std::ptrdiff_t g_s = 0; g_s < static_cast<std::ptrdiff_t>(n_groups); ++g_s) {
+            const auto gidx = static_cast<std::size_t>(g_s);
+#ifdef _OPENMP
+            const auto tid = par ? static_cast<std::size_t>(omp_get_thread_num()) : 0U;
+#else
+            const std::size_t tid = 0U;
+#endif
+            const std::size_t j0 = gidx * 4U;
+            const std::size_t len = std::min<std::size_t>(4U, m_pool - j0);
+            const std::uint8_t* cols[4] = {};
+            std::size_t strides[4] = {};
+            HistBin* hist_fs[4] = {};
+            HistBin* prev_fs[4] = {};
+            std::size_t active_map[4] = {};
+            std::size_t n_act = 0U;
+            for (std::size_t gi = 0; gi < len; ++gi) {
+                const std::size_t j = j0 + gi;
+                if (sym.obl_pool_cands[j].k < 2U) {
+                    continue;
+                }
+                cols[n_act] = sym.obl_pool_codes.data() + j * n_rows;
+                strides[n_act] = kStride;
+                hist_fs[n_act] = sym.obl_pool_hists.data() + (tid * 4U + n_act) * hist_cap;
+                prev_fs[n_act] = use_sub_cfg ? (sym.obl_pool_prev.data() + j * prev_cap) : nullptr;
+                active_map[n_act] = j;
+                ++n_act;
+            }
+            if (n_act == 0U) {
+                continue;
+            }
+            build_obl_pool_hist_group(n_act, cols, strides, hist_fs, prev_fs, leaf_rows, n_root,
+                                      is_contiguous, leaf_ids, g_seq, h_seq,
+                                      static_cast<std::size_t>(level), depth_limit, n_leaves,
+                                      n_small, small_bit, sym, leaf_c, use_sub_cfg,
+                                      sym.regq_active);
+            for (std::size_t ai = 0; ai < n_act; ++ai) {
+                const std::size_t j = active_map[ai];
+                const auto& pc = sym.obl_pool_cands[j];
+                double cg = -std::numeric_limits<double>::infinity();
+                std::int64_t thr = 0;
+                bool nl = true;
+                bool found = false;
+                const bool use_qe = sym.obl_qbins || sym.brd.obl;
+                scan_sym_oblique_hist(hist_fs[ai], n_leaves, leaf_g, leaf_h, leaf_c, parent_score,
+                                      lam, min_h, min_c, min_gain, pc.pmin, pc.range, pc.has_nan,
+                                      cg, thr, nl, found, nullptr, leaf_q,
+                                      use_qe ? pc.qe : nullptr, pq, sym.regq_active);
+                if (found) {
+                    ObliqueSplitCandidate& cand = cands[j];
+                    cand.gain = cg;
+                    cand.k = pc.k;
+                    for (std::uint8_t q = 0; q < pc.k; ++q) {
+                        cand.features[q] = pc.features[q];
+                        cand.num_indices[q] = pc.num_indices[q];
+                        cand.weights[q] = pc.weights[q];
+                        cand.fill[q] = pc.fill[q];
+                    }
+                    cand.threshold = thr;
+                    cand.nan_go_left = nl;
+                    cand.valid = true;
+                    cand.n_cuts = pc.n_cuts;
+                    cand.nan_fill = pc.nan_fill;
+                    cand.fine = pc.fine;
+                }
+            }
+        }
+        for (std::size_t j = 0; j < m_pool; ++j) {
+            if (cands[j].valid && cands[j].gain > best.gain) {
+                best = cands[j];
+            }
+        }
+        return best;
+    }
+    if (obl_pool_mode && level == 0) {
+        sym.obl_pool_ready = false;
+    }
 
     // MITER_EXP_OBLW=w: cumulative history weights (s_f + 1) over the eligible features.
     const bool oblw_w = (sym.oblw & 1) != 0 && sym.oblw_score.size() >= ds.n_features();
@@ -794,7 +930,36 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
         if (k > 3) {
             all_k_le3 = false;
         }
-        if (oblw_w) {
+        if (obl_smart_mode && j >= (m / 2U)) {
+            const double tot = smart_cum[p_elig - 1U];
+            for (int q = 0; q < k; ++q) {
+                std::uint32_t e = 0U;
+                for (int tries = 0; tries < 64; ++tries) {
+                    const double u = rng.next_uniform01() * tot;
+                    e = static_cast<std::uint32_t>(
+                        std::upper_bound(smart_cum.begin(), smart_cum.end(), u) -
+                        smart_cum.begin());
+                    e = std::min<std::uint32_t>(e, static_cast<std::uint32_t>(p_elig - 1U));
+                    bool dup = false;
+                    for (int r = 0; r < q; ++r) {
+                        dup = dup || picked[r] == e;
+                    }
+                    if (!dup) {
+                        break;
+                    }
+                }
+                picked[q] = e;
+            }
+            bool distinct = true;
+            for (int q = 1; q < k; ++q) {
+                for (int r = 0; r < q; ++r) {
+                    distinct = distinct && picked[q] != picked[r];
+                }
+            }
+            if (!distinct) {
+                rng.sample_k_distinct(p_elig, static_cast<std::size_t>(k), picked);
+            }
+        } else if (oblw_w) {
             const double tot = oblw_cum[p_elig - 1U];
             for (int q = 0; q < k; ++q) {
                 std::uint32_t e = 0U;
@@ -1023,6 +1188,253 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
         return true;
     };
 
+    if (obl_pool_mode && level == 0 && all_k_le3) {
+        if (sym.maxt_in_cal || sym.raw_probe) {
+            sym.obl_pool_valid_across = false;
+        }
+        constexpr std::size_t kStride = static_cast<std::size_t>(kObliqueBins) + 1U;
+        const std::size_t hist_cap = sym.max_level_leaves * kStride;
+        const std::size_t prev_cap = sym.max_prev_leaves * kStride;
+        const std::size_t max_sub_bytes = std::size_t{64} << 20U;
+        const bool can_sub =
+            (sym.max_prev_leaves > 0U) && (depth_limit > 1U) && (small_bit != nullptr) &&
+            (m * prev_cap * sizeof(HistBin) <= max_sub_bytes);
+        sym.obl_pool_cands.assign(m, SymmetricWorkspace::OblPoolCand{});
+        sym.obl_pool_codes.resize(m * n_rows);
+        sym.obl_pool_hists.resize(sym.max_threads * 4U * hist_cap);
+        if (can_sub) {
+            sym.obl_pool_prev.resize(m * prev_cap);
+        }
+        sym.obl_pool_use_sub = can_sub;
+        const bool use_qe = sym.obl_qbins || sym.brd.obl;
+#ifdef _OPENMP
+        const int nt = ((n_threads > 1) && (m >= 2U) && (n_rows * m >= 32768U)) ? n_threads : 1;
+#else
+        const int nt = 1;
+#endif
+        constexpr std::int64_t kMissing = std::numeric_limits<std::int64_t>::min();
+        const std::size_t proj_stride = sym.ug_proj.size() / sym.max_threads;
+        const std::size_t qb_stride = sym.qb_buf.size() / (3U * sym.max_threads);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 1) num_threads(nt) if (nt > 1)
+#endif
+        for (std::ptrdiff_t js = 0; js < static_cast<std::ptrdiff_t>(m); ++js) {
+            const auto j = static_cast<std::size_t>(js);
+            const std::uint8_t k = scratch.cand_k[j];
+            if (k < 2U) {
+                continue;
+            }
+#ifdef _OPENMP
+            const auto tid = (nt > 1) ? static_cast<std::size_t>(omp_get_thread_num()) : 0U;
+#else
+            const std::size_t tid = 0U;
+#endif
+            const std::uint32_t* fn = scratch.cand_num_idx.data() + j * kObliqueMaxK;
+            const std::uint32_t* fg = scratch.cand_feat.data() + j * kObliqueMaxK;
+            const std::int16_t* w = scratch.cand_w.data() + j * kObliqueMaxK;
+            const bool nanfill = sym.brd.oblnan0;
+            const std::int16_t* col[kObliqueMaxK] = {};
+            std::int16_t fq[kObliqueMaxK] = {};
+            for (std::uint8_t q = 0; q < k; ++q) {
+                col[q] = codes + static_cast<std::size_t>(fn[q]) * n_rows;
+                fq[q] = nanfill ? sym.obl_wh.nan_fill(fn[q]) : std::int16_t{0};
+            }
+            const std::int32_t* fcol[3] = {};
+            const bool fine_c = fine_ok_for(fn, k, fcol);
+            std::int64_t* proj = sym.ug_proj.data() + tid * proj_stride;
+            std::int64_t pmin = std::numeric_limits<std::int64_t>::max();
+            std::int64_t pmax = std::numeric_limits<std::int64_t>::min();
+            std::size_t vcnt = 0U;
+            // Project n_rows unique rows ONCE (deduplicates MCR6 C channels automatically!).
+            for (std::size_t idx = 0; idx < n_rows; ++idx) {
+                std::int64_t acc = 0;
+                bool miss = false;
+                if (fine_c) {
+                    const std::int32_t cs[3] = {fcol[0][idx], fcol[1][idx],
+                                                (k == 3U) ? fcol[2][idx] : std::int32_t{0}};
+                    miss = !oblique_fine_project(cs, w, fq, k, nanfill, acc);
+                } else if (nanfill) {
+                    std::uint8_t nn = 0U;
+                    for (std::uint8_t q = 0; q < k; ++q) {
+                        std::int16_t c = col[q][idx];
+                        if (c == kQ16SignedNanCode) {
+                            ++nn;
+                            c = fq[q];
+                        }
+                        acc += static_cast<std::int64_t>(w[q]) * static_cast<std::int64_t>(c);
+                    }
+                    miss = nn == k;
+                } else {
+                    for (std::uint8_t q = 0; q < k; ++q) {
+                        const std::int16_t c = col[q][idx];
+                        miss = miss || (c == kQ16SignedNanCode);
+                        acc += static_cast<std::int64_t>(w[q]) * static_cast<std::int64_t>(c);
+                    }
+                }
+                if (miss) {
+                    proj[idx] = kMissing;
+                } else {
+                    proj[idx] = acc;
+                    pmin = std::min(pmin, acc);
+                    pmax = std::max(pmax, acc);
+                    ++vcnt;
+                }
+            }
+            const bool has_nan = (vcnt < n_rows);
+            if (vcnt < 1U || (pmin >= pmax && !has_nan)) {
+                continue;
+            }
+            auto& pc = sym.obl_pool_cands[j];
+            pc.k = k;
+            for (std::uint8_t q = 0; q < k; ++q) {
+                pc.features[q] = fg[q];
+                pc.num_indices[q] = fn[q];
+                pc.weights[q] = w[q];
+                pc.fill[q] = fq[q];
+            }
+            pc.nan_fill = nanfill;
+            pc.fine = fine_c;
+            pc.pmin = pmin;
+            pc.range = pmax - pmin + 1;
+            pc.has_nan = has_nan;
+            if (use_qe) {
+                std::int64_t* vals = sym.qb_buf.data() + tid * 3U * qb_stride;
+                std::size_t nv = 0U;
+                if (sym.brd.obl && sym.brd.obledge && vcnt > exp_obl::kEdgeSample) {
+                    const std::size_t sstride =
+                        (vcnt + exp_obl::kEdgeSample - 1U) / exp_obl::kEdgeSample;
+                    std::size_t iv = 0U;
+                    for (std::size_t idx = 0; idx < n_rows; ++idx) {
+                        const std::int64_t pv = proj[idx];
+                        if (pv != kMissing) {
+                            if (iv % sstride == 0U) {
+                                vals[nv++] = pv;
+                            }
+                            ++iv;
+                        }
+                    }
+                } else {
+                    for (std::size_t idx = 0; idx < n_rows; ++idx) {
+                        if (proj[idx] != kMissing) {
+                            vals[nv++] = proj[idx];
+                        }
+                    }
+                }
+                if (sym.brd.obl) {
+                    pc.n_cuts = static_cast<std::uint32_t>(exp_obl::obl_hybrid_edges_unsorted(
+                        vals, vals + qb_stride, nv, pmin, pmax, pc.qe, kObliqueBins));
+                } else {
+                    oblique_equal_count_edges_unsorted(vals, vals + qb_stride, nv, pmin, pmax,
+                                                       pmax + 1, pc.qe);
+                    pc.qe[kObliqueBins - 1] = pmax + 1;
+                }
+            }
+            std::uint8_t* dst = sym.obl_pool_codes.data() + j * n_rows;
+            if (use_qe) {
+                const std::int64_t* qe = pc.qe;
+                for (std::size_t idx = 0; idx < n_rows; ++idx) {
+                    const std::int64_t pv = proj[idx];
+                    dst[idx] = (pv == kMissing) ? kMissingBinSentinel
+                                                : oblique_qbin_index64(qe, pv);
+                }
+            } else {
+                FastDiv64 div;
+                div.prepare(static_cast<std::uint64_t>(pc.range));
+                for (std::size_t idx = 0; idx < n_rows; ++idx) {
+                    const std::int64_t pv = proj[idx];
+                    dst[idx] = (pv == kMissing)
+                                   ? kMissingBinSentinel
+                                   : static_cast<std::uint8_t>(div.div(
+                                         static_cast<std::uint64_t>(pv - pmin) *
+                                         static_cast<std::uint64_t>(kObliqueBins)));
+                }
+            }
+        }
+        sym.obl_pool_ready = true;
+        if (exp_fast::cfg().oblr4 && !sym.maxt_in_cal && !sym.raw_probe) {
+            sym.obl_pool_tree = tree_index;
+            sym.obl_pool_valid_across = true;
+        }
+        const UgNoise pq_lv = ug_noise_of(sym);
+        const UgNoise* pq = (pq_lv.phi != nullptr) ? &pq_lv : nullptr;
+        const double* leaf_q = sym.ug_leaf_q;
+        std::vector<ObliqueSplitCandidate> cands(m);
+        const std::size_t n_groups = (m + 3U) / 4U;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 1) num_threads(nt) if (nt > 1)
+#endif
+        for (std::ptrdiff_t g_s = 0; g_s < static_cast<std::ptrdiff_t>(n_groups); ++g_s) {
+            const auto gidx = static_cast<std::size_t>(g_s);
+#ifdef _OPENMP
+            const auto tid = (nt > 1) ? static_cast<std::size_t>(omp_get_thread_num()) : 0U;
+#else
+            const std::size_t tid = 0U;
+#endif
+            const std::size_t j0 = gidx * 4U;
+            const std::size_t len = std::min<std::size_t>(4U, m - j0);
+            const std::uint8_t* cols[4] = {};
+            std::size_t strides[4] = {};
+            HistBin* hist_fs[4] = {};
+            HistBin* prev_fs[4] = {};
+            std::size_t active_map[4] = {};
+            std::size_t n_act = 0U;
+            for (std::size_t gi = 0; gi < len; ++gi) {
+                const std::size_t j = j0 + gi;
+                if (sym.obl_pool_cands[j].k < 2U) {
+                    continue;
+                }
+                cols[n_act] = sym.obl_pool_codes.data() + j * n_rows;
+                strides[n_act] = kStride;
+                hist_fs[n_act] = sym.obl_pool_hists.data() + (tid * 4U + n_act) * hist_cap;
+                prev_fs[n_act] = can_sub ? (sym.obl_pool_prev.data() + j * prev_cap) : nullptr;
+                active_map[n_act] = j;
+                ++n_act;
+            }
+            if (n_act == 0U) {
+                continue;
+            }
+            build_obl_pool_hist_group(n_act, cols, strides, hist_fs, prev_fs, leaf_rows, n_root,
+                                      is_contiguous, leaf_ids, g_seq, h_seq, 0U, depth_limit,
+                                      n_leaves, n_small, small_bit, sym, leaf_c, can_sub,
+                                      sym.regq_active);
+            for (std::size_t ai = 0; ai < n_act; ++ai) {
+                const std::size_t j = active_map[ai];
+                const auto& pc = sym.obl_pool_cands[j];
+                double cg = -std::numeric_limits<double>::infinity();
+                std::int64_t thr = 0;
+                bool nl = true;
+                bool found = false;
+                scan_sym_oblique_hist(hist_fs[ai], n_leaves, leaf_g, leaf_h, leaf_c, parent_score,
+                                      lam, min_h, min_c, min_gain, pc.pmin, pc.range, pc.has_nan,
+                                      cg, thr, nl, found, nullptr, leaf_q,
+                                      use_qe ? pc.qe : nullptr, pq, sym.regq_active);
+                if (found) {
+                    ObliqueSplitCandidate& cand = cands[j];
+                    cand.gain = cg;
+                    cand.k = pc.k;
+                    for (std::uint8_t q = 0; q < pc.k; ++q) {
+                        cand.features[q] = pc.features[q];
+                        cand.num_indices[q] = pc.num_indices[q];
+                        cand.weights[q] = pc.weights[q];
+                        cand.fill[q] = pc.fill[q];
+                    }
+                    cand.threshold = thr;
+                    cand.nan_go_left = nl;
+                    cand.valid = true;
+                    cand.n_cuts = pc.n_cuts;
+                    cand.nan_fill = pc.nan_fill;
+                    cand.fine = pc.fine;
+                }
+            }
+        }
+        for (std::size_t j = 0; j < m; ++j) {
+            if (cands[j].valid && cands[j].gain > best.gain) {
+                best = cands[j];
+            }
+        }
+        return best;
+    }
+
     if (sym.ucfg.mode > 0) {
         // MITER_EXP_UGAIN: every candidate through the exact int64 projection (the same bins and
         // thresholds as the fast paths), with a Q histogram next to each histogram.
@@ -1173,15 +1585,36 @@ find_sym_oblique_split(const Dataset& ds, const std::uint32_t* leaf_rows, std::s
             if (use_qe) {
                 std::int64_t* vals = sym.qb_buf.data() + 3U * tid * n_root;
                 std::size_t nv = 0U;
-                for (std::size_t t = 0; t < n_root; ++t) {
-                    if (proj[t] != kMissing) {
-                        vals[nv++] = proj[t];
+                if (sym.brd.obl && sym.brd.obledge && exp_fast::cfg().axisfast &&
+                    static_cast<std::size_t>(vcnt) > exp_obl::kEdgeSample) {
+                    const std::size_t sstride =
+                        (static_cast<std::size_t>(vcnt) + exp_obl::kEdgeSample - 1U) /
+                        exp_obl::kEdgeSample;
+                    std::size_t iv = 0U;
+                    for (std::size_t t = 0; t < n_root; ++t) {
+                        const std::int64_t pv = proj[t];
+                        if (pv != kMissing) {
+                            if (iv % sstride == 0U) {
+                                vals[nv++] = pv;
+                            }
+                            ++iv;
+                        }
+                    }
+                } else {
+                    for (std::size_t t = 0; t < n_root; ++t) {
+                        if (proj[t] != kMissing) {
+                            vals[nv++] = proj[t];
+                        }
                     }
                 }
                 if (sym.brd.obl) {
                     // MITER_EXP_BRD=obledge: the edges from a row sample (all rows binned below).
                     const std::size_t ns =
-                        sym.brd.obledge ? exp_obl::obl_edge_sample(vals, nv) : nv;
+                        (sym.brd.obledge && !(exp_fast::cfg().axisfast &&
+                                              static_cast<std::size_t>(vcnt) >
+                                                  exp_obl::kEdgeSample))
+                            ? exp_obl::obl_edge_sample(vals, nv)
+                            : nv;
                     n_cuts = static_cast<std::uint32_t>(exp_obl::obl_hybrid_edges_unsorted(
                         vals, vals + n_root, ns, pmin, pmax, qe, kObliqueBins));
                 } else {

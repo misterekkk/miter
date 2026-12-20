@@ -1,0 +1,93 @@
+#pragma once
+
+// MITER_EXP_FAST (research switch, off by default; unset = bit-identical to v41_base).
+// Comma-separated tokens:
+//   all       enables catfast,pairfast,pairgate,oblpool,axisfast
+//   catfast   exp_cat: skip dead comb_r, hoist lgamma_det, 12-pt GL, reuse (lp1,lp2),
+//             thread-local ANOVA scratch, empty-leaf skip, 4-way grouped categorical histograms
+//   pairfast  exp_pair: exact s_j^2=1 minority-bit active-list screen + exp_paircat scratch reuse,
+//             row-packed (cat,cat), OpenMP under pairmt, active-list (num,cat)
+//   pairgate  adaptive exponential backoff when pair_run(false) misses repeatedly on late trees
+//   oblpool   per-tree binned oblique projection pool + 4-way hist & subtraction across levels,
+//             plus MCR6 C-channel deduplication and direct strided obledge sampling
+//   oblsmart  with oblpool: past-tree gain-guided half of oblique subspace for p_elig > 20
+//   axisfast  NEON 2-lane log1p_det/sec_h specialized ug_skip_q scan, fused reg Q in HistBin::h,
+//             prev_sets=1 when ug_skip_q, MCR6 oblique dedup, direct strided obledge sampling
+//   notrend   disable ctr=trend even if set in MITER_EXP_EBCAT (for ablation)
+
+#include <algorithm>
+#include <cstdlib>
+#include <stdexcept>
+#include <string>
+
+namespace miter::exp_fast {
+
+struct Cfg {
+    bool on = false;
+    bool catfast = false;
+    bool pairfast = false;
+    bool pairgate = false;
+    bool oblpool = false;
+    bool oblr4 = false;
+    bool oblsmart = false;
+    bool axisfast = false;
+    bool notrend = false;
+};
+
+inline Cfg parse() {
+    Cfg c;
+    const char* v = std::getenv("MITER_EXP_FAST"); // NOLINT(concurrency-mt-unsafe)
+    if (v == nullptr || *v == '\0' || std::string(v) == "0") {
+        return c;
+    }
+    const std::string s(v);
+    std::size_t pos = 0U;
+    while (pos <= s.size()) {
+        const std::size_t end = std::min(s.find(',', pos), s.size());
+        const std::string tok = s.substr(pos, end - pos);
+        if (tok == "all") {
+            c.on = true;
+            c.catfast = true;
+            c.pairfast = true;
+            c.pairgate = true;
+            c.oblpool = true;
+            c.axisfast = true;
+        } else if (tok == "catfast") {
+            c.on = true;
+            c.catfast = true;
+        } else if (tok == "pairfast") {
+            c.on = true;
+            c.pairfast = true;
+        } else if (tok == "pairgate") {
+            c.on = true;
+            c.pairgate = true;
+        } else if (tok == "oblpool") {
+            c.on = true;
+            c.oblpool = true;
+        } else if (tok == "oblr4") {
+            c.on = true;
+            c.oblpool = true;
+            c.oblr4 = true;
+        } else if (tok == "oblsmart") {
+            c.on = true;
+            c.oblsmart = true;
+        } else if (tok == "axisfast") {
+            c.on = true;
+            c.axisfast = true;
+        } else if (tok == "notrend") {
+            c.on = true;
+            c.notrend = true;
+        } else if (!tok.empty()) {
+            throw std::invalid_argument("MITER_EXP_FAST: unknown token " + tok);
+        }
+        pos = end + 1U;
+    }
+    return c;
+}
+
+inline const Cfg& cfg() {
+    static const Cfg c = parse();
+    return c;
+}
+
+} // namespace miter::exp_fast
