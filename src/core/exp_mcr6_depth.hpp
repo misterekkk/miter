@@ -1191,7 +1191,11 @@ inline ProbeResult fisher_depth(const ProbeData& pd, std::size_t K, const double
         const bool par_perms = light && n_threads > 1 && n * p_num < 20000U;
         static_cast<void>(par_perms);
         bool dloo_skip = false;
+#ifdef _OPENMP
+        auto run_draw = [&, par_perms, n_threads](std::size_t b0) {
+#else
         auto run_draw = [&](std::size_t b0) {
+#endif
             std::vector<std::size_t> ylab_l(yi);
             std::vector<double> wlab_l;
             if (w != nullptr) {

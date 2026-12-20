@@ -11,6 +11,7 @@
 // median bin.
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -193,7 +194,8 @@ inline Seed screen_fast(const Columns& cols, const std::uint8_t* bins, std::size
         double* mq_p = sc.mq.data();
         const bool par_col = mt && p >= 32U && m >= 256U;
 #pragma omp parallel for schedule(static) num_threads(nt) if (par_col)
-        for (std::size_t j = 0; j < p; ++j) {
+        for (std::ptrdiff_t js = 0; js < static_cast<std::ptrdiff_t>(p); ++js) {
+            const auto j = static_cast<std::size_t>(js);
             const std::uint8_t* col = bins + static_cast<std::size_t>(cols.feature[j]) * n;
             const std::uint8_t med = cols.med[j];
             const std::uint8_t nanb = cols.nan_bin[j];
@@ -235,7 +237,8 @@ inline Seed screen_fast(const Columns& cols, const std::uint8_t* bins, std::size
         if (par_col) {
             // Race-free bit packing by word w (each thread owns word w across all rows).
 #pragma omp parallel for schedule(static) num_threads(nt)
-            for (std::size_t w = 0; w < nw; ++w) {
+            for (std::ptrdiff_t ws = 0; ws < static_cast<std::ptrdiff_t>(nw); ++ws) {
+                const auto w = static_cast<std::size_t>(ws);
                 const std::size_t j0 = w * 64U;
                 const std::size_t j1 = std::min(p, j0 + 64U);
                 for (std::size_t j = j0; j < j1; ++j) {
@@ -269,7 +272,7 @@ inline Seed screen_fast(const Columns& cols, const std::uint8_t* bins, std::size
                     std::uint64_t word = rb[w];
                     const std::uint16_t base = static_cast<std::uint16_t>(w * 64U);
                     while (word != 0ULL) {
-                        const unsigned tz = static_cast<unsigned>(__builtin_ctzll(word));
+                        const unsigned tz = static_cast<unsigned>(std::countr_zero(word));
                         act[k_act++] = static_cast<std::uint16_t>(base + tz);
                         word &= (word - 1ULL);
                     }
@@ -496,7 +499,8 @@ inline Seed screen(const Columns& cols, const std::uint8_t* bins, std::size_t n,
         }
         sg.resize(m * p);
 #pragma omp parallel for schedule(static) num_threads(nt) if (mt && p >= 64U)
-        for (std::size_t j = 0; j < p; ++j) {
+        for (std::ptrdiff_t js = 0; js < static_cast<std::ptrdiff_t>(p); ++js) {
+            const auto j = static_cast<std::size_t>(js);
             const std::uint8_t* col = bins + static_cast<std::size_t>(cols.feature[j]) * n;
             const std::uint8_t med = cols.med[j];
             const std::uint8_t nanb = cols.nan_bin[j];
@@ -541,7 +545,8 @@ inline Seed screen(const Columns& cols, const std::uint8_t* bins, std::size_t n,
             const double* mcp = mc.data();
             const double* rgp = rg.data();
 #pragma omp parallel for schedule(dynamic, 1) num_threads(nt)
-            for (std::size_t j = 0; j < p - 1U; ++j) { // p >= 2 here
+            for (std::ptrdiff_t js = 0; js < static_cast<std::ptrdiff_t>(p - 1U); ++js) { // p >= 2 here
+                const auto j = static_cast<std::size_t>(js);
                 double* __restrict cj = clp + j * p;
                 double* __restrict vmj = vmp + j * p;
                 double* __restrict vsj = vsp + j * p;
@@ -589,7 +594,8 @@ inline Seed screen(const Columns& cols, const std::uint8_t* bins, std::size_t n,
             }
         }
 #pragma omp parallel for schedule(static) num_threads(nt) if (mt && p >= 64U)
-        for (std::size_t j = 0; j < p - 1U; ++j) { // p >= 2 here
+        for (std::ptrdiff_t js = 0; js < static_cast<std::ptrdiff_t>(p - 1U); ++js) { // p >= 2 here
+            const auto j = static_cast<std::size_t>(js);
             for (std::size_t k = j + 1U; k < p; ++k) {
                 const std::size_t i = j * p + k;
                 const double v = std::max(phi[l] * vm[i], vs[i]);
@@ -802,7 +808,8 @@ inline Columns select_columns(const Columns& cols, const std::uint8_t* bins, std
     if (n_threads > 0) {
         // MITER_EXP_BRD=pairmt: the columns over the threads, each column's leaves in order.
 #pragma omp parallel for schedule(dynamic, 8) num_threads(n_threads)
-        for (std::size_t j = 0; j < p; ++j) {
+        for (std::ptrdiff_t js = 0; js < static_cast<std::ptrdiff_t>(p); ++js) {
+            const auto j = static_cast<std::size_t>(js);
             for (std::size_t l = 0; l < n_leaves; ++l) {
                 if (!lr[l].empty()) {
                     col_leaf(l, j, gms[l]);

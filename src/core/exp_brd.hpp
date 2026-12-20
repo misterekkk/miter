@@ -118,6 +118,10 @@ struct WyCal {
 
 // The joint Westfall-Young calibration from the shadows' maxima (ac: axis / categorical / CTR,
 // ob: oblique; one entry per shadow), m_ac candidate features, m_ob oblique directions (0: none).
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wfree-nonheap-object"
+#endif
 inline WyCal wy_calibrate(const std::vector<double>& ac, const std::vector<double>& ob, double m_ac,
                           double m_ob) {
     WyCal c;
@@ -141,6 +145,9 @@ inline WyCal wy_calibrate(const std::vector<double>& ac, const std::vector<doubl
     c.c_null = c.u0 / harmonic_H(c.meff);
     return c;
 }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 // Storey's m_bar from the level's candidate log p-values (unweighted: the prototype's Poisson
 // information weights are 1 for every candidate with a few rows' information).

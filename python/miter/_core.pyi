@@ -213,6 +213,8 @@ def fit_booster(
     y_valid: NDArray[np.float64] | None = None,
     valid_sample_weight: NDArray[np.float64] | None = None,
     params: Params = ...,
+    init_score: NDArray[np.float64] | None = None,
+    eval_init_score: NDArray[np.float64] | None = None,
 ) -> TrainResult: ...
 def fit_axis_booster(
     ds: Dataset,

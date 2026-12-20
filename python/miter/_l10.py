@@ -187,7 +187,7 @@ class KernelPrior:
         self.avg = float(self.row.mean())
         div = 1.0 - self.avg
         self.a = 0.0
-        self.v = np.zeros(n)
+        self.v: np.ndarray = np.zeros(n)
         if task == "bin":
             d = float(np.mean(y))
             self.c = float(_logit(min(max(d, 1e-6), 1.0 - 1e-6)))
@@ -247,9 +247,9 @@ class KernelPrior:
     def _gram(self, U: np.ndarray, V: np.ndarray) -> np.ndarray:
         if self.w_num is not None or self.w_cat is not None:
             dist = np.zeros((len(U), self.n), dtype=np.float64)
-            if U.shape[1]:
+            if U.shape[1] and self.w_num is not None:
                 dist = (np.abs(U[:, None, :] - self.U[None, :, :]) * self.w_num[None, None, :]).sum(axis=2)
-            if V.shape[1]:
+            if V.shape[1] and self.w_cat is not None:
                 dist = dist + 0.5 * ((V[:, None, :] != self.V[None, :, :]) * self.w_cat[None, None, :]).sum(axis=2)
             C = 1.0 - dist
             return (C + C**6) * 0.5
@@ -267,13 +267,13 @@ class KernelPrior:
                 return np.broadcast_to(self.c_vec[None, :], (m, len(self.c_vec))).copy()
             U = self._coords(xn)
             V = xc[:, self.cat_act].astype(np.float64) if len(self.cat_act) else np.zeros((m, 0))
-            out = np.empty((m, self.v.shape[1]), dtype=np.float64)
+            out_mc = np.empty((m, self.v.shape[1]), dtype=np.float64)
             for s, e in self._blocks(m, U.shape[1] + V.shape[1]):
                 G = self._gram(U[s:e], V[s:e])
                 G = G - G.mean(axis=1, keepdims=True) - self.row[None, :] + self.avg
-                out[s:e] = self.c_vec[None, :] + self.a * (G @ self.v)
-            out -= out.mean(axis=1, keepdims=True)
-            return out
+                out_mc[s:e] = self.c_vec[None, :] + self.a * (G @ self.v)
+            out_mc -= out_mc.mean(axis=1, keepdims=True)
+            return out_mc
         if self.a == 0.0:
             return np.full(m, self.c)
         U = self._coords(xn)
@@ -550,7 +550,7 @@ def run(
         return None
     if task == "mc":
         y_int = y_arr.astype(np.int64)
-        if n < 4 or n_classes < 3 or int(np.bincount(y_int, minlength=n_classes).min()) < 2:
+        if n < 4 or n_classes < 3 or int(np.min(np.bincount(y_int, minlength=n_classes))) < 2:
             return None
     elif f5 and (n < 4 or (task == "bin" and min(y_arr.sum(), n - y_arr.sum()) < 2)):
         return None
@@ -558,6 +558,10 @@ def run(
     feats = _Features(X, is_cat)
     xn, xc = feats.transform(X, unknown_own=f5)
     f_a, f_b = stratified_folds(y_arr, seed, task)
+    oof_f: np.ndarray
+    oof_g: np.ndarray
+    oof_g_ard: np.ndarray | None
+    oof_c: np.ndarray
     if task == "mc":
         oof_f = np.zeros((n, n_classes), dtype=np.float64)
         oof_g = np.zeros((n, n_classes), dtype=np.float64)
@@ -685,7 +689,7 @@ def run(
                     if wsum > 0.0:
                         val_tree_loss = float(np.sum(wm * lt) / wsum)
                         val_blend_loss = float(np.sum(wm * lb) / wsum)
-                if val_tree_loss is None:
+                if val_tree_loss is None or val_blend_loss is None:
                     val_tree_loss = float(np.mean(lt))
                     val_blend_loss = float(np.mean(lb))
                 if not np.isfinite(val_blend_loss) or val_blend_loss >= val_tree_loss:

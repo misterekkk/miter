@@ -1167,9 +1167,8 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             bins[k] = col.bins.data();
             if (use_f32_ctr) {
                 hists_f32[k] = sym.ctr_group_hists_f32.data() + (tid * kGroup + k) * hist_cap_f32;
-                std::memset(hists_f32[k], 0,
-                            (sub ? n_pairs : n_leaves) * strides[k] *
-                                sizeof(SymmetricWorkspace::HistBinF32));
+                std::fill_n(hists_f32[k], (sub ? n_pairs : n_leaves) * strides[k],
+                            SymmetricWorkspace::HistBinF32{});
             } else {
                 hists[k] = sym.ctr_group_hists.data() + (tid * kGroup + k) * hist_cap;
                 std::fill_n(hists[k], (sub ? n_pairs : n_leaves) * strides[k], HistBin{});

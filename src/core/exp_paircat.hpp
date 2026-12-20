@@ -22,6 +22,7 @@
 // platform independent (sqrt is the only math function).
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -258,7 +259,7 @@ inline Result screen_fast(const exp_pair::Columns& num, const CatCols& cats,
                         std::uint64_t word = rb[w];
                         const std::size_t base = w * 64U;
                         while (word != 0ULL) {
-                            const std::size_t j = base + static_cast<std::size_t>(__builtin_ctzll(word));
+                            const std::size_t j = base + static_cast<std::size_t>(std::countr_zero(word));
                             mgp[j] += gv;
                             mup[j] += uv;
                             mqp[j] += qv;
