@@ -1331,28 +1331,38 @@ class _BaseMiterEstimator(_SklearnBase):
         l10 = _l10.tokens()
         if l10 and not getattr(self, "_l10_inner", False):
             # V4 audit: say when the switch is set but does nothing (b1, b2, f1, f5 only refine cf2's
-            # blend; the blend has no weighted form; multiclass fits never blend).
+            # blend; the blend has no weighted form; multiclass fits blend only with mc).
+            is_mc = self._objective == _core.Objective.Multiclass
             why = (
                 f"{sorted(l10 - {'cf2'})} only refine cf2's blend and cf2 is not set"
                 if "cf2" not in l10
                 else "the blend has no sample-weighted form"
-                if sw_arr is not None and self._objective != _core.Objective.Multiclass
+                if sw_arr is not None and (not is_mc or "mc" in l10)
                 else ""
             )
             if why:
                 warnings.warn(f"MITER_EXP_L10 has no effect on this fit: {why}", UserWarning, stacklevel=3)
+        allow_mc_l10 = self._objective == _core.Objective.Multiclass and "mc" in l10
         if (
             "cf2" in l10
             and _lr_scale == 1.0
             and not getattr(self, "_l10_inner", False)
             and sw_arr is None
-            and self._objective in (_core.Objective.Binary, _core.Objective.Regression)
+            and (self._objective in (_core.Objective.Binary, _core.Objective.Regression) or allow_mc_l10)
         ):
             # MITER_EXP_L10 (research switch): R6 lever 10's cross-fitted kernel blend (_l10.py).
-            task = "bin" if self._objective == _core.Objective.Binary else "reg"
+            task = (
+                "bin"
+                if self._objective == _core.Objective.Binary
+                else ("mc" if self._objective == _core.Objective.Multiclass else "reg")
+            )
+            n_cls_l10 = len(self.classes_) if task == "mc" else 0
             self._v41_outer_k = int(result.raw_depth)  # MITER_EXP_V41=l10k (research)
-            self._l10 = _l10.run(self, task, X, y, y_arr, list(ds.is_categorical)[: _check_input_X(X, name='L10')[1]], eval_set, l10,
-                                 categorical_feature=categorical_feature, eval_sample_weight=eval_sample_weight)
+            self._l10 = _l10.run(
+                self, task, X, y, y_arr, list(ds.is_categorical)[: _check_input_X(X, name='L10')[1]],
+                eval_set, l10, categorical_feature=categorical_feature,
+                eval_sample_weight=eval_sample_weight, n_classes=n_cls_l10,
+            )
             self.l10_info_: dict[str, Any] = {
                 k: v for k, v in (self._l10 or {}).items() if k not in ("feats", "prior")
             }

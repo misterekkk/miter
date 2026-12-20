@@ -1507,7 +1507,7 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
     std::array<double, 3> u_obs = st->u;
     std::array<SymSplitChoice, 3> w_obs = st->win;
     for (std::size_t j = 0; j < cap && have_obs; ++j) {
-        const int B = (j == 0U) ? 39 : 19;
+        const int B = (j == 0U || exp_fast::cfg().rawb39) ? 39 : 19;
         const std::size_t max_rank =
             static_cast<std::size_t>(std::floor(raw_alpha * static_cast<double>(B + 1)));
         std::copy_n(sym.leaf_ids.data(), n_root, ids.begin());

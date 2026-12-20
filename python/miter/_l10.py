@@ -29,7 +29,8 @@ import numpy as np
 
 _TOKENS = ("cf2", "b1", "b2", "f1", "f5")
 # Research tokens outside "all" (prereg arms): g0 = the trees' own gate (V4 audit #2, notes/bug_triage_v4/REPORT_2.md).
-_EXTRA = ("g0",)
+# mc = multiclass Laplace-kernel blend; ard = tree-gain ARD feature-weighted kernel blend (chosen vs uniform by OOF loss).
+_EXTRA = ("g0", "mc", "ard")
 N_CAP = 1000
 LR_INNER = 0.15
 
@@ -146,12 +147,26 @@ def _take(X: Any, idx: np.ndarray) -> Any:
 
 class KernelPrior:
     """JOIN kernel K = (C + C^6) / 2, C = 1 - (L1 numeric rank distance + 0.5 #unequal codes) /
-    max(1, p_active); centred by the training column means, each row's mean and the grand mean.
+    max(1, p_active) (or weighted by tree-ARD weights summing to 1); centred by the training column
+    means, each row's mean and the grand mean.
     Binary: GP-Laplace-style prior G = logit(d) + a Kc_q v, (I + a h Kc) v = y - d, a = pi^2 /
-    (3 div), h = d (1 - d). Regression: kernel ridge with the intercept-aware LOO choice of a on
-    {0} + 29 log-spaced values in [1e-3, 100], G = mean y + a Kc_q v."""
+    (3 div), h = d (1 - d).
+    Multiclass: K-class Laplace prior G_c = c_c + a Kc_q v_c, (I + a h_c Kc) v_c = I(y=c) - p_c,
+    solved simultaneously via one eigendecomposition of Kc.
+    Regression: kernel ridge with the intercept-aware LOO choice of a on {0} + 29 log-spaced values
+    in [1e-3, 100], G = mean y + a Kc_q v."""
 
-    def __init__(self, xn: np.ndarray, xc: np.ndarray, y: np.ndarray, task: str, f1: bool) -> None:
+    def __init__(
+        self,
+        xn: np.ndarray,
+        xc: np.ndarray,
+        y: np.ndarray,
+        task: str,
+        f1: bool,
+        n_classes: int = 0,
+        num_weights: np.ndarray | None = None,
+        cat_weights: np.ndarray | None = None,
+    ) -> None:
         n = len(y)
         self.task = task
         self.num_act = np.flatnonzero(np.ptp(xn, axis=0) > 0) if xn.shape[1] else np.zeros(0, dtype=int)
@@ -159,6 +174,9 @@ class KernelPrior:
         self.sorted = [np.sort(xn[:, j]) for j in self.num_act]
         self.n = n
         self.p = max(1, len(self.num_act) + len(self.cat_act))
+        self.w_num = np.asarray(num_weights, dtype=np.float64) if num_weights is not None else None
+        self.w_cat = np.asarray(cat_weights, dtype=np.float64) if cat_weights is not None else None
+        self.c_vec: np.ndarray | None = None
         self.U = self._coords(xn)
         self.V = xc[:, self.cat_act].astype(np.float64) if len(self.cat_act) else np.zeros((n, 0))
         K = np.empty((n, n))
@@ -181,6 +199,26 @@ class KernelPrior:
             A[np.diag_indices(n)] += 1.0
             # The prototype solves by CG (rtol 1e-7, <= 500 steps); n <= 1000: an exact solve.
             self.v = np.linalg.solve(A, y - d)
+        elif task == "mc":
+            y_int = y.astype(np.int64)
+            k_cls = int(n_classes)
+            p_c = np.clip(np.bincount(y_int, minlength=k_cls) / float(n), 1e-6, 1.0 - 1e-6)
+            c_vec = np.log(p_c)
+            self.c_vec = c_vec - float(c_vec.mean())
+            self.c = 0.0
+            if div <= 1e-12:
+                self.v = np.zeros((n, k_cls), dtype=np.float64)
+                return
+            self.a = math.pi**2 / (3.0 * div)
+            Kc = K - self.row[None, :] - self.row[:, None] + self.avg
+            lam, Ue = np.linalg.eigh(0.5 * (Kc + Kc.T))
+            lam = np.maximum(lam, 0.0)
+            v_mc = np.empty((n, k_cls), dtype=np.float64)
+            for c_idx in range(k_cls):
+                h_c = float(p_c[c_idx] * (1.0 - p_c[c_idx]))
+                r_c = (y_int == c_idx).astype(np.float64) - float(p_c[c_idx])
+                v_mc[:, c_idx] = Ue @ ((Ue.T @ r_c) / (1.0 + self.a * h_c * lam))
+            self.v = v_mc
         else:
             self.c = float(np.mean(y))
             if div <= 1e-12:
@@ -206,6 +244,14 @@ class KernelPrior:
         return [(s, min(s + step, m)) for s in range(0, m, step)]
 
     def _gram(self, U: np.ndarray, V: np.ndarray) -> np.ndarray:
+        if self.w_num is not None or self.w_cat is not None:
+            dist = np.zeros((len(U), self.n), dtype=np.float64)
+            if U.shape[1]:
+                dist = (np.abs(U[:, None, :] - self.U[None, :, :]) * self.w_num[None, None, :]).sum(axis=2)
+            if V.shape[1]:
+                dist = dist + 0.5 * ((V[:, None, :] != self.V[None, :, :]) * self.w_cat[None, None, :]).sum(axis=2)
+            C = 1.0 - dist
+            return (C + C**6) * 0.5
         dist = np.abs(U[:, None, :] - self.U[None, :, :]).sum(axis=2) if U.shape[1] else np.zeros((len(U), self.n))
         if V.shape[1]:
             dist = dist + 0.5 * (V[:, None, :] != self.V[None, :, :]).sum(axis=2)
@@ -214,6 +260,19 @@ class KernelPrior:
 
     def predict(self, xn: np.ndarray, xc: np.ndarray) -> np.ndarray:
         m = len(xn)
+        if self.task == "mc":
+            assert self.c_vec is not None
+            if self.a == 0.0:
+                return np.broadcast_to(self.c_vec[None, :], (m, len(self.c_vec))).copy()
+            U = self._coords(xn)
+            V = xc[:, self.cat_act].astype(np.float64) if len(self.cat_act) else np.zeros((m, 0))
+            out = np.empty((m, self.v.shape[1]), dtype=np.float64)
+            for s, e in self._blocks(m, U.shape[1] + V.shape[1]):
+                G = self._gram(U[s:e], V[s:e])
+                G = G - G.mean(axis=1, keepdims=True) - self.row[None, :] + self.avg
+                out[s:e] = self.c_vec[None, :] + self.a * (G @ self.v)
+            out -= out.mean(axis=1, keepdims=True)
+            return out
         if self.a == 0.0:
             return np.full(m, self.c)
         U = self._coords(xn)
@@ -224,6 +283,34 @@ class KernelPrior:
             G = G - G.mean(axis=1, keepdims=True) - self.row[None, :] + self.avg
             out[s:e] = self.c + self.a * (G @ self.v)
         return out
+
+
+def _tree_ard_weights(
+    est_tree: Any,
+    is_cat: list[bool],
+    xn: np.ndarray,
+    xc: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Smooth Bayesian ARD weights from a fitted tree's gain importances (zero leakage: caller
+    passes the inner-fold tree for OOF and the full tree for test)."""
+    imp = getattr(est_tree, "feature_importances_gain_", None)
+    if imp is None:
+        return None
+    imp = np.asarray(imp, dtype=np.float64)
+    if imp.size != len(is_cat) or not (imp.sum() > 0.0):
+        return None
+    p_all = max(len(is_cat), 1)
+    w_all = (np.maximum(imp, 0.0) / float(imp.sum())) + (0.5 / float(p_all))
+    num_act = np.flatnonzero(np.ptp(xn, axis=0) > 0) if xn.shape[1] else np.zeros(0, dtype=int)
+    cat_act = np.flatnonzero(np.ptp(xc, axis=0) > 0) if xc.shape[1] else np.zeros(0, dtype=int)
+    num_cols = [j for j, c in enumerate(is_cat) if not c]
+    cat_cols = [j for j, c in enumerate(is_cat) if c]
+    wn = w_all[[num_cols[k] for k in num_act]] if len(num_act) else np.zeros(0, dtype=np.float64)
+    wc = w_all[[cat_cols[k] for k in cat_act]] if len(cat_act) else np.zeros(0, dtype=np.float64)
+    s = float(wn.sum() + wc.sum())
+    if not (s > 0.0):
+        return None
+    return wn / s, wc / s
 
 
 def _logit(p: float) -> float:
@@ -270,6 +357,26 @@ def stratified_folds(y: np.ndarray, seed: int, task: str) -> tuple[np.ndarray, n
         f1 = np.concatenate([p1[: len(p1) // 2], p0[: len(p0) // 2]])
         f2 = np.concatenate([p1[len(p1) // 2 :], p0[len(p0) // 2 :]])
         return f1, f2
+    if task == "mc":
+        y_int = y.astype(np.int64)
+        a_parts: list[np.ndarray] = []
+        b_parts: list[np.ndarray] = []
+        n_a = n_b = 0
+        for c_val in np.unique(y_int):
+            pc = rng.permutation(np.where(y_int == c_val)[0])
+            half = len(pc) // 2
+            lo, hi = pc[:half], pc[half:]
+            if len(hi) > len(lo) and n_a < n_b:
+                a_parts.append(hi)
+                b_parts.append(lo)
+                n_a += len(hi)
+                n_b += len(lo)
+            else:
+                a_parts.append(lo)
+                b_parts.append(hi)
+                n_a += len(lo)
+                n_b += len(hi)
+        return np.concatenate(a_parts), np.concatenate(b_parts)
     order = np.argsort(y, kind="mergesort")
     a: list[int] = []
     b: list[int] = []
@@ -323,10 +430,99 @@ def blend_weight_safe(f: np.ndarray, g: np.ndarray, y: np.ndarray) -> float:
     return float(grid @ (p / p.sum()))
 
 
+def _log_softmax(z: np.ndarray) -> np.ndarray:
+    zm = z - z.max(axis=1, keepdims=True)
+    return zm - np.log(np.exp(zm).sum(axis=1, keepdims=True))
+
+
+def blend_weight_mc(f: np.ndarray, diff: np.ndarray, y_int: np.ndarray) -> float:
+    """Exact 1D convex root of multiclass OOF log-loss derivative on [0, 0.5]."""
+    n = len(y_int)
+    rows = np.arange(n)
+
+    def deriv(w: float) -> float:
+        p = np.exp(_log_softmax(f + w * diff))
+        p[rows, y_int] -= 1.0
+        return float(np.sum(p * diff))
+
+    if deriv(0.0) >= 0.0:
+        return 0.0
+    if deriv(0.5) <= 0.0:
+        return 0.5
+    lo, hi = 0.0, 0.5
+    for _ in range(100):
+        mid = 0.5 * (lo + hi)
+        if deriv(mid) < 0.0:
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo < 1e-14:
+            break
+    return 0.5 * (lo + hi)
+
+
 def _row_loss(task: str, y: np.ndarray, z: np.ndarray) -> np.ndarray:
     if task == "bin":
         return np.logaddexp(0.0, z) - y * z
+    if task == "mc":
+        ls = _log_softmax(z)
+        return -ls[np.arange(len(y)), y.astype(np.int64)]
     return (y - z) ** 2
+
+
+def _eval_blend(
+    task: str,
+    y_arr: np.ndarray,
+    oof_f: np.ndarray,
+    oof_g: np.ndarray,
+    toks: set[str],
+    n_classes: int,
+) -> tuple[float, float, float, float, np.ndarray]:
+    """Compute (w, r, t_diff, mean_loss, diff_dir) for one OOF kernel prediction."""
+    n = len(y_arr)
+    vref = 1.0
+    if task == "bin":
+        d = float(np.mean(y_arr))
+        p_oof = _sigmoid(oof_f)
+        r = float(min(1.0, float(np.mean(p_oof * (1.0 - p_oof))) / max(1e-12, d * (1.0 - d))))
+        cand = oof_f + r * (oof_g - oof_f)
+        w = blend_weight_root(oof_f, cand, y_arr) if "b2" in toks else blend_weight_safe(oof_f, cand, y_arr)
+        diff_dir = cand - oof_f
+    elif task == "mc":
+        y_int = y_arr.astype(np.int64)
+        p_bar = np.bincount(y_int, minlength=n_classes) / float(n)
+        p_oof = np.exp(_log_softmax(oof_f))
+        r = float(
+            min(
+                1.0,
+                float(np.mean(1.0 - np.sum(p_oof * p_oof, axis=1)))
+                / max(1e-12, float(1.0 - np.sum(p_bar * p_bar))),
+            )
+        )
+        diff_dir = r * (oof_g - oof_f)
+        w = blend_weight_mc(oof_f, diff_dir, y_int)
+    else:
+        r = 1.0
+        diff_dir = oof_g - oof_f
+        den = float(diff_dir @ diff_dir)
+        vy = float(np.var(y_arr))
+        vref = vy if vy > 0.0 and math.isfinite(vy) else 1.0
+        w = (
+            float(np.clip((y_arr - oof_f) @ diff_dir / max(den, 1e-18 * vref), 0.0, 0.5))
+            if den > 1e-18 * vref
+            else 0.0
+        )
+    l0 = _row_loss(task, y_arr, oof_f)
+    if w > 0.0:
+        lw = _row_loss(task, y_arr, oof_f + w * diff_dir)
+        dl = lw - l0
+        se = float(np.std(dl, ddof=1)) / math.sqrt(max(n, 1))
+        t_diff = -float(np.mean(dl)) / se if se > 1e-15 * (1.0 if task != "reg" else vref) else 0.0
+        mean_loss = float(np.mean(lw))
+    else:
+        t_diff = 0.0
+        mean_loss = float(np.mean(l0))
+    return float(w), float(r), float(t_diff), mean_loss, diff_dir
 
 
 def run(
@@ -340,25 +536,37 @@ def run(
     toks: set[str],
     categorical_feature: Any = "infer",
     eval_sample_weight: Any = None,
+    n_classes: int = 0,
 ) -> dict[str, Any] | None:
-    """Cross-fitted blend for a fitted scalar estimator; returns the state stored as est._l10 (None:
+    """Cross-fitted blend for a fitted estimator; returns the state stored as est._l10 (None:
     the lever did not run). Inner fits are clones of `est` (same parameters and random_state)."""
     if getattr(est, "_fit_keyed", False):  # fit(groups= / time=): no row cross-fitting (SPEC)
         return None
     n = len(y_arr)
     f5 = "f5" in toks
+    use_ard_opt = "ard" in toks
     if n > N_CAP:
         return None
-    if f5 and (n < 4 or (task == "bin" and min(y_arr.sum(), n - y_arr.sum()) < 2)):
+    if task == "mc":
+        y_int = y_arr.astype(np.int64)
+        if n < 4 or n_classes < 3 or int(np.bincount(y_int, minlength=n_classes).min()) < 2:
+            return None
+    elif f5 and (n < 4 or (task == "bin" and min(y_arr.sum(), n - y_arr.sum()) < 2)):
         return None
     seed = int(est.random_state) if est.random_state is not None else 0
     feats = _Features(X, is_cat)
     xn, xc = feats.transform(X, unknown_own=f5)
-    full = KernelPrior(xn, xc, y_arr, task, "f1" in toks)
     f_a, f_b = stratified_folds(y_arr, seed, task)
-    oof_f = np.zeros(n)
-    oof_g = np.zeros(n)
-    oof_c = np.zeros(n)  # g0: the constant model fitted on the other half
+    if task == "mc":
+        oof_f = np.zeros((n, n_classes), dtype=np.float64)
+        oof_g = np.zeros((n, n_classes), dtype=np.float64)
+        oof_g_ard = np.zeros((n, n_classes), dtype=np.float64) if use_ard_opt else None
+        oof_c = np.zeros((n, n_classes), dtype=np.float64)
+    else:
+        oof_f = np.zeros(n)
+        oof_g = np.zeros(n)
+        oof_g_ard = np.zeros(n) if use_ard_opt else None
+        oof_c = np.zeros(n)  # g0: the constant model fitted on the other half
     best_full = int(est.best_iteration_)
     inner_k: list[int] = []  # MITER_EXP_V41 diagnostics: the inner fits' RAW depths
     for tr, ho in ((f_a, f_b), (f_b, f_a)):
@@ -394,34 +602,34 @@ def run(
         if task == "bin":
             d_tr = float(np.clip(np.mean(ytr), 0.5 / len(tr), 1.0 - 0.5 / len(tr)))
             oof_c[ho] = math.log(d_tr / (1.0 - d_tr))
+        elif task == "mc":
+            p_tr = np.clip(np.bincount(ytr.astype(np.int64), minlength=n_classes) / float(len(tr)), 1e-6, 1.0 - 1e-6)
+            lc = np.log(p_tr)
+            oof_c[ho] = lc - float(lc.mean())
         else:
             oof_c[ho] = float(np.mean(ytr))
         fk = _Features(Xtr, is_cat)
         xn_tr, xc_tr = fk.transform(Xtr, unknown_own=f5)
         xn_ho, xc_ho = fk.transform(_take(X, ho), unknown_own=f5)
-        kp = KernelPrior(xn_tr, xc_tr, y_arr[tr], task, "f1" in toks)
+        kp = KernelPrior(xn_tr, xc_tr, y_arr[tr], task, "f1" in toks, n_classes=n_classes)
         oof_g[ho] = kp.predict(xn_ho, xc_ho)
-    if task == "bin":
-        d = float(np.mean(y_arr))
-        p_oof = _sigmoid(oof_f)
-        r = float(min(1.0, float(np.mean(p_oof * (1.0 - p_oof))) / max(1e-12, d * (1.0 - d))))
-        cand = oof_f + r * (oof_g - oof_f)
-        w = blend_weight_root(oof_f, cand, y_arr) if "b2" in toks else blend_weight_safe(oof_f, cand, y_arr)
-        diff_dir = cand - oof_f
-    else:
-        r = 1.0
-        diff_dir = oof_g - oof_f
-        den = float(diff_dir @ diff_dir)
-        # #57 (V4 triage): the floors on y-unit squares scale with Var(y) (1 for a constant target),
-        # so the blend on y * s is the blend on y.
-        vy = float(np.var(y_arr))
-        vref = vy if vy > 0.0 and math.isfinite(vy) else 1.0
-        w = float(np.clip((y_arr - oof_f) @ diff_dir / max(den, 1e-18 * vref), 0.0, 0.5)) if den > 1e-18 * vref else 0.0
-    t_diff = 0.0
-    if w > 0.0:
-        dl = _row_loss(task, y_arr, oof_f + w * diff_dir) - _row_loss(task, y_arr, oof_f)
-        se = float(np.std(dl, ddof=1)) / math.sqrt(max(n, 1))
-        t_diff = -float(np.mean(dl)) / se if se > 1e-15 * (1.0 if task == "bin" else vref) else 0.0
+        if use_ard_opt and oof_g_ard is not None:
+            aw = _tree_ard_weights(inner, is_cat, xn_tr, xc_tr)
+            if aw is not None:
+                kp_a = KernelPrior(
+                    xn_tr, xc_tr, y_arr[tr], task, "f1" in toks,
+                    n_classes=n_classes, num_weights=aw[0], cat_weights=aw[1],
+                )
+                oof_g_ard[ho] = kp_a.predict(xn_ho, xc_ho)
+            else:
+                oof_g_ard[ho] = oof_g[ho]
+    w, r, t_diff, loss_unif, _ = _eval_blend(task, y_arr, oof_f, oof_g, toks, n_classes)
+    ard_used = False
+    if use_ard_opt and oof_g_ard is not None:
+        w_a, r_a, t_a, loss_ard, _ = _eval_blend(task, y_arr, oof_f, oof_g_ard, toks, n_classes)
+        if loss_ard < loss_unif:
+            w, r, t_diff = w_a, r_a, t_a
+            ard_used = True
     accepted = bool(w > 0.0 and t_diff > 1.0)
     # g0 (research token, V4 audit #2): the blend is calibrated against the cross-fitted trees, so the trees must
     # first beat the constant model by the gate's own rule (t > 1 on the per-row loss differences). On pure
@@ -430,11 +638,25 @@ def run(
     if "g0" in toks:
         dc = _row_loss(task, y_arr, oof_f) - _row_loss(task, y_arr, oof_c)
         sc = float(np.std(dc, ddof=1)) / math.sqrt(max(n, 1))
-        floor = 1e-15 * (1.0 if task == "bin" else float(np.var(y_arr)) or 1.0)
+        floor = 1e-15 * (1.0 if task != "reg" else float(np.var(y_arr)) or 1.0)
         t_trees = -float(np.mean(dc)) / sc if sc > floor else 0.0
         accepted = accepted and t_trees > 1.0
-    state = dict(w_raw=float(w), w=float(w) if accepted else 0.0, r=r, t_diff=float(t_diff), accepted=accepted,
-                 feats=feats if accepted else None, prior=full if accepted else None, f5=f5, a=float(full.a))
+    full: KernelPrior | None = None
+    if accepted:
+        aw_full = _tree_ard_weights(est, is_cat, xn, xc) if ard_used else None
+        if aw_full is None:
+            ard_used = False
+        full = KernelPrior(
+            xn, xc, y_arr, task, "f1" in toks, n_classes=n_classes,
+            num_weights=aw_full[0] if aw_full is not None else None,
+            cat_weights=aw_full[1] if aw_full is not None else None,
+        )
+    state: dict[str, Any] = dict(
+        w_raw=float(w), w=float(w) if accepted else 0.0, r=r, t_diff=float(t_diff), accepted=accepted,
+        feats=feats if accepted else None, prior=full, f5=f5, a=float(full.a) if full is not None else 0.0,
+    )
+    if use_ard_opt:
+        state["ard_used"] = bool(ard_used)
     if "g0" in toks:
         state["t_trees"] = float(t_trees)
     if os.environ.get("MITER_EXP_V41", "") not in ("", "0"):
@@ -461,17 +683,24 @@ def to_json(state: dict[str, Any]) -> str:
 
     f: _Features = state["feats"]
     p: KernelPrior = state["prior"]
+    prior_d: dict[str, Any] = {
+        "task": p.task, "n": p.n, "p": p.p, "a": p.a, "c": p.c, "avg": p.avg,
+        "num_act": [int(j) for j in p.num_act], "cat_act": [int(j) for j in p.cat_act],
+        "sorted": [s.tolist() for s in p.sorted], "U": p.U.tolist(), "V": p.V.tolist(),
+        "row": p.row.tolist(), "v": p.v.tolist(),
+    }
+    if p.c_vec is not None:
+        prior_d["c_vec"] = p.c_vec.tolist()
+    if p.w_num is not None:
+        prior_d["w_num"] = p.w_num.tolist()
+    if p.w_cat is not None:
+        prior_d["w_cat"] = p.w_cat.tolist()
     out = {
         "version": _STATE_VERSION,
         "w": state["w"], "r": state["r"], "f5": bool(state["f5"]),
-        "info": {k: state[k] for k in ("w_raw", "t_diff", "accepted", "a", "t_trees") if k in state},
+        "info": {k: state[k] for k in ("w_raw", "t_diff", "accepted", "a", "t_trees", "ard_used") if k in state},
         "features": {"is_cat": f.is_cat, "med": f.med, "dicts": f.dicts},
-        "prior": {
-            "task": p.task, "n": p.n, "p": p.p, "a": p.a, "c": p.c, "avg": p.avg,
-            "num_act": [int(j) for j in p.num_act], "cat_act": [int(j) for j in p.cat_act],
-            "sorted": [s.tolist() for s in p.sorted], "U": p.U.tolist(), "V": p.V.tolist(),
-            "row": p.row.tolist(), "v": p.v.tolist(),
-        },
+        "prior": prior_d,
     }
     return json.dumps(out, separators=(",", ":"))
 
@@ -491,6 +720,9 @@ def from_json(text: str) -> dict[str, Any]:
     p = KernelPrior.__new__(KernelPrior)
     p.task, p.n, p.p = q["task"], int(q["n"]), int(q["p"])
     p.a, p.c, p.avg = float(q["a"]), float(q["c"]), float(q["avg"])
+    p.c_vec = np.asarray(q["c_vec"], dtype=np.float64) if "c_vec" in q else None
+    p.w_num = np.asarray(q["w_num"], dtype=np.float64) if "w_num" in q else None
+    p.w_cat = np.asarray(q["w_cat"], dtype=np.float64) if "w_cat" in q else None
     p.num_act = np.asarray(q["num_act"], dtype=int)
     p.cat_act = np.asarray(q["cat_act"], dtype=int)
     p.sorted = [np.asarray(s, dtype=np.float64) for s in q["sorted"]]

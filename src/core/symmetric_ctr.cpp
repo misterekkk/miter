@@ -441,6 +441,86 @@ inline void fill_ctr_hists_small(std::size_t n_small, const std::uint32_t* s_row
     }
 }
 
+/// As fill_ctr_hists using 12-byte HistBinF32 (float g, float h, int32 c) for L1-friendly CTR.
+template <std::size_t NG>
+inline void fill_ctr_hists_f32(std::size_t n_root, bool is_contiguous, const std::uint32_t* rows,
+                               const LeafId* leaf_ids, const float* g_seq, const float* h_seq,
+                               const std::uint8_t* const* bins_in, const std::size_t* strides_in,
+                               SymmetricWorkspace::HistBinF32* const* hists_in) noexcept {
+    const std::uint8_t* bins[NG];
+    std::size_t strides[NG];
+    SymmetricWorkspace::HistBinF32* hists[NG];
+    for (std::size_t k = 0; k < NG; ++k) {
+        bins[k] = bins_in[k];
+        strides[k] = strides_in[k];
+        hists[k] = hists_in[k];
+    }
+    for (std::size_t t = 0; t < n_root; ++t) {
+        const std::size_t r = is_contiguous ? t : rows[t];
+        const std::size_t leaf = leaf_ids[t];
+        const float gv = g_seq[t];
+        const float hv = h_seq[t];
+        for (std::size_t k = 0; k < NG; ++k) {
+            SymmetricWorkspace::HistBinF32& hb = hists[k][leaf * strides[k] + bins[k][r]];
+            hb.g += gv;
+            hb.h += hv;
+            hb.c += 1;
+        }
+    }
+}
+
+template <std::size_t NG>
+inline void fill_ctr_hists_small_f32(std::size_t n_small, const std::uint32_t* s_rows,
+                                     const LeafId* s_pairs, const float* s_g, const float* s_h,
+                                     std::size_t ng_rt, const std::uint8_t* const* bins_in,
+                                     const std::size_t* strides_in,
+                                     SymmetricWorkspace::HistBinF32* const* hists_in) noexcept {
+    constexpr std::size_t kMax = (NG > 0U) ? NG : MITER_CTR_GROUP;
+    const std::size_t ng = (NG > 0U) ? NG : ng_rt;
+    const std::uint8_t* bins[kMax];
+    std::size_t strides[kMax];
+    SymmetricWorkspace::HistBinF32* hists[kMax];
+    for (std::size_t k = 0; k < ng; ++k) {
+        bins[k] = bins_in[k];
+        strides[k] = strides_in[k];
+        hists[k] = hists_in[k];
+    }
+    for (std::size_t s = 0; s < n_small; ++s) {
+        const std::size_t r = s_rows[s];
+        const std::size_t pr = s_pairs[s];
+        const float gv = s_g[s];
+        const float hv = s_h[s];
+        for (std::size_t k = 0; k < ng; ++k) {
+            SymmetricWorkspace::HistBinF32& hb = hists[k][pr * strides[k] + bins[k][r]];
+            hb.g += gv;
+            hb.h += hv;
+            hb.c += 1;
+        }
+    }
+}
+
+inline void reconstruct_sym_hist_from_small_f32(SymmetricWorkspace::HistBinF32* hist_f,
+                                                const SymmetricWorkspace::HistBinF32* prev_f,
+                                                const std::uint8_t* small_bit, std::size_t n_pairs,
+                                                std::size_t stride) noexcept {
+    for (std::size_t p = n_pairs; p > 0U; --p) {
+        const std::size_t pp = p - 1U;
+        const std::size_t sb = small_bit[pp];
+        const std::size_t small_l = 2U * pp + sb;
+        const std::size_t large_l = 2U * pp + (1U - sb);
+        const SymmetricWorkspace::HistBinF32* src_small = hist_f + pp * stride;
+        const SymmetricWorkspace::HistBinF32* __restrict src_prev = prev_f + pp * stride;
+        SymmetricWorkspace::HistBinF32* dst_small = hist_f + small_l * stride;
+        SymmetricWorkspace::HistBinF32* dst_large = hist_f + large_l * stride;
+        for (std::size_t b = 0U; b < stride; ++b) {
+            const SymmetricWorkspace::HistBinF32 sh = src_small[b];
+            const SymmetricWorkspace::HistBinF32 ph = src_prev[b];
+            dst_small[b] = sh;
+            dst_large[b] = SymmetricWorkspace::HistBinF32{ph.g - sh.g, ph.h - sh.h, ph.c - sh.c};
+        }
+    }
+}
+
 CtrSplitCandidate
 find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_cat,
                    const std::vector<CtrProjection>& used_projs, const LeafId* leaf_ids,
@@ -716,40 +796,60 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
     // column is fixed within a tree, since the permutation is fixed per tree). Jobs with one
     // are built from the small children only, the large = parent - small. Jobs are grouped apart.
     const std::size_t n_pairs = n_leaves / 2U;
+    const bool use_f32_ctr = exp_fast::cfg().ctrfast2 && !(sym.brd_vref >= 1e25);
+    const bool prev_ok_f32 = prev_ok && sym.ctr_prev_f32_valid;
+    const bool prev_ok_f64 = prev_ok && !sym.ctr_prev_f32_valid;
+    sym.ctr_prev_f32_valid = false;
     std::vector<const HistBin*> prev_of(jobs.size(), nullptr);
-    if (prev_ok) {
+    std::vector<const SymmetricWorkspace::HistBinF32*> prev_of_f32(jobs.size(), nullptr);
+    if (use_f32_ctr ? prev_ok_f32 : prev_ok_f64) {
         for (const std::size_t ji : live) {
             const CtrScoreJob& job = jobs[ji];
             const std::size_t stride = job.col->borders.size() + 1U;
             auto match = [&](const SymmetricWorkspace::CtrLevelHist& e) noexcept {
-                return !e.hist.empty() && e.kind == job.kind && e.prior_id == job.prior_id &&
-                       e.stride == stride && e.hist.size() == n_pairs * stride &&
-                       e.proj == cand_projs[job.proj_idx];
+                const bool ok_buf =
+                    use_f32_ctr ? (e.f32_len == n_pairs * stride)
+                                : (!e.hist.empty() && e.hist.size() == n_pairs * stride);
+                return ok_buf && e.kind == job.kind && e.prior_id == job.prior_id &&
+                       e.stride == stride && e.proj == cand_projs[job.proj_idx];
             };
+            const SymmetricWorkspace::CtrLevelHist* found = nullptr;
             if (ji < sym.ctr_prev.size() && match(sym.ctr_prev[ji])) {
-                prev_of[ji] = sym.ctr_prev[ji].hist.data();
-                continue;
+                found = &sym.ctr_prev[ji];
+            } else {
+                for (const auto& e : sym.ctr_prev) {
+                    if (match(e)) {
+                        found = &e;
+                        break;
+                    }
+                }
             }
-            for (const auto& e : sym.ctr_prev) {
-                if (match(e)) {
-                    prev_of[ji] = e.hist.data();
-                    break;
+            if (found != nullptr) {
+                if (use_f32_ctr) {
+                    prev_of_f32[ji] = sym.ctr_prev_f32_buf.data() + found->f32_off;
+                } else {
+                    prev_of[ji] = found->hist.data();
                 }
             }
         }
     }
     // Jobs without a previous histogram first, then those with one, each in job order.
-    const std::size_t n_live_full = static_cast<std::size_t>(
-        std::stable_partition(live.begin(), live.end(),
-                              [&](std::size_t ji) noexcept { return prev_of[ji] == nullptr; }) -
-        live.begin());
+    const std::size_t n_live_full = static_cast<std::size_t>(std::stable_partition(
+        live.begin(), live.end(),
+        [&](std::size_t ji) noexcept {
+            return use_f32_ctr ? (prev_of_f32[ji] == nullptr) : (prev_of[ji] == nullptr);
+        }) - live.begin());
     // This level's histograms are kept for the next one if they fit the budget.
     constexpr std::size_t kCtrKeepBytes = std::size_t{128} << 20U;
     bool keep = depth + 1U < depth_limit;
+    std::size_t total_f32_bins = 0U;
     if (keep) {
         std::size_t bytes = 0U;
         for (const std::size_t ji : live) {
-            bytes += n_leaves * (jobs[ji].col->borders.size() + 1U) * sizeof(HistBin);
+            const std::size_t nbins = n_leaves * (jobs[ji].col->borders.size() + 1U);
+            total_f32_bins += nbins;
+            bytes += nbins * (use_f32_ctr ? sizeof(SymmetricWorkspace::HistBinF32)
+                                          : sizeof(HistBin));
         }
         keep = bytes <= kCtrKeepBytes;
     }
@@ -761,7 +861,23 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             e.kind = jobs[ji].kind;
             e.prior_id = jobs[ji].prior_id;
             e.stride = jobs[ji].col->borders.size() + 1U;
-            e.hist.clear();
+            e.f32_off = 0U;
+            e.f32_len = 0U;
+            if (use_f32_ctr) {
+                e.hist.clear();
+            } else {
+                e.hist.clear();
+            }
+        }
+        if (use_f32_ctr) {
+            sym.ctr_cur_f32_buf.resize(total_f32_bins);
+            std::size_t off = 0U;
+            for (const std::size_t ji : live) {
+                const std::size_t nbins = n_leaves * (jobs[ji].col->borders.size() + 1U);
+                sym.ctr_cur[ji].f32_off = off;
+                sym.ctr_cur[ji].f32_len = nbins;
+                off += nbins;
+            }
         }
     }
 
@@ -777,10 +893,23 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
     const std::size_t n_live_sub = live.size() - n_live_full;
     const std::size_t n_groups = n_groups_full + (n_live_sub + group - 1U) / group;
     const int group_threads = (n_threads > 1 && n_groups >= 2U) ? n_threads : 1;
-    const std::size_t need = static_cast<std::size_t>(group_threads) * kGroup * hist_cap;
-    if (sym.ctr_group_hists.size() < need) {
-        sym.ctr_group_hists.resize(need);
+    std::size_t max_stride_f32 = 1U;
+    if (use_f32_ctr) {
+        for (const std::size_t ji : live) {
+            max_stride_f32 = std::max(max_stride_f32, jobs[ji].col->borders.size() + 1U);
+        }
+        const std::size_t hist_cap_f32 = sym.max_level_leaves * max_stride_f32;
+        const std::size_t need_f32 = static_cast<std::size_t>(group_threads) * kGroup * hist_cap_f32;
+        if (sym.ctr_group_hists_f32.size() < need_f32) {
+            sym.ctr_group_hists_f32.resize(need_f32);
+        }
+    } else {
+        const std::size_t need = static_cast<std::size_t>(group_threads) * kGroup * hist_cap;
+        if (sym.ctr_group_hists.size() < need) {
+            sym.ctr_group_hists.resize(need);
+        }
     }
+    const std::size_t hist_cap_f32 = sym.max_level_leaves * max_stride_f32;
 
     std::vector<CtrSplitCandidate> job_results(jobs.size());
     auto score_group = [&](std::size_t gi, std::size_t tid) {
@@ -789,16 +918,65 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
         const std::size_t j_end = sub ? live.size() : n_live_full;
         const std::size_t ng = std::min(group, j_end - j0);
         HistBin* hists[kGroup] = {};
+        SymmetricWorkspace::HistBinF32* hists_f32[kGroup] = {};
         const std::uint8_t* bins[kGroup] = {};
         std::size_t strides[kGroup] = {};
         for (std::size_t k = 0; k < ng; ++k) {
             const CtrCachedCol& col = *jobs[live[j0 + k]].col;
             strides[k] = col.borders.size() + 1U;
-            hists[k] = sym.ctr_group_hists.data() + (tid * kGroup + k) * hist_cap;
             bins[k] = col.bins.data();
-            std::fill_n(hists[k], (sub ? n_pairs : n_leaves) * strides[k], HistBin{});
+            if (use_f32_ctr) {
+                hists_f32[k] = sym.ctr_group_hists_f32.data() + (tid * kGroup + k) * hist_cap_f32;
+                std::memset(hists_f32[k], 0,
+                            (sub ? n_pairs : n_leaves) * strides[k] *
+                                sizeof(SymmetricWorkspace::HistBinF32));
+            } else {
+                hists[k] = sym.ctr_group_hists.data() + (tid * kGroup + k) * hist_cap;
+                std::fill_n(hists[k], (sub ? n_pairs : n_leaves) * strides[k], HistBin{});
+            }
         }
-        if (sub) {
+        if (use_f32_ctr) {
+            if (sub) {
+                const std::uint32_t* s_rows = sym.small_rows.data();
+                const LeafId* s_pairs = sym.small_pairs.data();
+                if (ng == kGroup) {
+                    fill_ctr_hists_small_f32<kGroup>(n_small, s_rows, s_pairs, sym.small_g.data(),
+                                                     sym.small_h.data(), ng, bins, strides,
+                                                     hists_f32);
+                } else {
+                    fill_ctr_hists_small_f32<0U>(n_small, s_rows, s_pairs, sym.small_g.data(),
+                                                 sym.small_h.data(), ng, bins, strides, hists_f32);
+                }
+                for (std::size_t k = 0; k < ng; ++k) {
+                    reconstruct_sym_hist_from_small_f32(hists_f32[k], prev_of_f32[live[j0 + k]],
+                                                        small_bit, n_pairs, strides[k]);
+                }
+            } else if (ng == kGroup) {
+                fill_ctr_hists_f32<kGroup>(n_root, is_contiguous, rows, leaf_ids, g_seq, h_seq,
+                                           bins, strides, hists_f32);
+            } else {
+                for (std::size_t t = 0; t < n_root; ++t) {
+                    const std::size_t r = is_contiguous ? t : rows[t];
+                    const std::size_t leaf = leaf_ids[t];
+                    const float gv = g_seq[t];
+                    const float hv = h_seq[t];
+                    for (std::size_t k = 0; k < ng; ++k) {
+                        SymmetricWorkspace::HistBinF32& hb =
+                            hists_f32[k][leaf * strides[k] + bins[k][r]];
+                        hb.g += gv;
+                        hb.h += hv;
+                        hb.c += 1;
+                    }
+                }
+            }
+            if (keep) {
+                for (std::size_t k = 0; k < ng; ++k) {
+                    const auto& e = sym.ctr_cur[live[j0 + k]];
+                    std::memcpy(sym.ctr_cur_f32_buf.data() + e.f32_off, hists_f32[k],
+                                e.f32_len * sizeof(SymmetricWorkspace::HistBinF32));
+                }
+            }
+        } else if (sub) {
             const std::uint32_t* s_rows = sym.small_rows.data();
             const LeafId* s_pairs = sym.small_pairs.data();
             if (ng == kGroup) {
@@ -829,7 +1007,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                 }
             }
         }
-        if (keep) {
+        if (keep && !use_f32_ctr) {
             for (std::size_t k = 0; k < ng; ++k) {
                 sym.ctr_cur[live[j0 + k]].hist.assign(hists[k], hists[k] + n_leaves * strides[k]);
             }
@@ -888,6 +1066,7 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
                                   n_leaves, strides[k], qbufs[k].data(), sym.ug_g2_us);
             }
         }
+        thread_local std::vector<HistBin> tls_conv;
         for (std::size_t k = 0; k < ng; ++k) {
             const std::size_t ji = live[j0 + k];
             const CtrScoreJob& job = jobs[ji];
@@ -898,6 +1077,16 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
             const auto nb = static_cast<std::uint16_t>(col.borders.size());
             const std::size_t stride = strides[k];
             const HistBin* hist_f = hists[k];
+            if (use_f32_ctr) {
+                const std::size_t nbins = n_leaves * stride;
+                tls_conv.resize(nbins);
+                const SymmetricWorkspace::HistBinF32* src = hists_f32[k];
+                for (std::size_t i = 0U; i < nbins; ++i) {
+                    tls_conv[i] = HistBin{static_cast<double>(src[i].g),
+                                          static_cast<double>(src[i].h), src[i].c};
+                }
+                hist_f = tls_conv.data();
+            }
 
             double denom = 1.0;
             const double reg = params.ctr_model_size_reg;
@@ -1077,6 +1266,12 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
 
     if (keep) {
         sym.ctr_prev.swap(sym.ctr_cur);
+        if (use_f32_ctr) {
+            sym.ctr_prev_f32_buf.swap(sym.ctr_cur_f32_buf);
+            sym.ctr_prev_f32_valid = true;
+        } else {
+            sym.ctr_prev_f32_valid = false;
+        }
         sym.ctr_prev_tree = tree_index;
         sym.ctr_prev_depth = depth;
     }

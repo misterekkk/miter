@@ -80,11 +80,14 @@ struct SymmetricWorkspace {
         std::uint8_t prior_id = 0;
         std::size_t stride = 0;
         std::vector<HistBin> hist;
+        std::size_t f32_off = 0;
+        std::size_t f32_len = 0;
     };
     std::vector<CtrLevelHist> ctr_prev;
     std::vector<CtrLevelHist> ctr_cur;
     std::size_t ctr_prev_tree = static_cast<std::size_t>(-1);
     std::size_t ctr_prev_depth = static_cast<std::size_t>(-1);
+    bool ctr_prev_f32_valid = false;
     AlignedBuffer<HistBin> oblique_thread_hists;
     // MITER_EXP_OBL_QBINS (research switch, off by default; notes/binning/AMENDMENT_1.md): the
     // oblique threshold search bins each candidate projection into kObliqueBins equal-count bins
@@ -272,6 +275,10 @@ struct SymmetricWorkspace {
     std::vector<HistBinF32> prev_hists_f32;
     std::vector<HistBinF32> obl_pool_hists_f32;
     std::vector<HistBinF32> obl_pool_prev_f32;
+    // MITER_EXP_FAST=ctrfast2: compact max_stride f32 CTR buffers + flat prev/cur storage.
+    std::vector<HistBinF32> ctr_group_hists_f32;
+    std::vector<HistBinF32> ctr_prev_f32_buf;
+    std::vector<HistBinF32> ctr_cur_f32_buf;
     bool f32hist_active = false;
     // MITER_EXP_SMALLH (research switch, off by default; needs MITER_EXP_UGAIN=pq): every
     // estimate that uses a unit's hessian sum H as its information uses the secant information

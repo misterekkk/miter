@@ -19,7 +19,10 @@
 //             + Pade [2/2] fast NEON sec_h for x <= 1.0
 //   ctrfast   cached trend shrinkage & fast ug_skip_q scan in symmetric_ctr.cpp
 //   pairfast2 single-pass fused (cat,cat) accumulation + 1-pass exp_pair::select_columns
+//   rawb39    use B=39 (rank <= 2/40, same alpha=0.05) at all levels j >= 0 in raw_select
+//   ctrfast2  compact max_stride f32 CTR histograms + flat prev/cur storage (L1-friendly)
 //   turbo     enables all,rawfast,f32hist,ctrfast,pairfast2
+//   turbo2    enables turbo,rawb39,ctrfast2
 //   notrend   disable ctr=trend even if set in MITER_EXP_EBCAT (for ablation)
 
 #include <algorithm>
@@ -43,6 +46,8 @@ struct Cfg {
     bool f32hist = false;
     bool ctrfast = false;
     bool pairfast2 = false;
+    bool rawb39 = false;
+    bool ctrfast2 = false;
 };
 
 inline Cfg parse() {
@@ -74,6 +79,25 @@ inline Cfg parse() {
             c.f32hist = true;
             c.ctrfast = true;
             c.pairfast2 = true;
+        } else if (tok == "turbo2") {
+            c.on = true;
+            c.catfast = true;
+            c.pairfast = true;
+            c.pairgate = true;
+            c.oblpool = true;
+            c.axisfast = true;
+            c.rawfast = true;
+            c.f32hist = true;
+            c.ctrfast = true;
+            c.pairfast2 = true;
+            c.rawb39 = true;
+            c.ctrfast2 = true;
+        } else if (tok == "rawb39") {
+            c.on = true;
+            c.rawb39 = true;
+        } else if (tok == "ctrfast2") {
+            c.on = true;
+            c.ctrfast2 = true;
         } else if (tok == "rawfast") {
             c.on = true;
             c.rawfast = true;
