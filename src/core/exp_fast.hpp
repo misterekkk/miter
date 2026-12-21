@@ -27,6 +27,11 @@
 //   hsfix     exact unbiased Inv-chi2 posterior mean + preserved tau_int_hier in exp_brd.hpp
 //   light     cross-platform SIMD (NEON/AVX2) + exact algorithmic speedups in fisher_depth,
 //             mcr6_leaves, direct HistBinF32 scan, sparse-leaf skip, and wy_shadows a1_pen pruning
+//   lunit_local local leaf Fisher unit prior in exp_brd::tree_posterior (binary only)
+//   obl05     use whitening eps=0.05 instead of 1e-3 in exp_obl::code_weights
+//   ctrcombo  raise CTR combo partner cap to 12 in symmetric_ctr.cpp
+//   ctr3      allow 3-way CTR combinations when n >= 2000 (with ctrcombo)
+//   rawj1     gentler alpha_j1=0.15 at level j==1 in raw_select (anti small-sample stump collapse)
 //   turbo     enables all,rawfast,f32hist,ctrfast,pairfast2
 //   turbo2    enables turbo,rawb39,ctrfast2
 //   turbo3    enables turbo,ctrfast2,rawcent,light
@@ -60,6 +65,11 @@ struct Cfg {
     bool ctrfix_eb = false;
     bool hsfix = false;
     bool light = false;
+    bool lunit_local = false;
+    bool obl05 = false;
+    bool ctrcombo = false;
+    bool ctr3 = false;
+    bool rawj1 = false;
 };
 
 inline Cfg parse() {
@@ -121,6 +131,21 @@ inline Cfg parse() {
         } else if (tok == "light") {
             c.on = true;
             c.light = true;
+        } else if (tok == "lunit_local") {
+            c.on = true;
+            c.lunit_local = true;
+        } else if (tok == "obl05") {
+            c.on = true;
+            c.obl05 = true;
+        } else if (tok == "ctrcombo") {
+            c.on = true;
+            c.ctrcombo = true;
+        } else if (tok == "ctr3") {
+            c.on = true;
+            c.ctr3 = true;
+        } else if (tok == "rawj1") {
+            c.on = true;
+            c.rawj1 = true;
         } else if (tok == "rawb39") {
             c.on = true;
             c.rawb39 = true;

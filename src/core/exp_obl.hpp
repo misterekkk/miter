@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "core/exp_fast.hpp"
 #include "core/oblique.hpp"
 
 namespace miter::exp_obl {
@@ -141,7 +142,8 @@ inline void whiten_direction(const double* R, const double* u, int k, double eps
 inline void code_weights(const double* R, const double* u, int k, const double* sd,
                          double* w) noexcept {
     double wz[3];
-    whiten_direction(R, u, k, kWhitenEps, kEigenFloor, wz);
+    const double eps = exp_fast::cfg().obl05 ? 0.05 : kWhitenEps;
+    whiten_direction(R, u, k, eps, kEigenFloor, wz);
     for (int q = 0; q < k; ++q) {
         w[q] = wz[q] / sd[q];
     }

@@ -1326,18 +1326,22 @@ class _BaseMiterEstimator(_SklearnBase):
         self.val_loss_ = list(result.valid_loss)
         _exp_step_attributes(self, result)
         self._l10 = None
-        if hasattr(self, "l10_info_"):
-            delattr(self, "l10_info_")
+        self._hyb: dict[str, Any] | None = None
+        for a in ("l10_info_", "hyb_info_"):
+            if hasattr(self, a):
+                delattr(self, a)
         l10 = _l10.tokens()
-        if l10 and not getattr(self, "_l10_inner", False):
+        hyb_on = bool(l10 & {"hyb2", "hyb3", "hyb4"})
+        if l10 and not getattr(self, "_l10_inner", False) and not getattr(self, "_hyb_inner", False):
             # V4 audit: say when the switch is set but does nothing (b1, b2, f1, f5 only refine cf2's
             # blend; the blend has no weighted form; multiclass fits blend only with mc).
             is_mc = self._objective == _core.Objective.Multiclass
+            l10_only = l10 - {"hyb2", "hyb3", "hyb4", "tau2"}
             why = (
-                f"{sorted(l10 - {'cf2'})} only refine cf2's blend and cf2 is not set"
-                if "cf2" not in l10
+                f"{sorted(l10_only - {'cf2'})} only refine cf2's blend and cf2 is not set"
+                if l10_only and "cf2" not in l10_only
                 else "the blend has no sample-weighted form"
-                if sw_arr is not None and (not is_mc or "mc" in l10)
+                if l10_only and sw_arr is not None and (not is_mc or "mc" in l10_only)
                 else ""
             )
             if why:
@@ -1347,6 +1351,7 @@ class _BaseMiterEstimator(_SklearnBase):
             "cf2" in l10
             and _lr_scale == 1.0
             and not getattr(self, "_l10_inner", False)
+            and not getattr(self, "_hyb_inner", False)
             and sw_arr is None
             and (self._objective in (_core.Objective.Binary, _core.Objective.Regression) or allow_mc_l10)
         ):
@@ -1365,6 +1370,28 @@ class _BaseMiterEstimator(_SklearnBase):
             )
             self.l10_info_: dict[str, Any] = {
                 k: v for k, v in (self._l10 or {}).items() if k not in ("feats", "prior")
+            }
+        if (
+            hyb_on
+            and _lr_scale == 1.0
+            and not getattr(self, "_l10_inner", False)
+            and not getattr(self, "_hyb_inner", False)
+            and sw_arr is None
+            and eval_set
+        ):
+            task_h = (
+                "bin"
+                if self._objective == _core.Objective.Binary
+                else ("mc" if self._objective == _core.Objective.Multiclass else "reg")
+            )
+            n_cls_h = len(self.classes_) if task_h == "mc" else 0
+            self._hyb = _l10.run_hybrid(
+                self, task_h, X, y, y_arr, list(ds.is_categorical)[: _check_input_X(X, name='HYB')[1]],
+                eval_set, l10, categorical_feature=categorical_feature,
+                eval_sample_weight=eval_sample_weight, n_classes=n_cls_h,
+            )
+            self.hyb_info_: dict[str, Any] = {
+                k: v for k, v in (self._hyb or {}).items() if k not in ("lw_est", "feats", "nys_priors")
             }
         if keys is not None:
             # fit(groups=) / fit(time=): which nulls used the projected (keyed) draws.
@@ -1467,6 +1494,12 @@ class _BaseMiterEstimator(_SklearnBase):
                 )
                 return raw
             raw = _l10.apply(state, X, np.asarray(raw, dtype=np.float64))
+        hyb = getattr(self, "_hyb", None)
+        if hyb is not None and hyb.get("accepted"):
+            n_iter = 0 if num_iteration is None else int(num_iteration)
+            if n_iter > 0 and n_iter < model.n_rounds:
+                return raw
+            raw = _l10.apply_hybrid(hyb, X, np.asarray(raw, dtype=np.float64))
         return raw
 
     def _predict_raw_trees(self, X: Any, num_iteration: int | None = None) -> NDArray[np.float64]:

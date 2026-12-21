@@ -1596,8 +1596,9 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
     std::array<SymSplitChoice, 3> w_obs = st->win;
     for (std::size_t j = 0; j < cap && have_obs; ++j) {
         const int B = (j == 0U || exp_fast::cfg().rawb39) ? 39 : 19;
+        const double eff_alpha = (exp_fast::cfg().rawj1 && j == 1U) ? 0.15 : raw_alpha;
         const std::size_t max_rank =
-            static_cast<std::size_t>(std::floor(raw_alpha * static_cast<double>(B + 1)));
+            static_cast<std::size_t>(std::floor(eff_alpha * static_cast<double>(B + 1)));
         std::copy_n(sym.leaf_ids.data(), n_root, ids.begin());
         // Positions grouped by parent (stable: position order within a parent).
         std::vector<std::uint32_t> order(n_root);
@@ -1722,7 +1723,7 @@ static std::size_t raw_select(const Dataset& ds, const float* g, const float* h,
                 w_obs = st->win;
             }
         }
-        const bool ok = legal && E > 0.0 && static_cast<double>(rank) <= raw_alpha * (B + 1);
+        const bool ok = legal && E > 0.0 && static_cast<double>(rank) <= eff_alpha * (B + 1);
         // MITER_EXP_V41=rawlog: the interaction test of level j's split with the levels above it
         // (parents = the level's leaves, sides = its split), on the constant-start gradients.
         exp_v41::Inter itr;
@@ -5401,7 +5402,8 @@ Tree grow_symmetric_tree(const Dataset& ds, const float* g, const float* h, cons
                 exp_brd::tree_posterior(K, leaf_g.data() + o, leaf_h.data() + o, heff.data() + o,
                                         phi_f.data() + o, cnt.data() + o, sym.brd_lunit,
                                         c_unit_eff, r2, tm, ti, pm.data() + o,
-                                        pp.data() + o, post.data() + o, 0, sym.brd_vref);
+                                        pp.data() + o, post.data() + o, 0, sym.brd_vref,
+                                        exp_fast::cfg().lunit_local && sym.brd_obj == 1);
             }
         }
         const int obj = (train_scores != nullptr || sym.brd_obj == 2) ? sym.brd_obj : 0;

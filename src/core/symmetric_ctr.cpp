@@ -798,13 +798,16 @@ find_sym_ctr_split(const Dataset& ds, const std::vector<std::uint32_t>& active_c
         }
     }
     if (depth >= 1U && eff_max_cplx >= 2) {
-        const auto max_cplx = static_cast<std::size_t>(eff_max_cplx);
+        const auto max_cplx = static_cast<std::size_t>(
+            (exp_fast::cfg().ctr3 && n >= 2000U) ? std::max(eff_max_cplx, 3) : eff_max_cplx);
         // Combination partners: every active categorical feature, or the ctr_max_combo_partners
         // with the most split gain so far (an unbounded search costs as many CTR columns as
         // projections x features: 600+ per level on 60 categorical features).
         std::vector<std::uint32_t> partners(active_cat.begin(), active_cat.end());
-        const auto max_partners =
-            static_cast<std::size_t>(std::max(params.ctr_max_combo_partners, 0));
+        auto max_partners = static_cast<std::size_t>(std::max(params.ctr_max_combo_partners, 0));
+        if (exp_fast::cfg().ctrcombo && max_partners > 0U) {
+            max_partners = std::max<std::size_t>(max_partners, 12U);
+        }
         if (max_partners > 0U && partners.size() > max_partners) {
             const auto& gain = state.cat_split_gain;
             const auto rank = [&](std::uint32_t a, std::uint32_t b) {

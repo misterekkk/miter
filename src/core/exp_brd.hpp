@@ -499,7 +499,7 @@ inline void tree_posterior(std::size_t K, const double* G, const double* H, cons
                            const double* phi, const double* c, double l_unit, double c_unit,
                            double tau_root2, const double* tau_main2, const double* tau_int2,
                            double* pm, double* pp, double* post, int raw_mode = 0,
-                           double vref = 1.0) {
+                           double vref = 1.0, bool local_lunit = false) {
     // vref: the target's variance scale (regression: Var(y), so that the floors below act alike
     // at any scale of y; classification 1). The floors are on variances (tau^2, the posterior
     // variance) in units of vref and on precisions in units of 1 / vref (#57, V4 triage).
@@ -539,7 +539,11 @@ inline void tree_posterior(std::size_t K, const double* G, const double* H, cons
             return;
         }
         for (std::size_t l = 0; l < L; ++l) {
-            const double lam_unit = (valid[l] != 0) ? c_unit * l_unit / phi[l] : 0.0;
+            const double l_eff =
+                local_lunit
+                    ? std::min(l_unit, std::max(H[l] / std::max(c[l], 1.0), 0.02 * l_unit))
+                    : l_unit;
+            const double lam_unit = (valid[l] != 0) ? c_unit * l_eff / phi[l] : 0.0;
             const bool fin = std::isfinite(pp_raw[l]);
             const double pp_fin = fin ? pp_raw[l] : 0.0;
             const double pp_tot = fin ? pp_fin + lam_unit : kInf;

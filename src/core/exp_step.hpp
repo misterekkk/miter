@@ -276,10 +276,11 @@ private:
 };
 
 /// Off; Snr: the per-round rule of StepController; Refit: no per-round change, the Python estimator
-/// refits once at twice the learning rate when the fit was still improving at the round limit.
-enum class StepMode : int { Off = 0, Snr = 1, Refit = 2 };
+/// refits once at twice the learning rate when the fit was still improving at the round limit;
+/// Snr2: SNR annealing up to min(0.25, 4 * base) in high-signal phases, annealing down to base/4.
+enum class StepMode : int { Off = 0, Snr = 1, Refit = 2, Snr2 = 3 };
 
-/// MITER_EXP_STEP: Off (unset, "" or "0"), "snr" or "refit".
+/// MITER_EXP_STEP: Off (unset, "" or "0"), "snr", "snr2" or "refit".
 inline StepMode step_mode_from_env() {
     const char* v = std::getenv("MITER_EXP_STEP"); // NOLINT(concurrency-mt-unsafe)
     if (v == nullptr || *v == '\0' || std::string(v) == "0") {
@@ -288,10 +289,14 @@ inline StepMode step_mode_from_env() {
     if (std::string(v) == "snr") {
         return StepMode::Snr;
     }
+    if (std::string(v) == "snr2") {
+        return StepMode::Snr2;
+    }
     if (std::string(v) == "refit") {
         return StepMode::Refit;
     }
-    throw std::invalid_argument("MITER_EXP_STEP: expected 0, snr or refit, got " + std::string(v));
+    throw std::invalid_argument("MITER_EXP_STEP: expected 0, snr, snr2 or refit, got " +
+                                std::string(v));
 }
 
 /// Per-row loss of the validation rows (the terms whose weighted mean is compute_loss /
@@ -448,9 +453,13 @@ public:
     }
 
     /// Whether the trees must report their signal / total scores.
-    [[nodiscard]] bool wants_stats() const { return mode_ == StepMode::Snr || log_ != nullptr; }
-    [[nodiscard]] bool active() const { return mode_ == StepMode::Snr; }
+    [[nodiscard]] bool wants_stats() const {
+        return mode_ == StepMode::Snr || mode_ == StepMode::Snr2 || log_ != nullptr;
+    }
+    [[nodiscard]] bool active() const { return mode_ == StepMode::Snr || mode_ == StepMode::Snr2; }
+    [[nodiscard]] StepMode mode() const { return mode_; }
     [[nodiscard]] double eta() const { return eta_; }
+    [[nodiscard]] double base() const { return base_; }
     [[nodiscard]] const std::vector<double>& history() const { return hist_; }
 
     /// After round t (1-based) with the round's signal / total scores (summed over its trees).
@@ -458,11 +467,42 @@ public:
         if (log_ != nullptr) {
             std::fprintf(log_, "%zu %.6g %.9g %.9g %.9g\n", t, eta_, sig, tot, vloss);
         }
-        if (mode_ != StepMode::Snr) {
+        if (mode_ != StepMode::Snr && mode_ != StepMode::Snr2) {
             return;
         }
         hist_.push_back(eta_);
         update(sig, tot);
+    }
+
+    /// Multiclass MCR6 SNR2 update using damp_probe's exact Newton gain dg and quadratic excess ex.
+    void after_round_mc(std::size_t t, double dg, double ex, double vloss) {
+        if (log_ != nullptr) {
+            std::fprintf(log_, "%zu %.6g %.9g %.9g %.9g\n", t, eta_, dg, ex, vloss);
+        }
+        if (mode_ != StepMode::Snr2) {
+            return;
+        }
+        hist_.push_back(eta_);
+        blk_sig_ += dg;
+        blk_tot_ += ex;
+        ++blk_n_;
+        if (static_cast<double>(blk_n_) < std::ceil(1.0 / eta_)) {
+            return;
+        }
+        const double eta_max = std::min(0.25, 4.0 * base_);
+        const double eta_min = 0.25 * base_;
+        constexpr double kSqrt2 = 1.4142135623730951;
+        if (blk_sig_ > 0.0) {
+            const double ratio = blk_tot_ / blk_sig_;
+            if (ratio <= 0.10 && eta_ * kSqrt2 <= eta_max * (1.0 + 1e-12)) {
+                eta_ = std::min(eta_max, eta_ * kSqrt2);
+            } else if (ratio > 0.60 && eta_ / kSqrt2 >= eta_min * (1.0 - 1e-12)) {
+                eta_ = std::max(eta_min, eta_ / kSqrt2);
+            }
+        }
+        blk_sig_ = 0.0;
+        blk_tot_ = 0.0;
+        blk_n_ = 0U;
     }
 
 private:
@@ -496,10 +536,21 @@ inline void StepController::update(double sig, double tot) {
     }
     if (blk_tot_ > 0.0) {
         const double c = blk_sig_ / blk_tot_;
-        if (c > eta_ && eta_ * 2.0 <= base_ * 2.0 * (1.0 + 1e-12)) {
-            eta_ *= 2.0;
-        } else if (c <= 0.5 * eta_ && eta_ * 0.5 >= base_ / 16.0 * (1.0 - 1e-12)) {
-            eta_ *= 0.5;
+        if (mode_ == StepMode::Snr2) {
+            const double eta_max = std::min(0.25, 4.0 * base_);
+            const double eta_min = 0.25 * base_;
+            constexpr double kSqrt2 = 1.4142135623730951;
+            if (c > 1.5 * eta_ && eta_ * kSqrt2 <= eta_max * (1.0 + 1e-12)) {
+                eta_ = std::min(eta_max, eta_ * kSqrt2);
+            } else if (c <= 0.5 * eta_ && eta_ / kSqrt2 >= eta_min * (1.0 - 1e-12)) {
+                eta_ = std::max(eta_min, eta_ / kSqrt2);
+            }
+        } else {
+            if (c > eta_ && eta_ * 2.0 <= base_ * 2.0 * (1.0 + 1e-12)) {
+                eta_ *= 2.0;
+            } else if (c <= 0.5 * eta_ && eta_ * 0.5 >= base_ / 16.0 * (1.0 - 1e-12)) {
+                eta_ *= 0.5;
+            }
         }
     }
     blk_sig_ = 0.0;

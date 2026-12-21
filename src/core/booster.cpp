@@ -674,7 +674,13 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
         // MITER_EXP_MCR6 (core/exp_mcr6.hpp): the R6 multiclass engine, one stacked projected tree
         // per round for every K >= 3 (needs MITER_EXP_MC=shex and MITER_EXP_BRD's wy).
         const exp_mcr6::Config mcr6 = exp_mcr6::config_from_env();
-        const bool mcr6_on = mcr6.on && K >= 3U;
+        const char* l10_env = std::getenv("MITER_EXP_L10"); // NOLINT(concurrency-mt-unsafe)
+        const std::string l10_str = (l10_env != nullptr) ? std::string(l10_env) : std::string();
+        const bool hyb_lw = params.grow_policy == GrowPolicy::Leafwise &&
+                            (l10_str.find("hyb2") != std::string::npos ||
+                             l10_str.find("hyb3") != std::string::npos ||
+                             l10_str.find("hyb4") != std::string::npos);
+        const bool mcr6_on = mcr6.on && K >= 3U && !hyb_lw;
         if (mcr6_on) {
             if (exp_mc::mc_mode_from_env() != exp_mc::McMode::Exact) {
                 throw std::invalid_argument("MITER_EXP_MCR6 needs MITER_EXP_MC=shex");
@@ -1100,13 +1106,19 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     exp_prof::ScopedTimer prof_l(exp_prof::global().mcr6_leaves_ns);
                     raw = exp_mcr6::tree_leaves(li, mcr6, q_out);
                 }
-                if (mcr6.damp) {
+                double m6_dg = 0.0;
+                double m6_ex = 0.0;
+                if (mcr6.damp || step.mode() == exp_step::StepMode::Snr2) {
                     exp_prof::ScopedTimer prof_d(exp_prof::global().mcr6_damp_ns);
-                    double Dg = 0.0;
-                    double ex = 0.0;
                     exp_mcr6::damp_probe(n, K, m6_P.data(), y.data(), scores.data(), m6_path.data(),
-                                         raw, Dg, ex, m6_w);
-                    m6_kappa = exp_mcr6::damp_update(m6_kappa, Dg, ex, mcr6.b6);
+                                         raw, m6_dg, m6_ex, m6_w);
+                    if (mcr6.damp) {
+                        m6_kappa = exp_mcr6::damp_update(m6_kappa, m6_dg, m6_ex, mcr6.b6);
+                    }
+                }
+                if (step.mode() == exp_step::StepMode::Snr2) {
+                    round_sig = m6_dg;
+                    round_tot = m6_ex;
                 }
                 const double lr = rp.learning_rate;
                 tree.leaf_values.assign(L * K, 0.0);
@@ -1405,8 +1417,13 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
             }
 
             if (!has_valid && step.wants_stats()) {
-                step.after_round(model.n_rounds(), round_sig, round_tot,
-                                 std::numeric_limits<double>::quiet_NaN());
+                if (mcr6_on && step.mode() == exp_step::StepMode::Snr2) {
+                    step.after_round_mc(model.n_rounds(), round_sig, round_tot,
+                                        std::numeric_limits<double>::quiet_NaN());
+                } else {
+                    step.after_round(model.n_rounds(), round_sig, round_tot,
+                                     std::numeric_limits<double>::quiet_NaN());
+                }
             }
             if (brd_stop.on() && brd_stop.after_round(round_ev, round_q)) {
                 break;
@@ -1435,7 +1452,11 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                                             y_valid, valid_sample_weight, params.n_jobs);
                 result.valid_loss.push_back(vloss);
                 if (step.wants_stats()) {
-                    step.after_round(model.n_rounds(), round_sig, round_tot, vloss);
+                    if (mcr6_on && step.mode() == exp_step::StepMode::Snr2) {
+                        step.after_round_mc(model.n_rounds(), round_sig, round_tot, vloss);
+                    } else {
+                        step.after_round(model.n_rounds(), round_sig, round_tot, vloss);
+                    }
                 }
 
                 if (pick_mcs) {
@@ -1467,12 +1488,19 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                     // MITER_EXP_MCR6: patience max(rounds, round_even(.3 best + 20)) (R3 rule)
                     // unless the fit sets its own adaptive rule (early_stopping_rate > 0, e.g.
                     // early_stopping_rounds="adaptive"): that one is honoured (V4 audit).
-                    const int pat =
+                    const int base_pat =
                         (mcr6_on && params.early_stopping_rate == 0.0)
                             ? std::max(params.early_stopping_rounds,
                                        static_cast<int>(exp_mcr6::round_even(
                                            0.3 * static_cast<double>(best_iter) + 20.0)))
                             : early_stopping_patience(params, best_iter);
+                    const int pat = (step.mode() == exp_step::StepMode::Snr2 && step.eta() > 0.0)
+                                        ? std::max(10, static_cast<int>(std::round(
+                                                           static_cast<double>(base_pat) *
+                                                           std::clamp(params.learning_rate /
+                                                                          step.eta(),
+                                                                      0.5, 2.0))))
+                                        : base_pat;
                     const bool is_inter_stage = m6_stage_on && (m6_stage_idx + 1U < m6_stages.size());
                     const int eff_pat = is_inter_stage ? std::max(20, pat / 3) : pat;
                     if (params.early_stopping_rounds > 0 && since_best >= eff_pat) {
@@ -2121,8 +2149,15 @@ TrainResult fit_booster(const Dataset& ds, Objective objective, std::span<const 
                 since_best = 0;
             } else {
                 ++since_best;
-                if (params.early_stopping_rounds > 0 &&
-                    since_best >= early_stopping_patience(params, best_iter)) {
+                const int base_pat = early_stopping_patience(params, best_iter);
+                const int eff_pat = (step.mode() == exp_step::StepMode::Snr2 && step.eta() > 0.0)
+                                        ? std::max(10, static_cast<int>(std::round(
+                                                           static_cast<double>(base_pat) *
+                                                           std::clamp(params.learning_rate /
+                                                                          step.eta(),
+                                                                      0.5, 2.0))))
+                                        : base_pat;
+                if (params.early_stopping_rounds > 0 && since_best >= eff_pat) {
                     break;
                 }
             }
